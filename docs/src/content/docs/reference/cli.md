@@ -117,7 +117,7 @@ or when the device has no package. A channel that names an older brain or engine
 device has, or no brain package at all, offers nothing: the check says so, and
 `teaport update` installs nothing from it.
 
-<!-- source: brain/teaport_brain/updates.py:57,148-181,211-224,243-299#66490518 -->
+<!-- source: brain/teaport_brain/updates.py:64,169-202,232-245,264-320#66490518 -->
 
 | Option | Description |
 | --- | --- |
@@ -134,10 +134,14 @@ Without `--channel`, the command uses the `TEAPORT_UPDATE_CHANNEL` setting in
 came from, and `stable` when that names none. `TEAPORT_MANIFEST_URL` replaces the address
 for either channel. When nothing differs, the check prints `up to date.`. Otherwise it
 prints `changed:` and the names of the parts, then `teaport update installs:` with the
-parts the command installs by itself, and `needs a full install.sh run:` with the rest. It
-exits 1 when the installed manifest is missing or the channel's manifest can't be read.
+parts the command installs by itself and the release tag and commit of the installer it
+runs, and `needs a full install.sh run:` with the rest. A release whose installer is not the
+teaport repository's, at a release tag and its commit, is `not offered:`, and the command
+installs nothing from it. It exits 1 when the installed
+manifest is missing or the channel's manifest can't be read, which includes a manifest
+whose signature doesn't verify.
 
-<!-- source: brain/teaport_brain/updates.py:94-107,337-347,450-479,511-521#64a2bb43 -->
+<!-- source: brain/teaport_brain/updates.py:104-117,350-384,494-531,562-574#d34f211c -->
 
 Without `--check`, the command installs the update. It prints the same comparison and,
 when the engine, the models, or the brain changed, asks `Install it now?`. Then it starts
@@ -162,9 +166,10 @@ stopped, with the step it is on and its message. The full output is in
 
 The brain also does the check by itself every day (the `TEAPORT_UPDATE_CHECK_SECS`
 setting; `0` turns it off), and `teaport status` shows the result on a `release` line, or
-`an update is being installed now` while one is.
+`an update is being installed now` while one is. A release that `teaport update` does not
+install is not shown as a new one.
 
-<!-- source: brain/teaport_brain/updates.py:353-382,427-442#0101cf37; cli/teaport:157-177#4f6e5e5b -->
+<!-- source: brain/teaport_brain/updates.py:389-425,471-486#d2ea8768; cli/teaport:157-183#f0b393cc -->
 
 Example:
 
