@@ -43,7 +43,7 @@ The installer records your acceptance with Teaspoon AI, together with the licens
 
 To accept without the prompt, name the version you read: `--accept-eula=<version>`, with the version the license's title names, and give `--email`, plus `--license-id` for licensed use. A bare `--accept-eula`, or another version, stops the installer.
 
-<!-- source: THIRD_PARTY_LICENSES.md:3-5#1e314cfb; install.sh:134,163-173,433-465,539-654#6e62d947; worker/src/index.js:258-264,310-315#290d30f9; install.sh:506-517#bffd8d4a -->
+<!-- source: THIRD_PARTY_LICENSES.md:3-5#1e314cfb; install.sh:126,153-163,517-549,623-740#482ec862; worker/src/index.js:258-264,310-315#290d30f9; install.sh:506-517#bffd8d4a -->
 
 ## The LGPL libraries
 

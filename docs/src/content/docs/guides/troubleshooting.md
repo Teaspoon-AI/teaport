@@ -141,7 +141,7 @@ so keep it.
 **Cause** A downloaded file does not agree with the checksum in the manifest.
 The installer removes the partial download, so the next run starts it again.
 
-<!-- source: install.sh:386-389#0e841fac -->
+<!-- source: install.sh:468-473#79c35ca0 -->
 
 **Fix**
 
@@ -153,6 +153,32 @@ The installer removes the partial download, so the next run starts it again.
 
 2. If the same file fails again, the published manifest and the published file
    disagree. [Open an issue](https://github.com/Teaspoon-AI/teaport/issues).
+
+### `the release manifest is refused`
+
+**Cause** The release manifest's signature is missing or doesn't verify against the
+keys the device trusts, or the manifest names another channel than its filename. A
+signed manifest is also refused when it names a release under a tag that isn't a release
+tag, when the stable channel's names a release candidate (`brain-vX.Y.Z-rcN`), or when its
+brain package isn't the version that its release tag builds. The
+installer reads nothing from a manifest it can't verify, so it changes nothing. On a
+manifest copied to a local disk or a mirror, the usual cause is a `.sig` file that wasn't
+copied with it, or one from another version of the manifest. The one-line installer
+stops the same way, before it downloads the repository, with `the release manifest's
+signature does not verify`, `the release manifest has no signature`, or, when the release
+tag no longer points at the commit the manifest names, `the tag was moved`.
+
+<!-- source: install.sh:335-383#44445033; brain/teaport_brain/manifest_sig.py:130-276#551854d4; install-bootstrap.sh:125-140,172-177#60c45e71 -->
+
+**Fix**
+
+1. For the published manifest, wait a minute and run the installer again: the
+   manifest and its signature are uploaded one after the other.
+2. For a copy, copy the manifest and its `.sig` file again, together.
+3. If the published manifest fails again,
+   [open an issue](https://github.com/Teaspoon-AI/teaport/issues).
+
+See [The signed release manifest](/guides/updating/#the-signed-release-manifest).
 
 ### `another install.sh is running on this box`
 
