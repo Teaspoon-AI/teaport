@@ -127,11 +127,76 @@ On the Jetson, run:
 bash <(curl -fsSL https://get.teaspoon.tech/teaport)
 ```
 
-The address serves a small bootstrap script. The bootstrap clones the teaport repository
-into a temporary directory and runs the installer from that checkout. The installer reads
-the release manifest and downloads the engine and the models that it names.
+The address serves a small bootstrap script. The bootstrap carries the public keys that
+sign teaport releases. It downloads the release manifest and its signature, checks the
+signature with those keys, and clones the teaport repository at the release tag that the
+manifest names, checking that the tag and the clone are at the commit the manifest names.
+Then it runs the installer from that checkout. The installer downloads the engine and the
+models that the manifest names, and checks each against the checksum in the manifest. When
+one of its own checks fails, the bootstrap stops and runs nothing it downloaded.
 
-<!-- source: install.sh:3,5#385cefd4; install-bootstrap.sh:3-13#e316b35f; manifest/stable.json:13-14#02a8861b -->
+<!-- source: install-bootstrap.sh:12-24#e5bfa566; install-bootstrap.sh:123-197#1fa1c5b2 -->
+
+This command trusts the download server for one thing: the bootstrap script itself, which
+arrives over HTTPS and runs as it is. From there on, it trusts only the release keys that
+the script carries. To check the script before you run it, use the next section.
+
+### Check the installer before you run it
+
+This path trusts the two public keys on this page. The page is built from the teaport
+repository, so step 3 compares the keys with fingerprints published apart from it; after
+that comparison, the path trusts only the keys.
+
+1. Download the bootstrap and its signature:
+
+   ```bash
+   curl -fsSLo teaport https://get.teaspoon.tech/teaport
+   curl -fsSLo teaport.sig https://get.teaspoon.tech/teaport.sig
+   ```
+
+2. Save the release keys, the main key and the backup key, to a file:
+
+   ```bash
+   cat > teaport-signers <<'EOF'
+   # PLACEHOLDER release-main namespaces="teaport-manifest,teaport-bootstrap" ssh-ed25519 <main public key>
+   # PLACEHOLDER release-backup namespaces="teaport-manifest,teaport-bootstrap" ssh-ed25519 <backup public key>
+   EOF
+   ```
+
+   Until the release keys are published, these two lines are placeholders, and the checks
+   in the next steps fail.
+
+   <!-- source: manifest/allowed_signers:10-13#42af18ed -->
+
+3. Compare the keys' fingerprints with the ones published at `<KEY-FINGERPRINTS-PAGE>`:
+
+   ```bash
+   cut -d' ' -f3,4 teaport-signers | ssh-keygen -lf -
+   ```
+
+   Each line it prints starts with `256 SHA256:`. If either fingerprint differs from the
+   published one, stop: don't run the script.
+
+4. Check the signature:
+
+   ```bash
+   ssh-keygen -Y verify -f teaport-signers -n teaport-bootstrap \
+     -I "$(ssh-keygen -Y find-principals -f teaport-signers -s teaport.sig)" \
+     -s teaport.sig < teaport
+   ```
+
+   The command prints `Good "teaport-bootstrap" signature for release-main`, or for
+   `release-backup`. If it prints anything else, don't run the script.
+
+5. Run the script you checked:
+
+   ```bash
+   bash teaport
+   ```
+
+<!-- source: install-bootstrap.sh:21-24#afc5fdd7; .github/workflows/publish.yml:286-288#226580e7 -->
+
+### The installer's questions
 
 The installer asks you:
 
@@ -216,7 +281,7 @@ teaport has three optional components. The installer sets up none of them by def
 
    All three services show `active`, with the engine and brain ports and the memory use.
 
-   <!-- source: cli/teaport:5,234,1885#678e2a72 -->
+   <!-- source: cli/teaport:5,239,1890#678e2a72 -->
 
 2. Run the health check:
 
@@ -228,7 +293,7 @@ teaport has three optional components. The installer sets up none of them by def
    configuration, the services, and the ports. Every check prints `ok`, or a warning that
    says what to fix.
 
-   <!-- source: cli/teaport:6,368-402#4ebc3a82 -->
+   <!-- source: cli/teaport:6,373-407#4ebc3a82 -->
 
 3. Optional: to confirm that speech recognition uses the fast path, read the engine's first
    messages:
