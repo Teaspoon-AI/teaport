@@ -430,5 +430,35 @@ def test_the_connectivity_check_waits_out_networkmanagers_own_probe():
     assert wifi_apply.CONNECTIVITY_SECS >= wifi_apply.NM_PROBE_SECS + 5
 
 
+def test_a_check_that_loses_the_race_still_reports_the_state_nm_reached():
+    # The check verb re-probes, and on a route that eats packets it can lose the race
+    # with our own timeout: killed nmcli, empty answer -- while the probe NM ran on
+    # that behalf has already concluded, and the state it keeps says "limited". The
+    # bench ran 15 minutes of "unknown" that way with the answer one property read
+    # away the whole time (#472, 2026-11-28).
+    seen = []
+
+    def run(argv, timeout=60):
+        seen.append((argv, timeout))
+        if "check" in argv:
+            return 124, "", ""  # our timeout killed it: no answer came back
+        return 0, "limited\n", ""  # the plain read: NM's own conclusion
+
+    assert wifi_apply.Ops(run).connectivity() == "limited"
+    assert seen == [
+        (["nmcli", "networking", "connectivity", "check"], wifi_apply.CONNECTIVITY_SECS),
+        (["nmcli", "networking", "connectivity"], 60),
+    ]
+
+
+def test_an_answerless_check_and_an_answerless_state_stay_empty():
+    # Nothing concluded anywhere: the caller's "no answer" path (the drive retries)
+    # must stay exactly what it was, not turn a silent box into a false online.
+    def run(argv, timeout=60):
+        return 124, "", ""
+
+    assert wifi_apply.Ops(run).connectivity() == ""
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
