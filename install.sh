@@ -11,6 +11,7 @@
 #   ./install.sh --rollback brain  put the previous brain package back
 #   ./install.sh --only engine     update just the engine from the manifest (see below)
 #   ./install.sh --rollback engine put the previous engine back
+#   ./install.sh --install-agent   also install the agent (OpenClaw) when the box has none (see below)
 #   ./install.sh --dry-run         print what would happen; touch nothing
 #   ./install.sh --accept-eula=<version> --email <email> [--license-id <id>]
 #                                  accept the engine license without a terminal (see below)
@@ -68,6 +69,15 @@
 # box, no one's acceptance. Its downloads need no prompt while the license server still
 # takes that record; after, the box's owner accepts as above.
 #
+# The agent: a box with OpenClaw (or a NemoClaw sandbox) set up gets Talk, the phone apps,
+# the front door (Caddy, HTTPS, a .local name) and pairing; without one it is voice-only.
+# The installer finds an agent, it does not install one -- unless --install-agent (or
+# TEAPORT_INSTALL_AGENT=openclaw) says to: then a box with none gets Node.js (the manifest's
+# openclaw.node, from NodeSource), the OpenClaw release the manifest pins (npm install -g),
+# and OpenClaw's own unattended onboarding as the run user (no model key: the owner's is
+# shared with it once saved), before the rest of the run. A box that has an agent keeps it.
+# Needs the internet (NodeSource, npm), as the rest of a full run does.
+#
 # Env overrides (mainly for dev/testing):
 #   TEAPORT_MANIFEST_URL   manifest URL or local path (default get.teaspoon.tech/manifest/stable.json)
 #   TEAPORT_PREFIX         install root (default /opt/teaport; the brain package only installs there)
@@ -78,6 +88,7 @@
 #                          --accept-eula=<version>, the version its title names
 #   TEAPORT_EMAIL / TEAPORT_LICENSE_ID  who accepts it (--email, --license-id); asked on
 #                          a terminal when not given
+#   TEAPORT_INSTALL_AGENT=openclaw  as --install-agent
 #   TEAPORT_ALLOW_NON_JETSON=1   skip the Jetson/L4T gate (dev only; no real install)
 #   TEAPORT_ENABLE_BRIDGE=1      install + enable the opt-in Discord voice bridge
 #   TEAPORT_BRIDGE_GUILD_ID / TEAPORT_BRIDGE_FOLLOW_USER_ID   bridge guild + followed user
@@ -136,6 +147,7 @@ BRAIN_DEB_SRC="${TEAPORT_BRAIN_DEB:-}"
 PLUGIN_SRC="${TEAPORT_PLUGIN_SRC:-}"
 BRIDGE_SRC="${TEAPORT_BRIDGE_SRC:-}"
 ALLOW_STALE_SOURCE="${TEAPORT_ALLOW_STALE_SOURCE:-0}"
+INSTALL_AGENT="${TEAPORT_INSTALL_AGENT:-}"   # openclaw: install the agent when there is none (install_agent)
 DRY_RUN=0
 ONLY=""       # --only <component>: "" = the whole appliance
 ROLLBACK=""   # --rollback <component>
@@ -147,6 +159,7 @@ usage_err() { printf '%s (see --help)\n' "$*" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
+    --install-agent) INSTALL_AGENT=openclaw ;;
     --accept-eula) usage_err "--accept-eula needs the license's version: --accept-eula=<version>, the version its title names" ;;
     --accept-eula=*) ACCEPT_EULA="${1#*=}"; [ -n "$ACCEPT_EULA" ] || usage_err "--accept-eula needs the license's version: --accept-eula=<version>" ;;
     --email|--license-id)
@@ -172,6 +185,8 @@ done
 case "$ONLY" in ''|brain|engine) ;; *) usage_err "--only: unknown component '$ONLY' (supported: brain, engine)" ;; esac
 case "$ROLLBACK" in ''|brain|engine) ;; *) usage_err "--rollback: unknown component '$ROLLBACK' (supported: brain, engine)" ;; esac
 [ -z "$ONLY" ] || [ -z "$ROLLBACK" ] || usage_err "--only and --rollback are separate runs"
+case "$INSTALL_AGENT" in ''|openclaw) ;; *) usage_err "TEAPORT_INSTALL_AGENT: unknown agent '$INSTALL_AGENT' (supported: openclaw)" ;; esac
+[ -z "$INSTALL_AGENT" ] || [ -z "$ONLY$ROLLBACK" ] || usage_err "--install-agent is part of a full run, not --only or --rollback"
 # The run user's name goes into units, sudoers and polkit rules: a plain login name only.
 case "$RUN_USER" in ''|-*|*[!A-Za-z0-9._-]*) usage_err "TEAPORT_USER: not a plain user name: '$RUN_USER'" ;; esac
 
@@ -2187,6 +2202,101 @@ openclaw_spec() {
   local v; v="$(mget openclaw.version 2>/dev/null || true)"
   if [ -n "$v" ]; then printf 'openclaw@%s\n' "$v"; else printf 'openclaw\n'; fi
 }
+
+# --- installing the agent (--install-agent, teaport#479) ---------------------
+# Without it the installer only finds an agent (detect_agent); a box with none is
+# voice-only. With it, a box with no agent gets the host OpenClaw this release is tested
+# with, set up the way its own unattended onboarding sets it up, before detect_agent looks:
+# from there on the run is the same as on a box where someone installed OpenClaw by hand,
+# and phase_agent wires it (plugin, Talk, gateway unit, linger) and phase_frontdoor puts
+# Caddy and the .local name in front of it. A box that already has an agent is left as it
+# is, so a re-run is still a repair.
+
+# Node.js from NodeSource's apt repo: OpenClaw needs a newer Node than Ubuntu ships
+# (openclaw.node in the manifest, OpenClaw's own engines field). Key and list root's and 0644,
+# as for Caddy (install_caddy_apt): apt reads both as its _apt user.
+NODESOURCE_KEYRING=/usr/share/keyrings/nodesource.gpg
+NODESOURCE_APT_LIST=/etc/apt/sources.list.d/nodesource.list
+# Empty when there is no node: `|| true`, or under pipefail a box without one stops the run.
+node_major() { { node --version 2>/dev/null || true; } | sed -n 's/^v\([0-9][0-9]*\)\..*/\1/p'; }
+install_node_apt() {
+  local want tmp got
+  want="$(mget openclaw.node 2>/dev/null || true)"; want="${want:-24}"
+  case "$want" in ''|*[!0-9]*) die "the manifest's openclaw.node is not a Node.js major version: $(printf '%q' "$want")" ;; esac
+  got="$(node_major)"
+  if [ -n "$got" ] && [ "$got" -ge "$want" ] && have npm; then
+    log "Node.js $(node --version) is here (OpenClaw needs $want or newer)"; return 0
+  fi
+  if [ "$DRY_RUN" = 1 ]; then printf '  [dry-run] add the NodeSource apt repo for Node.js %s.x (key and list root:root 0644) + apt-get install -y nodejs\n' "$want"; return; fi
+  log "Node.js $want.x from NodeSource (OpenClaw needs it; this box has ${got:+Node $got}${got:-no Node.js})"
+  SUDO apt-get install -y ca-certificates curl gnupg
+  if [ ! -f "$NODESOURCE_KEYRING" ]; then
+    tmp="$(mktemp)"
+    if ! curl -q -1sLf 'https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key' | SUDO gpg --dearmor > "$tmp"; then
+      rm -f "$tmp"; die "cannot fetch the NodeSource repo key"
+    fi
+    SUDO install -D -m 0644 -o root -g root "$tmp" "$NODESOURCE_KEYRING" || { rm -f "$tmp"; die "cannot install the NodeSource repo key"; }
+    rm -f "$tmp"
+  fi
+  # Written every run: a box moving to a newer openclaw.node needs the list to say so.
+  write_root "$NODESOURCE_APT_LIST" "deb [signed-by=$NODESOURCE_KEYRING] https://deb.nodesource.com/node_$want.x nodistro main" \
+    || die "cannot write the NodeSource repo list"
+  { SUDO chown root:root "$NODESOURCE_KEYRING" "$NODESOURCE_APT_LIST" && SUDO chmod 0644 "$NODESOURCE_KEYRING" "$NODESOURCE_APT_LIST"; } \
+    || die "cannot set $NODESOURCE_KEYRING and $NODESOURCE_APT_LIST to root:root 0644"
+  SUDO apt-get update -qq
+  SUDO apt-get install -y nodejs
+  got="$(node_major)"
+  if [ -z "$got" ] || [ "$got" -lt "$want" ] || ! have npm; then
+    die "Node.js $want.x did not install (node: $(node --version 2>/dev/null || echo none))"
+  fi
+}
+
+# npm 11 (Node 24's) runs no package's install scripts unless they are allowed, and says so
+# only in a warning: without these OpenClaw installs without its postinstall (its bundled
+# plugins) and koffi without its native build. The packages of openclaw.version that have
+# them, as `npm install -g` lists them; look again when openclaw.version moves.
+OPENCLAW_ALLOW_SCRIPTS=openclaw,@google/genai,esbuild,koffi,protobufjs
+# install_agent — run before detect_agent when the agent is asked for.
+install_agent() {
+  detect_agent
+  if [ -n "$AGENT_MODE" ]; then
+    log "agent: $AGENT_MODE is already set up here — left as it is"; return 0
+  fi
+  log "agent: installing OpenClaw ($(openclaw_spec)) — --install-agent"
+  install_node_apt
+  # Global, as root: the same `npm install -g` the voice-only hint names, so a box set up
+  # either way looks the same. Kept if already there (detect_openclaw also wants a config).
+  if have openclaw; then
+    log "  openclaw is installed ($(command -v openclaw)); setting it up"
+  else
+    SUDO npm install -g "$(openclaw_spec)" "--allow-scripts=$OPENCLAW_ALLOW_SCRIPTS"
+    if [ "$DRY_RUN" != 1 ]; then have openclaw || die "npm installed $(openclaw_spec), but no openclaw command is on PATH"; fi
+  fi
+  # OpenClaw's own unattended onboarding writes the config, as the run user and into their
+  # home (as_user keeps the caller's HOME, so it is set): the shape `config patch` later
+  # merges into is the one OpenClaw made, never one written here. What each flag is for:
+  #   --auth-choice skip   no model key yet: the owner's key, saved at setup, is shared with
+  #                        OpenClaw by the brain (TEAPORT_AGENT_SHARES_KEY)
+  #   --gateway-bind loopback, --gateway-port   Caddy (phase_frontdoor) is its way in from the LAN
+  #   --secret-input-mode plaintext   gateway.auth.token in openclaw.json, where agent_openclaw
+  #                        reads it for the brain (openclaw_token)
+  #   --skip-daemon        agent_openclaw installs the gateway unit itself, once it is wired
+  #                        (installing it here would start a gateway it then restarts mid
+  #                        startup: see agent_openclaw)
+  #   --skip-health        no gateway yet, so nothing to wait for
+  #   --skip-channels/-skills/-search/-ui/-hooks   the owner's choices, made later
+  [ -f "$RUN_HOME/.openclaw/openclaw.json" ] && { log "  $RUN_HOME/.openclaw/openclaw.json is there; not onboarding again"; return 0; }
+  run env HOME="$RUN_HOME" openclaw onboard --non-interactive --accept-risk --mode local \
+    --auth-choice skip --gateway-bind loopback --gateway-port "$GATEWAY_PORT" \
+    --secret-input-mode plaintext --skip-daemon --skip-health \
+    --skip-channels --skip-skills --skip-search --skip-ui --skip-hooks \
+    || die "openclaw onboard failed (re-run to retry; or set it up by hand: openclaw onboard)"
+  if [ "$DRY_RUN" = 1 ]; then
+    log "  (dry run: nothing was installed, so the rest of this plan is for a voice-only box)"
+  else
+    [ -f "$RUN_HOME/.openclaw/openclaw.json" ] || die "openclaw onboard wrote no $RUN_HOME/.openclaw/openclaw.json"
+  fi
+}
 # check_openclaw_version — the box's OpenClaw (on the host, or in the NemoClaw sandbox)
 # against the release this one is tested with. teaport leans on OpenClaw's own behaviour
 # (the Talk relay's response ownership, the realtime brain, pairing and setup codes), read
@@ -2533,8 +2643,8 @@ phase_agent() {
     openclaw) agent_openclaw ;;
     *)
       log "no agent detected — voice-only install"
-      warn "to add the agent later: install OpenClaw on the host (sudo npm install -g $(openclaw_spec))"
-      warn "or NemoClaw (bash <(curl -fsSL https://www.nvidia.com/nemoclaw.sh)), then re-run this installer"
+      warn "to add the agent later: re-run this installer with --install-agent (it installs OpenClaw: $(openclaw_spec))"
+      warn "or install NemoClaw (bash <(curl -fsSL https://www.nvidia.com/nemoclaw.sh)), then re-run this installer"
       ;;
   esac
 }
@@ -4270,7 +4380,7 @@ usage_footer() {
   else
     # Voice-only has no gateway, so no dashboard and no front door to point at.
     printf '  next:    voice-only install — the brain listens on ws://127.0.0.1:%s/talk and nothing fronts it.\n' "$BRAIN_PORT"
-    printf '           install OpenClaw (sudo npm install -g %s) or NemoClaw, then re-run to add Talk.\n' "$(openclaw_spec)"
+    printf '           to add Talk: re-run with --install-agent (installs OpenClaw %s), or install NemoClaw and re-run.\n' "$(openclaw_spec)"
   fi
   cat <<EOF
   ops:     teaport status | teaport doctor | teaport logs [engine|brain]
@@ -4446,7 +4556,8 @@ main() {
   fetch_manifest
   eula_gate
   phase_preflight
-  # Which agent is here (none of the phases before phase_agent installs one), then the
+  if [ "$INSTALL_AGENT" = openclaw ]; then install_agent; fi
+  # Which agent is here (no phase after this installs one: install_agent did, if asked), then the
   # front door's names, and the operator's certificate checked, before anything is
   # installed: phase_agent gives the name to OpenClaw, phase_services writes brain.env.
   # Only an install with an agent has a front door (phase_frontdoor).
