@@ -196,7 +196,16 @@ class Ops:
     def connectivity(self) -> str:
         _, out, _ = self.nmcli("networking", "connectivity", "check",
                               timeout=CONNECTIVITY_SECS)
-        return out.strip()
+        answer = out.strip()
+        if answer:
+            return answer
+        # The check re-probes, and on a route that eats packets it can lose the race
+        # with our own timeout: killed nmcli, no answer -- while the probe NM ran on
+        # that behalf has already concluded, and the state it keeps is the answer.
+        # Reading it is one property fetch; without it an offline box waits out every
+        # check as silence and never learns it is offline (#472's bench, 2026-11-28).
+        _, state, _ = self.nmcli("networking", "connectivity")
+        return state.strip()
 
     # --- changes (root, through handle()) ----------------------------------------------
 
