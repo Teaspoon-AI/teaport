@@ -547,18 +547,30 @@ export const LICENSE_SQL = {
   applianceInsert: `INSERT OR IGNORE INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, created_at, signed_at)
     SELECT ?1, 'appliance', ?2, ?3, ?4, ?5, ?6, ?7, ?7 WHERE NOT EXISTS (${revokedDevice("?2")})
       AND NOT EXISTS (${liveAppliance("?2")})`,
-  // A box provisioned again: its live appliance key, under an older maker acceptance, moves
-  // to maker acceptance ?1 (same license_id), signed again under kid ?2, for device ?4. One
-  // statement: of maker acceptances racing for it, the newest ends up with it (a key under
-  // a newer one never moves back), and OR IGNORE keeps the unique index (?1 holding a key
-  // already moves nothing). A factory record that is gone (past its retention) is older.
+  // A box provisioned again: its live appliance key, under an older maker acceptance for the
+  // same box (the same device_id, its serial's hash), moves to maker acceptance ?1 (same
+  // license_id), signed again under kid ?2, for device ?4. One statement: of maker
+  // acceptances racing for it, the newest ends up with it (a key under a newer one never
+  // moves back), and OR IGNORE keeps the unique index (?1 holding a key already moves
+  // nothing). A factory record that is gone (past its retention) is older, and of the box.
+  // Another serial's record never takes it: with a leaked FACTORY_TOKEN and a box's tpdev2,
+  // a made-up record could otherwise take the box's key, and revoking that record (the
+  // leak's cleanup) would stop the real box's renewals.
   applianceMove: `UPDATE OR IGNORE licenses SET maker_id = ?1, kid = ?2, signed_at = ?3
     WHERE license_id = (SELECT d.license_id FROM licenses d INDEXED BY licenses_device
         WHERE d.device = ?4 AND d.tier = 'appliance' AND d.revoked_at IS NULL AND d.released_at IS NULL
-          AND (SELECT (m.created_at, m.id) < (n.created_at, n.id) FROM maker_acceptances n
-               LEFT JOIN maker_acceptances m ON m.id = d.maker_id WHERE n.id = ?1) IS NOT 0
+          AND (SELECT (m.created_at, m.id) < (n.created_at, n.id) AND (m.id IS NULL OR m.device_id = n.device_id)
+               FROM maker_acceptances n LEFT JOIN maker_acceptances m ON m.id = d.maker_id WHERE n.id = ?1) IS NOT 0
         LIMIT 1)
       AND NOT EXISTS (${revokedDevice("?4")})`,
+  // Device ?2's live appliance key, as maker acceptance ?1 sees it: whether its record is of
+  // another box (serial: 1), or newer than ?1 (newer: 1). Why a move did not happen.
+  applianceHeld: `SELECT (m.id IS NOT NULL AND m.device_id <> n.device_id) AS serial,
+      ((m.created_at, m.id) < (n.created_at, n.id)) IS 0 AS newer
+    FROM licenses d INDEXED BY licenses_device LEFT JOIN maker_acceptances m ON m.id = d.maker_id
+      JOIN maker_acceptances n ON n.id = ?1
+    WHERE d.device = ?2 AND d.tier = 'appliance' AND d.revoked_at IS NULL AND d.released_at IS NULL
+    LIMIT 1`,
   // Key ?1 (on device ?4) signed again under kid ?2: an appliance key asked for again or
   // renewed. Not when it is revoked or released, or its device holds a revoked key.
   resign: `UPDATE licenses SET kid = ?2, signed_at = ?3
@@ -662,8 +674,9 @@ async function personalLicense(env, sig, id, device, now) {
 // again; for another device, refused; for a device holding any revoked key, none. So the key
 // goes to the first device to ask with the id (design §6): the factory box, whose receipt
 // alone holds it, for at most MAKER_MAX_DAYS. A box provisioned again (a new maker
-// acceptance) that holds a live appliance key keeps it: the key moves to the new record
-// (same license_id), and the box gets a new one only when it holds none.
+// acceptance for the same serial) that holds a live appliance key keeps it: the key moves
+// to the new record (same license_id), and the box gets a new one only when it holds none.
+// A record for another serial never takes it (403 maker_serial).
 async function applianceLicense(env, sig, id, device, now) {
   if (!MAKER_ID.test(id)) return fail(400, "bad_request", "maker_id: the factory install record's id, maker- and 24 characters");
   const maker = await env.DB.prepare("SELECT created_at, revoked_at FROM maker_acceptances WHERE id = ?1").bind(id).first();
@@ -686,10 +699,14 @@ async function applianceLicense(env, sig, id, device, now) {
     // Another request for this maker acceptance wrote its key first: answer as for that one.
     if (row) break;
     if (await deviceRevoked(env, device)) return fail(403, "revoked", REVOKED_DEVICE);
-    // The box's live key is under a newer maker acceptance than this one (it was provisioned
-    // again since): it stays there.
-    const live = await env.DB.prepare(`SELECT EXISTS (${liveAppliance("?1")}) AS r`).bind(device).first();
-    if (live.r === 1) {
+    // The device holds a live appliance key that did not move: under another box's record (a
+    // swapped module or serial, or a made-up record: staff release the old key), or under a
+    // newer record of this box (it was provisioned again since). Nothing is written.
+    const held = await env.DB.prepare(LICENSE_SQL.applianceHeld).bind(id, device).first();
+    if (held?.serial === 1) {
+      return fail(403, "maker_serial", `this device's license key belongs to another box's factory install record: contact ${CONTACT}`);
+    }
+    if (held?.newer === 1) {
       return fail(409, "maker_superseded", `this box's license key belongs to a newer factory install record than this one: contact ${CONTACT}`);
     }
   }

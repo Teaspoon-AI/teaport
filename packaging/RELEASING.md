@@ -457,7 +457,9 @@ runs it is the review.
       without it), and it records a new maker acceptance at its next boot. The box keeps
       its engine license key: its first-boot request with the new record moves the live
       appliance key to it (same `license_id`; docs/engine-license-data.md, "License
-      keys"). A box whose key, or any key on it, was revoked gets none until staff
+      keys"), when the new record is for the same serial. A box given another serial, or
+      a swapped module, gets 403 `maker_serial` until staff release its old key
+      (`released_at`); then the new record gets a new one. A box whose key, or any key on it, was revoked gets none until staff
       release that row (`released_at`) before provisioning it again.
   - **After the factory:** the owner's acceptance (teaport#465) writes a receipt
     `install.sh` takes as its own (`version`, `acceptance_id`), or every engine update

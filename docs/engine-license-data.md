@@ -160,8 +160,14 @@ take the key for another device, and the factory box would then be refused
 
 A box provisioned again gets a new maker acceptance, but keeps its key: when the new record
 asks for a key from a device that holds a live appliance key (not revoked, not released)
-under an older maker acceptance, that key moves to the new record, with the same
-`license_id`, its `maker_id` updated and signed again. It moves in one statement, so of
+under an older maker acceptance of the same box (the same `device_id`, its serial's hash),
+that key moves to the new record, with the same `license_id`, its `maker_id` updated and
+signed again. An older record already deleted by retention counts as the same box's. A
+record for another serial never takes it (403 `maker_serial`, nothing written): otherwise a
+leaked `FACTORY_TOKEN` and a box's `tpdev2` could move its key onto a made-up record, and
+revoking that record would then stop the real box's renewals. A box whose module or serial
+was swapped needs staff: they release its old key (`released_at`), and the new record gets
+a new one. It moves in one statement, so of
 records asking at once the newest ends up with it, and it never moves back to an older one
 (which gets 409 `maker_superseded`). A device with no live appliance key gets a new one.
 The device bar above still holds: a key on a device with a revoked row moves nowhere. Nothing else about the box is sent or recorded, and the request's
