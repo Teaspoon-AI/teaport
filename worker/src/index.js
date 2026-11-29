@@ -59,7 +59,8 @@
 //                      (teaport#465), recorded against its appliance key. The secret proves
 //                      the request is the box's: license.json, which the box's agent can
 //                      read, holds none. A later link with another acceptance moves it (a
-//                      resale); the same one again changes nothing.
+//                      resale); the same one again changes nothing. A move of the key to a
+//                      newer maker record (the box provisioned again) unlinks it.
 //   GET|HEAD /dl/engine/*, /dl/models/*   Authorization: Bearer <token>. Streams the file
 //                      from teaport-engine-dist, with byte ranges (curl -C - resumes the
 //                      multi-GB models), and logs the download against the acceptance.
@@ -589,8 +590,9 @@ export const LICENSE_SQL = {
   // Another serial's record never takes it: with a leaked FACTORY_TOKEN and a box's tpdev2,
   // a made-up record could otherwise take the box's key, and revoking that record (the
   // leak's cleanup) would stop the real box's renewals. ?5: the hash of a new link secret,
-  // which replaces the one the box had in its previous life (the secret goes with the record).
-  applianceMove: `UPDATE OR IGNORE licenses SET maker_id = ?1, kid = ?2, signed_at = ?3, link_secret_hash = ?5
+  // which replaces the one the box had in its previous life (the secret goes with the record),
+  // and the previous owner's link goes too: the box's next owner links it at their setup.
+  applianceMove: `UPDATE OR IGNORE licenses SET maker_id = ?1, kid = ?2, signed_at = ?3, link_secret_hash = ?5, acceptance_id = NULL
     WHERE license_id = (SELECT d.license_id FROM licenses d INDEXED BY licenses_device
         WHERE d.device = ?4 AND d.tier = 'appliance' AND d.revoked_at IS NULL AND d.released_at IS NULL
           AND (SELECT (m.created_at, m.id) < (n.created_at, n.id) AND (m.id IS NULL OR m.device_id = n.device_id)
@@ -836,9 +838,11 @@ async function license(request, env, now) {
 
 // --- /api/license/link: an appliance key's owner (teaport#465) -------------------------------
 
-// A refusal of the link secret: 403, the same for a key that has none (issued before
-// migrations/0005) as for one that does not match, so the answer says nothing more to whoever
-// has only the public values (the key file's license_id and device).
+// A refusal before the link secret is proven: 403, the same for a key not on record, one that
+// is not an appliance key, one bound to another device, one with no secret (issued before
+// migrations/0005) and a secret that is missing or does not match, so the answer says nothing
+// about the key's records to whoever has only the public values (the key file's license_id
+// and device).
 const BAD_LINK = () => fail(403, "bad_link_secret", `this box's link secret does not match its license key: contact ${CONTACT}`);
 
 // Constant-time comparison of two lowercase hex digests of the same length.
@@ -852,8 +856,9 @@ function sameHex(a, b) {
 // The owner's acceptance, from the box's setup, recorded against the box's appliance key. Who
 // may: the box itself, which alone holds the link secret (root's file; the key file holds
 // none). Checked in this order, so that nothing about the key's records or the acceptance is
-// told to a request without it: the key on record, an appliance key, bound to <device>, its
-// secret's hash (constant time); then the key neither revoked nor released; then the
+// told to a request without it: the request's shape alone (400, no lookup); then the key on
+// record, an appliance key, bound to <device>, its secret's hash (constant time), all one
+// answer (BAD_LINK); then the key neither revoked nor released; then the
 // acceptance, as /api/token checks it (on record, not revoked, of its channel's current
 // license). A link to the acceptance already linked changes nothing (changed: false); one to
 // another moves it (a resale: the new owner sets the box up). Written in one statement that
@@ -879,10 +884,9 @@ async function link(request, env, now) {
   for (let i = 0; i < TRIES; i++) {
     const row = await env.DB.prepare(
       "SELECT tier, device, acceptance_id, link_secret_hash, revoked_at, released_at FROM licenses WHERE license_id = ?1").bind(b.license_id).first();
-    if (!row) return fail(404, "unknown_license", "no license key is recorded under this id");
-    if (row.tier !== "appliance") return fail(403, "not_appliance", "only a Teaport appliance's license key is linked to its owner here");
-    if (row.device !== b.device) return fail(403, "device_mismatch", "this license key is bound to another device");
-    if (!given || !row.link_secret_hash || !sameHex(given, row.link_secret_hash)) return BAD_LINK();
+    // One answer for every failure before the secret is proven (BAD_LINK).
+    const ok = given !== null && sameHex(given, row?.link_secret_hash ?? "");
+    if (!row || row.tier !== "appliance" || row.device !== b.device || !row.link_secret_hash || !ok) return BAD_LINK();
     if (row.revoked_at) return fail(403, "revoked", REVOKED_KEY);
     if (row.released_at) return fail(403, "released", RELEASED_KEY);
     const acc = await env.DB.prepare(

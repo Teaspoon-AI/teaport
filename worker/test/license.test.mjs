@@ -934,29 +934,53 @@ test("a box provisioned again gets a new link secret: the old one gets 403 after
   const grace = await accepted({ email: "grace@example.com" });
   await err(await linkCall({ acceptance_id: grace, ...box, link_secret: first.link_secret }), 403, "bad_link_secret");
   await err(await linkCall({ acceptance_id: ada, ...box, link_secret: first.link_secret }), 403, "bad_link_secret");
-  assert.equal(row(box.license_id).acceptance_id, ada, "the old link stands until the new owner links");
+  assert.equal(row(box.license_id).acceptance_id, null, "the move unlinked the previous owner");
   assert.equal((await linked({ acceptance_id: grace, ...box, link_secret: moved.link_secret })).changed, true);
   assert.equal(row(box.license_id).acceptance_id, grace);
   // The older record asking again gets no secret (it gets no key at all).
   await err(await ask({ maker_id: m1, device: dev(7) }), 409, "maker_superseded");
 });
 
-test("the acceptance the box's setup makes (license_accept.py) is taken, and links", async () => {
-  // method tty (acceptances.method's CHECK takes tty or flag), installer "setup:" and the
-  // brain's revision, the appliance serial's hash as device_id, licensed under the box's key.
+test("the acceptance the box's setup sends (license_accept.py send(), the fixture) is taken, and links", async () => {
+  // The exact body send() builds, which brain/tests/test_license_accept.py holds to the same
+  // fixture: method tty (acceptances.method's CHECK takes tty or flag), installer "setup:" and
+  // the brain's revision, the appliance serial's hash as device_id, personal use and no
+  // license_id (the box's key is linked by the link alone, never by a field anyone can send).
+  const body = JSON.parse(readFileSync(new URL("./fixtures/setup-accept.json", import.meta.url), "utf8"));
+  env.PUBLIC.objects.set("manifest/stable.json", manifest(body.eula_version, body.eula_sha256));
+  resetCache();
+  const res = await call("POST", "/api/accept", { body });
+  assert.equal(res.status, 200, await res.clone().text());
+  const { acceptance_id } = await res.json();
+  const a = { ...env.DB.db.prepare("SELECT method, installer, use_type, license_id, device_id, eula_version FROM acceptances WHERE id = ?").get(acceptance_id) };
+  assert.deepEqual(a, { method: "tty", installer: body.installer, use_type: "personal", license_id: null,
+                        device_id: body.device_id, eula_version: body.eula_version });
   const box = await applianceBox();
-  const acceptance_id = await accepted({ installer: "setup:git:0123abcd", use: "licensed", license_id: box.license_id,
-                                         device_id: createHash("sha256").update("teaport-appliance:TP-20261128-0042").digest("hex") });
-  const a = { ...env.DB.db.prepare("SELECT method, installer, use_type, license_id FROM acceptances WHERE id = ?").get(acceptance_id) };
-  assert.deepEqual(a, { method: "tty", installer: "setup:git:0123abcd", use_type: "licensed", license_id: box.license_id });
   assert.equal((await linked({ acceptance_id, ...box })).changed, true);
+});
+
+test("a move to a newer maker record unlinks the previous owner; the next owner links", async () => {
+  const [m1, m2] = await makers(3600, 60);
+  const first = await issued({ maker_id: m1, device: dev(7) });
+  const box = { license_id: first.payload.license_id, device: dev(7) };
+  const ada = await accepted();
+  await linked({ acceptance_id: ada, ...box, link_secret: first.link_secret });
+  assert.equal(row(box.license_id).acceptance_id, ada);
+  const moved = await issued({ maker_id: m2, device: dev(7) });
+  assert.equal(row(box.license_id).acceptance_id, null);
+  // A repeat of the same record (no move) leaves a link alone.
+  const grace = await accepted({ email: "grace@example.com" });
+  await linked({ acceptance_id: grace, ...box, link_secret: moved.link_secret });
+  await issued({ maker_id: m2, device: dev(7) });
+  await issued({ license_id: box.license_id, device: dev(7) });
+  assert.equal(row(box.license_id).acceptance_id, grace);
 });
 
 test("the acceptance must be on record, not revoked, and of the current license", async () => {
   const box = await applianceBox();
   const acceptance_id = await accepted();
   const before = JSON.stringify(rows());
-  await err(await linkCall({ ...box, acceptance_id: "nosuchacceptance" }), 404, "unknown_acceptance");
+  await err(await linkCall({ ...box, acceptance_id: "nosuchacceptance0" }), 404, "unknown_acceptance");
   await err(await linkCall({ ...box, acceptance_id: `maker-${"x".repeat(24)}` }), 400, "bad_request");
   env.PUBLIC.objects.set("manifest/stable.json", manifest("2.0", "d".repeat(64)));
   resetCache();
@@ -975,10 +999,21 @@ test("the acceptance must be on record, not revoked, and of the current license"
 test("the key must be an unrevoked, unreleased appliance key, on that device, with a secret", async () => {
   const box = await applianceBox();
   const acceptance_id = await accepted();
-  await err(await linkCall({ acceptance_id, ...box, device: dev(8) }), 403, "device_mismatch");
-  await err(await linkCall({ acceptance_id, ...box, license_id: "TPL-NOSUCHLICENSE0000" }), 404, "unknown_license");
+  // Before the secret is proven, every failure is the same answer: no oracle for the key's
+  // records (an unknown key, another tier, another device), with the right secret or without.
   const personal = (await issued({ acceptance_id, device: dev(1) })).payload;
-  await err(await linkCall({ acceptance_id, license_id: personal.license_id, device: dev(1), link_secret: box.link_secret }), 403, "not_appliance");
+  const { link_secret, ...pub } = box;
+  const same = [];
+  for (const body of [{ acceptance_id, ...box, device: dev(8) }, { acceptance_id, ...pub, device: dev(8) },
+                      { acceptance_id, ...box, license_id: "TPL-NOSUCHLICENSE0000" }, { acceptance_id, ...pub, license_id: "TPL-NOSUCHLICENSE0000" },
+                      { acceptance_id, license_id: personal.license_id, device: dev(1), link_secret },
+                      { acceptance_id, license_id: personal.license_id, device: dev(1) }, { acceptance_id, ...pub }]) {
+    const res = await linkCall(body);
+    same.push([res.status, await res.text()]);
+  }
+  assert.equal(new Set(same.map((x) => JSON.stringify(x))).size, 1, JSON.stringify(same));
+  assert.equal(same[0][0], 403);
+  assert.equal(JSON.parse(same[0][1]).error, "bad_link_secret");
   env.DB.db.prepare("UPDATE licenses SET revoked_at = 'now' WHERE license_id = ?").run(box.license_id);
   await err(await linkCall({ acceptance_id, ...box }), 403, "revoked");
   env.DB.db.prepare("UPDATE licenses SET revoked_at = NULL, released_at = 'now' WHERE license_id = ?").run(box.license_id);
