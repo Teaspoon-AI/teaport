@@ -41,7 +41,7 @@ account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/a
 | `email` | The email address the person typed or passed with `--email`. Not verified. | **Yes** |
 | `use_type` | `personal` or `licensed` (an acceptance from a box's setup: always `personal`, with no `license_id`) | No |
 | `license_id` | For licensed use: the Teaspoon AI license's ID | Linked to the licensee |
-| `device_id` | SHA-256 of `teaport-device:` plus the box's `/etc/machine-id`. The machine ID itself is not sent. | Pseudonymous device identifier |
+| `device_id` | SHA-256 of `teaport-device:` plus the box's `/etc/machine-id`. The machine ID itself is not sent. For an acceptance from a box's setup, it is the appliance serial's hash instead (SHA-256 of `teaport-appliance:` plus the serial, as in the factory's rows; see "The owner's acceptance at setup"). | Pseudonymous device identifier |
 | `method` | `tty` (typed at the prompt, or accepted on the setup page) or `flag` (`--accept-eula=<version>`) | No |
 | `installer` | The installer's git revision, such as `git:0123456789ab`, or `unknown`; for an acceptance from the setup page, `setup:` and the brain's revision, such as `setup:git:0123abcd` | No |
 | `ip` | Public IP address of the request (`CF-Connecting-IP`). This is usually the network's address, not the box's. | **Yes** |
