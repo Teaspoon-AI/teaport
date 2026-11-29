@@ -5,7 +5,7 @@ description: Every setting teaport reads, the file it lives in, its default, and
 
 This page lists every setting teaport reads, the file it lives in, and what it does. See [Configure teaport](/guides/configuration/) for the configuration page, the secret files, and how to apply a change.
 
-<!-- source: brain/teaport_brain/config_schema.toml:1-2858#a0bec4b5 -->
+<!-- source: brain/teaport_brain/config_schema.toml:1-2870#5a97238a -->
 
 <!-- generated from brain/teaport_brain/config_schema.toml — edit that, then: python -m teaport_brain.config_schema -->
 
@@ -362,6 +362,7 @@ In `/etc/teaport/engine.env`.
 | `TTS_CTX` | **192** | --tts-ctx to the engine binary. *Set by the installer.* |
 | `VOX_REQUIRE_DICT_G2P` | `1` | Refuse to serve if the en-us G2P dict failed to load, rather than degrade silently to espeak-only prosody. One of `1`. *Set by the installer.* |
 | `VOX_REQUIRE_WATERMARK` | `1` | Refuse to serve if the AI watermark is not loaded (its weights missing from /opt/teaport/bin/watermark/, or VOX_TTS_WATERMARK=0), rather than speak without the machine-readable mark synthetic audio must carry. Engines before 1.7 ignore it. One of `1`. *Set by the installer.* |
+| `VOX_LICENSE_MODE` | `""` | Whether the engine needs a valid license key (/etc/teaport/license.json, teaport#474). Unset or empty: the engine build's default, warn. warn: it runs without one and says so. on: it refuses to start without one (exit 78, which the unit does not retry) and refuses new sessions once the key stops being valid. off: no check. Any other value fails closed, as on. An engine built to enforce ignores a looser value. The installer writes it only when TEAPORT_LICENSE_MODE asks, and only as off, warn or on; teaport doctor reports any other value. One of `""`, `off`, `warn`, `on`. *Set by the installer.* |
 
 ## SIP gateway
 

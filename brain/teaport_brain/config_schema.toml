@@ -2353,6 +2353,18 @@ tier = "installer"
 help = "Refuse to serve if the AI watermark is not loaded (its weights missing from /opt/teaport/bin/watermark/, or VOX_TTS_WATERMARK=0), rather than speak without the machine-readable mark synthetic audio must carry. Engines before 1.7 ignore it."
 source = "install.sh"
 
+[[settings]]
+name = "VOX_LICENSE_MODE"
+store = "engine_env"
+group = "engine_service"
+type = "enum"
+values = ["", "off", "warn", "on"]
+default = ""
+read = "startup"
+tier = "installer"
+help = "Whether the engine needs a valid license key (/etc/teaport/license.json, teaport#474). Unset or empty: the engine build's default, warn. warn: it runs without one and says so. on: it refuses to start without one (exit 78, which the unit does not retry) and refuses new sessions once the key stops being valid. off: no check. Any other value fails closed, as on. An engine built to enforce ignores a looser value. The installer writes it only when TEAPORT_LICENSE_MODE asks, and only as off, warn or on; teaport doctor reports any other value."
+source = ["install.sh", "cli/teaport"]
+
 # ================================================================ teaport-sip.conf
 
 [[settings]]
