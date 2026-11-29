@@ -1,0 +1,304 @@
+#
+# The link helper (license_link.py, #465) puts the owner's acceptance on the box's appliance
+# key, with the box's link secret, which only root can read. The run user is the agent's, so
+# what has to hold:
+#   - it takes no acceptance id, nor anything else: it links the acceptance on the box's
+#     record, the key in license.json and the secret, all read here;
+#   - the run user may ask only while setup is unfinished (no verified owner's session from
+#     the setup page exists: its key is in brain.env, which the run user reads); root's own
+#     call (the timer) and another administrator's (the owner's login, through sudo with
+#     their password) may always; a brain's user that cannot be told counts as the run user;
+#   - a re-link to the acceptance already linked is a no-op, with no request at all;
+#   - a link made removes provisioning's marker: setup is finished;
+#   - without the secret file it logs that and does nothing; a secret file anyone else can
+#     read or write is refused; the secret reaches no reply and no log line;
+#   - a refusal from the license server is not asked again by the timer for the same
+#     acceptance, key and secret, but is by an explicit call.
+# Every id and secret here is made up for the test.
+#
+# Run: python test_license_link.py   (or via pytest test_suite.py)
+#
+import base64
+import io
+import json
+import os
+import pathlib
+import re
+
+import pytest
+
+from teaport_brain import license_link as ll
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+API = "https://get.teaspoon.tech/api"
+AID = "Acc0123456789abcdefABCDEF"
+LID = "TPL-0123456789ABCDEFGHJK"
+DEVICE = "tpdev2-" + "ab" * 16
+SECRET = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip("=")
+RUN_UID, OWNER_UID = 1001, 1002
+
+
+class Server:
+    """POST <api>/license/link as the box reaches it: each request logged."""
+
+    def __init__(self, answer=(200, {"license_id": LID, "linked": True, "changed": True})):
+        self.answer, self.calls = answer, []
+
+    def __call__(self, url, body):
+        self.calls.append((url, body))
+        status, answer = self.answer
+        return status, json.dumps(answer).encode()
+
+
+def _box(tmp_path, gate=True, record=True, key=True, secret=True, caller=None, run_uid=RUN_UID, server=None,
+         tier="appliance", method="setup"):
+    """A pretend box: the record, provisioning's marker, license.json and the secret file
+    (root's here = this test's uid). `caller`: SUDO_UID (None: root's own call)."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    owner = tmp_path / "owner"
+    owner.mkdir(mode=0o700)
+    if gate:
+        (owner / "license-pending").write_text("")
+        (owner / "license-pending").chmod(0o600)
+    state = tmp_path / "state"
+    state.mkdir()
+    if record:
+        (state / "eula-accepted.json").write_text(json.dumps({
+            "version": "2.0", "method": method, "acceptance_id": AID if method != "factory" else "maker-" + "x" * 24,
+            "recorded_with": API, "email": "owner@example.com"}))
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    if key:
+        (etc / "license.json").write_text(json.dumps({"payload": {
+            "v": 2, "license_id": LID, "tier": tier, "device": DEVICE, "issued_at": 1, "engine_major": 1, "kid": "k"},
+            "signature": "x"}))
+    if secret:
+        (etc / "license-link.secret").write_text(SECRET + "\n")
+        (etc / "license-link.secret").chmod(0o600)
+    server = server or Server()
+    box = ll.Box(str(state / "eula-accepted.json"), str(state / "license-link.json"),
+                 ll.Marker(str(owner / "license-pending"), owner=os.getuid()), str(etc / "license.json"),
+                 str(etc / "license-link.secret"), net=server, caller=caller, run_uid=run_uid,
+                 now=lambda: 1764300000, secret_owner=os.getuid())
+    return box, server
+
+
+def _link(box, log=None):
+    lines = [] if log is None else log
+    return ll.link(box, log=lines.append)
+
+
+# ------------------------------------------------------------------ what it takes
+
+
+@pytest.mark.parametrize("req", [{"acceptance_id": AID}, {"acceptance_id": "Stranger0123456789"},
+                                 {"license_id": LID}, {"link_secret": SECRET}, {"device": DEVICE}, {"x": 1}])
+@pytest.mark.parametrize("verb", ["link", "status"])
+def test_an_acceptance_argument_or_any_other_is_refused(tmp_path, verb, req):
+    box, server = _box(tmp_path, caller=RUN_UID)
+    with pytest.raises(ll.Refused) as e:
+        ll.handle(box, verb, req)
+    assert e.value.why == ll.REFUSED and "takes nothing" in str(e.value)
+    assert server.calls == [] and os.path.exists(box.gate.path)
+
+
+def test_it_links_the_acceptance_on_the_record_with_the_key_and_the_secret(tmp_path):
+    box, server = _box(tmp_path, caller=RUN_UID)
+    lines = []
+    assert _link(box, lines) == {"ok": True, "linked": True, "changed": True}
+    assert server.calls == [(f"{API}/license/link",
+                             {"acceptance_id": AID, "license_id": LID, "device": DEVICE, "link_secret": SECRET})]
+    done = json.loads(pathlib.Path(box.linked).read_text())
+    assert done == {"acceptance_id": AID, "license_id": LID, "linked": True, "at": 1764300000}
+    assert os.stat(box.linked).st_mode & 0o777 == 0o600
+    # Setup is finished: the marker is gone.
+    assert not os.path.exists(box.gate.path)
+    assert ll.handle(box, "status", {}) == {"state": ll.LINKED}
+    assert SECRET not in "\n".join(lines) + json.dumps(done)
+
+
+# ------------------------------------------------------------------ who may ask
+
+
+def test_outside_setup_the_run_user_is_refused(tmp_path):
+    box, server = _box(tmp_path, gate=False, caller=RUN_UID)
+    with pytest.raises(ll.Refused) as e:
+        _link(box)
+    assert e.value.why == ll.SETUP_DONE and server.calls == []
+    # A brain's user that cannot be told counts as the run user.
+    box2, server2 = _box(tmp_path / "u", gate=False, caller=RUN_UID, run_uid=None)
+    with pytest.raises(ll.Refused):
+        _link(box2)
+    assert server2.calls == []
+
+
+def test_outside_setup_root_and_the_owners_own_login_may(tmp_path):
+    for i, caller in enumerate((None, 0, OWNER_UID)):
+        box, server = _box(tmp_path / str(i), gate=False, caller=caller)
+        assert _link(box)["linked"] is True and len(server.calls) == 1
+
+
+def test_during_setup_the_run_user_may_and_only_links_the_record(tmp_path):
+    box, server = _box(tmp_path, caller=RUN_UID)
+    assert _link(box)["linked"] is True
+    assert server.calls[0][1]["acceptance_id"] == AID
+
+
+def test_the_caller_is_sudos_word_not_the_run_users(monkeypatch):
+    monkeypatch.setenv("SUDO_UID", str(RUN_UID))
+    assert ll.Box.real().caller == RUN_UID
+    monkeypatch.delenv("SUDO_UID")
+    assert ll.Box.real().caller is None
+    monkeypatch.setenv("SUDO_UID", "not a number")
+    assert ll.Box.real().caller is None
+
+
+# ------------------------------------------------------------------ a no-op, and nothing to link
+
+
+def test_a_relink_to_the_same_acceptance_is_a_no_op(tmp_path):
+    box, server = _box(tmp_path, caller=RUN_UID)
+    _link(box)
+    pathlib.Path(box.gate.path).write_text("")   # a cut before the marker went
+    os.chmod(box.gate.path, 0o600)
+    before = pathlib.Path(box.linked).read_text()
+    assert _link(box) == {"ok": True, "linked": True, "changed": False}
+    assert len(server.calls) == 1, "no second request"
+    assert pathlib.Path(box.linked).read_text() == before and not os.path.exists(box.gate.path)
+    # The server's own answer for one sent anyway (another box state): the same.
+    box2, server2 = _box(tmp_path / "s", server=Server((200, {"license_id": LID, "linked": True, "changed": False})))
+    lines = []
+    assert _link(box2, lines) == {"ok": True, "linked": True, "changed": False}
+    assert "(it was already)" in lines[-1]
+
+
+def test_a_new_acceptance_on_the_record_is_linked_again(tmp_path):
+    box, server = _box(tmp_path)
+    _link(box)
+    rec = json.loads(pathlib.Path(box.record).read_text())
+    rec["acceptance_id"] = "NewOwner0123456789abcdef"   # a resale: the next owner's setup
+    pathlib.Path(box.record).write_text(json.dumps(rec))
+    assert _link(box)["linked"] is True and server.calls[-1][1]["acceptance_id"] == "NewOwner0123456789abcdef"
+
+
+def test_without_the_secret_file_it_logs_that_and_does_nothing(tmp_path):
+    box, server = _box(tmp_path, secret=False, caller=RUN_UID)
+    lines = []
+    assert _link(box, lines) == {"ok": True, "linked": False, "why": ll.NO_SECRET}
+    assert server.calls == [] and os.path.exists(box.gate.path) and not os.path.exists(box.linked)
+    assert len(lines) == 1 and "no link secret on this box" in lines[0] and "teaport#475" in lines[0]
+    assert ll.handle(box, "status", {}) == {"state": ll.NO_SECRET}
+
+
+@pytest.mark.parametrize("what", ["no_key", "personal_key", "no_record", "factory_record"])
+def test_with_nothing_to_link_it_sends_nothing(tmp_path, what):
+    kw = {"no_key": {"key": False}, "personal_key": {"tier": "personal"}, "no_record": {"record": False},
+          "factory_record": {"method": "factory"}}[what]
+    box, server = _box(tmp_path, **kw)
+    r = _link(box)
+    assert r["ok"] is True and r["linked"] is False and r["why"] in (ll.NO_KEY, ll.NO_ACCEPTANCE)
+    assert server.calls == [] and os.path.exists(box.gate.path)
+
+
+@pytest.mark.parametrize("mode", [0o640, 0o644, 0o604, 0o660])
+def test_a_secret_file_anyone_else_can_read_or_write_is_refused(tmp_path, mode):
+    box, server = _box(tmp_path)
+    os.chmod(box.secret, mode)
+    with pytest.raises(ll.Refused) as e:
+        _link(box)
+    assert e.value.why == ll.FAILED and server.calls == []
+    assert SECRET not in str(e.value)
+
+
+@pytest.mark.parametrize("text", ["short\n", SECRET + "=\n", SECRET + "\n\n", " " + SECRET, SECRET[:-1] + "!"])
+def test_a_file_that_is_not_a_secret_is_refused(tmp_path, text):
+    box, server = _box(tmp_path)
+    pathlib.Path(box.secret).write_text(text)
+    with pytest.raises(ll.Refused):
+        _link(box)
+    assert server.calls == []
+
+
+def test_a_secret_that_is_a_link_is_refused(tmp_path):
+    box, server = _box(tmp_path)
+    real = pathlib.Path(tmp_path, "elsewhere")
+    real.write_text(SECRET)
+    real.chmod(0o600)
+    os.unlink(box.secret)
+    os.symlink(real, box.secret)
+    with pytest.raises(ll.Refused):
+        _link(box)
+    assert server.calls == []
+
+
+# ------------------------------------------------------------------ the license server's answers
+
+
+def test_a_refusal_is_not_asked_again_by_the_timer_but_is_by_an_explicit_call(tmp_path):
+    box, server = _box(tmp_path, server=Server((403, {"error": "bad_link_secret", "message": "no"})))
+    lines = []
+    assert _link(box, lines) == {"ok": False, "why": "bad_link_secret"}
+    assert "HTTP 403, bad_link_secret" in lines[-1] and SECRET not in "\n".join(lines)
+    assert _link(box) == {"ok": False, "why": "bad_link_secret"} and len(server.calls) == 1   # the timer: not again
+    box.caller = OWNER_UID
+    _link(box)
+    assert len(server.calls) == 2                                                            # the owner: again
+    assert os.path.exists(box.gate.path)
+    # A new secret (the box provisioned again) is asked at once, even by the timer.
+    box.caller = None
+    other = base64.urlsafe_b64encode(bytes(range(1, 33))).decode().rstrip("=")
+    pathlib.Path(box.secret).write_text(other)
+    server.answer = (200, {"license_id": LID, "linked": True, "changed": True})
+    assert _link(box)["linked"] is True and server.calls[-1][1]["link_secret"] == other
+
+
+@pytest.mark.parametrize("status", [0, 500, 503, 429])
+def test_no_answer_or_a_busy_server_is_asked_again_and_keeps_setup_open(tmp_path, status):
+    box, server = _box(tmp_path, server=Server((status, {"error": "busy"})))
+    assert _link(box) == {"ok": False, "why": ll.UNREACHABLE}
+    assert _link(box)["why"] == ll.UNREACHABLE and len(server.calls) == 2
+    assert os.path.exists(box.gate.path) and not os.path.exists(box.linked)
+
+
+def test_a_server_code_that_is_not_one_is_not_passed_on(tmp_path):
+    box, _ = _box(tmp_path, server=Server((403, {"error": "<script>" + SECRET})))
+    assert _link(box) == {"ok": False, "why": ll.REFUSED}
+
+
+# ------------------------------------------------------------------ main
+
+
+def test_main_reads_nothing_but_an_empty_request_and_never_prints_the_secret(monkeypatch, capsys, tmp_path):
+    box, server = _box(tmp_path, caller=RUN_UID)
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert ll.main(["link"], box=box) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out) == {"ok": True, "linked": True, "changed": True}
+    assert SECRET not in out.out + out.err
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"acceptance_id": AID})))
+    assert ll.main(["link"], box=box) == 2
+    assert json.loads(capsys.readouterr().out)["why"] == ll.REFUSED
+
+
+def test_main_refuses_without_root(monkeypatch, capsys):
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
+    assert ll.main(["link"]) == 2
+
+
+def test_the_package_ships_the_helper_on_the_system_python_with_its_sudoers_line():
+    nfpm = (ROOT / "packaging/nfpm.yaml").read_text()
+    assert "  - src: brain/teaport_brain/license_link.py\n    dst: /usr/lib/teaport/license_link.py\n" in nfpm
+    from teaport_brain import owner_license
+    assert owner_license.LINK_HELPER == "/usr/lib/teaport/license_link.py"
+    imports = set(re.findall(r"^(?:import|from) ([\w.]+)", (ROOT / "brain/teaport_brain/license_link.py").read_text(), re.M))
+    assert imports <= {"hashlib", "json", "os", "pwd", "re", "stat", "subprocess", "sys", "tempfile", "time",
+                       "urllib.error", "urllib.request"}, imports
+    sync = (ROOT / "packaging/deb/sudoers-sync").read_text()
+    assert "link=/usr/lib/teaport/license_link.py" in sync
+    assert '"$user ALL=(root) NOPASSWD: /usr/bin/python3 $link *"' in sync
+    assert "/usr/lib/teaport/license_link.py" in (ROOT / ".github/workflows/ci.yml").read_text()
+    assert ll.SECRET_PATH == "/etc/teaport/license-link.secret" and ll.GATE_PATH == "/var/lib/teaport-owner/license-pending"
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

@@ -1143,13 +1143,16 @@ def test_the_package_ships_the_helper_its_unit_and_the_polkit_rule_that_starts_i
     assert 'STATE = "/var/lib/teaport-update"' in helper   # the unit's StateDirectory, root's
     assert "\n  - polkitd\n" in recipe
     # sudoers-sync: the polkit rule names the unit, the verb and the user; sudoers has only
-    # the three helpers' lines (the config page's, the Wi-Fi's, the owner's login's, #421).
+    # the five helpers' lines (the config page's, the Wi-Fi's, the owner's login's, #421,
+    # and the owner's license's two, #465).
     tmp = tempdir("teaport-sudoers-")
     text = (ROOT / "packaging/deb/sudoers-sync").read_text()
     text = text.replace("f=/etc/sudoers.d/teaport-config", f"f={tmp}/out")
     text = text.replace("helper=/usr/lib/teaport/config_apply.py", f"helper={tmp}/helper")
     text = text.replace("wifi=/usr/lib/teaport/wifi_apply.py", f"wifi={tmp}/wifi")
     text = text.replace("login=/usr/lib/teaport/login_apply.py", f"login={tmp}/login")
+    text = text.replace("accept=/usr/lib/teaport/license_accept.py", f"accept={tmp}/accept")
+    text = text.replace("link=/usr/lib/teaport/license_link.py", f"link={tmp}/link")
     text = text.replace("update_rules=/etc/polkit-1/rules.d/50-teaport-update.rules", f"update_rules={tmp}/rules.d/50-teaport-update.rules")
     text = text.replace("wifi_rules=/etc/polkit-1/rules.d/50-teaport-wifi-setup.rules", f"wifi_rules={tmp}/no-wifi-setup.rules")
     assert "/etc/polkit-1" not in text.split("set -eu", 1)[1], "a path left pointing at the real box"
@@ -1157,6 +1160,8 @@ def test_the_package_ships_the_helper_its_unit_and_the_polkit_rule_that_starts_i
     pathlib.Path(tmp, "helper").write_text("")
     pathlib.Path(tmp, "wifi").write_text("")
     pathlib.Path(tmp, "login").write_text("")
+    pathlib.Path(tmp, "accept").write_text("")
+    pathlib.Path(tmp, "link").write_text("")
     pathlib.Path(tmp, "rules.d").mkdir()
     pathlib.Path(tmp, "s").write_text(text)
     p = subprocess.run(["sh", f"{tmp}/s", "bob"], capture_output=True, text=True)
@@ -1167,7 +1172,10 @@ def test_the_package_ships_the_helper_its_unit_and_the_polkit_rule_that_starts_i
     assert lines == ["bob ALL=(root) NOPASSWD: /usr/bin/python3 " + f"{tmp}/helper *",
                      "bob ALL=(root) NOPASSWD: /usr/bin/python3 " + f"{tmp}/wifi *",
                      "bob ALL=(root) NOPASSWD:" + ("" if _sudo_is_rs() else "NOLOG_INPUT:")
-                     + " /usr/bin/python3 " + f"{tmp}/login *"], lines   # the tag: classic sudo only
+                     + " /usr/bin/python3 " + f"{tmp}/login *",   # the tag: classic sudo only
+                     "bob ALL=(root) NOPASSWD:" + ("" if _sudo_is_rs() else "NOLOG_INPUT:")
+                     + " /usr/bin/python3 " + f"{tmp}/accept *",
+                     "bob ALL=(root) NOPASSWD: /usr/bin/python3 " + f"{tmp}/link *"], lines
     rule = pathlib.Path(tmp, "rules.d/50-teaport-update.rules").read_text()
     for want in ('action.id == "org.freedesktop.systemd1.manage-units"', 'action.lookup("unit") == "teaport-update.service"',
                  'action.lookup("verb") == "start"', 'subject.user == "bob"', "return polkit.Result.YES"):

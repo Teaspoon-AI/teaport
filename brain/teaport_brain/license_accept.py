@@ -1,0 +1,512 @@
+#
+# teaport — the owner's acceptance of the Teaport Engine License at setup (#465): the one
+# way the run user can have the box record who accepted it. As root, behind sudo.
+#
+# A factory box ships with its engine installed under Teaspoon AI's maker record and its
+# appliance key (#464, #474), and no one's acceptance of the license: its owner accepts it
+# at setup, on the setup page (wifi_setup.py, offline) or in Settings (config_ui.py,
+# online), both through owner_license.py. This helper records that acceptance, and nothing
+# else. The run user is the agent's (#416, #418): it may ask, never decide. So:
+#   - it takes the owner's email and nothing else that says who accepted: never an
+#     acceptance id (a request that names one, or anything not listed below, is refused).
+#     It makes POST <api>/accept itself and records the id the license server returns, so
+#     the record can only ever name an acceptance made here, with the email the owner typed;
+#   - it works only while setup is unfinished: while provisioning's marker (GATE_PATH, in
+#     the same root-only directory as the login's, login_apply.py) is there, and only once:
+#     an acceptance recorded (RECORD_PATH) or queued (QUEUE_PATH) is never replaced through
+#     it. After setup the acceptance changes only through a new setup (a resale: the box is
+#     reset, its record removed and the marker written again), or through support;
+#   - the text the owner accepts is the one the page showed: the page names its SHA-256
+#     (eula_sha256), and the helper refuses it unless it is the current license's, read
+#     from the channel's manifest and checked against it (text).
+# The record is install.sh's own receipt, /var/lib/teaport/eula-accepted.json (root's,
+# 0600): a later `install.sh` or `teaport update` gets its download tokens with it, as from
+# an acceptance made at the installer. Never the run user's $STATE: the record is what the
+# link helper (license_link.py) puts on the box's license key, so the run user must not be
+# able to write it. Beside it, the accepted text (EULA-v<version>.txt, 0644), as install.sh
+# keeps it.
+#
+# Offline (the setup page has no internet: the box is not on the owner's network yet), the
+# email waits in QUEUE_PATH, root's 0600, and this helper sends it itself when the box is
+# next online: `flush`, which teaport-license-owner.timer runs as root (OnBootSec, then every
+# few minutes, only while a queue or the marker is there). A timer, not NetworkManager's
+# dispatcher or the brain's own online watcher (first_boot.py): the watcher runs as the run
+# user, and a dispatcher hook runs once per event while a POST can fail for a reason that
+# lasts (the license server busy, a captive network): it needs a retry either way, and a
+# timer is that retry, from boot, whatever brought the box online. A queued acceptance the
+# server refuses for good (the license changed meanwhile: 409 eula_changed; or a request it
+# does not take) is dropped, and the setup step is offered again; anything else stays queued.
+#
+# Which device: a factory box (/etc/appliance-id, the serial the station assigned) sends
+# SHA-256 of "teaport-appliance:" and its serial, as the station's maker record does
+# (docs/engine-license-data.md), so the owner's acceptance and the maker's match; any other
+# box, SHA-256 of "teaport-device:" and its machine id, as install.sh sends. Which use: a box
+# with an appliance key (/etc/teaport/license.json, tier "appliance") is used under that key's
+# license, so "licensed" with its license_id; any other, "personal". Method: "tty", as an
+# acceptance read and made at the installer's prompt (the license server's acceptances.method
+# takes tty or flag only, a CHECK that only a table rebuild could widen), and the installer
+# field says where: "setup:" and the brain's revision. The box's own record says "setup".
+#
+# Verbs (the only argument; the request is a JSON object on stdin, the reply one on stdout;
+# a request this does not do gets {"refused": why, "why": code} and exit 2):
+#   status  {state}: PENDING (setup unfinished, nothing accepted), QUEUED, RECORDED (an
+#           acceptance is on the box, the installer's included), NOT_OFFERED (no marker:
+#           a box no provisioning marked, or a setup that finished);
+#   text    {version, sha256, text}: the license to accept now, only while the marker is
+#           there: from the channel's manifest (the installed one when offline) and the text
+#           kept on the box, or downloaded and checked against the manifest's SHA-256;
+#   accept  {email, eula_sha256} -> {ok, state}: RECORDED, or QUEUED (offline);
+#   flush   {} -> {ok, state}: a queued acceptance sent, if there is one (while the marker
+#           is there).
+# The email reaches the license server, the queue and the record, and nothing else: no
+# reply, no log line, no error carries it. Nothing here writes, renames or removes
+# PROTECTED (the engine's license files, teaport#474 F1).
+#
+# Run as the sudoers line (packaging/deb/sudoers-sync) names it:
+#   /usr/bin/python3 /usr/lib/teaport/license_accept.py <verb>
+# the root-owned copy the teaport-brain package ships, on the SYSTEM python, never the
+# venv's (like login_apply.py). Standard library only. Tests run it in-process (handle())
+# against a pretend license server and a temporary tree (Box).
+#
+import hashlib
+import json
+import os
+import re
+import stat
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+STATE_DIR = "/var/lib/teaport"
+RECORD_PATH = STATE_DIR + "/eula-accepted.json"   # install.sh's EULA_RECEIPT
+QUEUE_PATH = STATE_DIR + "/eula-queued.json"
+# Setup is unfinished while this is there: provisioning writes it at seal (beside the
+# login's pending marker, Teaspoon-AI/teaport-appliance#3), the link helper removes it once
+# the owner's acceptance is on the box's key (license_link.py). Nothing in this package
+# writes it.
+GATE_PATH = "/var/lib/teaport-owner/license-pending"
+INSTALLED_MANIFEST = "/opt/teaport/manifest.json"
+MANIFEST_BASE = "https://get.teaspoon.tech/manifest"
+APPLIANCE_ID = "/etc/appliance-id"
+MACHINE_ID = "/etc/machine-id"
+LICENSE_PATH = "/etc/teaport/license.json"
+BUILD_RECORD = "/opt/teaport/brain/teaport-build.json"
+# The engine's license files (teaport#474 F1): no root helper the run user reaches writes,
+# renames or removes them. The same tuple in every one of them (tests hold them equal).
+PROTECTED = ("/etc/teaport/license.json", "/etc/teaport/license-revocations.json",
+             "/etc/teaport/license-link.secret")
+CHANNELS = ("stable", "beta")
+MAX_REQUEST = 4096
+MAX_MANIFEST = 1 << 20
+MAX_TEXT = 1 << 20
+NET_SECS = 20
+# The license server's own rule for an email (worker/src/index.js accept()), so a typo is
+# the page's to show, not a queued request the server later refuses.
+EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+ACCEPTANCE_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+LICENSE_ID = re.compile(r"[A-Za-z0-9._:-]{1,100}")
+# status's answers.
+PENDING, QUEUED, RECORDED, NOT_OFFERED = "pending", "queued", "recorded", "not_offered"
+# Why a request was refused, as codes; owner_license.py turns them into the words people see.
+REFUSED, ACCEPTED, EMAIL_BAD, CHANGED, UNAVAILABLE, DROPPED, FAILED = (
+    "refused", "accepted", "email", "changed", "unavailable", "dropped", "failed")
+# What each verb takes: nothing else, an acceptance id least of all.
+FIELDS = {"status": set(), "text": set(), "accept": {"email", "eula_sha256"}, "flush": set()}
+
+
+class Refused(Exception):
+    """A request this helper does not do. `why` is one of the codes above."""
+
+    def __init__(self, text: str, why: str = REFUSED):
+        super().__init__(text)
+        self.why = why
+
+
+def guard(path: str) -> str:
+    """`path`, unless it is one of PROTECTED, by name or through a link (teaport#474 F1)."""
+    if os.path.abspath(path) in PROTECTED or os.path.realpath(path) in PROTECTED:
+        raise Refused(f"{path} is the engine's license, which this helper never writes")
+    return path
+
+
+class Marker:
+    """Provisioning's marker: there, and root's alone (login_apply.Marker's rule): one in a
+    directory the run user can write, or a file that is not root's or is a link, is none."""
+
+    def __init__(self, path: str = GATE_PATH, owner: int = 0):
+        self.path, self.owner = path, owner
+
+    def _roots(self, st: os.stat_result, kind) -> bool:
+        return kind(st.st_mode) and st.st_uid == self.owner and not st.st_mode & 0o022
+
+    def present(self) -> bool:
+        try:
+            directory = os.lstat(os.path.dirname(self.path))
+            marker = os.lstat(self.path)
+        except FileNotFoundError:
+            return False
+        return self._roots(directory, stat.S_ISDIR) and self._roots(marker, stat.S_ISREG)
+
+
+def _no_redirect():
+    """An opener that follows no redirect: every URL here is https and named by the
+    manifest, and a redirect would let whoever answers send the email elsewhere."""
+    class Refuse(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    return urllib.request.build_opener(Refuse)
+
+
+def fetch(url: str, body: dict | None = None, limit: int = MAX_MANIFEST) -> tuple[int, bytes]:
+    """GET `url`, or POST `body` as JSON: (status, at most `limit` bytes of the answer);
+    status 0 when there is no answer (offline, a timeout, a URL that is not https)."""
+    if not url.startswith("https://"):
+        return 0, b""
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method="POST" if data is not None else "GET",
+                                 headers={"content-type": "application/json",
+                                          "user-agent": "teaport-license-accept"})
+    try:
+        with _no_redirect().open(req, timeout=NET_SECS) as r:  # noqa: S310 -- https only
+            return r.status, r.read(limit + 1)[:limit]
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, e.read(limit)
+        except OSError:
+            return e.code, b""
+    except (OSError, ValueError):
+        return 0, b""
+
+
+class Box:
+    """Where this helper reads and writes, and how it reaches the network (a test's own)."""
+
+    def __init__(self, state_dir: str = STATE_DIR, gate: Marker | None = None,
+                 installed_manifest: str = INSTALLED_MANIFEST, appliance_id: str = APPLIANCE_ID,
+                 machine_id: str = MACHINE_ID, license_path: str = LICENSE_PATH,
+                 build_record: str = BUILD_RECORD, net=fetch, now=time.time):
+        self.state_dir, self.gate = state_dir, gate or Marker()
+        self.record = os.path.join(state_dir, os.path.basename(RECORD_PATH))
+        self.queue = os.path.join(state_dir, os.path.basename(QUEUE_PATH))
+        self.installed_manifest, self.appliance_id = installed_manifest, appliance_id
+        self.machine_id, self.license_path, self.build_record = machine_id, license_path, build_record
+        self.net, self.now = net, now
+
+    def text_path(self, version: str) -> str:
+        return os.path.join(self.state_dir, f"EULA-v{version}.txt")
+
+
+# ------------------------------------------------------------------ files
+
+def _read_json(path: str, limit: int = MAX_MANIFEST) -> dict | None:
+    """A JSON object from a regular file (not a link), else None."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return None
+            data = json.loads(f.read(limit + 1)[:limit])
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _read_text(path: str) -> str | None:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as f:
+            return f.read(MAX_TEXT + 1)[:MAX_TEXT].decode("utf-8") if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else None
+    except (OSError, ValueError):
+        return None
+
+
+def write_file(path: str, data: bytes, mode: int) -> None:
+    """`data` into `path`, whole or not at all: a temporary file of root's own in the same
+    directory (made root's 0755 if it is not there), at `mode` before a byte is written,
+    synced, renamed into place, and the directory synced."""
+    guard(path)
+    directory = os.path.dirname(path)
+    os.makedirs(directory, mode=0o755, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix="." + os.path.basename(path) + ".")
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    dfd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+def _remove(path: str) -> None:
+    guard(path)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
+# ------------------------------------------------------------------ what the box is
+
+def device_id(box: Box) -> str:
+    """Which device the acceptance names (the module comment): the appliance serial's hash
+    on a factory box, the machine id's elsewhere; "" when the box has neither."""
+    serial = _read_text(box.appliance_id)
+    if serial is not None:
+        serial = serial[:-1] if serial.endswith("\n") else serial
+        if serial and not re.search(r"\s", serial) and not CONTROL.search(serial):
+            return hashlib.sha256(f"teaport-appliance:{serial}".encode()).hexdigest()
+    machine = re.sub(r"\s", "", _read_text(box.machine_id) or "")
+    return hashlib.sha256(f"teaport-device:{machine}".encode()).hexdigest() if machine else ""
+
+
+def use_of(box: Box) -> tuple[str, str | None]:
+    """("licensed", the appliance key's license_id) for a box with an appliance key, else
+    ("personal", None). Only the key's id and tier are read: it is never written here."""
+    doc = _read_json(box.license_path, limit=64 * 1024) or {}
+    payload = doc.get("payload") if isinstance(doc.get("payload"), dict) else {}
+    lid = payload.get("license_id")
+    if payload.get("tier") == "appliance" and isinstance(lid, str) and LICENSE_ID.fullmatch(lid):
+        return "licensed", lid
+    return "personal", None
+
+
+def installer(box: Box) -> str:
+    """Where the acceptance was made, for its `installer` (the license server's rule: at
+    most 64 of [A-Za-z0-9._:+-]): the setup page, and the brain's revision."""
+    rev = (_read_json(box.build_record) or {}).get("revision")
+    if isinstance(rev, str) and re.fullmatch(r"[0-9a-f]{7,40}(-dirty)?", rev):
+        return f"setup:git:{rev}"[:64]
+    return "setup:unknown"
+
+
+def _eula_of(manifest: dict) -> dict | None:
+    """{channel, version, url, sha256, api} of a manifest's license and license server; None
+    when it has no released license, or names a server or text that is not https."""
+    e = (manifest.get("engine") or {}).get("eula") if isinstance(manifest.get("engine"), dict) else None
+    api = (manifest.get("access") or {}).get("api") if isinstance(manifest.get("access"), dict) else None
+    if not isinstance(e, dict) or not isinstance(api, str) or not api.startswith("https://"):
+        return None
+    version, url, sha = e.get("version"), e.get("url"), e.get("sha256")
+    if not (isinstance(version, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,32}", version)
+            and isinstance(url, str) and url.startswith("https://") and "TODO" not in url
+            and isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)):
+        return None
+    channel = manifest.get("channel") if manifest.get("channel") in CHANNELS else "stable"
+    return {"channel": channel, "version": version, "url": url, "sha256": sha, "api": api.rstrip("/")}
+
+
+def current(box: Box) -> dict | None:
+    """The license to accept now (_eula_of): the channel's manifest, else (offline) the
+    installed one's."""
+    installed = _read_json(box.installed_manifest) or {}
+    channel = installed.get("channel") if installed.get("channel") in CHANNELS else "stable"
+    status, data = box.net(f"{MANIFEST_BASE}/{channel}.json")
+    if status == 200:
+        try:
+            fresh = _eula_of(json.loads(data))
+        except ValueError:
+            fresh = None
+        if fresh:
+            return fresh
+    return _eula_of(installed)
+
+
+def license_text(box: Box, eula: dict) -> str | None:
+    """The text of `eula`, checked against its SHA-256: the copy on the box, else downloaded
+    and kept there (0644, as install.sh keeps it); None when neither can be had."""
+    path = box.text_path(eula["version"])
+    try:
+        with open(path, "rb") as f:
+            data = f.read(MAX_TEXT + 1)
+    except OSError:
+        data = None
+    if data is None or hashlib.sha256(data).hexdigest() != eula["sha256"]:
+        status, data = box.net(eula["url"], limit=MAX_TEXT)
+        if status != 200 or hashlib.sha256(data).hexdigest() != eula["sha256"]:
+            return None
+        write_file(path, data, 0o644)
+    try:
+        return data.decode("utf-8")
+    except ValueError:
+        return None
+
+
+# ------------------------------------------------------------------ the record
+
+def recorded(box: Box) -> dict | None:
+    """The acceptance on the box: a receipt with an acceptance id that is not the factory's
+    (install.sh's, or this helper's), else None."""
+    r = _read_json(box.record)
+    if not r or r.get("method") == "factory":
+        return None
+    aid = r.get("acceptance_id")
+    return r if isinstance(aid, str) and ACCEPTANCE_ID.fullmatch(aid) and not aid.startswith("maker-") else None
+
+
+def state(box: Box) -> str:
+    if recorded(box):
+        return RECORDED
+    if not box.gate.present():
+        return NOT_OFFERED
+    return QUEUED if _read_json(box.queue) else PENDING
+
+
+def send(box: Box) -> str:
+    """The queued acceptance, sent: RECORDED (the record written, the queue gone), QUEUED
+    (no answer, or one that may change: it waits), or DROPPED (refused for good: the queue
+    goes, and the step is offered again)."""
+    q = _read_json(box.queue)
+    if not q:
+        return RECORDED if recorded(box) else PENDING
+    body = {"channel": q.get("channel"), "eula_version": q.get("version"), "eula_sha256": q.get("sha256"),
+            "email": q.get("email"), "use": q.get("use"), "device_id": q.get("device_id") or None,
+            "method": "tty", "installer": q.get("installer")}
+    if q.get("use") == "licensed":
+        body["license_id"] = q.get("license_id")
+    status, data = box.net(f"{q.get('api')}/accept", body)
+    try:
+        answer = json.loads(data) if status else {}
+    except ValueError:
+        answer = {}
+    aid = answer.get("acceptance_id") if isinstance(answer, dict) else None
+    if status == 200 and isinstance(aid, str) and ACCEPTANCE_ID.fullmatch(aid) and not aid.startswith("maker-"):
+        rec = {"version": q["version"], "sha256": q["sha256"],
+               "date": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(box.now())),
+               "method": "setup", "acceptance_id": aid, "recorded_with": q["api"],
+               "email": q["email"], "use": q["use"], "channel": q["channel"]}
+        if q.get("use") == "licensed":
+            rec["license_id"] = q["license_id"]
+        # The record first, then the queue: a cut between the two leaves both, and the next
+        # flush finds the record and drops the queue (recorded() wins in state()).
+        write_file(box.record, (json.dumps(rec) + "\n").encode(), 0o600)
+        _remove(box.queue)
+        return RECORDED
+    if status in (400, 404, 409):   # the license changed meanwhile, or a request it refuses
+        _remove(box.queue)
+        return DROPPED
+    return QUEUED
+
+
+def text(box: Box) -> dict:
+    if not box.gate.present():
+        raise Refused("setup is finished on this box: the license is accepted through it no more", NOT_OFFERED)
+    eula = current(box)
+    body = license_text(box, eula) if eula else None
+    if body is None:
+        raise Refused("the license text is not on this box, and it cannot be fetched now", UNAVAILABLE)
+    return {"version": eula["version"], "sha256": eula["sha256"], "text": body}
+
+
+def accept(box: Box, req: dict) -> dict:
+    if not box.gate.present():
+        raise Refused("setup is finished on this box: the license is accepted through it no more", NOT_OFFERED)
+    if recorded(box) or _read_json(box.queue):
+        raise Refused("the license is already accepted on this box", ACCEPTED)
+    email = req.get("email")
+    if not isinstance(email, str) or len(email.strip()) > 254 or CONTROL.search(email) \
+            or not EMAIL.match(email.strip()):
+        raise Refused("that is not an email address", EMAIL_BAD)
+    eula = current(box)
+    if not eula or license_text(box, eula) is None:
+        raise Refused("the license text is not on this box, and it cannot be fetched now", UNAVAILABLE)
+    if req.get("eula_sha256") != eula["sha256"]:
+        raise Refused("the license shown is not the current one: read it again", CHANGED)
+    use, lid = use_of(box)
+    q = {"email": email.strip(), "channel": eula["channel"], "version": eula["version"],
+         "sha256": eula["sha256"], "api": eula["api"], "device_id": device_id(box), "use": use,
+         "installer": installer(box), "queued_at": int(box.now())}
+    if lid:
+        q["license_id"] = lid
+    write_file(box.queue, (json.dumps(q) + "\n").encode(), 0o600)
+    got = send(box)
+    if got == DROPPED:
+        return {"ok": False, "why": DROPPED}
+    return {"ok": True, "state": got}
+
+
+def flush(box: Box) -> dict:
+    """The queued acceptance, sent; only while setup is unfinished, as a queue is written only
+    then (and the marker goes only once its acceptance is recorded and linked): a queue found
+    without it was not this helper's."""
+    if not box.gate.present():
+        return {"ok": True, "state": RECORDED if recorded(box) else NOT_OFFERED, "sent": False}
+    queued = _read_json(box.queue) is not None
+    got = send(box)
+    return {"ok": got != DROPPED, "state": got, "sent": queued,
+            **({"why": DROPPED} if got == DROPPED else {})}
+
+
+def handle(box: Box, verb: str, req) -> dict:
+    """One request: check it, do it, say how it went. Raises Refused for anything else."""
+    if not isinstance(req, dict):
+        raise Refused("the request must be a JSON object")
+    if verb not in FIELDS:
+        raise Refused(f"unknown request {verb!r}")
+    extra = set(req) - FIELDS[verb]
+    if extra:
+        # An acceptance id above all: this helper records the one the license server
+        # returns, never one it is given.
+        raise Refused(f"{verb} takes no {', '.join(sorted(extra))}")
+    if verb == "status":
+        return {"state": state(box)}
+    if verb == "text":
+        return text(box)
+    if verb == "accept":
+        return accept(box, req)
+    return flush(box)
+
+
+def _reply(obj: dict) -> None:
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def main(argv: list[str] | None = None, box: Box | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if box is None and os.geteuid() != 0:
+        _reply({"refused": "run as root, through the sudoers line", "why": REFUSED})
+        return 2
+    if len(argv) != 1:
+        _reply({"refused": "usage: license_accept.py <verb> (the request as JSON on stdin)", "why": REFUSED})
+        return 2
+    try:
+        data = sys.stdin.read(MAX_REQUEST + 1) if not sys.stdin.isatty() else ""
+        if len(data) > MAX_REQUEST:
+            raise Refused("the request is too long")
+        try:
+            req = json.loads(data) if data.strip() else {}
+        except ValueError:
+            raise Refused("the request is not JSON") from None
+        reply = handle(box or Box(), argv[0], req)
+    except Refused as e:
+        _reply({"refused": str(e), "why": e.why})
+        return 2
+    except Exception as e:  # noqa: BLE001 -- by its type alone: an exception's text can quote the email
+        sys.stderr.write(f"license_accept: {type(e).__name__}\n")
+        _reply({"ok": False, "why": FAILED})
+        return 1
+    if argv[0] == "flush" and reply.get("sent"):
+        sys.stderr.write(f"license_accept: the queued acceptance: {reply.get('state')}\n")   # the timer's journal
+    _reply(reply)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
