@@ -1362,12 +1362,14 @@ test("a handover never confirmed lets the previous secret go at its end", async 
   const ada = await accepted();
   const old = box.link_secret;
   const first = await linked({ acceptance_id: ada, ...box });   // the confirm is lost
-  assert.equal(PREV_SECS, 3600);
-  // Within the hour the old one still mints (the box never wrote the new one).
+  assert.equal(PREV_SECS, 24 * 3600, "a day: a box unplugged mid-handover");
+  const setEnd = (ms) => env.DB.db.prepare("UPDATE licenses SET link_secret_prev_expires = ? WHERE license_id = ?")
+    .run(new Date(Date.now() + ms).toISOString(), box.license_id);
+  // Within the day the old one still mints (the box never wrote the new one): up to its end.
+  setEnd(5000);
   assert.ok((await linked({ acceptance_id: ada, ...box })).link_secret);
   // After it, refused: no copy of an older secret links on for ever.
-  env.DB.db.prepare("UPDATE licenses SET link_secret_prev_expires = ? WHERE license_id = ?")
-    .run(new Date(Date.now() - 1000).toISOString(), box.license_id);
+  setEnd(-1000);
   await err(await linkCall({ acceptance_id: ada, ...box, link_secret: old }), 403, "bad_link_secret");
   // An end that is not one (empty, garbage) is past.
   for (const end of ["", "tomorrow", "2026-13-45T99:99:99Z"]) {
@@ -1377,21 +1379,33 @@ test("a handover never confirmed lets the previous secret go at its end", async 
   void first;
 });
 
-test("a recovery code is not kept after its link: a lost confirm leaves it dead, and the new secret confirms", async () => {
+test("a recovery code ends with its link's confirm, or a day after it: a lost answer can be asked again meanwhile", async () => {
   const box = await applianceBox();
   const owner = await accepted();
   const code = recoveryCode();
   setRecovery(box.license_id, code, new Date(Date.now() + 86400e3).toISOString().replace(/\.\d+Z$/, "Z"));
-  const first = await linked({ acceptance_id: owner, ...box, link_secret: code });   // its confirm is lost
+  const first = await linked({ acceptance_id: owner, ...box, link_secret: code });   // its answer is lost
   assert.ok(first.link_secret);
-  const r = row(box.license_id);
-  assert.deepEqual([r.link_secret_prev_hash, r.link_recovery_expires], [null, null]);
-  assert.ok(r.link_secret_prev_expires, "a handover pending all the same");
+  let r = row(box.license_id);
+  assert.deepEqual([r.link_secret_prev_hash, r.link_recovery_expires], [sha256hex(code), null], "kept as the previous, its own end gone");
+  assert.ok(Date.parse(r.link_secret_prev_expires) - Date.now() > 86000e3, "for the handover's day");
+  // The box asks again with the code (it never got the new secret): another, the code kept.
+  const again = await linked({ acceptance_id: owner, ...box, link_secret: code });
+  assert.ok(again.link_secret && again.link_secret !== first.link_secret);
+  await err(await linkCall({ acceptance_id: owner, ...box, link_secret: first.link_secret }), 403, "bad_link_secret");
+  // The confirm: the code is dead.
+  assert.ok(!("link_secret" in await linked({ acceptance_id: owner, ...box, link_secret: again.link_secret })));
   await err(await linkCall({ acceptance_id: owner, ...box, link_secret: code }), 403, "bad_link_secret");
-  // The box's new secret confirms it (the timer's next link).
-  const confirm = await linked({ acceptance_id: owner, ...box, link_secret: first.link_secret });
-  assert.ok(!("link_secret" in confirm));
-  assert.deepEqual([row(box.license_id).link_secret_prev_expires, row(box.license_id).link_secret_prev_hash], [null, null]);
+  // Or the day's end, if no confirm ever comes.
+  const box2 = await applianceBox(dev(30), "ef".repeat(32));
+  const code2 = recoveryCode();
+  setRecovery(box2.license_id, code2, new Date(Date.now() + 86400e3).toISOString());
+  await linked({ acceptance_id: owner, ...box2, link_secret: code2 });
+  env.DB.db.prepare("UPDATE licenses SET link_secret_prev_expires = ? WHERE license_id = ?")
+    .run(new Date(Date.now() - 1000).toISOString(), box2.license_id);
+  await err(await linkCall({ acceptance_id: owner, ...box2, link_secret: code2 }), 403, "bad_link_secret");
+  r = row(box2.license_id);
+  assert.equal(r.link_recovery_expires, null);
 });
 
 test("a recovery code whose end is empty or not a time has run out", async () => {

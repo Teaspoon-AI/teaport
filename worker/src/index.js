@@ -67,12 +67,14 @@
 //                      shows the new one (its next link, which it sends at once: a confirm,
 //                      answered with no new secret), so a box that failed to write the new
 //                      one is not locked out (it asks again with the old one: another new
-//                      one), for at most PREV_SECS (link_secret_prev_expires): a handover
-//                      never confirmed lets the old one go then. Whoever links first wins: a copy of the secret (someone who had
-//                      root on the box) can take the link, and the real box then gets 403;
-//                      support gives its verified owner a one-time recovery code (set by
-//                      hand as the current hash, with link_recovery_expires), which links
-//                      once, before it runs out, and rotates the secret again.
+//                      one), for at most PREV_SECS (24 h, link_secret_prev_expires): a handover
+//                      never confirmed lets the old one go then. Whoever links first wins: a
+//                      copy of the secret (someone who had root on the box) can take the link,
+//                      and the real box then gets 403; support gives its verified owner a
+//                      one-time recovery code (set by hand as the current hash, with
+//                      link_recovery_expires), which links once, before it runs out, and
+//                      rotates the secret again (kept as the previous, like any secret, until
+//                      the confirm or PREV_SECS, so a lost answer can be asked again).
 //   GET|HEAD /dl/engine/*, /dl/models/*   Authorization: Bearer <token>. Streams the file
 //                      from teaport-engine-dist, with byte ranges (curl -C - resumes the
 //                      multi-GB models), and logs the download against the acceptance.
@@ -676,7 +678,8 @@ export const LICENSE_SQL = {
   // Appliance key ?1 (on device ?3) linked to acceptance ?2, its secret's hashes set to ?6
   // (current) and ?7 (previous, pending a handover): only while it is neither revoked nor
   // released and the hashes are still ?4 and ?5, as read (a move or another link meanwhile
-  // changed them). A recovery code's end goes with any link (it links once). By the primary key.
+  // changed them). A recovery code's end goes with any link: from then on it lives only as
+  // the previous secret, until the confirm or PREV_SECS. By the primary key.
   link: `UPDATE licenses SET acceptance_id = ?2, link_secret_hash = ?6, link_secret_prev_hash = ?7,
       link_secret_prev_expires = ?8, link_recovery_expires = NULL
     WHERE license_id = ?1 AND tier = 'appliance' AND device = ?3 AND link_secret_hash = ?4
@@ -908,8 +911,9 @@ async function license(request, env, now) {
 const BAD_LINK = () => fail(403, "bad_link_secret", `this box's link secret does not match its license key: contact ${CONTACT}`);
 
 // How long a handover's previous secret stays valid (link_secret_prev_expires): long enough
-// for the box's confirm, sent at once, and its retries (the box's timer, every 15 minutes).
-export const PREV_SECS = 3600;
+// for the box's confirm, sent at once, and its retries (the box's timer, every 15 minutes),
+// a box unplugged mid-handover and plugged in the next day included.
+export const PREV_SECS = 24 * 3600;
 
 // An end time (ISO 8601, UTC, as the Worker and the runbook write it) that is past at <now>,
 // or that is not one: an empty or unparseable end never means "no end".
@@ -988,14 +992,15 @@ async function link(request, env, now) {
     }
     // The handover (the header). A handover is pending while link_secret_prev_expires is set.
     // The current secret with none pending rotates it: a new secret, the presented one kept
-    // as the previous for PREV_SECS (a recovery code is not kept: it links once). The
-    // current one with one pending confirms it: both go, nothing new. The previous one
+    // as the previous for PREV_SECS, a recovery code too (its own end goes: it now ends with
+    // the confirm, or PREV_SECS, whichever comes first, so a lost answer can be asked again).
+    // The current one with one pending confirms it: both go, nothing new. The previous one
     // again (the box never wrote the new one) mints another, the previous and its end kept.
     let next = null, cur = row.link_secret_hash, prev = row.link_secret_prev_hash, prevEnd = row.link_secret_prev_expires;
     const pending = prevEnd !== null && prevEnd !== undefined;
     if (current && !pending) {
       next = await newLinkSecret();
-      [cur, prev, prevEnd] = [next.hash, recovery ? null : row.link_secret_hash, iso(now + PREV_SECS)];
+      [cur, prev, prevEnd] = [next.hash, row.link_secret_hash, iso(now + PREV_SECS)];
     } else if (current) {
       [prev, prevEnd] = [null, null];
     } else {
