@@ -33,7 +33,7 @@ recent requests for a reply met at the model provider, whether a newer release i
 load average, and, on a device with OpenClaw, whether OpenClaw uses the brain's key. On a device with a license key from the factory, it shows whether the key is linked to the device's owner, and says when that link was lost. When the Session Initiation Protocol (SIP) gateway unit is enabled, it also shows the
 `teaport-sip` service and the brain's SIP front-end. It takes no options.
 
-<!-- source: cli/teaport:228-246#17a6a5ad -->
+<!-- source: cli/teaport:237-274#d19afd8f -->
 
 Example:
 

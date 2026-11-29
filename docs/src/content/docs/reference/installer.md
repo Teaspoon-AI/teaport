@@ -87,7 +87,7 @@ The parser exits with status 2 on an unknown argument, a missing value, or `--on
 | `--license-id` | A license ID | Accepts the engine license for use under that Teaspoon AI license. Without it, the acceptance is for personal use. |
 | `-h`, `--help` | None | Prints the usage text from the header comment and exits. |
 
-<!-- source: install.sh:9-69,153-163,186-193,703#42e94600 -->
+<!-- source: install.sh:9-68,156-166,189-196,726#99a0ffe9 -->
 
 A full install writes every unit and env file and restarts the engine and the brain in one step. It has no automatic rollback, but `--rollback brain` and `--rollback engine` still work after it.
 
@@ -276,7 +276,7 @@ Root-owned helpers that run outside the brain: the Wi-Fi setup helper and its ca
 
 The `teaport-brain` package installs the `teaport` command at `/usr/bin/teaport`, and the helpers that run as root in `/usr/lib/teaport/`: `config_apply.py`, which the configuration page runs through `sudo`; `wifi_apply.py`, through which Wi-Fi setup and the configuration page make every change to NetworkManager, and which takes only Wi-Fi requests; `login_apply.py`, through which the Wi-Fi setup page and the settings create the owner's login, one time only, on a device that ships ready to set up; `license_accept.py` and `license_link.py`, through which they record the owner's acceptance of the engine license and link it to the device's license key, while setup is unfinished; `update_apply.py`, which the `teaport-update` unit runs to install a newer release; `manifest_sig.py` and `allowed_signers`, the check of a release manifest's signature and the keys it accepts; and `sudoers-sync`, which writes the grants of the user that runs the brain: the `sudo` rules for the five `sudo` helpers, and the polkit rule `/etc/polkit-1/rules.d/50-teaport-update.rules`, which lets that user start `teaport-update` and nothing else. Where the Wi-Fi setup polkit rule is installed, it also rewrites that rule from the package's copy, so that it lets the user scan for Wi-Fi networks and nothing else. The files are owned by root. The package also installs the licence texts of what it ships, with the third-party summary and where the source of the LGPL parts is, in `/usr/share/doc/teaport-brain/`. [Open-source licenses](/reference/licenses/) lists them.
 
-<!-- source: packaging/nfpm.yaml:65-218#d51ba65c; packaging/deb/sudoers-sync:1-36#e61891c8; packaging/deb/sudoers-sync:120-123#835838b5 -->
+<!-- source: packaging/nfpm.yaml:67-237#deaa3c56; packaging/deb/sudoers-sync:1-36#e61891c8; packaging/deb/sudoers-sync:120-123#835838b5 -->
 
 `sudoers-sync` writes one rule per helper into `/etc/sudoers.d/teaport-config`. Each rule lets the user that runs the brain run that one script as root, with the system Python, and nothing else:
 
@@ -294,11 +294,11 @@ Where the installed `sudo` is classic `sudo`, the login helper's rule also says 
 
 The package also installs `teaport-license-owner.timer`, enabled by the package itself on every device. Two minutes after start-up, then every 15 minutes, it runs `teaport-license-owner.service` as root, which sends an owner's acceptance that waited for the device to be online, then links it to the device's license key. The service runs only on a device whose setup is unfinished, that has an acceptance waiting to be sent, or whose last link hasn't been confirmed yet; on any other device it does nothing.
 
-<!-- source: packaging/nfpm.yaml:128-147#f63f23ff; packaging/deb/teaport-license-owner.service:5-23#f19a3b7c; packaging/deb/teaport-license-owner.timer:11-14#1fe3ff0b -->
+<!-- source: packaging/nfpm.yaml:147-166#f63f23ff; packaging/deb/teaport-license-owner.service:5-23#f19a3b7c; packaging/deb/teaport-license-owner.timer:11-14#1fe3ff0b -->
 
 The package also installs the user documentation, these pages as Markdown, in `/usr/share/teaport/docs/`, and `docs-wiki-sync` in `/usr/lib/teaport/`. With OpenClaw on the device, the installer turns on OpenClaw's memory wiki and runs `docs-wiki-sync`, which writes one wiki page for each section of the documentation, so that the agent can look up how to set up or fix teaport. Each update of the package refreshes those pages, as the user that runs the brain. Your own wiki pages are not changed, and a plain memory search does not return the documentation.
 
-<!-- source: packaging/nfpm.yaml:78-196#ca945a75; install.sh:2430-2459#be0cb5c5; packaging/deb/postinst:110#34a9a5ff -->
+<!-- source: packaging/nfpm.yaml:78-235#6cd63ef7; install.sh:2430-2459#be0cb5c5; packaging/deb/postinst:110#34a9a5ff -->
 
 **`/var/lib/teaport-owner/`**
 
