@@ -30,7 +30,7 @@ runs:
         /opt/teaport/brain/bin/teaport-brain --help >/dev/null
         test -x /usr/bin/teaport && bash -n /usr/bin/teaport
         # compile(), not py_compile: that would write a __pycache__ beside the helper.
-        for p in /usr/lib/teaport/config_apply.py /usr/lib/teaport/update_apply.py /usr/lib/teaport/wifi_apply.py /usr/lib/teaport/login_apply.py /usr/lib/teaport/license_accept.py /usr/lib/teaport/license_link.py /usr/lib/teaport/manifest_sig.py; do
+        for p in /usr/lib/teaport/config_apply.py /usr/lib/teaport/update_apply.py /usr/lib/teaport/wifi_apply.py /usr/lib/teaport/login_apply.py /usr/lib/teaport/license_accept.py /usr/lib/teaport/license_link.py /usr/lib/teaport/manifest_sig.py /usr/lib/teaport/license_key.py; do
           /usr/bin/python3 -I -c 'import sys; p = sys.argv[1]; compile(open(p).read(), p, "exec")' "$p"
         done
         # The update's unit, as systemd reads it (it is static: nothing enables it).
@@ -39,6 +39,17 @@ runs:
         # The owner's license retry (#465): enabled by the package's own link.
         systemd-analyze verify /usr/lib/systemd/system/teaport-license-owner.service /usr/lib/systemd/system/teaport-license-owner.timer
         [ "$(readlink /usr/lib/systemd/system/timers.target.wants/teaport-license-owner.timer)" = /usr/lib/systemd/system/teaport-license-owner.timer ]
+        # The engine license key's renewal (#474), enabled the same way.
+        systemd-analyze verify /usr/lib/systemd/system/teaport-license-renew.service /usr/lib/systemd/system/teaport-license-renew.timer
+        [ "$(readlink /usr/lib/systemd/system/timers.target.wants/teaport-license-renew.timer)" = /usr/lib/systemd/system/teaport-license-renew.timer ]
+        # The engine's license files are never the package's (an upgrade or a purge would
+        # replace or remove a box's key), and nothing of the engine's issuer ships here.
+        if dpkg -L teaport-brain | grep -E '^/etc/teaport/license|/tools/license(/|$)|/license_keys(/|$)'; then
+          echo "teaport-brain ships an engine license file or the issuer's tools"; exit 1
+        fi
+        if dpkg-query --control-show teaport-brain conffiles 2>/dev/null | grep -E '/etc/teaport/license'; then
+          echo "teaport-brain lists an engine license file as a conffile"; exit 1
+        fi
     - name: dpkg -V is clean, and the package owns every file under its root
       shell: bash
       run: |

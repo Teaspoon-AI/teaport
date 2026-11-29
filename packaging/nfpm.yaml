@@ -165,6 +165,35 @@ contents:
     dst: /usr/lib/systemd/system/timers.target.wants/teaport-license-owner.timer
     type: symlink
 
+  # The engine license key's helper (teaport#474 I1): the one writer of
+  # /etc/teaport/license.json and license-link.secret, run as root by its daily timer (and by
+  # install.sh from its own checkout). No sudoers line names it. The key files themselves are
+  # never package files, conffiles or otherwise: an upgrade, a removal or a purge keeps them.
+  - src: brain/teaport_brain/license_key.py
+    dst: /usr/lib/teaport/license_key.py
+    file_info:
+      mode: 0o755
+      owner: root
+      group: root
+
+  - src: packaging/deb/teaport-license-renew.service
+    dst: /usr/lib/systemd/system/teaport-license-renew.service
+    file_info:
+      mode: 0o644
+      owner: root
+      group: root
+
+  - src: packaging/deb/teaport-license-renew.timer
+    dst: /usr/lib/systemd/system/teaport-license-renew.timer
+    file_info:
+      mode: 0o644
+      owner: root
+      group: root
+
+  - src: /usr/lib/systemd/system/teaport-license-renew.timer
+    dst: /usr/lib/systemd/system/timers.target.wants/teaport-license-renew.timer
+    type: symlink
+
   # The Wi-Fi setup polkit rule's template: sudoers-sync rewrites a rule an earlier
   # install rendered (which granted more) from it, with no install.sh run needed.
   - src: packaging/wifi-setup/50-teaport-wifi-setup.rules.in

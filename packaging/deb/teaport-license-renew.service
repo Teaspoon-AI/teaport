@@ -1,0 +1,20 @@
+# teaport-license-renew.service -- the box's engine license key (teaport#474 I1), as root:
+# the key it holds renewed (a personal key gets another year; an appliance key is signed
+# again under the license server's current key), or, on a box that has none yet (the server
+# could not issue one at install), asked for from the box's receipt. Ids only: the license
+# id, the acceptance or factory record, and `voxtral --device-id` (license_key.py's header).
+# Started by teaport-license-renew.timer every day, and by teaport update after every run
+# (update_apply.py). It never removes a key: a refused renewal keeps the one the box has.
+[Unit]
+Description=teaport: renew the engine license key
+Wants=network-online.target
+After=network-online.target
+# Only on a box with an engine to compute the device id with.
+ConditionPathExists=/opt/teaport/bin/voxtral
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/lib/teaport/license_key.py fetch
+StandardInput=null
+# The device id and one request (30 s), and the lock install.sh may hold (120 s).
+TimeoutStartSec=300

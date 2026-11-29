@@ -1,0 +1,16 @@
+# teaport-license-renew.timer -- runs teaport-license-renew.service once a day (teaport#474
+# I1): a personal key lasts a year and renews silently, an appliance key picks up the license
+# server's re-signing under a new key (a key rotation), and a box the server could not give a
+# key at install gets one. Persistent: a day the box was off is caught up at its next boot.
+# Enabled by the package itself (its link in timers.target.wants), on every box.
+[Unit]
+Description=teaport: renew the engine license key every day (#474)
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=4h
+OnBootSec=20min
+
+[Install]
+WantedBy=timers.target
