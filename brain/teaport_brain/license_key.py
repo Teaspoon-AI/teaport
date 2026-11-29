@@ -41,8 +41,9 @@
 # The answers it handles (worker/src/index.js, license()):
 #   200: written as above. 503 license_unavailable (the server cannot sign yet): nothing
 #   written; the engine's build default is warn, so the box runs without a key until a later
-#   ask. 409 eula_changed on a renewal: the key is kept, and `teaport status` asks for the
-#   license to be accepted again. 403 (device_cap, revoked, released, licensed_use, ...):
+#   ask. 409 eula_changed on a renewal: asked again with the receipt's acceptance, which
+#   renews the key once it is of the current license (install.sh asked for it again); else
+#   the key is kept, and `teaport status` asks for the license to be accepted again. 403 (device_cap, revoked, released, licensed_use, ...):
 #   nothing written, the server's message said with its licensing contact. 404
 #   unknown_license / 403 released on a renewal: a first key is asked for, from the receipt.
 #   No answer, 429 or 5xx: asked again at the next run.
@@ -519,6 +520,19 @@ def _fetch(box: Box) -> dict:
             write_license(box, doc)
             return {"state": RENEWED, **_summary(doc), "message": "renewed"}
         said = _said(answer)
+        if status_code == 409 and said["why"] == "eula_changed" and first and first[0] == "acceptance_id":
+            # The key's own acceptance is of an older license; the box's receipt may hold the
+            # acceptance of the current one (install.sh asked again), which renews it (the
+            # Worker's personalLicense: the key the device holds under that person, another year).
+            status_code, answer = ask(box, {"acceptance_id": first[1], "device": device})
+            if status_code == 200:
+                doc = _document(answer, device, "personal")
+                if doc is None:
+                    return {"state": FAILED, "why": "bad_answer", "license_id": held["license_id"],
+                            "message": "the license server answered something that is not this box's key: kept the one it has"}
+                write_license(box, doc)
+                return {"state": RENEWED, **_summary(doc), "message": "renewed under the acceptance of the current license"}
+            said = _said(answer)
         if not ((status_code == 404 and said["why"] == "unknown_license")
                 or (status_code == 403 and said["why"] == "released")):
             out = _refusal(status_code, answer, "a renewal")

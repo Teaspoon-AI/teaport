@@ -279,6 +279,25 @@ def test_eula_changed_keeps_the_key_and_says_to_accept_again(tmp_path):
     assert lk.main(["fetch"], box=box) == 0
 
 
+def test_after_the_license_is_accepted_again_the_new_acceptance_renews_the_key(tmp_path):
+    # The key's acceptance is of the old license (409 on the license id); the receipt's, made
+    # since by install.sh, is of the current one and renews the same key.
+    stale = {"error": "eula_changed", "message": "the license changed to version 2.0", "eula_version": "2.0"}
+    renewed = _doc(issued_at=300)
+    server = Server((409, stale), (200, renewed))
+    box = _box(tmp_path, server, receipt={**PERSONAL, "acceptance_id": "New0123456789abcdefABCD"}, key=_doc())
+    r = lk.fetch(box)
+    assert r["state"] == lk.RENEWED and _license(box) == renewed, r
+    assert [b for _, b in server.calls] == [{"license_id": LID, "device": DEVICE},
+                                            {"acceptance_id": "New0123456789abcdefABCD", "device": DEVICE}]
+    # and when that acceptance is of the old license too, the key stays, and the state says so
+    server = Server((409, stale))
+    box = _box(tmp_path / "old", server, receipt=PERSONAL, key=_doc())
+    before = open(box.license_path).read()
+    assert lk.fetch(box)["state"] == lk.EULA_CHANGED and open(box.license_path).read() == before
+    assert len(server.calls) == 2
+
+
 def test_an_unknown_or_released_key_asks_for_a_new_one_from_the_receipt(tmp_path):
     for status, code in ((404, "unknown_license"), (403, "released")):
         new = _doc(lid="TPL-ZZZZZZZZZZZZZZZZZZZZ")
