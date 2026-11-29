@@ -25,13 +25,13 @@ The brain package installs these files. The table lists where each one is and wh
 | The `.dist-info` directory of each Python package, under `/opt/teaport/brain/lib/python3.12/site-packages/` | That package's own license files. |
 | `THIRD_PARTY_NOTICES.txt` in the install root, `/opt/teaport` by default | The attributions for the components the engine is built from. The installer downloads it with the engine. |
 
-<!-- source: packaging/nfpm.yaml:69-74,119-133#f61e6e53; packaging/deb/copyright:6-36#cbeddc17; THIRD_PARTY_LICENSES.md:81-86#6d99e3e2; install.sh:121,889,1291#12015c61; packaging/nfpm.yaml:69-74,119-134#873f7aec; brain/pyproject.toml:119-120#e59aebe7; brain/teaport_brain/licenses.py:22-32#c3bc2c75; packaging/build-deb.sh:38#636d2d54; THIRD_PARTY_LICENSES.md:121-139#490bc890; brain/teaport_brain/config_ui.py:483-498#baf6f752; brain/teaport_brain/static/licenses.html:13#2e66ca6d -->
+<!-- source: packaging/nfpm.yaml:69-74,158-172#f61e6e53; packaging/deb/copyright:6-36#cbeddc17; THIRD_PARTY_LICENSES.md:81-86#6d99e3e2; install.sh:124,912,1314#12015c61; packaging/nfpm.yaml:69-74,158-173#873f7aec; brain/pyproject.toml:119-120#e59aebe7; brain/teaport_brain/licenses.py:22-32#c3bc2c75; packaging/build-deb.sh:38#636d2d54; THIRD_PARTY_LICENSES.md:121-139#490bc890; brain/teaport_brain/config_ui.py:487-502#baf6f752; brain/teaport_brain/static/licenses.html:13#2e66ca6d -->
 
 ## See the licenses on the device
 
 The configuration page has an Open-source licenses link at the bottom. It opens a page with the notices the package installs, including the two font licenses, and the Python packages in the brain with each one's version and license. Select a package to read its license text. The page is `/settings/licenses` on the Settings site and `http://127.0.0.1:7861/licenses` on the device itself. Like the configuration page, it loads its data with the Settings session or the token.
 
-<!-- source: brain/teaport_brain/static/config.html:389#8731c6bc; brain/teaport_brain/config_ui.py:501-512#526a7abf; brain/teaport_brain/gateway_server.py:710#db147ffa; brain/teaport_brain/config_ui.py:102-118#6e4abba8; brain/teaport_brain/licenses.py:26-32#71f1da32 -->
+<!-- source: brain/teaport_brain/static/config.html:393#8731c6bc; brain/teaport_brain/config_ui.py:505-516#526a7abf; brain/teaport_brain/gateway_server.py:710#db147ffa; brain/teaport_brain/config_ui.py:106-122#6e4abba8; brain/teaport_brain/licenses.py:26-32#71f1da32 -->
 
 `teaport licenses` shows the same on the command line. See the [teaport licenses](/reference/cli/#teaport-licenses) reference.
 
@@ -43,7 +43,11 @@ The installer records your acceptance with Teaspoon AI, together with the licens
 
 To accept without the prompt, name the version you read: `--accept-eula=<version>`, with the version the license's title names, and give `--email`, plus `--license-id` for licensed use. A bare `--accept-eula`, or another version, stops the installer.
 
-<!-- source: THIRD_PARTY_LICENSES.md:3-5#1e314cfb; install.sh:123,150-160,418-450,524-639#6e62d947; worker/src/index.js:280-286,332-337#290d30f9; install.sh:491-502#bffd8d4a -->
+<!-- source: THIRD_PARTY_LICENSES.md:3-5#1e314cfb; install.sh:126,153-163,421-453,546-662#c33fd61f; worker/src/index.js:294-300,346-351#290d30f9; install.sh:494-505#bffd8d4a -->
+
+On a device that ships ready to set up, such as a Teaspoon AI device, Teaspoon AI installs the engine before the device ships, and you accept the engine license during setup instead, on the setup page or in the settings (see [Accept the license](/guides/wifi-setup/#accept-the-license)). The device records your acceptance with Teaspoon AI: your email address, the license version and the exact text you accepted, and a hash of the device's serial number, the same one Teaspoon AI recorded when it installed the device. The acceptance is for use under the license key that the device shipped with, and Teaspoon AI links it to that key. The device keeps the same record in `eula-accepted.json`, so a later installer run or `teaport update` doesn't ask again. Until you accept, only setup waits; the engine works under the device's license key.
+
+<!-- source: brain/teaport_brain/license_accept.py:22-27,40-48#d6996dc3; brain/teaport_brain/license_link.py:1-14#05ede6c8; install.sh:66-73#0a20eb5f -->
 
 ## The LGPL libraries
 

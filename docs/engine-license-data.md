@@ -3,8 +3,9 @@
 Internal note (not published on the docs site). It exists so that the Teaport Engine
 License and a privacy notice can describe this processing accurately. If the code changes,
 change this note in the same PR. The code is `worker/src/index.js` (`accept()`, `token()`,
-`factory()`, `license()` and the functions it calls, `download()`, `expire()`),
-`worker/migrations/`, and `install.sh` (`eula_gate`, `eula_record`).
+`factory()`, `license()` and the functions it calls, `link()`, `download()`, `expire()`),
+`worker/migrations/`, `install.sh` (`eula_gate`, `eula_record`, `eula_keep_text`), and the
+box's setup (`brain/teaport_brain/license_accept.py`, `license_link.py`, teaport#465).
 
 ## Where
 
@@ -14,7 +15,9 @@ account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/a
 
 - `acceptances`: one row each time `install.sh` calls `POST /api/accept`. That happens once
   per box per license version, after the person has typed `accept` or passed
-  `--accept-eula=<version>`, and again if the box loses its receipt.
+  `--accept-eula=<version>`, and again if the box loses its receipt. On a box the factory
+  installed, the owner's acceptance at setup makes the row instead ("The owner's acceptance
+  at setup").
 - `downloads`: one row per download of a gated file (a GET; a HEAD request, or one for a
   file that does not exist, writes none). A resumed download is several rows.
 - `maker_acceptances`: one row each time the factory station provisions a box
@@ -39,8 +42,8 @@ account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/a
 | `use_type` | `personal` or `licensed` | No |
 | `license_id` | For licensed use: the Teaspoon AI license's ID | Linked to the licensee |
 | `device_id` | SHA-256 of `teaport-device:` plus the box's `/etc/machine-id`. The machine ID itself is not sent. | Pseudonymous device identifier |
-| `method` | `tty` (typed at the prompt) or `flag` (`--accept-eula=<version>`) | No |
-| `installer` | The installer's git revision, such as `git:0123456789ab`, or `unknown` | No |
+| `method` | `tty` (typed at the prompt, or accepted on the setup page) or `flag` (`--accept-eula=<version>`) | No |
+| `installer` | The installer's git revision, such as `git:0123456789ab`, or `unknown`; for an acceptance from the setup page, `setup:` and the brain's revision, such as `setup:git:0123abcd` | No |
 | `ip` | Public IP address of the request (`CF-Connecting-IP`). This is usually the network's address, not the box's. | **Yes** |
 | `country` | Cloudflare's country for that IP address | Yes, with the rest |
 | `user_agent` | The request's user agent, at most 200 characters (curl's) | No |
@@ -59,14 +62,14 @@ open: `GATE = "open"`, the switchover or the way back), `key` (which file),
 
 The factory installs the engine on each box before it ships, as Teaspoon AI on its own
 hardware (teaport#464). The box's owner is to accept the license later, at setup
-(teaport#465, not built yet), so the factory records no one's acceptance. Instead, as it
+(teaport#465, "The owner's acceptance at setup"), so the factory records no one's acceptance. Instead, as it
 provisions each box, the station records a maker acceptance:
 
 | Column of `maker_acceptances` | Content | Personal data? |
 | --- | --- | --- |
 | `id` | `maker-` and 18 random bytes (base64url). The box keeps it in its receipt. | See below |
 | `created_at` | UTC timestamp from the server's clock | See below |
-| `device_id` | SHA-256 of `teaport-appliance:` plus the appliance serial the station assigned the box, as the station computes it (the Worker cannot check how it was made). The serial itself is not sent, but the hash hides it from nobody: serials follow a simple pattern (a date and a number for the day), so anyone with a row or a log line can find the serial by trying them all, in seconds. Treat it as the serial. It is not the `device_id` of an acceptance made with `install.sh` (from `/etc/machine-id`), so the two do not match unless teaport#465 makes the owner's acceptance send this one. | See below |
+| `device_id` | SHA-256 of `teaport-appliance:` plus the appliance serial the station assigned the box, as the station computes it (the Worker cannot check how it was made). The serial itself is not sent, but the hash hides it from nobody: serials follow a simple pattern (a date and a number for the day), so anyone with a row or a log line can find the serial by trying them all, in seconds. Treat it as the serial. It is not the `device_id` of an acceptance made with `install.sh` (from `/etc/machine-id`), so the two do not match; the owner's acceptance at setup (teaport#465) sends this one, so it does. | See below |
 | `installer` | The installer revision the box will run, such as `git:0123456789ab` | No |
 | `ip`, `country` | The station's public IP address, and Cloudflare's country for it | No (the factory's); a row written with a leaked `FACTORY_TOKEN` holds someone else's |
 | `user_agent` | The station's user agent, at most 200 characters | No |
@@ -86,7 +89,7 @@ remove it: packaging/RELEASING.md, "Worker secrets"): within `MAKER_MAX_DAYS` of
 provisioning, its owner's engine downloads are recorded under the maker's id, with the
 owner's IP address and country. After the box is sold, its `device_id` can be linked to its owner:
 through Teaspoon AI's sales records (serial to buyer), and through the owner's acceptance
-if that sends the same `device_id` (teaport#465 decides). From then on, treat them as the
+which sends the same `device_id` (teaport#465). From then on, treat them as the
 box's serial, and so as personal data of its owner. What they are for: which engine files
 Teaspoon AI installed on which box, when (support, warranty, and the provenance of what
 shipped), and spotting a leaked `FACTORY_TOKEN` (records from outside the factory, or for
@@ -111,11 +114,12 @@ conversations, and no email address or name. The Worker answers with the key,
 | `kid` | Which signing key signed it last, such as `prod-online-2026-12` | No |
 | `engine_major` | The engine major version it is for | No |
 | `issued_at`, `expires_at` | When it was signed, and (personal keys) when it expires, a year later. As in the key file. | Yes, with the rest |
-| `acceptance_id` | A personal key: the acceptance it was last issued or renewed under. An appliance key: empty until its owner's acceptance is linked to it (teaport#465). | The link to the person |
+| `acceptance_id` | A personal key: the acceptance it was last issued or renewed under. An appliance key: empty until its owner's acceptance is linked to it (`POST /api/license/link`, "Linking the owner"), then that acceptance's id; a later link (a resale) replaces it. | The link to the person |
 | `maker_id` | An appliance key: the maker acceptance that holds it now (it moves when the box is provisioned again) | As "The factory's rows" |
 | `first_maker_id` | An appliance key: the maker acceptance it was first issued under. A move never changes it; a leak's cleanup sorts keys by it. | As "The factory's rows" |
 | `created_at`, `signed_at` | When it was first issued, and last signed (an issue, a repeat or a renewal) | Yes, with the rest |
 | `revoked_at`, `revoke_reason` | Empty. Set only by hand, to revoke the key (no renewal; and the revocation list, once it exists). | No |
+| `link_secret_hash` | An appliance key: SHA-256 of its link secret (migrations/0005), the 32 random bytes the Worker answers once, with the key's first issue or its move to a newer maker acceptance (a move replaces it). Not the secret, which only the box keeps (`/etc/teaport/license-link.secret`). Empty for other keys, and for appliance keys issued before 0005 (those are linked by hand). | No |
 | `released_at` | Empty. Set only by hand, when the owner asks (by email) to free a personal key's device slot: the key no longer counts toward the cap or renews, and the device may get a new key. On a revoked row of any tier, it lifts the bar on the device. | No |
 
 A row holds no email address. The person behind a personal key is found through
@@ -131,8 +135,8 @@ the key it has, which runs until it expires and then for the engine's 30-day gra
 (teaport#474 E2), while teaport asks for the new license to be accepted (I2). That new
 acceptance gets the same key again (same `license_id`, another year), and renewals go on
 from it. Appliance keys come with the box and renew whatever the license version (no
-personal acceptance stands behind them; the owner's link, teaport#465, carries no version
-yet).
+personal acceptance stands behind them; the owner's link, teaport#465, is checked against
+the current license only when it is made, "Linking the owner").
 
 Revocations stick, as far as an email address that is not verified allows:
 - **Revoking a key bars the device**, whatever the key's tier (`personal`, `appliance` or
@@ -193,6 +197,35 @@ The key file, `license.json`, holds the same terms: `license_id`, `tier`, `devic
 dates, `engine_major`, `kid`, and the signature. No email address and no name, so a key
 file that leaks exposes no one; it traces back only through this table.
 
+## The owner's acceptance at setup
+
+A box the factory installed ships with no one's acceptance of the license. Its owner accepts
+it at setup (teaport#465): on the box's setup page or in its Settings, they read the whole
+text, type their email address and tick that they accept. The box (a root helper,
+`license_accept.py`) then calls `POST /api/accept` itself, as `install.sh` does, so the row
+holds what any acceptance holds, with these values: `method` `tty`, `installer` `setup:` and
+the brain's revision, `device_id` the appliance serial's hash (the same as its maker
+acceptance's, "The factory's rows"; a box without an appliance serial sends the machine id's,
+as `install.sh` does), and `use` `licensed` with the box's appliance key's `license_id` as
+`license_id` (a box without an appliance key: `personal`). Offline (the setup page has no
+internet), the box keeps the email until it is online, then sends it; the row's
+`created_at`, `ip` and `country` are then those of that later request. The owner accepts once
+per setup; a resale is a new setup, whose acceptance is a new row.
+
+## Linking the owner
+
+The appliance key holds no personal data, so its owner is recorded against it instead:
+`POST /api/license/link`, from the box (`license_link.py`, as root), with the owner's
+acceptance `id`, the key's `license_id` and `device`, and the box's link secret. The Worker
+checks the secret against `link_secret_hash` (the key file holds no secret, and the box's
+agent can read it), and the acceptance as `/api/token` does, then writes the acceptance's
+`id` into the key's `acceptance_id`. Nothing else is written: no IP address, country, user
+agent or time of the link is stored (Workers Logs may still keep them, below). A link to the
+acceptance already linked changes nothing; a link to another (a resale: the new owner's
+setup) replaces it, so the row then leads to the new owner only. The previous owner's
+acceptance row stays, for its own retention. A box whose link secret was lost (a reflash)
+is linked by hand, through support.
+
 ## What is not stored
 
 No name, from the Worker deployed with migration `0002_drop_acceptance_name.sql`. Earlier
@@ -230,7 +263,15 @@ nothing else: no license version, name or email, and no license text.
 The engine license key is `/etc/teaport/license.json` (written by `install.sh`,
 teaport#474): the key's terms and signature, as in "License keys", and no personal data
 beyond its `license_id` and `device`. It leaves the box only as those two ids, in a
-renewal.
+renewal or a link. Beside it, `/etc/teaport/license-link.secret` (root's, 0600), the link
+secret: it leaves the box only in `POST /api/license/link`.
+A factory box's owner's acceptance at setup is kept in the same receipt,
+`/var/lib/teaport/eula-accepted.json` (`"method": "setup"`, the `id`, the email, the use and
+the key's `license_id`), with the accepted text beside it, which the factory install keeps
+there for the setup page. While the box is offline, the email waits in
+`/var/lib/teaport/eula-queued.json` (root's, 0600) and is removed once sent. After the link,
+`/var/lib/teaport/license-link.json` (root's, 0600) holds the acceptance `id` and the
+`license_id` it linked, and no email.
 
 ## Who else sees it
 
@@ -249,7 +290,8 @@ renewal.
   logs (it has no `console.log`); the email (and, from an older `install.sh`, a name the
   Worker discards) travel only in the body of
   `POST /api/accept`. The bodies of `POST /api/token` and `POST /api/license` carry an
-  acceptance's `id`, which gets download tokens, if the logs keep bodies. Setting `invocation_logs = false` under `[observability.logs]` turns
+  acceptance's `id`, which gets download tokens, if the logs keep bodies; the body of
+  `POST /api/license/link` carries one too, and the box's link secret. Setting `invocation_logs = false` under `[observability.logs]` turns
   the invocation logs off.
 
 ## How long
@@ -275,7 +317,8 @@ renewal.
   the ids. Access and erasure find those rows by device (below). Appliance and commercial keys never expire, so their rows are kept
   for as long as the key can be in use: a renewal needs the row, and a revoked key must
   stay on the revocation list. They hold personal data only once linked to an owner
-  (teaport#465), or through the factory's rows.
+  (teaport#465, "Linking the owner"), or through the factory's rows. `link_secret_hash` stays
+  with its row, and is not personal data.
 - **`license_makers`:** kept for good. Its rows hold only ids and a time, and must
   outlive the maker acceptances they name (deleted by retention), so a record's id can
   never get a key again.

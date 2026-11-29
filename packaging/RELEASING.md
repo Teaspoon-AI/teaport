@@ -586,8 +586,28 @@ runs it is the review.
       the key, gets none again (403 `maker_spent`), whatever happens to the key. A box whose key, or any key on it, was revoked gets none until staff
       release that row (`released_at`) before provisioning it again.
   - **After the factory:** the owner's acceptance (teaport#465) writes a receipt
-    `install.sh` takes as its own (`version`, `acceptance_id`), or every engine update
-    asks again. The maker record itself stays in `maker_acceptances`, with its age past
+    `install.sh` takes as its own (`version`, `acceptance_id`, `"method": "setup"`:
+    `brain/teaport_brain/license_accept.py`), or every engine update would ask again. The
+    factory install keeps the license's text in `/var/lib/teaport` (`eula_keep_text`) for
+    the setup page, which has no internet.
+    - **The seal** writes `/var/lib/teaport-owner/license-pending` (root's, 0600, in that
+      0700 directory, beside the login's `pending`): setup is unfinished until it goes.
+      Only while it is there do the license helpers act for the run user; the link helper
+      removes it once the owner's acceptance is linked to the box's key. A box sealed
+      without it never offers the license step. The seal keeps
+      `/etc/teaport/license-link.secret` (root's, 0600) with `license.json`.
+    - **What install.sh writes (teaport#474 I1, #475):** the answer to the factory's
+      `POST /api/license {maker_id, device}` is `{payload, signature, link_secret}`.
+      `{payload, signature}` alone goes to `/etc/teaport/license.json` (the engine's strict
+      parser refuses any other field); `link_secret` (43 base64url characters) goes, with a
+      trailing newline at most, to `/etc/teaport/license-link.secret`, created root:root
+      0600 before a byte is written (the link helper refuses a file anyone else can read).
+      Only a first issue, or a move to a new maker record, answers a secret: a factory
+      first boot whose answer has none (someone asked with the maker id first, or the
+      key was issued before migrations/0005) is a failed provisioning, to be provisioned
+      again (the move mints a new secret), never sealed. A renewal answers none, and
+      leaves the secret file as it is. After writing both on a box that already holds an
+      owner's acceptance, it runs `/usr/lib/teaport/license_link.py link` as root. The maker record itself stays in `maker_acceptances`, with its age past
     `MAKER_MAX_DAYS` soon after; nothing needs to revoke it.
 - **`LICENSE_SIGNING_KEY`** is the online license key, `prod-online-2026-12`
   (teaport#474): `POST /api/license` signs the engine's personal and appliance license

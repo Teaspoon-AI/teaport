@@ -50,7 +50,7 @@ pronunciation dictionary. See
 **Cause** You are not on a Jetson, or the Jetson image carries no
 `/etc/nv_tegra_release`. The installer works only on Jetson devices.
 
-<!-- source: install.sh:647,666#582f6f18 -->
+<!-- source: install.sh:670,689#582f6f18 -->
 
 **Fix**
 
@@ -62,7 +62,7 @@ pronunciation dictionary. See
 **Cause** The device runs a JetPack that the engine does not support. The engine
 ships for JetPack 7.2 (L4T R38 or R39, CUDA 13) only.
 
-<!-- source: install.sh:642-648,653-659#bdfac419 -->
+<!-- source: install.sh:665-671,676-682#bdfac419 -->
 
 **Fix**
 
@@ -83,7 +83,7 @@ ships for JetPack 7.2 (L4T R38 or R39, CUDA 13) only.
 **Cause** The engine links against `libopenblas.so.0`. JetPack does not include
 it.
 
-<!-- source: install.sh:698-705,715#ce9fbe14 -->
+<!-- source: install.sh:721-728,738#ce9fbe14 -->
 
 **Fix**
 
@@ -99,7 +99,7 @@ it.
 and sha256. A device installed without the pronunciation dictionary speaks with
 robotic espeak prosody. The dictionary check is necessary, so keep it.
 
-<!-- source: install.sh:1214-1224#0ba66554 -->
+<!-- source: install.sh:1237-1247#0ba66554 -->
 
 **Fix**
 
@@ -114,7 +114,7 @@ its URL and sha256. A device installed without the watermark weights speaks
 without the machine-readable mark that identifies its speech as AI-generated.
 The watermark check is necessary, so keep it.
 
-<!-- source: install.sh:922,1262-1274#348d5c16 -->
+<!-- source: install.sh:945,1285-1297#348d5c16 -->
 
 **Fix**
 
@@ -129,7 +129,7 @@ its URL and sha256. On a device installed without the Mandarin dictionary, the
 Mandarin voices speak without their tones. The dictionary check is necessary,
 so keep it.
 
-<!-- source: install.sh:923,1246-1254#aa0bbfbe -->
+<!-- source: install.sh:946,1269-1277#aa0bbfbe -->
 
 **Fix**
 
@@ -141,7 +141,7 @@ so keep it.
 **Cause** A downloaded file does not agree with the checksum in the manifest.
 The installer removes the partial download, so the next run starts it again.
 
-<!-- source: install.sh:371-374#0e841fac -->
+<!-- source: install.sh:374-377#0e841fac -->
 
 **Fix**
 
@@ -159,7 +159,7 @@ The installer removes the partial download, so the next run starts it again.
 **Cause** A second run of the installer started while one was running. Two runs at
 the same time replace the same files, so the second one stops before it changes anything.
 
-<!-- source: install.sh:224-232,233-250#05549d41 -->
+<!-- source: install.sh:227-235,236-253#05549d41 -->
 
 **Fix**
 
@@ -216,7 +216,7 @@ and some corporate networks block it.
 
    Caddy must listen on port 443, and the gateway on `127.0.0.1:18789`.
 
-<!-- source: install.sh:2873#2ca3ef5a; install.sh:3321-3390#d970b544 -->
+<!-- source: install.sh:2896#2ca3ef5a; install.sh:3344-3413#d970b544 -->
 
 ## The page opens but nothing happens
 
@@ -241,7 +241,7 @@ Always use `#`.
 
 The token is also in `~/.openclaw/openclaw.json`, under `gateway.auth.token`.
 
-<!-- source: install.sh:2701-2714#3bb53588; install.sh:2700-2713#e0d335b8 -->
+<!-- source: install.sh:2724-2737#3bb53588; install.sh:2723-2736#e0d335b8 -->
 
 ## The gateway restarts again and again
 
@@ -272,7 +272,7 @@ From then on, use `openclaw gateway restart`. Do not pair `stop` with `start`.
 **Cause** The gateway is a systemd user service. A user service starts when the
 user signs in. A device with no screen never signs in.
 
-<!-- source: install.sh:2719-2723#bf1269bd -->
+<!-- source: install.sh:2742-2746#bf1269bd -->
 
 **Fix**
 
@@ -303,7 +303,7 @@ or configure plugins.entries.device-pair.config.publicUrl.
 front door. The pairing plugin does not know that the front door exists. It
 needs the public URL.
 
-<!-- source: install.sh:2261-2278#ffe8b2e4 -->
+<!-- source: install.sh:2284-2301#ffe8b2e4 -->
 
 **Fix**
 
@@ -374,7 +374,7 @@ cause.
 Each code carries a token. The token stops after 10 minutes. Every `openclaw qr`
 makes a new code. Do not scan a photograph of an old code.
 
-<!-- source: install.sh:3321-3390#d970b544; install.sh:3188-3238#a3eb07c3; install.sh:3170-3173,3188-3242#49197cea -->
+<!-- source: install.sh:3344-3413#d970b544; install.sh:3211-3261#a3eb07c3; install.sh:3193-3196,3211-3265#49197cea -->
 
 ### The phone pairs, but it has no permissions
 
@@ -419,7 +419,7 @@ door's configuration or `brain.env`.
 [Install teaport](/getting-started/installation/#install-teaport). A re-run repairs
 the installation and keeps your settings. You do this one time.
 
-<!-- source: install.sh:3410-3414#3c1e6011; install.sh:3494-3497#b1e28ef5 -->
+<!-- source: install.sh:3433-3437#3c1e6011; install.sh:3517-3520#b1e28ef5 -->
 
 ## Phone calls go unanswered
 
@@ -448,7 +448,7 @@ registration is missing, so calls from the provider never arrive.
 plain `espeak-ng`, which has no word stress: short words sound too long, and the
 rhythm is wrong.
 
-<!-- source: install.sh:697#649012b4; install.sh:1204-1205#12d8444d -->
+<!-- source: install.sh:720#649012b4; install.sh:1227-1228#12d8444d -->
 
 **Fix**
 
@@ -487,7 +487,7 @@ read Chinese through the Mandarin dictionary,
 speak without tones. The other voices are not affected. The installer's checks
 report `running WITHOUT the Mandarin dict`.
 
-<!-- source: install.sh:1416-1421#5b5b2217; install.sh:4204-4207#3dd0b60f -->
+<!-- source: install.sh:1439-1444#5b5b2217; install.sh:4227-4230#3dd0b60f -->
 
 **Fix**
 
@@ -517,7 +517,7 @@ when `engine.env` sets `VOX_TTS_WATERMARK=0`. If `engine.env` sets
 watermark, and the installer's checks report `running WITHOUT the AI
 watermark`.
 
-<!-- source: install.sh:1262-1264,3128-3132,4211-4213,1426-1428#41f37ed9 -->
+<!-- source: install.sh:1285-1287,3151-3155,4234-4236,1449-1451#41f37ed9 -->
 
 **Fix**
 
@@ -612,7 +612,7 @@ The installer's model question offers the name the endpoint takes:
 `openai/gpt-oss-120b` for OpenRouter, `gpt-oss-120b` for any other endpoint. A
 model you type yourself is written as you typed it.
 
-<!-- source: install.sh:2808-2816,2843-2849#4287c4a8; install.sh:2863-2866#cefd034b -->
+<!-- source: install.sh:2831-2839,2866-2872#4287c4a8; install.sh:2886-2889#cefd034b -->
 
 A re-run that names an endpoint and no model keeps the model the device has while
 the endpoint takes the same kind of name, and writes the new endpoint's name when it
@@ -620,7 +620,7 @@ moves between OpenRouter and any other endpoint. A move between two other endpoi
 Groq and Cerebras for example, keeps a model you chose yourself; if the new endpoint
 doesn't serve that name, give the model too, at the prompt or in `TEAPORT_LLM_MODEL`.
 
-<!-- source: install.sh:2853-2861#b3851890 -->
+<!-- source: install.sh:2876-2884#b3851890 -->
 
 ## teaport says it can't answer questions yet
 
@@ -720,7 +720,7 @@ run out, and asks you to connect your own account.
 3. Ask teaport something. The `answers (brain)` line reads `working`, and the
    note on the configuration page goes away, after the provider accepts a request.
 
-<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:838-844#b2285852 -->
+<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:842-848#b2285852 -->
 
 ## teaport does not remember anything
 
@@ -728,7 +728,7 @@ run out, and asks you to connect your own account.
 token. It then skips the memory tools, and logs
 `no gateway token; skipping tool`.
 
-<!-- source: brain/teaport_brain/openclaw_client.py:149#d3cc622a; install.sh:2701-2714#3bb53588; install.sh:2700-2713#e0d335b8 -->
+<!-- source: brain/teaport_brain/openclaw_client.py:149#d3cc622a; install.sh:2724-2737#3bb53588; install.sh:2723-2736#e0d335b8 -->
 
 **Fix**
 
@@ -798,7 +798,7 @@ Teaspoon AI device, the service account, the user the brain runs as, has no pass
 and no SSH key, so nobody can sign in before then. A device that you installed yourself
 has the login of the user you installed it as, and never offers this step.
 
-<!-- source: brain/teaport_brain/login_apply.py:288-297#5640328f; brain/teaport_brain/static/config.html:873#106e56e9 -->
+<!-- source: brain/teaport_brain/login_apply.py:302-311#5640328f; brain/teaport_brain/static/config.html:877#106e56e9 -->
 
 **Fix**
 
@@ -826,9 +826,9 @@ If neither the settings nor the setup page shows the step, one of these is true:
   [The device already has a login](#the-device-already-has-a-login) describes, or the
   seller of the device can do it.
 
-<!-- source: brain/teaport_brain/login_apply.py:288-297#5640328f -->
+<!-- source: brain/teaport_brain/login_apply.py:302-311#5640328f -->
 
-<!-- source: brain/teaport_brain/owner_login.py:99-103#3acb30a5; packaging/deb/sudoers-sync:30#89c77aa8; packaging/deb/sudoers-sync:101#d4ce799b -->
+<!-- source: brain/teaport_brain/owner_login.py:99-103#3acb30a5; packaging/deb/sudoers-sync:33#89c77aa8; packaging/deb/sudoers-sync:106#d4ce799b -->
 
 ### The device already has a login
 
@@ -840,7 +840,7 @@ until it is set up, software running on the device, such as a compromised agent,
 create it first. The setup page and the settings run as that same service account, so
 software that was compromised before you typed your password could also have read it.
 
-<!-- source: brain/teaport_brain/login_apply.py:34-41#01fb9b96; brain/teaport_brain/login_apply.py:303-310#c7e4a1ad -->
+<!-- source: brain/teaport_brain/login_apply.py:34-41#01fb9b96; brain/teaport_brain/login_apply.py:317-324#c7e4a1ad -->
 
 **Fix**
 
@@ -872,7 +872,7 @@ it from a computer.
 3. Run `teaport status` to see what is wrong. Administrator commands, such as
    `sudo systemctl restart teaport-brain`, ask for the same password.
 
-<!-- source: brain/teaport_brain/login_apply.py:84-87#d31172cc; brain/teaport_brain/login_apply.py:238-242#57a7a7ce -->
+<!-- source: brain/teaport_brain/login_apply.py:84-87#d31172cc; brain/teaport_brain/login_apply.py:250-254#57a7a7ce -->
 
 ## Where the logs are
 
