@@ -2250,7 +2250,7 @@ fetch_nodesource_key() {
   local out="$1" gh asc colons line pubs=0 fpr="" want_fpr=""
   gh="$(mktemp -d)"; asc="$gh/key.asc"
   if ! curl -q -1sLf 'https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key' -o "$asc"; then
-    rm -rf "$gh"; die "cannot fetch the NodeSource repo key"
+    rm -rf "$gh"; rm -f "$out"; die "cannot fetch the NodeSource repo key"
   fi
   colons="$(GNUPGHOME="$gh" gpg --batch --show-keys --with-colons "$asc" 2>/dev/null || true)"
   # The primary key's fingerprint is the fpr line right after its pub line (a subkey's
@@ -2263,10 +2263,10 @@ fetch_nodesource_key() {
     esac
   done <<< "$colons"
   if [ "$pubs" != 1 ] || [ "$fpr" != "$NODESOURCE_KEY_FPR" ]; then
-    rm -rf "$gh"
+    rm -rf "$gh"; rm -f "$out"
     die "the NodeSource repo key is not the expected one (fingerprint ${fpr:-none}, $pubs key(s); expected $NODESOURCE_KEY_FPR): not trusting it"
   fi
-  GNUPGHOME="$gh" gpg --batch --dearmor < "$asc" > "$out" || { rm -rf "$gh"; die "cannot read the NodeSource repo key"; }
+  GNUPGHOME="$gh" gpg --batch --dearmor < "$asc" > "$out" || { rm -rf "$gh"; rm -f "$out"; die "cannot read the NodeSource repo key"; }
   rm -rf "$gh"
 }
 install_node_apt() {
