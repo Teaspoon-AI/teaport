@@ -28,7 +28,7 @@ To change a setting there:
 1. Open `https://DEVICE_NAME.local:8443/settings/config#token` and enter `GATEWAY_TOKEN`. The browser remembers it. Over the SSH tunnel, open `http://127.0.0.1:7861/config`, which asks for the same token. If you did not set a token, the tunnelled address opens without one, and the brain warns about that at startup; the settings site never opens without a token or a phone session.
 2. Find the setting: type its name or words from its description in the search field, or open the group that covers it. At first the page shows the settings most devices need. Turn on **Show tuning & diagnostics** to list the rest, along with the groups for parts the device has not set up. The page shows each value as the services read it, which is not always the way the file spells it.
 
-   <!-- source: brain/teaport_brain/static/config.html:385,387,1039,1043#316e5355 -->
+   <!-- source: brain/teaport_brain/static/config.html:385,387,1046,1050#316e5355 -->
 3. Enter the new value and save. The page checks the value against the schema, its type and its bounds, before it writes anything.
 4. The page then lists every service that still runs the old values: a service whose configuration file changed after the unit started. Restart each one from the page, or apply the restarts yourself as [Apply the change](/guides/configuration/#apply-the-change) describes.
 
@@ -86,7 +86,7 @@ The device creates the login one time only. If the card says that the device alr
 
 On a device that ships ready to set up, you accept the engine license, the license of the device's speech engine, during setup. The Wi-Fi setup page offers this step (see [Accept the license](/guides/wifi-setup/#accept-the-license)). A device that went online another way, or whose setup page had no copy of the license to show, offers the same step in the settings: a **Read the license** card at the top, before **Create your login**, until the license is accepted. Setup finishes only after that, and the **Create your login** card says to accept the license first; the speech engine works all the while. A device that you installed yourself never shows the card.
 
-<!-- source: brain/teaport_brain/config_ui.py:926-991#37bf6c0b; brain/teaport_brain/config_ui.py:912-918#7c51670f; brain/teaport_brain/static/config.html:374#d26e338c; brain/teaport_brain/static/config.html:903-954#69d188eb -->
+<!-- source: brain/teaport_brain/config_ui.py:926-994#a329780a; brain/teaport_brain/config_ui.py:912-918#7c51670f; brain/teaport_brain/static/config.html:374#d26e338c; brain/teaport_brain/static/config.html:903-961#58e17d0c -->
 
 To accept the license in the settings, follow these steps:
 
@@ -94,11 +94,11 @@ To accept the license in the settings, follow these steps:
 2. In the **Read the license** card, read the license, type your email address, choose **Personal use** or **A business**, and select the checkbox that says you have read the engine license and accept it.
 3. Tap **I accept**. The card says that your acceptance is recorded.
 
-<!-- source: brain/teaport_brain/owner_license.py:33-59#8773e5ae; brain/teaport_brain/license_accept.py:10-30#c8bf822f -->
+<!-- source: brain/teaport_brain/owner_license.py:33-63#5034f415; brain/teaport_brain/license_accept.py:10-30#c8bf822f -->
 
 Until setup finishes, the card shows whose acceptance is recorded, with part of the email address hidden. If it isn't yours and the device has no login yet, open **Not you?**, and accept the license with your own email address: tap **Accept again**. After the login exists, only the login can replace it, through `sudo`. See [If the license is accepted with someone else's email address](/guides/wifi-setup/#if-the-license-is-accepted-with-someone-elses-email-address).
 
-<!-- source: brain/teaport_brain/static/config.html:903-954#69d188eb; brain/teaport_brain/license_accept.py:480-508#d03d93c6 -->
+<!-- source: brain/teaport_brain/static/config.html:903-961#58e17d0c; brain/teaport_brain/license_accept.py:482-510#d03d93c6 -->
 
 ## Connect your OpenRouter account
 
@@ -188,7 +188,7 @@ Restart the service that reads the file you changed. The table lists each config
 
 A change to `wifi-setup.env` needs no restart: the Wi-Fi setup unit reads the file each time it runs, and the unit runs only on request. To fix a new setup password in it and print it for a card, run `teaport setup-card --new-password`; see [teaport setup-card](/reference/cli/#teaport-setup-card).
 
-<!-- source: brain/teaport_brain/config_schema.toml:98-102#a13e1c84; cli/teaport:685-731#8760cc59 -->
+<!-- source: brain/teaport_brain/config_schema.toml:98-102#a13e1c84; cli/teaport:703-749#8760cc59 -->
 
 On the configuration page, the restart runs the same command two seconds later. The delay gives the brain time to answer the page before it replaces itself, and the timer survives the brain exiting.
 
@@ -234,7 +234,7 @@ teaport key set
 
 In a terminal on the device, the command asks for the key without showing it. It also reads the key from standard input, for example `teaport key set < key.txt`; over SSH, use that form, because without a terminal there is no prompt, and your own terminal shows the key as you type it. The next conversation uses the new key; the brain needs no restart. The [teaport key set](/reference/cli/#teaport-key-set) reference lists its options and exit statuses.
 
-<!-- source: brain/teaport_brain/provision.py:138-142,145-194#4d4c2267; cli/teaport:663-683#591dde97 -->
+<!-- source: brain/teaport_brain/provision.py:138-142,145-194#4d4c2267; cli/teaport:681-701#591dde97 -->
 
 ### In the configuration files
 

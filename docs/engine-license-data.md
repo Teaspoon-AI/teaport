@@ -123,6 +123,7 @@ conversations, and no email address or name. The Worker answers with the key,
 | `revoked_at`, `revoke_reason` | Empty. Set only by hand, to revoke the key (no renewal; and the revocation list, once it exists). | No |
 | `link_secret_hash` | An appliance key: SHA-256 of its link secret (migrations/0005), the 32 random bytes the Worker answers once, with the key's first issue, its move to a newer maker acceptance, or a link (each replaces it: every link rotates the secret). Not the secret, which only the box keeps (`/etc/teaport/license-link.secret`). Empty for other keys, and for appliance keys issued before 0005 (those are linked by hand). | No |
 | `link_secret_prev_hash` | An appliance key: during a link's handover, the hash of the secret the box presented, still valid until the box shows the new one (its next request, sent at once); then empty. | No |
+| `link_recovery_expires` | An appliance key: when support set a one-time recovery code as its secret (packaging/RELEASING.md), the code's end (UTC). The code links once, before it; the link empties this. Empty otherwise. | No |
 | `released_at` | Empty. Set only by hand, when the owner asks (by email) to free a personal key's device slot: the key no longer counts toward the cap or renews, and the device may get a new key. On a revoked row of any tier, it lifts the bar on the device. | No |
 
 A row holds no email address. The person behind a personal key is found through

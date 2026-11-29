@@ -118,7 +118,7 @@ origin is accepted. One whose origin is `null`, which some captive browsers send
 does a sandboxed frame on any site, is accepted only when the browser also says the post
 comes from the page itself.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:755-770#362b2378; brain/teaport_brain/wifi_setup.py:844-852#b08542fe -->
+<!-- source: brain/teaport_brain/wifi_setup.py:760-775#362b2378; brain/teaport_brain/wifi_setup.py:849-857#b08542fe -->
 
 The setup page answers only devices on the setup network itself, whose addresses are in
 its subnet (`10.42.0.0/24`). Listening on the setup address alone isn't enough: a device
@@ -128,7 +128,7 @@ mode. The page drops any connection from outside the subnet before it reads anyt
 The rule that sends port 80 to the page doesn't name the setup network's interface,
 because the code picks the Wi-Fi device when setup runs.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:597-616#30298a1c -->
+<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:600-619#30298a1c -->
 
 Teaspoon AI's provisioning, which runs outside this repository when it prepares a
 Teaspoon AI device for shipping, writes the marker, refuses a device that already has a
@@ -150,7 +150,7 @@ A device that ships ready to set up has its engine license key, but no one's acc
 
 Only that link records who owns the device: Teaspoon AI takes an acceptance from anyone, so the acceptance names no license key, and the device's owner is the acceptance that the device itself linked to its key, with its secret. No helper that the run user reaches writes, renames, or removes the license key, the revocation list `/etc/teaport/license-revocations.json`, or the link secret.
 
-<!-- source: brain/teaport_brain/license_accept.py:9-30#eded53ef; brain/teaport_brain/license_accept.py:57-66#9e4a5bc0; brain/teaport_brain/license_link.py:12-27#097421cb; brain/teaport_brain/license_link.py:90-94#3fe1d6ca -->
+<!-- source: brain/teaport_brain/license_accept.py:9-30#eded53ef; brain/teaport_brain/license_accept.py:57-66#9e4a5bc0; brain/teaport_brain/license_link.py:12-27#097421cb; brain/teaport_brain/license_link.py:102-106#3fe1d6ca -->
 
 ### The window before the link
 
@@ -158,7 +158,7 @@ Until the device links an acceptance to its key, software that runs as the run u
 
 The setup page and the settings show whose acceptance is recorded until setup finishes, with the part before the `@` hidden except for its first and last character, one `*` for each character in between, and the whole domain: `owner@example.com` shows as `o***r@example.com`, and a look-alike such as `ox@ex.com` shows as `o*@ex.com`. A domain with letters from another script shows in its ASCII form (`xn--...`). An address with an invisible, control, or compatibility character, such as a fullwidth letter or a Kelvin sign, is refused. This also refuses the zero-width joiner and non-joiner that some Persian and Indic domain names need: an accepted trade-off. The run user never sees the whole address there. The masked address is a hint, not a proof: another address with the same first and last character, the same length, and the same domain looks the same. When in doubt, the remedy is support.
 
-<!-- source: brain/teaport_brain/license_accept.py:14-27#28616033; brain/teaport_brain/license_accept.py:428-501#29120fe2 -->
+<!-- source: brain/teaport_brain/license_accept.py:14-27#28616033; brain/teaport_brain/license_accept.py:428-503#c20779ef -->
 
 The link needs the license key file and its link secret on the device. While a device doesn't hold both, nothing links and the setup marker stays: an acceptance recorded before the owner's login exists can be replaced until then, and after that only with `sudo`.
 
@@ -178,7 +178,15 @@ EOF
 sudo python3 /usr/lib/teaport/license_link.py link </dev/null
 ```
 
-Use `"owner_use": "business"` for a business. The link needs no record of the owner at Teaspoon AI: the device's link secret, which only root can read, is the proof. Every link replaces that secret, so a copy that someone made while they had root on the device, such as a previous owner, links nothing after the next link.
+Use `"owner_use": "business"` for a business. The link needs no record of the owner at Teaspoon AI: the device's link secret, which only root can read, is the proof. Every link replaces that secret, so a copy that someone made while they had root on the device, such as a previous owner, links nothing after the device's own next link.
+
+Before that link, the copy works as well as the device's own secret, and whoever links first wins: the holder of a copy can link the device to their acceptance, and the secret they then hold is no longer the device's. Nothing can tell a copy from the device itself, so the contest is made visible and recoverable. The device notices that its secret, which linked before, is refused, and says that its license link was lost: on the setup page, in the settings, in `teaport status`, and in its log. Support then decides who the owner is: from the sales record, a proof of purchase, or the owner's account of the device, with a documented purchase winning between two claimants. Support gives the verified owner a recovery code, valid for 24 hours and for one link. The owner signs in with their login and types the code at the prompt of:
+
+```bash
+sudo python3 /usr/lib/teaport/license_link.py link --recovery-code
+```
+
+The code links the device one time, and that link gives the device a new secret, so the copy then links nothing. Then the owner accepts the license with the earlier commands. Software that runs as the run user and stops the link helper in the middle of a link only keeps the device's previous secret valid for a while longer, and only the device and root hold that secret, so it gains nothing.
 
 <!-- source: brain/teaport_brain/license_accept.py:23-28#53a91465; brain/teaport_brain/license_link.py:45-51#bb9d2411 -->
 
@@ -205,7 +213,7 @@ Anyone who can reach the setup page or the settings can create the login first, 
   device itself, `http://127.0.0.1:7861/config`, needs no token, so any user or program
   on the device can create the login there.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:755-770#362b2378; brain/teaport_brain/config_ui.py:106-122#6e4abba8; brain/teaport_brain/config_ui.py:142-144#7c7d40df -->
+<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:760-775#362b2378; brain/teaport_brain/config_ui.py:106-122#6e4abba8; brain/teaport_brain/config_ui.py:142-144#7c7d40df -->
 
 The setup page makes the step required, so on a device set up through that page the
 window ends at setup. The exception is a create that fails because of the device, not
