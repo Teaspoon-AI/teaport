@@ -47,11 +47,11 @@ A device with a screen shows, under the title "Setup mode", the setup network's 
 
 Say "repeat" to hear the network's name, the password, and the address read out. A device without a screen reads them out straight away. Some phones open the page on their own after they join the setup network; if yours does not, use the address.
 
-<!-- source: brain/teaport_brain/wifi_voice.py:345-393#92babf91; brain/teaport_brain/wifi_voice.py:1093#d902fb7c; brain/teaport_brain/wifi_setup.py:905-917#5198d7ad; brain/teaport_brain/wifi_setup.py:1051-1068#29d0dfed; brain/teaport_brain/wifi_setup.py:138-140#4b966a03; brain/teaport_brain/wifi_setup.py:22-26#8149162a -->
+<!-- source: brain/teaport_brain/wifi_voice.py:345-393#92babf91; brain/teaport_brain/wifi_voice.py:1093#d902fb7c; brain/teaport_brain/wifi_setup.py:920-932#5198d7ad; brain/teaport_brain/wifi_setup.py:1068-1085#29d0dfed; brain/teaport_brain/wifi_setup.py:138-140#4b966a03; brain/teaport_brain/wifi_setup.py:22-26#8149162a -->
 
 If you start setup by voice, the screen shows its words in the language that the device speaks; if you start it another way, in English. After you pick your network on the setup page, the screens that follow are in the page's language. Network names appear as they are written. This depends on fonts for other scripts on the device: a device without them shows the words in English and drops the characters outside ASCII from a network's name, for example "Cafe" for "Café". If that changes the setup network's name and a QR code is on the screen, the screen shows "(scan the code)" in place of the name.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:637-641#ccf7af71; brain/teaport_brain/wifi_setup.py:789#3f54bcf1; brain/teaport_brain/wifi_setup.py:967-971#14cffbaa; brain/teaport_brain/wifi_setup.py:1060-1069#87626463; brain/teaport_brain/display.py:115-128,147-148#f3e8f797; brain/teaport_brain/wifi_setup.py:142-149#f5be084a; brain/teaport_brain/wifi_voice.py:781-786#cebe7db2 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:642-646#ccf7af71; brain/teaport_brain/wifi_setup.py:797#3f54bcf1; brain/teaport_brain/wifi_setup.py:982-986#14cffbaa; brain/teaport_brain/wifi_setup.py:1077-1086#87626463; brain/teaport_brain/display.py:115-128,147-148#f3e8f797; brain/teaport_brain/wifi_setup.py:142-149#f5be084a; brain/teaport_brain/wifi_voice.py:781-786#cebe7db2 -->
 
 The setup network uses WPA2. Its password is the one printed on the paper insert, stored on the device as `WIFI_SETUP_PASSWORD` in `/etc/teaport/wifi-setup.env`. Without that stored password, the device makes a fresh random one for each run: twelve characters in three groups of four, for example `k7mq-x4tn-p9wr`, lowercase letters and digits without look-alikes or sound-alikes (no 0 or o, no 1, l or i, no q). The hyphens are part of the password; type it as the screen shows it. The screen shows it, and the device reads it out, character by character with "dash" between the groups, when it has no screen or you say "repeat". A password for the paper insert should use the same grouped form: `teaport setup-card --new-password` makes one, stores it, and prints what goes on the insert (see [teaport setup-card](/reference/cli/#teaport-setup-card)).
 
@@ -61,7 +61,7 @@ The setup network uses WPA2. Its password is the one printed on the paper insert
 
 On a device that ships ready to set up, such as a Teaspoon AI device, the setup page has a **Read the license** step before **Create your login**. It shows the full text of the engine license, the license of the device's speech engine. Setup finishes only after you accept it: the page doesn't connect to your Wi-Fi network until you do. Nothing else waits for it: the speech engine works from the start, under the license key that the device shipped with. A device that you installed yourself never shows this step, because you accepted the license when you ran the installer.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:52-61#2a8fe07b; brain/teaport_brain/wifi_setup.py:391-416#b5eef78f; brain/teaport_brain/owner_license.py:12-13#cd6cbfcb -->
+<!-- source: brain/teaport_brain/wifi_setup.py:52-61#2a8fe07b; brain/teaport_brain/wifi_setup.py:391-421#d6f1da3f; brain/teaport_brain/owner_license.py:12-13#cd6cbfcb -->
 
 To accept the license on the setup page, follow these steps:
 
@@ -70,9 +70,13 @@ To accept the license on the setup page, follow these steps:
 3. Select the checkbox that says you have read the engine license and accept it.
 4. Tap **Connect** with your Wi-Fi choice.
 
-The setup network has no internet, so the device keeps your acceptance and sends it to Teaspoon AI itself after it is online, within about 15 minutes. Teaspoon AI records your email address, the license version and the exact text that you accepted, and a hash of the device's serial number. Then the device links your acceptance to its license key. The device keeps its own copy of the record, readable only by root, as [The engine's license](/reference/licenses/#the-engines-license) describes.
+The setup network has no internet, so the device keeps your acceptance and sends it to Teaspoon AI itself after it is online, within about 15 minutes. Teaspoon AI records your email address, the license version and the exact text that you accepted, and a hash of the device's serial number. The device keeps its own copy of the record, readable only by root, as [The engine's license](/reference/licenses/#the-engines-license) describes.
 
-<!-- source: brain/teaport_brain/license_accept.py:10-13,22-27,29-38,40-48#ecb8ee6a; packaging/deb/teaport-license-owner.timer:12-13#8d460fc9; brain/teaport_brain/license_link.py:9-14#fa62aeb4 -->
+<!-- source: brain/teaport_brain/license_accept.py:10-13,26-31,33-42,49-52#562ff085; packaging/deb/teaport-license-owner.timer:12-13#8d460fc9 -->
+
+Then the device links your acceptance to its license key, which records you with Teaspoon AI as the device's owner. It can do that only when it holds its license key file and the link secret that came with it. While a device doesn't hold both, your acceptance stays recorded but not linked, and the device links it as soon as it has them. Setup is finished when the link is made.
+
+<!-- source: brain/teaport_brain/license_link.py:5-15#9af1cd84; brain/teaport_brain/license_link.py:34-37#7fc5e06d -->
 
 If the device doesn't accept the form, it doesn't start the join: the setup page comes back with the reason at the top:
 
@@ -82,21 +86,25 @@ If the device doesn't accept the form, it doesn't start the join: the setup page
 
 If the device has no copy of the license to show, the step says that you read and accept it in the settings after the device is online, and the device connects without it. See [Accept the license in the settings](/guides/configuration/#accept-the-license-in-the-settings).
 
-<!-- source: brain/teaport_brain/wifi_setup.py:809-812,843-854#5fe787a0; brain/teaport_brain/owner_license.py:47-59#5ee3c2df -->
+<!-- source: brain/teaport_brain/wifi_setup.py:817-823,856-869#ba5dc31d; brain/teaport_brain/owner_license.py:54-66#5ee3c2df -->
 
-You accept the license one time per setup. To change the email address that you gave, contact Teaspoon AI. When the device changes owners, the new owner accepts the license during their own setup.
+### If the license is accepted with someone else's email address
 
-<!-- source: brain/teaport_brain/license_accept.py:14-18#26a90de8 -->
+Until the device links the acceptance to its key, the step shows whose it is, with the email address partly hidden, for example `o***@e***.com`. If that isn't your address, someone or something on the device accepted the license before you. To put your own acceptance in its place, type your email address in the step, select the checkbox, and tap **Connect**. After the link, the step goes away, and only a new setup changes the acceptance; if it isn't yours, contact Teaspoon AI. [Security model](/reference/security/#the-owners-acceptance-of-the-engine-license) describes this window.
+
+<!-- source: brain/teaport_brain/license_accept.py:14-22#85413950; brain/teaport_brain/license_accept.py:373-414#d50b35d7; brain/teaport_brain/wifi_setup.py:817-823#77fad73e -->
+
+To change the email address after the link, contact Teaspoon AI. When the device changes owners, the new owner accepts the license during their own setup.
 
 ## Create your login
 
 On a device that ships ready to set up, such as a Teaspoon AI device, the setup page has a **Create your login** step under the Wi-Fi password. The login lets you sign in to the device from a computer, with SSH, and run administrator commands with `sudo`. Its username is always `teaport`; you choose only the password. On a Teaspoon AI device, nobody can sign in until you create it. A device that you installed yourself never shows this step.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:37-51#de9e3f82; brain/teaport_brain/wifi_setup.py:374-390#a9c80e12; brain/teaport_brain/wifi_setup.py:1014#ad104058 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:37-51#de9e3f82; brain/teaport_brain/wifi_setup.py:374-390#a9c80e12; brain/teaport_brain/wifi_setup.py:1029#ad104058 -->
 
 The step is required while the device has no login: the page doesn't connect to your Wi-Fi network until the login is created. If the device can't reach the helper that creates the login, the page shows no step, and the device still connects. If the helper fails because of a problem on the device, not with your password, the page says that you can connect now: from then on, until setup mode ends, you can leave the login fields empty and tap **Connect**. After a failure like that, the settings offer the step later, as [Create your login in the settings](/guides/configuration/#create-your-login-in-the-settings) shows. If the step appears in neither place, see [You can't sign in to the device](/guides/troubleshooting/#you-cant-sign-in-to-the-device).
 
-<!-- source: brain/teaport_brain/wifi_setup.py:802-823#55e6e9f5; brain/teaport_brain/owner_login.py:99-103#3acb30a5 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:810-834#b4e559af; brain/teaport_brain/owner_login.py:99-103#3acb30a5 -->
 
 To create your login on the setup page, follow these steps:
 
@@ -112,7 +120,7 @@ ssh teaport@DEVICE_NAME.local
 
 Replace `DEVICE_NAME` with the device's name, for example `teaport`. `sudo` asks for the same password.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:758-823#1f240a68; brain/teaport_brain/wifi_setup.py:856-867#c77b64d7; brain/teaport_brain/login_apply.py:84-87,108-109#1dd88d3a; brain/teaport_brain/login_apply.py:149-160#020cf4bc; brain/teaport_brain/login_apply.py:250-254#57a7a7ce -->
+<!-- source: brain/teaport_brain/wifi_setup.py:766-834#ff93a24c; brain/teaport_brain/wifi_setup.py:871-882#c77b64d7; brain/teaport_brain/login_apply.py:84-87,108-109#1dd88d3a; brain/teaport_brain/login_apply.py:149-160#020cf4bc; brain/teaport_brain/login_apply.py:250-254#57a7a7ce -->
 
 If the device can't create the login, it doesn't start the join: the setup page comes back with the reason at the top, and the device stays in setup mode. Type your Wi-Fi password and both login passwords again:
 
@@ -120,7 +128,7 @@ If the device can't create the login, it doesn't start the join: the setup page 
 - If the page says that the device already has a login: the step goes away. Tap **Connect** again for the Wi-Fi alone. If you didn't create that login, see [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login).
 - If the page says that it couldn't create your login and that you can connect now: try again, or leave the login fields empty and tap **Connect**, and create the login later in the settings. The next try usually finishes one that stopped partway. If the device then says that it already has a login, or the step doesn't come back, see [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login).
 
-<!-- source: brain/teaport_brain/wifi_setup.py:758-823#1f240a68; brain/teaport_brain/owner_login.py:52-69#622d193b; brain/teaport_brain/login_apply.py:16-28#47ab3ecd -->
+<!-- source: brain/teaport_brain/wifi_setup.py:766-834#ff93a24c; brain/teaport_brain/owner_login.py:52-69#622d193b; brain/teaport_brain/login_apply.py:16-28#47ab3ecd -->
 
 ## Connect your AI account
 
@@ -132,13 +140,13 @@ Signing in to OpenRouter instead of pasting a key does not work in setup mode: n
 
 <!-- source: brain/teaport_brain/wifi_setup.py:340-359#9c83724e -->
 
-<!-- source: brain/teaport_brain/wifi_setup.py:334-337#85aa669c; brain/teaport_brain/wifi_setup.py:981-994#3ae9aa03; brain/teaport_brain/wifi_setup.py:1139-1142#69a63eeb; brain/teaport_brain/wifi_voice.py:123-134#457019ed; systemd/teaport-wifi-setup.service.in:38-42#ddd3d10e -->
+<!-- source: brain/teaport_brain/wifi_setup.py:334-337#85aa669c; brain/teaport_brain/wifi_setup.py:996-1009#3ae9aa03; brain/teaport_brain/wifi_setup.py:1156-1159#69a63eeb; brain/teaport_brain/wifi_voice.py:123-134#457019ed; systemd/teaport-wifi-setup.service.in:38-42#ddd3d10e -->
 
 ## If the device connects
 
 The page tells you that the device is joining your network, so switch your phone back to it. The device leaves setup mode and says that it is connected to your network and online again; a screen shows "Connected to" and the network's name under the title "Wi-Fi" for a few seconds.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:481-493#4344163d; brain/teaport_brain/wifi_voice.py:988-993#799aa40d; brain/teaport_brain/wifi_setup.py:1094-1096#534563de -->
+<!-- source: brain/teaport_brain/wifi_setup.py:486-498#4344163d; brain/teaport_brain/wifi_voice.py:988-993#799aa40d; brain/teaport_brain/wifi_setup.py:1111-1113#534563de -->
 
 ## If the join fails
 
@@ -162,7 +170,7 @@ sudo systemctl stop teaport-wifi-setup
 
 The device takes the setup network down, undoes a half-finished join, and restores the previous connection.
 
-<!-- source: systemd/teaport-wifi-setup.service.in:72-74#70ebb3ad; brain/teaport_brain/wifi_setup.py:998#21bb505f -->
+<!-- source: systemd/teaport-wifi-setup.service.in:72-74#70ebb3ad; brain/teaport_brain/wifi_setup.py:1013#21bb505f -->
 
 ## What's next
 

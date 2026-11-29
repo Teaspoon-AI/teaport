@@ -43,11 +43,11 @@ The installer records your acceptance with Teaspoon AI, together with the licens
 
 To accept without the prompt, name the version you read: `--accept-eula=<version>`, with the version the license's title names, and give `--email`, plus `--license-id` for licensed use. A bare `--accept-eula`, or another version, stops the installer.
 
-<!-- source: THIRD_PARTY_LICENSES.md:3-5#1e314cfb; install.sh:126,153-163,421-453,546-662#c33fd61f; worker/src/index.js:294-300,346-351#290d30f9; install.sh:494-505#bffd8d4a -->
+<!-- source: THIRD_PARTY_LICENSES.md:3-5#1e314cfb; install.sh:126,153-163,421-453,546-662#c33fd61f; worker/src/index.js:295-301,347-352#290d30f9; install.sh:494-505#bffd8d4a -->
 
-On a device that ships ready to set up, such as a Teaspoon AI device, Teaspoon AI installs the engine before the device ships, and you accept the engine license during setup instead, on the setup page or in the settings (see [Accept the license](/guides/wifi-setup/#accept-the-license)). The device records your acceptance with Teaspoon AI: your email address, the license version and the exact text you accepted, and a hash of the device's serial number, the same one Teaspoon AI recorded when it installed the device. The acceptance is for use under the license key that the device shipped with, and Teaspoon AI links it to that key. The device keeps the same record in `eula-accepted.json`, so a later installer run or `teaport update` doesn't ask again. Until you accept, only setup waits; the engine works under the device's license key.
+On a device that ships ready to set up, such as a Teaspoon AI device, Teaspoon AI installs the engine before the device ships, and you accept the engine license during setup instead, on the setup page or in the settings (see [Accept the license](/guides/wifi-setup/#accept-the-license)). The device records your acceptance with Teaspoon AI: your email address, the license version and the exact text you accepted, and a hash of the device's serial number, the same one Teaspoon AI recorded when it installed the device. The acceptance itself names no license key: the device links it to its license key afterwards, with a secret that only the device holds, and that link is what records you as the device's owner. The device keeps the same record in `eula-accepted.json`, so a later installer run or `teaport update` doesn't ask again. Until you accept, only setup waits; the engine works under the device's license key.
 
-<!-- source: brain/teaport_brain/license_accept.py:22-27,40-48#d6996dc3; brain/teaport_brain/license_link.py:1-14#05ede6c8; install.sh:66-73#0a20eb5f -->
+<!-- source: brain/teaport_brain/license_accept.py:26-31,49-56#ba2d31ee; brain/teaport_brain/license_link.py:1-15#f5c3a39b; install.sh:66-73#0a20eb5f -->
 
 ## The LGPL libraries
 

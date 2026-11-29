@@ -24,7 +24,7 @@ environment. The `teaport-brain` package installs the helpers, and
 | `config_apply.py` | Write one of the settings files in `/etc/teaport/`, and restart or stop a teaport service. |
 | `wifi_apply.py` | Change the Wi-Fi: the setup network, joining a Wi-Fi network, and putting the old one back. It takes Wi-Fi requests only. |
 | `login_apply.py` | Create the owner's login, one time only, on a device that ships ready to set up. |
-| `license_accept.py` | Record the owner's acceptance of the engine license, from the email address they typed, one time only, while setup is unfinished. |
+| `license_accept.py` | Record the owner's acceptance of the engine license, from the email address they typed, while setup is unfinished: one time, or again in place of the first until it is linked. |
 | `license_link.py` | Link the recorded acceptance to the device's license key, while setup is unfinished. |
 
 Each helper refuses any request outside that list. A helper that takes a password reads
@@ -118,7 +118,7 @@ origin is accepted. One whose origin is `null`, which some captive browsers send
 does a sandboxed frame on any site, is accepted only when the browser also says the post
 comes from the page itself.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:741-756#362b2378; brain/teaport_brain/wifi_setup.py:827-835#b08542fe -->
+<!-- source: brain/teaport_brain/wifi_setup.py:749-764#362b2378; brain/teaport_brain/wifi_setup.py:838-846#b08542fe -->
 
 The setup page answers only devices on the setup network itself, whose addresses are in
 its subnet (`10.42.0.0/24`). Listening on the setup address alone isn't enough: a device
@@ -128,7 +128,7 @@ mode. The page drops any connection from outside the subnet before it reads anyt
 The rule that sends port 80 to the page doesn't name the setup network's interface,
 because the code picks the Wi-Fi device when setup runs.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:586-605#30298a1c -->
+<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:591-610#30298a1c -->
 
 Teaspoon AI's provisioning, which runs outside this repository when it prepares a
 Teaspoon AI device for shipping, writes the marker, refuses a device that already has a
@@ -141,14 +141,24 @@ these steps; the helper only relies on the marker.
 
 ## The owner's acceptance of the engine license
 
-A device that ships ready to set up has its engine license key, but no one's acceptance of the engine license: the owner accepts it during setup. The run user must not be able to put someone else's acceptance on the device, so neither helper takes an acceptance ID:
+A device that ships ready to set up has its engine license key, but no one's acceptance of the engine license: the owner accepts it during setup. The run user must not be able to put an acceptance on the device that the owner didn't see, so neither helper takes an acceptance ID, and both talk only to Teaspoon AI's license server at `https://get.teaspoon.tech/api`, which is built into them. They ignore any other address in the installed release manifest or in a record on the device, and send nothing to it.
 
-- `license_accept.py` takes the owner's email address and the hash of the license text the page showed, nothing else. It sends the acceptance to Teaspoon AI itself, and records the ID that Teaspoon AI returns in `/var/lib/teaport/eula-accepted.json`, which only root can write. Offline, it keeps the email address in `/var/lib/teaport/eula-queued.json`, also root's, and sends it after the device is online. It works only while the setup marker `/var/lib/teaport-owner/license-pending` is there, and one time only: an acceptance that is recorded or waiting is never replaced through it.
+<!-- source: brain/teaport_brain/license_accept.py:44-47#649cfed7; brain/teaport_brain/license_link.py:29-31#1cffbc65 -->
+
+- `license_accept.py` takes the owner's email address and the hash of the license text that the page showed. It sends the acceptance to Teaspoon AI itself, and records the ID that Teaspoon AI returns in `/var/lib/teaport/eula-accepted.json`, which only root can write. Offline, it keeps the email address in `/var/lib/teaport/eula-queued.json`, also root's, and sends it after the device is online. It works only while the setup marker `/var/lib/teaport-owner/license-pending` is there. It replaces an acceptance that is recorded or waiting only when the request asks for that, and only until the acceptance is linked.
 - `license_link.py` takes nothing. It reads the recorded acceptance, the license key `/etc/teaport/license.json`, and the link secret `/etc/teaport/license-link.secret`, which only root can read, and asks Teaspoon AI to link the acceptance to the key. The key file holds no secret, and the run user can read it, so the secret is what proves that the request comes from the device. For the run user, the helper works only while the setup marker is there; linking removes it. The settings' phone session can't stand in: it is signed with a key that the run user can read. Root, and an administrator who signs in and runs it with `sudo`, can always run it.
 
-So software that runs as the run user can at worst link the device again to the acceptance that it already has. Before the owner accepts, it could accept first, with another email address, as with the login; see [The known window](#the-known-window). No helper that the run user reaches writes, renames, or removes the license key, the revocation list `/etc/teaport/license-revocations.json`, or the link secret.
+Only that link records who owns the device: Teaspoon AI takes an acceptance from anyone, so the acceptance names no license key, and the device's owner is the acceptance that the device itself linked to its key, with its secret. No helper that the run user reaches writes, renames, or removes the license key, the revocation list `/etc/teaport/license-revocations.json`, or the link secret.
 
-<!-- source: brain/teaport_brain/license_accept.py:9-27#5269ff9f; brain/teaport_brain/license_link.py:9-26#21609f94; brain/teaport_brain/license_link.py:64-67#1144ddfe -->
+<!-- source: brain/teaport_brain/license_accept.py:9-25#0829f965; brain/teaport_brain/license_accept.py:52-56#464545b1; brain/teaport_brain/license_link.py:12-27#097421cb; brain/teaport_brain/license_link.py:82-85#1144ddfe -->
+
+### The window before the link
+
+Until the device links an acceptance to its key, software that runs as the run user, such as a compromised agent, can accept the license first, with any email address, or put its own acceptance in place of the owner's. The setup page and the settings show whose acceptance is recorded, with the email address partly hidden, for example `o***@e***.com`, and offer to accept again in its place, so the owner can see an acceptance that isn't theirs and replace it. After the link, nothing on the device replaces it; only a new setup, or Teaspoon AI by hand, does. Software that runs as the run user can then at worst link the device again to the acceptance that it already has.
+
+The link needs the license key file and its link secret on the device. While a device doesn't hold both, nothing links, the setup marker stays, and the window stays open: on such a device the acceptance can be replaced for as long as setup is unfinished. The settings and the setup page keep showing whose it is.
+
+<!-- source: brain/teaport_brain/license_accept.py:14-22#85413950; brain/teaport_brain/license_accept.py:398-414#6510e6f7; brain/teaport_brain/license_link.py:33-35#d6d5b1b6 -->
 
 ## The known window
 
@@ -171,7 +181,7 @@ Anyone who can reach the setup page or the settings can create the login first, 
   device itself, `http://127.0.0.1:7861/config`, needs no token, so any user or program
   on the device can create the login there.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:741-756#362b2378; brain/teaport_brain/config_ui.py:106-122#6e4abba8; brain/teaport_brain/config_ui.py:142-144#7c7d40df -->
+<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:749-764#362b2378; brain/teaport_brain/config_ui.py:106-122#6e4abba8; brain/teaport_brain/config_ui.py:142-144#7c7d40df -->
 
 The setup page makes the step required, so on a device set up through that page the
 window ends at setup. The exception is a create that fails because of the device, not

@@ -114,7 +114,7 @@ conversations, and no email address or name. The Worker answers with the key,
 | `kid` | Which signing key signed it last, such as `prod-online-2026-12` | No |
 | `engine_major` | The engine major version it is for | No |
 | `issued_at`, `expires_at` | When it was signed, and (personal keys) when it expires, a year later. As in the key file. | Yes, with the rest |
-| `acceptance_id` | A personal key: the acceptance it was last issued or renewed under. An appliance key: empty until its owner's acceptance is linked to it (`POST /api/license/link`, "Linking the owner"), then that acceptance's id; a later link (a resale) replaces it. | The link to the person |
+| `acceptance_id` | A personal key: the acceptance it was last issued or renewed under. An appliance key: empty until its owner's acceptance is linked to it (`POST /api/license/link`, "Linking the owner"), then that acceptance's id; a later link (a resale) replaces it, and a move to a newer maker acceptance empties it. The only record of an appliance's owner. | The link to the person |
 | `maker_id` | An appliance key: the maker acceptance that holds it now (it moves when the box is provisioned again) | As "The factory's rows" |
 | `first_maker_id` | An appliance key: the maker acceptance it was first issued under. A move never changes it; a leak's cleanup sorts keys by it. | As "The factory's rows" |
 | `created_at`, `signed_at` | When it was first issued, and last signed (an issue, a repeat or a renewal) | Yes, with the rest |
@@ -206,25 +206,38 @@ text, type their email address and tick that they accept. The box (a root helper
 holds what any acceptance holds, with these values: `method` `tty`, `installer` `setup:` and
 the brain's revision, `device_id` the appliance serial's hash (the same as its maker
 acceptance's, "The factory's rows"; a box without an appliance serial sends the machine id's,
-as `install.sh` does), and `use` `licensed` with the box's appliance key's `license_id` as
-`license_id` (a box without an appliance key: `personal`). Offline (the setup page has no
-internet), the box keeps the email until it is online, then sends it; the row's
-`created_at`, `ip` and `country` are then those of that later request. The owner accepts once
-per setup; a resale is a new setup, whose acceptance is a new row.
+as `install.sh` does), and `use` `personal` with no `license_id` (the one use
+`POST /api/accept` takes without one). The box's appliance key's `license_id` is never sent
+with it: `POST /api/accept` is open to anyone and cannot check it, so it would make
+`acceptances.license_id` a link between an email address and a key that anyone could claim.
+The request goes to `https://get.teaspoon.tech/api` only, which the box's helpers have built
+in. Offline (the setup page has no internet), the box keeps the email until it is online,
+then sends it; the row's `created_at`, `ip` and `country` are then those of that later
+request. The owner accepts once per setup, or again in place of the first ("Not you?", while
+the box shows that acceptance's email masked) until it is linked; each is a row of its own,
+and only the linked one is the owner's. A resale is a new setup, whose acceptance is a new
+row.
 
 ## Linking the owner
 
 The appliance key holds no personal data, so its owner is recorded against it instead:
-`POST /api/license/link`, from the box (`license_link.py`, as root), with the owner's
+`POST /api/license/link`, from the box (`license_link.py`, as root, to
+`https://get.teaspoon.tech/api` only), with the owner's
 acceptance `id`, the key's `license_id` and `device`, and the box's link secret. The Worker
 checks the secret against `link_secret_hash` (the key file holds no secret, and the box's
 agent can read it), and the acceptance as `/api/token` does, then writes the acceptance's
 `id` into the key's `acceptance_id`. Nothing else is written: no IP address, country, user
 agent or time of the link is stored (Workers Logs may still keep them, below). A link to the
 acceptance already linked changes nothing; a link to another (a resale: the new owner's
-setup) replaces it, so the row then leads to the new owner only. The previous owner's
-acceptance row stays, for its own retention. A box whose link secret was lost (a reflash)
-is linked by hand, through support.
+setup) replaces it, so the row then leads to the new owner only. A box provisioned again at
+the factory (its key moved to a new maker acceptance, with a new link secret) is unlinked by
+the move: `acceptance_id` is emptied, and the next owner links it at their setup. The
+previous owner's acceptance row stays, for its own retention. A box whose link secret was
+lost (a reflash) is linked by hand, through support.
+
+`licenses.acceptance_id`, set only by this link, is the only record of who owns an appliance:
+the link alone proves that the box itself asked (its secret). An acceptance row says only who
+accepted the license; any `license_id` or `device_id` in it is what the request said.
 
 ## What is not stored
 
@@ -266,8 +279,8 @@ beyond its `license_id` and `device`. It leaves the box only as those two ids, i
 renewal or a link. Beside it, `/etc/teaport/license-link.secret` (root's, 0600), the link
 secret: it leaves the box only in `POST /api/license/link`.
 A factory box's owner's acceptance at setup is kept in the same receipt,
-`/var/lib/teaport/eula-accepted.json` (`"method": "setup"`, the `id`, the email, the use and
-the key's `license_id`), with the accepted text beside it, which the factory install keeps
+`/var/lib/teaport/eula-accepted.json` (`"method": "setup"`, the `id`, the email and the
+use), with the accepted text beside it, which the factory install keeps
 there for the setup page. While the box is offline, the email waits in
 `/var/lib/teaport/eula-queued.json` (root's, 0600) and is removed once sent. After the link,
 `/var/lib/teaport/license-link.json` (root's, 0600) holds the acceptance `id` and the
