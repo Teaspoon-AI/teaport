@@ -715,6 +715,62 @@ def test_check_on_a_fresh_box_needs_no_etc_teaport(tmp_path):
     assert not [n for n in os.listdir(box.state) if n.startswith(".license-check")]
 
 
+@pytest.mark.parametrize("where", ["chmod", "_staged"])
+def test_a_failing_check_leaves_no_directory(tmp_path, monkeypatch, where):
+    # A failure anywhere after mkdtemp (ENOSPC, I/O) leaves no .license-check.* behind, and
+    # is said as the error it is (exit 1).
+    box = _box(tmp_path)
+    f = tmp_path / "k.json"
+    f.write_text(json.dumps(_doc("commercial")))
+    if where == "chmod":
+        real = os.chmod
+
+        def chmod(path, mode, *a, **k):
+            if os.path.basename(str(path)).startswith(lk.SCRATCH_PREFIX):
+                raise OSError(28, "No space left on device")
+            return real(path, mode, *a, **k)
+        monkeypatch.setattr(lk.os, "chmod", chmod)
+    else:
+        def staged(*a, **k):
+            raise OSError(5, "Input/output error")
+        monkeypatch.setattr(lk, "_staged", staged)
+    rc = lk.main(["check", "--file", str(f)], box=box)
+    monkeypatch.undo()
+    assert rc == 1, rc
+    assert not [n for n in os.listdir(box.state) if n.startswith(lk.SCRATCH_PREFIX)]
+
+
+def test_a_refusal_keeps_exit_2_when_the_clean_up_fails(tmp_path, monkeypatch):
+    # The staged copy cannot be removed (EIO): the refusal is still exit 2; the directory it
+    # could not empty is swept by the next check.
+    box = _box(tmp_path)
+    f = tmp_path / "k.json"
+    f.write_text(json.dumps(_doc("commercial", device=OTHER_DEVICE)))
+    real = os.unlink
+
+    def unlink(path, *a, **k):
+        if os.path.basename(str(path)) == lk.STAGED:
+            raise OSError(5, "Input/output error")
+        return real(path, *a, **k)
+    monkeypatch.setattr(lk.os, "unlink", unlink)
+    rc = lk.main(["check", "--file", str(f)], box=box)
+    monkeypatch.undo()
+    assert rc == 2
+    assert lk.main(["check", "--file", str(f)], box=box) == 2
+    assert [n for n in os.listdir(box.state) if n.startswith(lk.SCRATCH_PREFIX)] == []
+
+
+def test_a_stale_check_directory_is_swept(tmp_path):
+    box = _box(tmp_path)
+    stale = os.path.join(box.state, lk.SCRATCH_PREFIX + "abc123")
+    os.makedirs(stale)
+    open(os.path.join(stale, lk.STAGED), "w").write("{}")
+    f = tmp_path / "k.json"
+    f.write_text(json.dumps(_doc("commercial")))
+    assert lk.main(["check", "--file", str(f)], box=box) == 0
+    assert not [n for n in os.listdir(box.state) if n.startswith(lk.SCRATCH_PREFIX)]
+
+
 def test_check_writes_nothing(tmp_path):
     box = _box(tmp_path)
     f = tmp_path / "k.json"

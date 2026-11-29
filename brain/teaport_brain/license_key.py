@@ -75,6 +75,7 @@ import json
 import os
 import pwd
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -390,19 +391,32 @@ def _staged(box: Box, data: bytes, directory: str | None = None) -> str:
     reads it as the engine will), for the engine to check before it goes in place; in
     `directory` instead for a check alone."""
     staged = os.path.join(directory or os.path.dirname(box.license_path), STAGED)
-    try:
-        os.unlink(staged)
-    except FileNotFoundError:
-        pass
+    _unstage(staged)   # a stale one; _write_new's rename replaces it anyway
     _write_new(staged, data, 0o640, 0, box.gid(), box.root)
     return staged
 
 
 def _unstage(staged: str) -> None:
+    """Best effort, in a finally: never masks the error the block raised."""
     try:
         os.unlink(staged)
-    except FileNotFoundError:
+    except OSError:
         pass
+
+
+SCRATCH_PREFIX = ".license-check."
+
+
+def _sweep_scratch(box: Box) -> None:
+    """Remove check directories a killed run left in the state directory. Called under the
+    lock, which every check holds while its directory exists: any one there now is stale."""
+    try:
+        names = os.listdir(box.state)
+    except OSError:
+        return
+    for name in names:
+        if name.startswith(SCRATCH_PREFIX):
+            shutil.rmtree(os.path.join(box.state, name), ignore_errors=True)
 
 
 def put_license(box: Box, doc: dict, held_ok: bool) -> tuple[bool, dict]:
@@ -795,14 +809,16 @@ def install(box: Box, path: str, apply: bool = True) -> dict:
         # A check alone stages in a directory of its own in the state directory (root's,
         # 0750 to the engine's group), never in /etc/teaport: on a fresh box a run checks
         # before anything has made /etc/teaport, and an aborted run leaves it as it was.
-        scratch = None
-        if not apply:
-            scratch = tempfile.mkdtemp(prefix=".license-check.", dir=box.state)
-            os.chmod(scratch, 0o750)
-            if box.root:
-                os.chown(scratch, 0, box.gid())
-        staged = _staged(box, data, scratch)
+        # A run killed with its directory in place (SIGKILL, a power cut) left it: gone now.
+        _sweep_scratch(box)
+        scratch = staged = None
         try:
+            if not apply:
+                scratch = tempfile.mkdtemp(prefix=SCRATCH_PREFIX, dir=box.state)
+                os.chmod(scratch, 0o750)
+                if box.root:
+                    os.chown(scratch, 0, box.gid())
+            staged = _staged(box, data, scratch)
             v, fields = verdict(box, staged)
             if v == "unknown":
                 raise CannotCheck("this engine cannot check a license file (an engine before license keys): "
@@ -814,9 +830,12 @@ def install(box: Box, path: str, apply: bool = True) -> dict:
                 os.replace(staged, box.license_path)
                 _sync_dir(os.path.dirname(box.license_path))
         finally:
-            _unstage(staged)
+            # Whatever failed, and however: nothing left behind, and the error raised stays
+            # the one this says (a refusal is exit 2, not an OSError of the clean-up's).
+            if staged:
+                _unstage(staged)
             if scratch:
-                os.rmdir(scratch)
+                shutil.rmtree(scratch, ignore_errors=True)
         what = f"{fields.get('License id', '?')} ({fields.get('Tier', '?')}), expires {fields.get('Expires', '?')}"
         if not apply:
             return {"state": VALID, "license_id": fields.get("License id"), "message": f"valid here: {what}"}
