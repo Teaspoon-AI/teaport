@@ -126,6 +126,45 @@ contents:
       owner: root
       group: root
 
+  # The owner's license helpers, the same way (#465): license_accept.py records the owner's
+  # acceptance at setup (the email only; it makes POST /api/accept itself), license_link.py
+  # puts it on the box's appliance key. Each works only while setup is unfinished, for the
+  # run user.
+  - src: brain/teaport_brain/license_accept.py
+    dst: /usr/lib/teaport/license_accept.py
+    file_info:
+      mode: 0o755
+      owner: root
+      group: root
+
+  - src: brain/teaport_brain/license_link.py
+    dst: /usr/lib/teaport/license_link.py
+    file_info:
+      mode: 0o755
+      owner: root
+      group: root
+
+  # Their retry, as root: an acceptance queued offline sent once online, then linked. The
+  # timer is enabled by the package itself (the link below), on every box; the service runs
+  # only where there is something to do (its conditions).
+  - src: packaging/deb/teaport-license-owner.service
+    dst: /usr/lib/systemd/system/teaport-license-owner.service
+    file_info:
+      mode: 0o644
+      owner: root
+      group: root
+
+  - src: packaging/deb/teaport-license-owner.timer
+    dst: /usr/lib/systemd/system/teaport-license-owner.timer
+    file_info:
+      mode: 0o644
+      owner: root
+      group: root
+
+  - src: /usr/lib/systemd/system/teaport-license-owner.timer
+    dst: /usr/lib/systemd/system/timers.target.wants/teaport-license-owner.timer
+    type: symlink
+
   # The Wi-Fi setup polkit rule's template: sudoers-sync rewrites a rule an earlier
   # install rendered (which granted more) from it, with no install.sh run needed.
   - src: packaging/wifi-setup/50-teaport-wifi-setup.rules.in

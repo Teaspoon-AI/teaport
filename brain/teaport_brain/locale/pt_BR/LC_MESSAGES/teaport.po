@@ -861,3 +861,90 @@ msgstr "O Teaport não conseguiu criar seu login. Tente de novo."
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "O Teaport não conseguiu criar seu login. Você pode se conectar agora e criá-lo depois, em Configurações."
 
+# The owner's license (#465): the setup page's step and the Settings card (owner_license.py).
+msgid "Read the license"
+msgstr "Leia a licença"
+
+msgid "Teaport's speech engine comes with the Teaport Engine License. Read it, then accept it to finish setting up Teaport."
+msgstr "O mecanismo de voz do Teaport vem com a Teaport Engine License. Leia e aceite a licença para terminar de configurar o Teaport."
+
+msgid "Your email address"
+msgstr "Seu endereço de e-mail"
+
+msgid "Teaspoon AI records who accepted the license, with this address."
+msgstr "A Teaspoon AI registra quem aceitou a licença, com este endereço."
+
+msgid "I have read the Teaport Engine License and I accept it."
+msgstr "Li a Teaport Engine License e a aceito."
+
+msgid "I accept"
+msgstr "Aceito"
+
+msgid "Recording your acceptance…"
+msgstr "Registrando sua aceitação…"
+
+msgid "Thank you. Your acceptance of the license is recorded."
+msgstr "Obrigado. Sua aceitação da licença foi registrada."
+
+msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
+msgstr "Obrigado. O Teaport registra sua aceitação com a Teaspoon AI assim que estiver online."
+
+msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "Você vai ler e aceitar a Teaport Engine License em Configurações assim que o Teaport estiver online."
+
+msgid "Tick the box to accept the license."
+msgstr "Marque a caixa para aceitar a licença."
+
+msgid "Enter your email address."
+msgstr "Digite seu endereço de e-mail."
+
+msgid "The license is already accepted on this Teaport."
+msgstr "A licença já foi aceita neste Teaport."
+
+msgid "Accepting the license isn't available on this Teaport."
+msgstr "Aceitar a licença não está disponível neste Teaport."
+
+msgid "The license changed while you were reading it. Read it again."
+msgstr "A licença mudou enquanto você a lia. Leia de novo."
+
+msgid "Teaport can't show the license right now. Try again once it's online."
+msgstr "O Teaport não consegue mostrar a licença agora. Tente de novo quando ele estiver online."
+
+msgid "Teaspoon AI didn't take this acceptance. Read the license again and accept it."
+msgstr "A Teaspoon AI não aceitou este registro. Leia a licença de novo e aceite-a."
+
+msgid "Teaport couldn't record your acceptance. Try again."
+msgstr "O Teaport não conseguiu registrar sua aceitação. Tente de novo."
+
+msgid "The license is accepted as {email}."
+msgstr "A licença foi aceita como {email}."
+
+msgid "Not you? Read the license and accept it again with your own email address."
+msgstr "Não é você? Leia a licença e aceite-a de novo com o seu próprio e-mail."
+
+msgid "Accept again"
+msgstr "Aceitar de novo"
+
+msgid "Accept the license first, then create your login."
+msgstr "Aceite a licença primeiro e depois crie seu login."
+
+msgid "What will you use Teaport for?"
+msgstr "Para que você vai usar o Teaport?"
+
+msgid "Personal use"
+msgstr "Uso pessoal"
+
+msgid "A business"
+msgstr "Uma empresa"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "Escolha se o Teaport é para uso pessoal ou para uma empresa."
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "O Teaport está registrando uma aceitação. Tente de novo daqui a pouco."
+
+msgid "This Teaport's license link was lost: its license key was linked with a copy of the Teaport's secret. Contact Teaspoon AI support to get it back."
+msgstr "O vínculo de licença deste Teaport foi perdido: a chave de licença foi vinculada com uma cópia do segredo do Teaport. Fale com o suporte da Teaspoon AI para recuperá-lo."
+
+msgid "This Teaport's license link failed. Contact Teaspoon AI support."
+msgstr "O vínculo de licença deste Teaport falhou. Fale com o suporte da Teaspoon AI."

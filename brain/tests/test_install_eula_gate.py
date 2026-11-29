@@ -71,7 +71,7 @@ less() { cat "$@"; }
 FNS = ("manifest_cleanup", "exit_trap_base", "manifest_signers", "fetch_manifest", "mget", "gated", "sha256_ok", "download",
        "receipt_get", "api_post", "api_field",
        "device_id", "git_read", "installer_revision", "eula_identity", "eula_token", "dl_token", "eula_record",
-       "eula_gate")
+       "eula_keep_text", "eula_gate")
 
 
 def _manifest(tmp, access=True, version="1.0"):
@@ -431,7 +431,7 @@ def test_a_factory_receipt_gets_tokens_whatever_the_license_version_without_a_pr
     assert rc == 0 and "GOT" in out and "TOKEN=tok-again" in out, out
     assert "factory install: the engine's files download under Teaspoon AI's record" in out, out
     assert _api(tmp_path) == [("token", {"acceptance_id": MAKER_ID})]
-    assert "/eula/" not in pathlib.Path(tmp_path, "curl.log").read_text()   # no license shown
+    assert "accept" not in [k for k, _ in _api(tmp_path)]                    # nobody's acceptance
     assert _receipt(tmp_path)["method"] == "factory"                         # and the receipt kept
 
 
@@ -512,6 +512,40 @@ def test_the_receipt_the_station_writes_exactly_gets_tokens():
     assert rc == 0 and "TOKEN=tok-again" in out and _api(tmp_path) == [("token", {"acceptance_id": MAKER_ID})], out
     rc, out = _run(tmp_path, GATE, FAKE_TOKEN='404 {"message": "no acceptance"}')
     assert rc == 1 and "pass --accept-eula" in out, out
+
+
+def test_a_factory_install_keeps_the_license_text_for_the_owners_setup():
+    """teaport#465: the setup page, offline, shows the text the factory install kept."""
+    tmp_path = pathlib.Path(tempdir())
+    _manifest(tmp_path)
+    _factory_receipt(tmp_path)
+    rc, out = _run(tmp_path, GATE)
+    assert rc == 0 and "factory install" in out, out
+    kept = tmp_path / "state/EULA-v1.0.txt"
+    assert kept.read_text() == LICENSE and _receipt(tmp_path)["method"] == "factory"
+    # Kept already: not fetched again.
+    rc, out = _run(tmp_path, GATE)
+    assert rc == 0 and pathlib.Path(tmp_path, "curl.log").read_text().count("/eula/") == 1, out
+    # A text that is not the manifest's is not kept, and the install goes on.
+    other = pathlib.Path(tempdir())
+    _manifest(other)
+    _factory_receipt(other)
+    rc, out = _run(other, GATE, LICENSE_TEXT="Not the license.\n")
+    assert rc == 0 and "could not keep the engine license's text" in out, out
+    assert not (other / "state/EULA-v1.0.txt").exists()
+
+
+def test_the_owners_acceptance_from_setup_gets_tokens_like_an_installers():
+    """teaport#465: license_accept.py writes the receipt as its own ("method": "setup")."""
+    tmp_path = pathlib.Path(tempdir())
+    _manifest(tmp_path)
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state/eula-accepted.json").write_text(json.dumps(
+        {"version": "1.0", "sha256": SHA, "method": "setup", "acceptance_id": "acc-0123456789",
+         "recorded_with": API, "email": "owner@example.com", "use": "licensed", "license_id": "TPL-0123456789ABCDEFGHJK"}))
+    rc, out = _run(tmp_path, GATE)
+    assert rc == 0 and "engine license v1.0 already accepted" in out and "TOKEN=tok-again" in out, out
+    assert _api(tmp_path) == [("token", {"acceptance_id": "acc-0123456789"})]
 
 
 def test_a_factory_dry_run_asks_nothing():

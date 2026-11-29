@@ -30,12 +30,15 @@ runs:
         /opt/teaport/brain/bin/teaport-brain --help >/dev/null
         test -x /usr/bin/teaport && bash -n /usr/bin/teaport
         # compile(), not py_compile: that would write a __pycache__ beside the helper.
-        for p in /usr/lib/teaport/config_apply.py /usr/lib/teaport/update_apply.py /usr/lib/teaport/wifi_apply.py /usr/lib/teaport/login_apply.py; do
+        for p in /usr/lib/teaport/config_apply.py /usr/lib/teaport/update_apply.py /usr/lib/teaport/wifi_apply.py /usr/lib/teaport/login_apply.py /usr/lib/teaport/license_accept.py /usr/lib/teaport/license_link.py /usr/lib/teaport/manifest_sig.py; do
           /usr/bin/python3 -I -c 'import sys; p = sys.argv[1]; compile(open(p).read(), p, "exec")' "$p"
         done
         # The update's unit, as systemd reads it (it is static: nothing enables it).
         systemd-analyze verify /usr/lib/systemd/system/teaport-update.service
         [ "$(systemctl show -p UnitFileState --value teaport-update.service)" = static ]
+        # The owner's license retry (#465): enabled by the package's own link.
+        systemd-analyze verify /usr/lib/systemd/system/teaport-license-owner.service /usr/lib/systemd/system/teaport-license-owner.timer
+        [ "$(readlink /usr/lib/systemd/system/timers.target.wants/teaport-license-owner.timer)" = /usr/lib/systemd/system/teaport-license-owner.timer ]
     - name: dpkg -V is clean, and the package owns every file under its root
       shell: bash
       run: |

@@ -106,8 +106,22 @@ class Run:
         _write_shared(STATUS, json.dumps(self.state) + "\n", self.gid)
 
 
+# The engine's license files (teaport#474 F1): nothing here writes, renames or removes them,
+# whatever a path above comes to name. The same tuple in every root helper the run user
+# reaches (license_link.PROTECTED is the one list; tests hold the copies to it).
+PROTECTED = ("/etc/teaport/license.json", "/etc/teaport/license-revocations.json",
+             "/etc/teaport/license-link.secret")
+
+
+def protected(path: str) -> bool:
+    """`path` is one of PROTECTED, by name or through a link."""
+    return os.path.abspath(path) in PROTECTED or os.path.realpath(path) in PROTECTED
+
+
 def _write_shared(path, text, gid):
     """Root's file, readable by the run user's group (0640), replaced whole."""
+    if protected(path) or protected(path + ".tmp"):
+        raise RuntimeError(f"{path} is the engine's license, which the update's own steps never write")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
@@ -223,6 +237,8 @@ def read_manifest(channel: str, dest: str, fetch=None) -> dict:
     except ValueError as e:   # signed, but not a JSON object
         raise RuntimeError(f"cannot read the release manifest: {e}") from None
     for path, data in ((dest, body), (dest + ".sig", sig)):
+        if protected(path):
+            raise RuntimeError(f"{path} is the engine's license, which the update's own steps never write")
         with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
             f.write(data)
     return manifest

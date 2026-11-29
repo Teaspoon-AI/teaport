@@ -966,3 +966,90 @@ msgstr "Teaport はログインを作成できませんでした。もう一度�
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport はログインを作成できませんでした。今は接続だけ行い、あとで設定からログインを作成することもできます。"
 
+# The owner's license (#465): the setup page's step and the Settings card (owner_license.py).
+msgid "Read the license"
+msgstr "ライセンスを読む"
+
+msgid "Teaport's speech engine comes with the Teaport Engine License. Read it, then accept it to finish setting up Teaport."
+msgstr "Teaport の音声エンジンには Teaport Engine License が付いています。お読みのうえ同意して、Teaport のセットアップを完了してください。"
+
+msgid "Your email address"
+msgstr "メールアドレス"
+
+msgid "Teaspoon AI records who accepted the license, with this address."
+msgstr "Teaspoon AI は、ライセンスに同意した人をこのアドレスで記録します。"
+
+msgid "I have read the Teaport Engine License and I accept it."
+msgstr "Teaport Engine License を読み、同意します。"
+
+msgid "I accept"
+msgstr "同意する"
+
+msgid "Recording your acceptance…"
+msgstr "同意を記録しています…"
+
+msgid "Thank you. Your acceptance of the license is recorded."
+msgstr "ありがとうございます。ライセンスへの同意を記録しました。"
+
+msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
+msgstr "ありがとうございます。Teaport がオンラインになりしだい、同意を Teaspoon AI に記録します。"
+
+msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "Teaport がオンラインになったら、設定で Teaport Engine License を読んで同意してください。"
+
+msgid "Tick the box to accept the license."
+msgstr "ライセンスに同意するには、チェックボックスをオンにしてください。"
+
+msgid "Enter your email address."
+msgstr "メールアドレスを入力してください。"
+
+msgid "The license is already accepted on this Teaport."
+msgstr "この Teaport ではすでにライセンスに同意済みです。"
+
+msgid "Accepting the license isn't available on this Teaport."
+msgstr "この Teaport ではライセンスへの同意はできません。"
+
+msgid "The license changed while you were reading it. Read it again."
+msgstr "お読みのあいだにライセンスが変わりました。もう一度お読みください。"
+
+msgid "Teaport can't show the license right now. Try again once it's online."
+msgstr "Teaport は今ライセンスを表示できません。オンラインになってからもう一度お試しください。"
+
+msgid "Teaspoon AI didn't take this acceptance. Read the license again and accept it."
+msgstr "Teaspoon AI はこの同意を受け付けませんでした。ライセンスをもう一度読んで同意してください。"
+
+msgid "Teaport couldn't record your acceptance. Try again."
+msgstr "Teaport は同意を記録できませんでした。もう一度お試しください。"
+
+msgid "The license is accepted as {email}."
+msgstr "ライセンスは {email} として同意済みです。"
+
+msgid "Not you? Read the license and accept it again with your own email address."
+msgstr "ご本人ではありませんか？ライセンスを読み、ご自分のメールアドレスでもう一度同意してください。"
+
+msgid "Accept again"
+msgstr "もう一度同意する"
+
+msgid "Accept the license first, then create your login."
+msgstr "先にライセンスに同意してから、ログインを作成してください。"
+
+msgid "What will you use Teaport for?"
+msgstr "Teaport を何に使いますか？"
+
+msgid "Personal use"
+msgstr "個人での利用"
+
+msgid "A business"
+msgstr "事業での利用"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "Teaport を個人で使うか、事業で使うかを選んでください。"
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "Teaport は同意を記録中です。少ししてからもう一度お試しください。"
+
+msgid "This Teaport's license link was lost: its license key was linked with a copy of the Teaport's secret. Contact Teaspoon AI support to get it back."
+msgstr "この Teaport のライセンスのリンクが失われました。Teaport の秘密情報のコピーでライセンスキーがリンクされました。取り戻すには Teaspoon AI のサポートにお問い合わせください。"
+
+msgid "This Teaport's license link failed. Contact Teaspoon AI support."
+msgstr "この Teaport のライセンスのリンクに失敗しました。Teaspoon AI のサポートにお問い合わせください。"

@@ -14,13 +14,13 @@ This page walks you through installing teaport on a Jetson Orin Nano Dev Kit (8 
 - A **phone or laptop with a browser** on the same network. Its microphone and speaker carry the audio. Nothing to plug in: the device is already powered and on the network.
 - About **15 GB** of free disk space for the engine and its models. The installer warns when it finds less.
 
-<!-- source: install.sh:743-749,754-760,774-775,2931-2971#e7a81f24 -->
+<!-- source: install.sh:766-772,777-783,797-798,2954-2994#e7a81f24 -->
 
 ## Install JetPack 7.2
 
 This step is necessary. The engine ships for JetPack 7.2 on L4T R38 or R39 with CUDA 13. On any other release, the installer stops.
 
-<!-- source: install.sh:743-749,754-760,1303-1305#9a803670 -->
+<!-- source: install.sh:766-772,777-783,1326-1328#9a803670 -->
 
 Use NVIDIA SDK Manager or the Jetson Linux flashing tools, and follow NVIDIA's flashing guide. Teaspoon AI does not host a copy of JetPack. Do not use the JetPack 7.2 ISO: NVIDIA records a known problem where the ISO does not make the 25 W and MAXN SUPER power modes available.
 
@@ -34,7 +34,7 @@ recommended.
 
 Choose **one** of the two agents. If both are present, the installer uses NemoClaw.
 
-<!-- source: install.sh:2260-2262#5ef59d03 -->
+<!-- source: install.sh:2283-2285#5ef59d03 -->
 
 ### Option A — OpenClaw on the device
 
@@ -49,7 +49,7 @@ sudo npm install -g openclaw@2026.10.5
 
 The installer warns when the OpenClaw on the device is another release.
 
-<!-- source: manifest/stable.json:77-78#3c72090e; install.sh:2305-2330#c117c11e -->
+<!-- source: manifest/stable.json:77-78#3c72090e; install.sh:2328-2353#c117c11e -->
 
 Give OpenClaw a minimal configuration and start its gateway:
 
@@ -79,7 +79,7 @@ openclaw gateway status
 
 The line `Runtime:` must say `running`, and `Connectivity probe:` must say `ok`. The gateway listens on `127.0.0.1:18789`; the installer fronts it with Caddy.
 
-<!-- source: install.sh:2752,2983#9ad55e01 -->
+<!-- source: install.sh:2775,3006#9ad55e01 -->
 
 ### Option B — NemoClaw
 
@@ -91,11 +91,11 @@ bash <(curl -fsSL https://www.nvidia.com/nemoclaw.sh)
 
 Run NemoClaw as your own user. Do not use `sudo`. The installer looks for `~/.nemoclaw/sandboxes.json` in your home folder. If NemoClaw installs into another user's home folder, the installer does not find it.
 
-<!-- source: install.sh:2264-2271#ef800633 -->
+<!-- source: install.sh:2287-2294#ef800633 -->
 
 You can skip both. The installer then finishes in voice-only mode. To add an agent later, install OpenClaw or NemoClaw and run the installer again.
 
-<!-- source: install.sh:2640-2648#8627897c -->
+<!-- source: install.sh:2663-2671#8627897c -->
 
 ## Install teaport
 
@@ -189,7 +189,7 @@ The installer asks you:
 3. **Your Discord server and user IDs, and the bot token.** The installer asks these only
    when you set `TEAPORT_ENABLE_BRIDGE=1` to add the Discord bridge.
 
-<!-- source: install.sh:80-83,134-136,526-549,705-715,2913-2926,2949-2971#28a1fb17 -->
+<!-- source: install.sh:83-86,137-139,529-552,728-738,2936-2949,2972-2994#28a1fb17 -->
 
 :::caution[OpenRouter needs the full model name]
 OpenRouter names a model with its maker, `openai/gpt-oss-120b`. The bare `gpt-oss-120b`
@@ -208,13 +208,13 @@ naming the version its title shows, and `TEAPORT_LLM_BASE_URL`, `TEAPORT_LLM_MOD
 and `TEAPORT_LLM_API_KEY` preset the LLM answers. The flags and variables are in
 [Installer reference](/reference/installer/).
 
-<!-- source: install.sh:80-83,134-136,2931-2934#f1f3b5e5 -->
+<!-- source: install.sh:83-86,137-139,2954-2957#f1f3b5e5 -->
 
 You can run the installer again at any time. A re-run repairs the existing installation; it
 does not create a second one. It keeps settings that you added to `/etc/teaport/brain.env`
 yourself.
 
-<!-- source: install.sh:5,125,3057,3082-3109#49c391aa -->
+<!-- source: install.sh:5,128,3080,3105-3132#49c391aa -->
 
 The installer does these tasks:
 
@@ -230,8 +230,8 @@ The installer does these tasks:
   its Wi-Fi address, the same name as its Wi-Fi setup network.
 - It starts the services and checks the installation.
 
-<!-- source: install.sh:124,795,2106,2842,2856,4307,4598,4604,2988,3554#50e075ca; manifest/stable.json:13-29#db7e6194 -->
-<!-- source: install.sh:3249-3260,3298-3348#8432a535; install.sh:3253-3264,3280-3283,3298-3352#160490d8 -->
+<!-- source: install.sh:127,818,2129,2865,2879,4330,4621,4627,3011,3577#50e075ca; manifest/stable.json:13-29#db7e6194 -->
+<!-- source: install.sh:3272-3283,3321-3371#8432a535; install.sh:3276-3287,3303-3306,3321-3375#160490d8 -->
 
 ## Optional components
 
@@ -247,7 +247,7 @@ teaport has three optional components. The installer sets up none of them by def
   and speaks without a phone. Turn it on with `TEAPORT_ENABLE_LOCAL_AUDIO=1`. See
   [Use a microphone on the device](/guides/local-audio/).
 
-<!-- source: install.sh:85,88,4280#2f2e05c5; cli/teaport:425#2b50b5c9; systemd/teaport-local-audio.service.in:10#c9bc2a05 -->
+<!-- source: install.sh:88,91,4303#2f2e05c5; cli/teaport:446#2b50b5c9; systemd/teaport-local-audio.service.in:10#c9bc2a05 -->
 
 ## Check the installation
 
@@ -259,7 +259,7 @@ teaport has three optional components. The installer sets up none of them by def
 
    All three services show `active`, with the engine and brain ports and the memory use.
 
-   <!-- source: cli/teaport:5,239,1890#678e2a72 -->
+   <!-- source: cli/teaport:5,259,1911#678e2a72 -->
 
 2. Run the health check:
 
@@ -271,7 +271,7 @@ teaport has three optional components. The installer sets up none of them by def
    configuration, the services, and the ports. Every check prints `ok`, or a warning that
    says what to fix.
 
-   <!-- source: cli/teaport:6,373-407#4ebc3a82 -->
+   <!-- source: cli/teaport:6,394-428#4ebc3a82 -->
 
 3. Optional: to confirm that speech recognition uses the fast path, read the engine's first
    messages:
@@ -293,7 +293,7 @@ The installer printed a web address at the end, similar to the following:
 browser: open https://teaport.local/#token=a-long-token from a LAN device (accept the one-time cert).
 ```
 
-<!-- source: install.sh:4375-4376#561957fe -->
+<!-- source: install.sh:4398-4399#561957fe -->
 
 Open that address on the phone or laptop. Accept the certificate warning once: the device
 signs its own certificate, and the browser needs HTTPS before it allows the microphone.
@@ -310,7 +310,7 @@ device, run the sandbox command that the installer printed instead. The token is
 `~/.openclaw/openclaw.json` under `gateway.auth.token`.
 :::
 
-<!-- source: install.sh:4380-4382,2816-2824#bc669734; install.sh:4379-4381,2815-2823#1e4a9d3e -->
+<!-- source: install.sh:4403-4405,2839-2847#bc669734; install.sh:4402-4404,2838-2846#1e4a9d3e -->
 
 Start a Talk session in the page and speak. The device answers through the phone or the
 laptop's microphone and speaker.
@@ -356,8 +356,8 @@ installer was given your own certificate (see
 [Use your own certificate](/reference/installer/#use-your-own-certificate)), there is
 nothing to trust, and the page leaves the step out.
 
-<!-- source: install.sh:3520-3524#3c1e6011 -->
-<!-- source: install.sh:3298-3348#a3eb07c3; brain/teaport_brain/pairing.py:132-135,911-914#5e7da7f2; install.sh:3280-3283,3298-3352#49197cea -->
+<!-- source: install.sh:3543-3547#3c1e6011 -->
+<!-- source: install.sh:3321-3371#a3eb07c3; brain/teaport_brain/pairing.py:132-135,911-914#5e7da7f2; install.sh:3303-3306,3321-3375#49197cea -->
 
 ## What's next
 
