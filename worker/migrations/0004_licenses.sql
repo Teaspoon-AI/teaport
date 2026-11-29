@@ -46,6 +46,31 @@ CREATE INDEX licenses_acceptance ON licenses (acceptance_id);   -- the 3-device 
 CREATE INDEX licenses_device ON licenses (device);
 CREATE INDEX licenses_expires ON licenses (tier, expires_at);   -- the retention cron
 
+-- Every maker acceptance that ever held an appliance key, and the key: issued under it, or
+-- moved to it (a box provisioned again). Insert-only, written by the triggers below in the
+-- same statement as the key's write, so no request can slip between the two. A record here
+-- never issues or receives another key (the Worker checks it): a box provisioned again
+-- leaves its old record holding nothing, and that record's id is still in the box's old
+-- receipt, so without this anyone who can read it could mint a second, perpetual key for
+-- other hardware. Kept for good: only ids, and the maker acceptance may be deleted by
+-- retention while the key it held is still in use.
+CREATE TABLE license_makers (
+  maker_id   TEXT PRIMARY KEY,               -- a maker acceptance's id
+  license_id TEXT NOT NULL,                  -- the key it held first
+  at         TEXT NOT NULL                   -- ISO 8601, UTC: when it got it
+);
+CREATE TRIGGER licenses_maker_insert AFTER INSERT ON licenses WHEN NEW.maker_id IS NOT NULL
+BEGIN
+  INSERT OR IGNORE INTO license_makers (maker_id, license_id, at)
+    VALUES (NEW.maker_id, NEW.license_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+END;
+CREATE TRIGGER licenses_maker_update AFTER UPDATE OF maker_id ON licenses
+  WHEN NEW.maker_id IS NOT NULL AND NEW.maker_id IS NOT OLD.maker_id
+BEGIN
+  INSERT OR IGNORE INTO license_makers (maker_id, license_id, at)
+    VALUES (NEW.maker_id, NEW.license_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+END;
+
 -- The 3-device cap counts a person's devices by their acceptances' email, lowercased and
 -- trimmed, as SQLite's lower() and trim() do it (ASCII letters only): the Worker compares
 -- it in SQL, so the address never reaches the Worker's code on this path.

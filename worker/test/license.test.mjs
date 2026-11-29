@@ -640,6 +640,38 @@ test("one new record asked from two boxes with keys: only its own box's key move
   assert.deepEqual(rows().map((r) => [r.license_id, r.maker_id]), [[ka.license_id, later], [kc.license_id, c]]);
 });
 
+test("a maker acceptance that ever held a key never issues or receives another", async () => {
+  const [r1, r2, r3] = await makers(3600, 1800, 60);
+  const key = (await issued({ maker_id: r1, device: dev(7) })).payload;
+  const history = () => env.DB.db.prepare("SELECT maker_id, license_id FROM license_makers ORDER BY at, rowid").all().map((r) => ({ ...r }));
+  assert.deepEqual(history(), [{ maker_id: r1, license_id: key.license_id }]);
+  // The box provisioned again: the key moves to r2, and r1 holds nothing.
+  assert.equal((await issued({ maker_id: r2, device: dev(7) })).payload.license_id, key.license_id);
+  // r1's id is in the box's old receipt: whoever reads it gets no key for other hardware,
+  // nor the box's own back.
+  const before = JSON.stringify(rows());
+  const b = await err(await ask({ maker_id: r1, device: dev(9) }), 403, "maker_spent");
+  assert.match(b.message, /stefano@teaspoon\.tech/);
+  await err(await ask({ maker_id: r1, device: dev(7) }), 409, "maker_superseded");
+  // Again after a second move, r2 -> r3: r2, which got its key by a move, is spent too.
+  assert.equal((await issued({ maker_id: r3, device: dev(7) })).payload.license_id, key.license_id);
+  await err(await ask({ maker_id: r2, device: dev(9) }), 403, "maker_spent");
+  await err(await ask({ maker_id: r1, device: dev(9) }), 403, "maker_spent");
+  assert.equal(rows().filter((r) => r.tier === "appliance").length, 1);
+  assert.equal(JSON.stringify(rows().map((r) => r.license_id)), JSON.stringify(JSON.parse(before).map((r) => r.license_id)));
+  assert.deepEqual(history().map((r) => r.maker_id), [r1, r2, r3]);
+  // Even released, a spent record gets no key: the box's next one comes under its next record.
+  env.DB.db.prepare("UPDATE licenses SET released_at = 'now'").run();
+  await err(await ask({ maker_id: r3, device: dev(7) }), 403, "released");     // r3 holds it, released
+  await err(await ask({ maker_id: r2, device: dev(7) }), 403, "maker_spent");
+  const [r4] = await makers(30);
+  assert.notEqual((await issued({ maker_id: r4, device: dev(7) })).payload.license_id, key.license_id);
+  // The history is written with the key's own write (a trigger), and kept: deleting a maker
+  // acceptance (retention) leaves it.
+  env.DB.db.prepare("DELETE FROM maker_acceptances WHERE id = ?").run(r1);
+  assert.ok(history().some((r) => r.maker_id === r1));
+});
+
 test("a key moves only while it is live, and the device bar still holds", async () => {
   const [m1, m2, m3, m4] = await makers(400, 300, 200, 100);
   const first = (await issued({ maker_id: m1, device: dev(7) })).payload;
@@ -762,6 +794,7 @@ test("the cap's statements, as the Worker runs them, start from the email index 
   const args = { counted: ["acc1xxxxx", 0, dev(1)], held: ["acc1xxxxx", dev(1)], revoked: [dev(1)],
                  applianceInsert: ["TPL-NEWA", dev(1), KID, 1, 0, "maker-x", "x"], resign: ["TPL-1000", KID, "x", dev(1)],
                  applianceMove: ["maker-x", KID, "x", dev(1)], applianceHeld: ["maker-x", dev(1)],
+                 spent: ["maker-x"],
                  insert: ["TPL-NEW0", dev(1), KID, 1, 0, 1, "acc1xxxxx", "x", 3],
                  renew: ["TPL-1000", "acc1xxxxx", 0, 1, 1, KID, "x", dev(1), 3] };
   assert.deepEqual(Object.keys(LICENSE_SQL).sort(), Object.keys(args).sort());
@@ -771,13 +804,18 @@ test("the cap's statements, as the Worker runs them, start from the email index 
     assert.ok(!plan.some((d) => /^SCAN (l|licenses)\b/.test(d)), `${name} reads every key:\n${text}`);
     assert.ok(!plan.some((d) => /^SCAN a\b/.test(d)), `${name} reads every acceptance:\n${text}`);
     assert.ok(!plan.some((d) => /^SCAN d\b/.test(d)), `${name} reads every key:\n${text}`);
-    if (!["revoked", "applianceInsert", "resign", "applianceMove", "applianceHeld"].includes(name)) {
+    if (!["revoked", "applianceInsert", "resign", "applianceMove", "applianceHeld", "spent"].includes(name)) {
       assert.match(text, /SEARCH a USING INDEX acceptances_email_norm/, name);
       assert.match(text, /SEARCH l USING INDEX licenses_acceptance/, name);
     }
     // The device check, by the device's index: in the statements that write, and its own.
     if (["revoked", "insert", "renew", "applianceInsert", "resign", "applianceMove", "applianceHeld"].includes(name)) assert.match(text, /SEARCH d USING INDEX licenses_device \(device=\?\)/, name);
     else assert.doesNotMatch(text, /licenses_device/, name);
+    // A maker acceptance's history, by license_makers' primary key.
+    if (["spent", "applianceInsert", "applianceMove"].includes(name)) {
+      assert.match(text, /SEARCH h USING (COVERING )?INDEX sqlite_autoindex_license_makers_1 \(maker_id=\?\)/, name);
+    }
+    assert.ok(!plan.some((d) => /^SCAN h\b/.test(d)), `${name} reads every maker history row:\n${text}`);
     // licenses_expires would be every live personal key (a SEARCH, not a SCAN, but as many rows).
     assert.doesNotMatch(text, /licenses_expires/, name);
   }

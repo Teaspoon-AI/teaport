@@ -513,6 +513,10 @@ const counted = (acc, now, device) => `SELECT count(DISTINCT l.device) FROM ${mi
 // <device> holds a live appliance key: not revoked, not released. By licenses_device.
 const liveAppliance = (device) => `SELECT 1 FROM licenses e INDEXED BY licenses_device
   WHERE e.device = ${device} AND e.tier = 'appliance' AND e.revoked_at IS NULL AND e.released_at IS NULL`;
+// Maker acceptance <maker> ever held an appliance key, issued or moved to it (license_makers,
+// which migrations/0004's triggers fill with the key's write): it gets no other. By its
+// primary key.
+const spent = (maker) => `SELECT 1 FROM license_makers h WHERE h.maker_id = ${maker}`;
 const revokedDevice = (device) => `SELECT 1 FROM licenses d INDEXED BY licenses_device
   WHERE d.device = ${device} AND d.revoked_at IS NOT NULL AND d.released_at IS NULL`;
 
@@ -547,6 +551,7 @@ export const LICENSE_SQL = {
   // for good: a move changes maker_id only.
   applianceInsert: `INSERT OR IGNORE INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, first_maker_id, created_at, signed_at)
     SELECT ?1, 'appliance', ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7 WHERE NOT EXISTS (${revokedDevice("?2")})
+      AND NOT EXISTS (${spent("?6")})
       AND NOT EXISTS (${liveAppliance("?2")})`,
   // A box provisioned again: its live appliance key, under an older maker acceptance for the
   // same box (the same device_id, its serial's hash), moves to maker acceptance ?1 (same
@@ -563,7 +568,9 @@ export const LICENSE_SQL = {
           AND (SELECT (m.created_at, m.id) < (n.created_at, n.id) AND (m.id IS NULL OR m.device_id = n.device_id)
                FROM maker_acceptances n LEFT JOIN maker_acceptances m ON m.id = d.maker_id WHERE n.id = ?1) IS NOT 0
         LIMIT 1)
-      AND NOT EXISTS (${revokedDevice("?4")})`,
+      AND NOT EXISTS (${revokedDevice("?4")}) AND NOT EXISTS (${spent("?1")})`,
+  // ?1 ever held an appliance key (license_makers).
+  spent: `SELECT EXISTS (${spent("?1")}) AS r`,
   // Device ?2's live appliance key, as maker acceptance ?1 sees it: whether its record is of
   // another box (serial: 1), or newer than ?1 (newer: 1). Why a move did not happen.
   applianceHeld: `SELECT (m.id IS NOT NULL AND m.device_id <> n.device_id) AS serial,
@@ -677,7 +684,9 @@ async function personalLicense(env, sig, id, device, now) {
 // alone holds it, for at most MAKER_MAX_DAYS. A box provisioned again (a new maker
 // acceptance for the same serial) that holds a live appliance key keeps it: the key moves
 // to the new record (same license_id), and the box gets a new one only when it holds none.
-// A record for another serial never takes it (403 maker_serial).
+// A record for another serial never takes it (403 maker_serial). A record that ever held a
+// key (license_makers) never issues or receives another (403 maker_spent): the one a box
+// provisioned again leaves behind holds nothing, and its id is still in the box's old receipt.
 async function applianceLicense(env, sig, id, device, now) {
   if (!MAKER_ID.test(id)) return fail(400, "bad_request", "maker_id: the factory install record's id, maker- and 24 characters");
   const maker = await env.DB.prepare("SELECT created_at, revoked_at FROM maker_acceptances WHERE id = ?1").bind(id).first();
@@ -709,6 +718,10 @@ async function applianceLicense(env, sig, id, device, now) {
     }
     if (held?.newer === 1) {
       return fail(409, "maker_superseded", `this box's license key belongs to a newer factory install record than this one: contact ${CONTACT}`);
+    }
+    // This record held a key once, which moved on to a newer record of its box: it gets no other.
+    if ((await env.DB.prepare(LICENSE_SQL.spent).bind(id).first()).r === 1) {
+      return fail(403, "maker_spent", `this factory install record's license key moved to a newer record of its box; it gets no other: contact ${CONTACT}`);
     }
   }
   if (!row) return CONFLICT();
