@@ -1092,9 +1092,10 @@ test("migration 0005 only adds licenses.link_secret_hash: the tables keep their 
   db.exec(readFileSync(new URL(files[4], MIGRATIONS), "utf8"));
   for (const t of tables.filter((x) => x !== "licenses")) assert.deepEqual(shape(t), old[t], t);
   const now = shape("licenses");
-  assert.deepEqual(now.slice(0, -2), old.licenses);
-  assert.deepEqual(now.slice(-2).map((c) => [c.name, c.type, c.notnull, c.dflt_value]),
-                   [["link_secret_hash", "TEXT", 0, null], ["link_secret_prev_hash", "TEXT", 0, null]]);
+  assert.deepEqual(now.slice(0, -3), old.licenses);
+  assert.deepEqual(now.slice(-3).map((c) => [c.name, c.type, c.notnull, c.dflt_value]),
+                   [["link_secret_hash", "TEXT", 0, null], ["link_secret_prev_hash", "TEXT", 0, null],
+                    ["link_recovery_expires", "TEXT", 0, null]]);
   // The Worker before it: an appliance key written without the column, and moved.
   db.prepare(`INSERT INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, first_maker_id, created_at, signed_at)
               VALUES ('TPL-A', 'appliance', 'tpdev2-x', 'k', 1, 0, 'm', 'm', 'x', 'x')`).run();
@@ -1299,4 +1300,55 @@ test("an email the box would count or read otherwise is refused: NFKC, and 254 b
   assert.equal(new TextEncoder().encode(at(10)).length, 254);
   assert.ok(await accepted({ email: at(10) }));
   await err(await call("POST", "/api/accept", { body: acceptBody({ email: `${at(10).slice(0, -12)}a@example.com` }) }), 400, "bad_request");
+});
+
+// --- a copy that wins the link, and support's recovery code ---------------------------------
+
+// What packaging/RELEASING.md has staff run: the code's hash as the current one, no previous,
+// an end. (The SQL itself is the runbook's; worker/test/relink-runbook.test.mjs runs it.)
+const recoveryCode = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+function setRecovery(license_id, code, expires) {
+  env.DB.db.prepare("UPDATE licenses SET link_secret_hash = ?, link_secret_prev_hash = NULL, link_recovery_expires = ? WHERE license_id = ? AND tier = 'appliance'")
+    .run(sha256hex(code), expires, license_id);
+}
+
+test("a copy that wins the link locks the real box out; support's recovery code gives it back, and the copy then links nothing", async () => {
+  const box = await applianceBox();
+  const alice = await accepted({ email: "alice@example.com" });
+  await handover(alice, box);                       // Alice's setup; she had root, and copies the secret
+  const copy = { ...box };
+  const bob = await accepted({ email: "bob@example.com" });
+  // A private resale: before Bob's box links, Alice links her own acceptance with her copy.
+  await handover(alice, copy);
+  // Bob's box (holding the secret it had) is locked out.
+  await err(await linkCall({ acceptance_id: bob, ...box }), 403, "bad_link_secret");
+  // Support verifies Bob, and sets a recovery code; Bob types it on the box.
+  const code = recoveryCode();
+  setRecovery(box.license_id, code, new Date(Date.now() + 86400e3).toISOString());
+  await err(await linkCall({ acceptance_id: alice, ...copy }), 403, "bad_link_secret");   // the copy's secret: gone
+  box.link_secret = code;
+  await handover(bob, box);
+  assert.equal(row(box.license_id).acceptance_id, bob);
+  assert.equal(row(box.license_id).link_recovery_expires, null, "it links once");
+  // The code links nothing again, nor the copy.
+  await err(await linkCall({ acceptance_id: alice, ...box, link_secret: code }), 403, "bad_link_secret");
+  await err(await linkCall({ acceptance_id: alice, ...copy }), 403, "bad_link_secret");
+});
+
+test("a recovery code that has run out links nothing", async () => {
+  const box = await applianceBox();
+  const code = recoveryCode();
+  setRecovery(box.license_id, code, new Date(Date.now() - 1000).toISOString());
+  const b = await err(await linkCall({ acceptance_id: await accepted(), ...box, link_secret: code }), 403, "recovery_expired");
+  assert.match(b.message, /stefano@teaspoon\.tech/);
+  assert.equal(row(box.license_id).acceptance_id, null);
+});
+
+test("migration 0005's link_secret_prev_hash and link_recovery_expires are empty on a key issued, and a move empties them", async () => {
+  const [m1, m2] = await makers(3600, 60);
+  const first = await issued({ maker_id: m1, device: dev(7) });
+  setRecovery(first.payload.license_id, recoveryCode(), new Date(Date.now() + 86400e3).toISOString());
+  await issued({ maker_id: m2, device: dev(7) });
+  const r = row(first.payload.license_id);
+  assert.deepEqual([r.link_secret_prev_hash, r.link_recovery_expires], [null, null]);
 });

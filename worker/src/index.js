@@ -67,7 +67,11 @@
 //                      shows the new one (its next link, which it sends at once: a confirm,
 //                      answered with no new secret), so a box that failed to write the new
 //                      one is not locked out (it asks again with the old one: another new
-//                      one).
+//                      one). Whoever links first wins: a copy of the secret (someone who had
+//                      root on the box) can take the link, and the real box then gets 403;
+//                      support gives its verified owner a one-time recovery code (set by
+//                      hand as the current hash, with link_recovery_expires), which links
+//                      once, before it runs out, and rotates the secret again.
 //   GET|HEAD /dl/engine/*, /dl/models/*   Authorization: Bearer <token>. Streams the file
 //                      from teaport-engine-dist, with byte ranges (curl -C - resumes the
 //                      multi-GB models), and logs the download against the acceptance.
@@ -647,7 +651,7 @@ export const LICENSE_SQL = {
   // which replaces the one the box had in its previous life (the secret goes with the record),
   // and the previous owner's link goes too: the box's next owner links it at their setup.
   applianceMove: `UPDATE OR IGNORE licenses SET maker_id = ?1, kid = ?2, signed_at = ?3, link_secret_hash = ?5,
-      link_secret_prev_hash = NULL, acceptance_id = NULL
+      link_secret_prev_hash = NULL, link_recovery_expires = NULL, acceptance_id = NULL
     WHERE license_id = (SELECT d.license_id FROM licenses d INDEXED BY licenses_device
         WHERE d.device = ?4 AND d.tier = 'appliance' AND d.revoked_at IS NULL AND d.released_at IS NULL
           AND (SELECT (m.created_at, m.id) < (n.created_at, n.id) AND (m.id IS NULL OR m.device_id = n.device_id)
@@ -671,8 +675,9 @@ export const LICENSE_SQL = {
   // Appliance key ?1 (on device ?3) linked to acceptance ?2, its secret's hashes set to ?6
   // (current) and ?7 (previous, pending a handover): only while it is neither revoked nor
   // released and the hashes are still ?4 and ?5, as read (a move or another link meanwhile
-  // changed them). By the primary key.
-  link: `UPDATE licenses SET acceptance_id = ?2, link_secret_hash = ?6, link_secret_prev_hash = ?7
+  // changed them). A recovery code's end goes with any link (it links once). By the primary key.
+  link: `UPDATE licenses SET acceptance_id = ?2, link_secret_hash = ?6, link_secret_prev_hash = ?7,
+      link_recovery_expires = NULL
     WHERE license_id = ?1 AND tier = 'appliance' AND device = ?3 AND link_secret_hash = ?4
       AND link_secret_prev_hash IS ?5 AND revoked_at IS NULL AND released_at IS NULL`,
 };
@@ -940,7 +945,7 @@ async function link(request, env, now) {
   const given = raw && raw.length === LINK_SECRET_BYTES ? await linkHash(raw) : null;
   for (let i = 0; i < TRIES; i++) {
     const row = await env.DB.prepare(
-      "SELECT tier, device, acceptance_id, link_secret_hash, link_secret_prev_hash, revoked_at, released_at FROM licenses WHERE license_id = ?1").bind(b.license_id).first();
+      "SELECT tier, device, acceptance_id, link_secret_hash, link_secret_prev_hash, link_recovery_expires, revoked_at, released_at FROM licenses WHERE license_id = ?1").bind(b.license_id).first();
     // The secret is the current one, or the previous one while a handover is pending (the
     // box has not yet shown it holds the new one). One answer for every failure before the
     // secret is proven (BAD_LINK).
@@ -949,6 +954,10 @@ async function link(request, env, now) {
     if (!row || row.tier !== "appliance" || row.device !== b.device || !row.link_secret_hash || !(current || previous)) return BAD_LINK();
     if (row.revoked_at) return fail(403, "revoked", REVOKED_KEY);
     if (row.released_at) return fail(403, "released", RELEASED_KEY);
+    // A recovery code (set by hand: packaging/RELEASING.md) links only until it runs out.
+    if (current && row.link_recovery_expires && !(Date.parse(row.link_recovery_expires) / 1000 > now)) {
+      return fail(403, "recovery_expired", `this box's recovery code has run out: ask ${CONTACT} for another`);
+    }
     // Linked to this acceptance already: no acceptance checks. Before them, so a link whose
     // answer was lost, asked again after the license changed, hears that it is linked, not
     // 409 (on which the box would drop the owner's record).

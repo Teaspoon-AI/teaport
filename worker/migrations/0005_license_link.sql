@@ -19,3 +19,10 @@ ALTER TABLE licenses ADD COLUMN link_secret_hash TEXT;
 -- so a box that could not write the new one is not locked out. Empty when no handover is
 -- pending: then only link_secret_hash links, and a copy of an older secret links nothing.
 ALTER TABLE licenses ADD COLUMN link_secret_prev_hash TEXT;
+
+-- A recovery code's end (ISO 8601, UTC): set by hand with link_secret_hash, when support gives
+-- a box's verified owner a one-time code to take back a link a copy of its secret won
+-- (packaging/RELEASING.md, "Re-linking an appliance to its owner"). While it is set, the
+-- current hash is that code's, and the Worker refuses it after this time; the link it makes
+-- rotates the secret and empties this. Empty otherwise.
+ALTER TABLE licenses ADD COLUMN link_recovery_expires TEXT;
