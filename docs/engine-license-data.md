@@ -112,7 +112,7 @@ conversations, and no email address or name. The Worker answers with the key,
 | `maker_id` | An appliance key: the maker acceptance it was issued under | As "The factory's rows" |
 | `created_at`, `signed_at` | When it was first issued, and last signed (an issue, a repeat or a renewal) | Yes, with the rest |
 | `revoked_at`, `revoke_reason` | Empty. Set only by hand, to revoke the key (no renewal; and the revocation list, once it exists). | No |
-| `released_at` | Empty. Set only by hand, when the owner asks (by email) to free a personal key's device slot: the key no longer counts toward the cap or renews, and the device may get a new key. On a revoked row, it lifts the device's revocation. | No |
+| `released_at` | Empty. Set only by hand, when the owner asks (by email) to free a personal key's device slot: the key no longer counts toward the cap or renews, and the device may get a new key. On a revoked row of any tier, it lifts the bar on the device. | No |
 
 A row holds no email address. The person behind a personal key is found through
 `acceptance_id`, in `acceptances`; the 3-device cap compares the email addresses of those
@@ -121,10 +121,12 @@ reads them. A renewal signs the same row again: it keeps its `license_id`, and r
 the new dates and `kid`.
 
 Revocations stick, as far as an email address that is not verified allows:
-- **Revoking a key** (`revoked_at`) is the device's. Under whatever email address anyone
-  asks next (the same one written another way, a `+` variant, an unrelated one), the
-  device gets no personal key: no new one, and no renewal of another person's key on it.
-  Releasing that row (`released_at`) lifts it.
+- **Revoking a key bars the device**, whatever the key's tier (`personal`, `appliance` or
+  `commercial`) and whatever the email address. Under whatever address anyone asks next
+  (the same one written another way, a `+` variant, an unrelated one), the device gets no
+  personal key: no new one, and no renewal of another person's key on it. So a box whose
+  appliance key was revoked (a stolen appliance, say) cannot switch to a personal key.
+  Releasing that row (`released_at`) lifts the bar.
 - **Revoking an acceptance** (`acceptances.revoked_at`) blocks the person: the personal keys
   last issued under it no longer renew, and their devices get no key under that address,
   even after the person accepts again. (Under another address they can, as for any new

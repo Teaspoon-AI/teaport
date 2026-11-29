@@ -294,6 +294,30 @@ test("a revoked key stays revoked, whatever the email: its device gets no key, b
   await issued({ acceptance_id: await accepted({ email: "someone@example.org" }), device: dev(1) });
 });
 
+test("a revoked appliance or commercial key bars its device from a personal key too, until released", async () => {
+  // Appliance: a box whose key was revoked (stolen, say) does not switch to a personal key.
+  const maker_id = await maker();
+  const { license_id } = (await issued({ maker_id, device: dev(7) })).payload;
+  env.DB.db.prepare("UPDATE licenses SET revoked_at = 'now', revoke_reason = 'stolen' WHERE license_id = ?").run(license_id);
+  for (const email of ["ada@example.com", "someone@example.org"]) {
+    await err(await ask({ acceptance_id: await accepted({ email }), device: dev(7) }), 403, "revoked");
+  }
+  await err(await ask({ license_id, device: dev(7) }), 403, "revoked");
+  // Commercial (recorded by hand): the same.
+  env.DB.db.prepare(`INSERT INTO licenses (license_id, tier, device, kid, engine_major, issued_at, created_at, signed_at, revoked_at)
+                     VALUES ('TS-2026-0042', 'commercial', ?, 'license-offline-2026-12', 1, 0, 'x', 'x', 'now')`).run(dev(8));
+  await err(await ask({ acceptance_id: await accepted(), device: dev(8) }), 403, "revoked");
+  assert.equal(rows().filter((r) => r.tier === "personal").length, 0);
+  // Releasing the row lifts the bar.
+  env.DB.db.prepare("UPDATE licenses SET released_at = 'now'").run();
+  const a = await accepted();
+  assert.equal((await issued({ acceptance_id: a, device: dev(7) })).payload.tier, "personal");
+  assert.equal((await issued({ acceptance_id: a, device: dev(8) })).payload.tier, "personal");
+  // An unrevoked appliance key bars nothing.
+  await issued({ maker_id: await maker(), device: dev(9) });
+  await issued({ acceptance_id: a, device: dev(9) });
+});
+
 test("a revoked acceptance revokes its personal keys: no renewal, and accepting again brings back neither them nor a new cap", async () => {
   const a = await accepted();
   const p = (await issued({ acceptance_id: a, device: dev(1) })).payload;

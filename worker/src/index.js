@@ -495,10 +495,11 @@ const mine = (acc) => `acceptances a INDEXED BY acceptances_email_norm
 // the same address starts no new cap. Only releasing a key (released_at) frees its slot.
 const counted = (acc, now, device) => `SELECT count(DISTINCT l.device) FROM ${mine(acc)}
   AND l.released_at IS NULL AND l.expires_at > ${now} AND l.device <> ${device}`;
-// <device> holds a revoked personal key that is not released, under any email address:
-// revoking a key is the device's, whoever asks next. By licenses_device, named as above.
+// <device> holds a revoked key that is not released, of any tier, under any email address:
+// revoking a key is the device's, whoever asks next (a revoked appliance or commercial key
+// does not become a personal one). By licenses_device, named as above.
 const revokedDevice = (device) => `SELECT 1 FROM licenses d INDEXED BY licenses_device
-  WHERE d.device = ${device} AND d.tier = 'personal' AND d.revoked_at IS NOT NULL AND d.released_at IS NULL`;
+  WHERE d.device = ${device} AND d.revoked_at IS NOT NULL AND d.released_at IS NULL`;
 
 // The statements of the cap. Each write is one statement that checks and writes at once (D1
 // runs one at a time), so requests at the same moment can neither pass the cap together nor
