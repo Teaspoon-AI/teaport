@@ -40,9 +40,12 @@
 //                      email address (a licensed acceptance's key comes with its license,
 //                      by hand). With a maker acceptance's id (a factory install, while it
 //                      gets tokens), the box's appliance key, which never expires: one per
-//                      maker acceptance, for one device. With a license id, a renewal: a
-//                      personal key gets another year, an appliance key is signed again
-//                      under the current key. Only ids are sent: never audio or transcripts.
+//                      maker acceptance, for one device (a box provisioned again keeps its
+//                      key: it moves to the new maker acceptance). With a license id, a
+//                      renewal: a personal key gets another year while its acceptance is of
+//                      the current license (409 eula_changed after a change), an appliance
+//                      key is signed again under the current key. A device with any revoked
+//                      key gets none. Only ids are sent: never audio or transcripts.
 //   GET|HEAD /dl/engine/*, /dl/models/*   Authorization: Bearer <token>. Streams the file
 //                      from teaport-engine-dist, with byte ranges (curl -C - resumes the
 //                      multi-GB models), and logs the download against the acceptance.
@@ -507,6 +510,9 @@ const counted = (acc, now, device) => `SELECT count(DISTINCT l.device) FROM ${mi
 // revoking a key is the device's, whoever asks next. No new key and no renewal of any tier
 // on it until that row is released (a revoked appliance key does not become a personal one,
 // nor a revoked personal key an appliance one). By licenses_device, named as above.
+// <device> holds a live appliance key: not revoked, not released. By licenses_device.
+const liveAppliance = (device) => `SELECT 1 FROM licenses e INDEXED BY licenses_device
+  WHERE e.device = ${device} AND e.tier = 'appliance' AND e.revoked_at IS NULL AND e.released_at IS NULL`;
 const revokedDevice = (device) => `SELECT 1 FROM licenses d INDEXED BY licenses_device
   WHERE d.device = ${device} AND d.revoked_at IS NOT NULL AND d.released_at IS NULL`;
 
@@ -535,10 +541,24 @@ export const LICENSE_SQL = {
   renew: `UPDATE licenses SET acceptance_id = ?2, issued_at = ?3, expires_at = ?4, engine_major = ?5, kid = ?6, signed_at = ?7
     WHERE license_id = ?1 AND revoked_at IS NULL AND released_at IS NULL
       AND NOT EXISTS (${revokedDevice("?8")}) AND (${counted("?2", "?3", "?8")}) < ?9`,
-  // An appliance key ?1 for device ?2 under maker acceptance ?6: one per maker acceptance
-  // (OR IGNORE: the unique index), none for a device that holds a revoked key.
+    // An appliance key ?1 for device ?2 under maker acceptance ?6: one per maker acceptance
+  // (OR IGNORE: the unique index), none for a device that holds a revoked key or already a
+  // live appliance key (that one moves instead: applianceMove).
   applianceInsert: `INSERT OR IGNORE INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, created_at, signed_at)
-    SELECT ?1, 'appliance', ?2, ?3, ?4, ?5, ?6, ?7, ?7 WHERE NOT EXISTS (${revokedDevice("?2")})`,
+    SELECT ?1, 'appliance', ?2, ?3, ?4, ?5, ?6, ?7, ?7 WHERE NOT EXISTS (${revokedDevice("?2")})
+      AND NOT EXISTS (${liveAppliance("?2")})`,
+  // A box provisioned again: its live appliance key, under an older maker acceptance, moves
+  // to maker acceptance ?1 (same license_id), signed again under kid ?2, for device ?4. One
+  // statement: of maker acceptances racing for it, the newest ends up with it (a key under
+  // a newer one never moves back), and OR IGNORE keeps the unique index (?1 holding a key
+  // already moves nothing). A factory record that is gone (past its retention) is older.
+  applianceMove: `UPDATE OR IGNORE licenses SET maker_id = ?1, kid = ?2, signed_at = ?3
+    WHERE license_id = (SELECT d.license_id FROM licenses d INDEXED BY licenses_device
+        WHERE d.device = ?4 AND d.tier = 'appliance' AND d.revoked_at IS NULL AND d.released_at IS NULL
+          AND (SELECT (m.created_at, m.id) < (n.created_at, n.id) FROM maker_acceptances n
+               LEFT JOIN maker_acceptances m ON m.id = d.maker_id WHERE n.id = ?1) IS NOT 0
+        LIMIT 1)
+      AND NOT EXISTS (${revokedDevice("?4")})`,
   // Key ?1 (on device ?4) signed again under kid ?2: an appliance key asked for again or
   // renewed. Not when it is revoked or released, or its device holds a revoked key.
   resign: `UPDATE licenses SET kid = ?2, signed_at = ?3
@@ -564,6 +584,17 @@ const CONFLICT = () => fail(409, "conflict", "the license key records changed wh
 
 const personalTerms = (license_id, device, major, now) => ({
   license_id, tier: "personal", device, issued_at: now, expires_at: now + PERSONAL_DAYS * 86400, engine_major: major });
+
+// A refusal when acceptance <row> ({channel, eula_version, eula_sha256}) is not of its
+// channel's current license, as /api/token refuses it; null when it is.
+async function eulaRefusal(env, row, now) {
+  const eula = await currentEula(env, row.channel, now * 1000);
+  if (!eula) return fail(503, "no_license", `the ${row.channel} channel has no published license`);
+  if (row.eula_version !== eula.version || row.eula_sha256 !== eula.sha256) {
+    return fail(409, "eula_changed", `the license changed to version ${eula.version}: read and accept it`, {}, { eula_version: eula.version, eula_sha256: eula.sha256 });
+  }
+  return null;
+}
 
 const deviceRevoked = async (env, device) =>
   (await env.DB.prepare(LICENSE_SQL.revoked).bind(device).first()).r === 1;
@@ -606,11 +637,8 @@ async function personalLicense(env, sig, id, device, now) {
     return fail(403, "licensed_use", `a licensed acceptance's license key comes with its Teaspoon AI license, not from here: contact ${CONTACT}`,
                 {}, { contact: CONTACT });
   }
-  const eula = await currentEula(env, row.channel, now * 1000);
-  if (!eula) return fail(503, "no_license", `the ${row.channel} channel has no published license`);
-  if (row.eula_version !== eula.version || row.eula_sha256 !== eula.sha256) {
-    return fail(409, "eula_changed", `the license changed to version ${eula.version}: read and accept it`, {}, { eula_version: eula.version, eula_sha256: eula.sha256 });
-  }
+  const stale = await eulaRefusal(env, row, now);
+  if (stale) return stale;
   for (let i = 0; i < TRIES; i++) {
     const fresh = personalTerms(newLicenseId(), device, sig.major, now);
     const { meta } = await env.DB.prepare(LICENSE_SQL.insert)
@@ -631,8 +659,11 @@ async function personalLicense(env, sig, id, device, now) {
 // The appliance key of a factory install (teaport#464), with the maker acceptance's id from
 // the box's receipt, while that gets tokens (makerState). One key per maker acceptance, held
 // by migrations/0004's unique index: asked again for the same device, the same key, signed
-// again; for another device, refused; for a device holding any revoked key, none. So the key goes to the first device to ask with the id
-// (design §6): the factory box, whose receipt alone holds it, for at most MAKER_MAX_DAYS.
+// again; for another device, refused; for a device holding any revoked key, none. So the key
+// goes to the first device to ask with the id (design §6): the factory box, whose receipt
+// alone holds it, for at most MAKER_MAX_DAYS. A box provisioned again (a new maker
+// acceptance) that holds a live appliance key keeps it: the key moves to the new record
+// (same license_id), and the box gets a new one only when it holds none.
 async function applianceLicense(env, sig, id, device, now) {
   if (!MAKER_ID.test(id)) return fail(400, "bad_request", "maker_id: the factory install record's id, maker- and 24 characters");
   const maker = await env.DB.prepare("SELECT created_at, revoked_at FROM maker_acceptances WHERE id = ?1").bind(id).first();
@@ -640,18 +671,29 @@ async function applianceLicense(env, sig, id, device, now) {
   if (st.refuse) return st.refuse;
   const find = () => env.DB.prepare("SELECT * FROM licenses WHERE maker_id = ?1").bind(id).first();
   let row = await find();
-  if (!row) {
+  for (let i = 0; !row && i < TRIES; i++) {
+    const moved = await env.DB.prepare(LICENSE_SQL.applianceMove).bind(id, sig.kid, iso(now), device).run();
+    if (moved.meta.changes === 1) {
+      row = await find();
+      if (row?.device === device) return json(200, await licenseDoc(sig, payloadOf(row, sig.kid)));
+      continue;   // moved on to a newer record meanwhile: look again
+    }
     const fresh = { license_id: newLicenseId(), tier: "appliance", device, issued_at: now, engine_major: sig.major };
     await env.DB.prepare(LICENSE_SQL.applianceInsert)
       .bind(fresh.license_id, device, sig.kid, sig.major, now, id, iso(now)).run();
     row = await find();
     if (row?.license_id === fresh.license_id) return json(200, await licenseDoc(sig, payloadOf(fresh, sig.kid)));
     // Another request for this maker acceptance wrote its key first: answer as for that one.
-    if (!row) {
-      if (await deviceRevoked(env, device)) return fail(403, "revoked", REVOKED_DEVICE);
-      return CONFLICT();
+    if (row) break;
+    if (await deviceRevoked(env, device)) return fail(403, "revoked", REVOKED_DEVICE);
+    // The box's live key is under a newer maker acceptance than this one (it was provisioned
+    // again since): it stays there.
+    const live = await env.DB.prepare(`SELECT EXISTS (${liveAppliance("?1")}) AS r`).bind(device).first();
+    if (live.r === 1) {
+      return fail(409, "maker_superseded", `this box's license key belongs to a newer factory install record than this one: contact ${CONTACT}`);
     }
   }
+  if (!row) return CONFLICT();
   if (row.device !== device) {
     return fail(403, "maker_device", `this factory install record already has a license key, for another device: contact ${CONTACT}`);
   }
@@ -662,7 +704,8 @@ async function applianceLicense(env, sig, id, device, now) {
 // A renewal, with the license id from the box's license.json and the device it is bound to.
 // Either is on the box's key file, which only works on that device anyway: what a renewal
 // returns is useful nowhere else. The key's record must still stand (not revoked or
-// released; for a personal key, its acceptance on record and not revoked; the cap again,
+// released; for a personal key, its acceptance on record, not revoked and of the current
+// license (409 eula_changed, as for a new key); the cap again,
 // which an unexpired key passes, as its device is already counted). The license id stays: a revocation reaches
 // every renewal of it.
 async function renewLicense(env, sig, id, device, now) {
@@ -673,9 +716,15 @@ async function renewLicense(env, sig, id, device, now) {
   if (row.device !== device) return fail(403, "device_mismatch", "this license key is bound to another device");
   if (row.released_at) return fail(403, "released", RELEASED_KEY);
   if (row.tier === "personal") {
-    const acc = await env.DB.prepare("SELECT revoked_at FROM acceptances WHERE id = ?1").bind(row.acceptance_id).first();
+    const acc = await env.DB.prepare(
+      "SELECT channel, eula_version, eula_sha256, revoked_at FROM acceptances WHERE id = ?1").bind(row.acceptance_id).first();
     if (!acc) return fail(404, "unknown_acceptance", "the acceptance this key was issued under is no longer on record: run the installer again to accept the license");
     if (acc.revoked_at) return fail(403, "revoked", `this acceptance was revoked: contact ${CONTACT}`);
+    // Of the current license, as a new key's (the owner's decision): after a license change
+    // the box keeps the key it has (to its expiry, then the engine's 30-day grace) while
+    // teaport has the license accepted again; that acceptance renews it.
+    const stale = await eulaRefusal(env, acc, now);
+    if (stale) return stale;
     // The major version it was issued for: a renewal never moves a box to keys its engine refuses.
     return renewPersonal(env, sig, { id, acc: row.acceptance_id, device, major: row.engine_major }, now);
   }
