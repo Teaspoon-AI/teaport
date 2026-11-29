@@ -21,14 +21,14 @@ You can make the edit in two places: the brain's configuration page, or the conf
 
 The brain serves the page at `https://DEVICE_NAME.local:8443/settings/config`, on the device's settings site (see [Open the settings from your phone](/guides/configuration/#open-the-settings-from-your-phone)). On the device itself it also serves the page at `http://127.0.0.1:7861/config` (port 7861 is the default; if you changed `BRAIN_PORT`, the page moves with it). That plain-HTTP address answers only the device itself, so the token never crosses the network unencrypted; from another computer without the settings site, tunnel to it over SSH, for example `ssh -L 7861:127.0.0.1:7861 DEVICE_IP`, and open `http://127.0.0.1:7861/config`. The page edits the env files and the secret files where the settings live, and shows each value as the running services read it. It never displays a secret: for a secret it shows whether one is set, and it accepts a new value.
 
-<!-- source: brain/teaport_brain/config_ui.py:106-122#6e4abba8; brain/teaport_brain/settings_access.py:221-233#82127577; brain/teaport_brain/config_ui.py:8-12,40-46#a24a491a; brain/teaport_brain/config_schema.toml:2219-2229#39346419; brain/teaport_brain/static/config.html:440-450#2b63b6f7 -->
+<!-- source: brain/teaport_brain/config_ui.py:106-122#6e4abba8; brain/teaport_brain/settings_access.py:221-233#82127577; brain/teaport_brain/config_ui.py:8-12,40-46#a24a491a; brain/teaport_brain/config_schema.toml:2219-2229#39346419; brain/teaport_brain/static/config.html:442-452#2b63b6f7 -->
 
 To change a setting there:
 
 1. Open `https://DEVICE_NAME.local:8443/settings/config#token` and enter `GATEWAY_TOKEN`. The browser remembers it. Over the SSH tunnel, open `http://127.0.0.1:7861/config`, which asks for the same token. If you did not set a token, the tunnelled address opens without one, and the brain warns about that at startup; the settings site never opens without a token or a phone session.
 2. Find the setting: type its name or words from its description in the search field, or open the group that covers it. At first the page shows the settings most devices need. Turn on **Show tuning & diagnostics** to list the rest, along with the groups for parts the device has not set up. The page shows each value as the services read it, which is not always the way the file spells it.
 
-   <!-- source: brain/teaport_brain/static/config.html:383,385,1034,1038#316e5355 -->
+   <!-- source: brain/teaport_brain/static/config.html:385,387,1039,1043#316e5355 -->
 3. Enter the new value and save. The page checks the value against the schema, its type and its bounds, before it writes anything.
 4. The page then lists every service that still runs the old values: a service whose configuration file changed after the unit started. Restart each one from the page, or apply the restarts yourself as [Apply the change](/guides/configuration/#apply-the-change) describes.
 
@@ -68,7 +68,7 @@ If the device is on no network at all and spoken Wi-Fi setup is on, the device a
 
 On a device that ships ready to set up, such as a Teaspoon AI device, you create the device's login yourself: an administrator account named `teaport` that signs in with SSH and runs commands with `sudo`. The Wi-Fi setup page offers this step (see [Create your login](/guides/wifi-setup/#create-your-login)). A device that went online another way, over Ethernet or with Wi-Fi setup by voice, never shows that page, so the settings offer the same step instead: a **Create your login** card at the top, until a login exists. A device that you installed yourself never shows the card.
 
-<!-- source: brain/teaport_brain/config_ui.py:865-923#112d97d0; brain/teaport_brain/static/config.html:373#aad8baf1; brain/teaport_brain/static/config.html:870-900#26d9b68e -->
+<!-- source: brain/teaport_brain/config_ui.py:865-923#112d97d0; brain/teaport_brain/static/config.html:375#aad8baf1; brain/teaport_brain/static/config.html:872-902#26d9b68e -->
 
 To create your login in the settings, follow these steps:
 
@@ -86,19 +86,19 @@ The device creates the login one time only. If the card says that the device alr
 
 On a device that ships ready to set up, you accept the engine license, the license of the device's speech engine, during setup. The Wi-Fi setup page offers this step (see [Accept the license](/guides/wifi-setup/#accept-the-license)). A device that went online another way, or whose setup page had no copy of the license to show, offers the same step in the settings: a **Read the license** card at the top, before **Create your login**, until the license is accepted. Setup finishes only after that, and the **Create your login** card says to accept the license first; the speech engine works all the while. A device that you installed yourself never shows the card.
 
-<!-- source: brain/teaport_brain/config_ui.py:926-990#74783093; brain/teaport_brain/config_ui.py:912-918#7c51670f; brain/teaport_brain/static/config.html:372#d26e338c; brain/teaport_brain/static/config.html:901-949#18a48d46 -->
+<!-- source: brain/teaport_brain/config_ui.py:926-991#37bf6c0b; brain/teaport_brain/config_ui.py:912-918#7c51670f; brain/teaport_brain/static/config.html:374#d26e338c; brain/teaport_brain/static/config.html:903-954#69d188eb -->
 
 To accept the license in the settings, follow these steps:
 
 1. Say "open my settings", and open the settings on your phone, as [Open the settings from your phone](#open-the-settings-from-your-phone) shows.
-2. In the **Read the license** card, read the license, type your email address, and select the checkbox that says you have read the engine license and accept it.
+2. In the **Read the license** card, read the license, type your email address, choose **Personal use** or **A business**, and select the checkbox that says you have read the engine license and accept it.
 3. Tap **I accept**. The card says that your acceptance is recorded.
 
-<!-- source: brain/teaport_brain/owner_license.py:32-53#2b79ccfe; brain/teaport_brain/license_accept.py:10-25#19981699 -->
+<!-- source: brain/teaport_brain/owner_license.py:32-58#8773e5ae; brain/teaport_brain/license_accept.py:10-27#90710de2 -->
 
-Until the device links the acceptance to its key, the card shows whose it is, with the email address partly hidden. If it isn't yours, open **Not you?**, and accept the license with your own email address: tap **Accept again**. See [If the license is accepted with someone else's email address](/guides/wifi-setup/#if-the-license-is-accepted-with-someone-elses-email-address).
+Until setup finishes, the card shows whose acceptance is recorded, with part of the email address hidden. If it isn't yours and the device has no login yet, open **Not you?**, and accept the license with your own email address: tap **Accept again**. After the login exists, only the login can replace it, through `sudo`, until the link. See [If the license is accepted with someone else's email address](/guides/wifi-setup/#if-the-license-is-accepted-with-someone-elses-email-address).
 
-<!-- source: brain/teaport_brain/static/config.html:901-949#18a48d46; brain/teaport_brain/license_accept.py:398-414#6510e6f7 -->
+<!-- source: brain/teaport_brain/static/config.html:903-954#69d188eb; brain/teaport_brain/license_accept.py:449-469#a38fc42e -->
 
 ## Connect your OpenRouter account
 

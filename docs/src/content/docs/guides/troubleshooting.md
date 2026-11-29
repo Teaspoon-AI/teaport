@@ -798,7 +798,7 @@ Teaspoon AI device, the service account, the user the brain runs as, has no pass
 and no SSH key, so nobody can sign in before then. A device that you installed yourself
 has the login of the user you installed it as, and never offers this step.
 
-<!-- source: brain/teaport_brain/login_apply.py:302-311#5640328f; brain/teaport_brain/static/config.html:877#106e56e9 -->
+<!-- source: brain/teaport_brain/login_apply.py:302-311#5640328f; brain/teaport_brain/static/config.html:879#106e56e9 -->
 
 **Fix**
 

@@ -614,6 +614,34 @@ runs it is the review.
       leaves the secret file as it is. After writing both on a box that already holds an
       owner's acceptance, I1 is to run `/usr/lib/teaport/license_link.py link` as root (the
       timer does too, every 15 minutes while the marker is there).
+- **Re-linking an appliance to its owner** (teaport#465, the owner's decision 2026-11-28):
+  an appliance whose linked acceptance is not its owner's (someone accepted the license
+  on it first, and it was linked, or only `sudo` can change it now) is fixed by hand.
+  The owner sees the other acceptance on the setup page or in Settings, its email partly
+  hidden, and writes to support with the email they want on record and the box's
+  `license_id` (`sudo cat /etc/teaport/license.json`, as their login). Run by the product
+  owner, never by an agent:
+  1. Check that the box is theirs (the sales record: serial to buyer), and compute its
+     serial's hash: `printf 'teaport-appliance:%s' '<serial>' | sha256sum`.
+  2. The box's key, which must be a live appliance key:
+
+     ```bash
+     wrangler d1 execute teaport-gate --remote --command "SELECT license_id, tier, device, acceptance_id, revoked_at, released_at FROM licenses WHERE license_id = '<TPL-...>'"
+     ```
+  3. The owner's acceptance: one from the box's setup, by that email and the serial's hash,
+     not revoked, of the current license (the link checks this too):
+
+     ```bash
+     wrangler d1 execute teaport-gate --remote --command "SELECT id, created_at, eula_version, owner_use FROM acceptances WHERE lower(trim(email)) = lower(trim('<email>')) AND device_id = '<serial hash>' AND revoked_at IS NULL ORDER BY created_at DESC"
+     ```
+  4. Link it:
+
+     ```bash
+     wrangler d1 execute teaport-gate --remote --command "UPDATE licenses SET acceptance_id = '<acceptance id>' WHERE license_id = '<TPL-...>' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL"
+     ```
+  If none is on record (theirs was replaced before it was sent), unlink the box
+  (`UPDATE licenses SET acceptance_id = NULL WHERE license_id = '<TPL-...>'`) and send it
+  back through setup (provisioning writes the setup marker again), where the owner accepts.
 - **`LICENSE_SIGNING_KEY`** is the online license key, `prod-online-2026-12`
   (teaport#474): `POST /api/license` signs the engine's personal and appliance license
   keys with it (an SSH signature, namespace `teaport-license`). Commercial keys are never

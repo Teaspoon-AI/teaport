@@ -39,7 +39,7 @@ account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/a
 | `eula_sha256` | SHA-256 of the exact text accepted. The server only takes the current one. | No |
 | `name` | Empty from the Worker deployed with migration 0002 on: it writes `''` whatever the installer sends, and 0002 blanks the names stored before. The column stays so a rollback to an earlier Worker still works; a later release drops it. | No, from then on |
 | `email` | The email address the person typed or passed with `--email`. Not verified. | **Yes** |
-| `use_type` | `personal` or `licensed` | No |
+| `use_type` | `personal` or `licensed` (an acceptance from a box's setup: always `personal`, with no `license_id`) | No |
 | `license_id` | For licensed use: the Teaspoon AI license's ID | Linked to the licensee |
 | `device_id` | SHA-256 of `teaport-device:` plus the box's `/etc/machine-id`. The machine ID itself is not sent. | Pseudonymous device identifier |
 | `method` | `tty` (typed at the prompt, or accepted on the setup page) or `flag` (`--accept-eula=<version>`) | No |
@@ -49,6 +49,7 @@ account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/a
 | `user_agent` | The request's user agent, at most 200 characters (curl's) | No |
 | `last_token_at` | When the box last got a download token for this acceptance | Yes, with the rest |
 | `revoked_at` | Empty. Set only by hand, to revoke an acceptance. | No |
+| `owner_use` | Only for an acceptance from a box's setup (migrations/0006): `personal` or `business`, what the owner said the box is for. Empty otherwise. It needs and takes no `license_id`, licenses nothing, and counts toward nothing (the 3-device cap counts personal keys). | Yes, with the rest |
 
 ## What a download row holds
 
@@ -206,16 +207,22 @@ text, type their email address and tick that they accept. The box (a root helper
 holds what any acceptance holds, with these values: `method` `tty`, `installer` `setup:` and
 the brain's revision, `device_id` the appliance serial's hash (the same as its maker
 acceptance's, "The factory's rows"; a box without an appliance serial sends the machine id's,
-as `install.sh` does), and `use` `personal` with no `license_id` (the one use
-`POST /api/accept` takes without one). The box's appliance key's `license_id` is never sent
+as `install.sh` does), `use` `personal` with no `license_id` (the one use
+`POST /api/accept` takes without one), and `owner_use`, `personal` or `business`, as the owner
+chose: the step asks. Not a `use_type` of its own: that column's CHECK (migrations/0001) takes
+`personal` or `licensed` only, widening it needs a table rebuild, and `licensed` needs a
+Teaspoon AI license id, which a box's owner does not have. The Worker takes `owner_use` only
+with `use` `personal`, no `license_id`, and an `installer` of `setup:...`. The box's appliance key's `license_id` is never sent
 with it: `POST /api/accept` is open to anyone and cannot check it, so it would make
 `acceptances.license_id` a link between an email address and a key that anyone could claim.
 The request goes to `https://get.teaspoon.tech/api` only, which the box's helpers have built
 in. Offline (the setup page has no internet), the box keeps the email until it is online,
 then sends it; the row's `created_at`, `ip` and `country` are then those of that later
 request. The owner accepts once per setup, or again in place of the first ("Not you?", while
-the box shows that acceptance's email masked) until it is linked; each is a row of its own,
-and only the linked one is the owner's. A resale is a new setup, whose acceptance is a new
+the box shows that acceptance's email masked) until the owner's login exists (after it, only
+an administrator, with `sudo`) and never after the link; each is a row of its own, and only
+the linked one is the owner's. A wrong link is fixed by hand (packaging/RELEASING.md,
+"Re-linking an appliance to its owner"). A resale is a new setup, whose acceptance is a new
 row.
 
 ## Linking the owner
@@ -279,8 +286,8 @@ beyond its `license_id` and `device`. It leaves the box only as those two ids, i
 renewal or a link. Beside it, `/etc/teaport/license-link.secret` (root's, 0600), the link
 secret: it leaves the box only in `POST /api/license/link`.
 A factory box's owner's acceptance at setup is kept in the same receipt,
-`/var/lib/teaport/eula-accepted.json` (`"method": "setup"`, the `id`, the email and the
-use), with the accepted text beside it, which the factory install keeps
+`/var/lib/teaport/eula-accepted.json` (`"method": "setup"`, the `id`, the email, the use and
+`owner_use`), with the accepted text beside it, which the factory install keeps
 there for the setup page. While the box is offline, the email waits in
 `/var/lib/teaport/eula-queued.json` (root's, 0600) and is removed once sent. After the link,
 `/var/lib/teaport/license-link.json` (root's, 0600) holds the acceptance `id` and the
