@@ -245,7 +245,7 @@ test("the cap: 3 devices per email address; the 4th is refused with the licensin
   await issued({ acceptance_id: await accepted({ email: "grace@example.com" }), device: dev(4) });
 });
 
-test("expired, revoked and released personal keys and appliance keys do not count toward the cap", async () => {
+test("expired and released personal keys and appliance keys do not count toward the cap; revoked ones do, until they expire", async () => {
   const a = await accepted();
   for (let i = 1; i <= PERSONAL_DEVICES; i++) await issued({ acceptance_id: a, device: dev(i) });
   await err(await ask({ acceptance_id: a, device: dev(4) }), 403, "device_cap");
@@ -257,7 +257,9 @@ test("expired, revoked and released personal keys and appliance keys do not coun
   await issued({ acceptance_id: a, device: dev(5) });                       // so does a released one
   await err(await ask({ acceptance_id: a, device: dev(6) }), 403, "device_cap");
   env.DB.db.prepare("UPDATE licenses SET revoked_at = 'now', revoke_reason = 'abuse' WHERE license_id = ?").run(ids[2]);
-  await issued({ acceptance_id: a, device: dev(6) });                       // and a revoked one
+  await err(await ask({ acceptance_id: a, device: dev(6) }), 403, "device_cap");   // a revoked one does not
+  env.DB.db.prepare("UPDATE licenses SET expires_at = ? WHERE license_id = ?").run(nowSecs() - 1, ids[2]);
+  await issued({ acceptance_id: a, device: dev(6) });                       // until it expires
   await err(await ask({ acceptance_id: a, device: dev(7) }), 403, "device_cap");
   // An appliance key on a box of the same person's counts for nothing.
   env.DB.db.prepare(`INSERT INTO licenses (license_id, tier, device, kid, engine_major, issued_at, acceptance_id, created_at, signed_at)
@@ -266,21 +268,33 @@ test("expired, revoked and released personal keys and appliance keys do not coun
   assert.deepEqual(rows().filter((r) => r.tier === "personal").map((r) => r.device), [1, 2, 3, 4, 5, 6].map(dev));
 });
 
-test("a revoked key stays revoked: its device asking again with the acceptance, or renewing, gets 403", async () => {
+test("a revoked key stays revoked, whatever the email: its device gets no key, by acceptance or renewal, until it is released", async () => {
   const acceptance_id = await accepted();
   const first = (await issued({ acceptance_id, device: dev(1) })).payload;
-  env.DB.db.prepare("UPDATE licenses SET revoked_at = 'now'").run();
+  // Another person's key on the same device (a box sold on) before the revocation.
+  const grace = await accepted({ email: "grace@example.com" });
+  const theirs = (await issued({ acceptance_id: grace, device: dev(1) })).payload;
+  env.DB.db.prepare("UPDATE licenses SET revoked_at = 'now' WHERE license_id = ?").run(first.license_id);
   await err(await ask({ acceptance_id, device: dev(1) }), 403, "revoked");
   await err(await ask({ license_id: first.license_id, device: dev(1) }), 403, "revoked");
-  // Nor under a new acceptance of the same address, written another way.
-  await err(await ask({ acceptance_id: await accepted({ email: "ADA@example.com" }), device: dev(1) }), 403, "revoked");
-  assert.equal(count(), 1);
-  // Another person on that device is someone else's key; this one's other devices are not held up.
-  await issued({ acceptance_id: await accepted({ email: "grace@example.com" }), device: dev(1) });
+  // Under any other address: the same one written otherwise, plus-addressed, or unrelated.
+  for (const email of ["ADA@example.com", "ada+x@example.com", "someone@example.org"]) {
+    const b = await err(await ask({ acceptance_id: await accepted({ email }), device: dev(1) }), 403, "revoked");
+    assert.match(b.message, /stefano@teaspoon\.tech/);
+  }
+  // The other key on that device no longer renews, nor is asked for again.
+  await err(await ask({ license_id: theirs.license_id, device: dev(1) }), 403, "revoked");
+  await err(await ask({ acceptance_id: grace, device: dev(1) }), 403, "revoked");
+  assert.equal(count(), 2);
+  // This person's other devices are not held up (the revoked key counts until it expires).
   await issued({ acceptance_id, device: dev(2) });
+  // Releasing the revoked row lifts it: the device may get a key again.
+  env.DB.db.prepare("UPDATE licenses SET released_at = 'now' WHERE license_id = ?").run(first.license_id);
+  await issued({ license_id: theirs.license_id, device: dev(1) });
+  await issued({ acceptance_id: await accepted({ email: "someone@example.org" }), device: dev(1) });
 });
 
-test("a revoked acceptance revokes its personal keys: no renewal, no cap slot, and accepting again does not bring them back", async () => {
+test("a revoked acceptance revokes its personal keys: no renewal, and accepting again brings back neither them nor a new cap", async () => {
   const a = await accepted();
   const p = (await issued({ acceptance_id: a, device: dev(1) })).payload;
   for (let i = 2; i <= PERSONAL_DEVICES; i++) await issued({ acceptance_id: a, device: dev(i) });
@@ -290,10 +304,35 @@ test("a revoked acceptance revokes its personal keys: no renewal, no cap slot, a
   const again = await err(await ask({ acceptance_id: b, device: dev(1) }), 403, "revoked");
   assert.match(again.message, /stefano@teaspoon\.tech/);
   await err(await ask({ license_id: p.license_id, device: dev(1) }), 403, "revoked");
-  // Its keys no longer count: the new acceptance gets 3 devices of its own.
+  // Its keys still count, until they expire: no new device meanwhile.
+  for (let i = 4; i <= 7; i++) await err(await ask({ acceptance_id: b, device: dev(i) }), 403, "device_cap");
+  env.DB.db.prepare("UPDATE licenses SET expires_at = ? WHERE acceptance_id = ?").run(nowSecs() - 1, a);
   for (let i = 4; i < 4 + PERSONAL_DEVICES; i++) await issued({ acceptance_id: b, device: dev(i) });
-  await err(await ask({ acceptance_id: b, device: dev(9) }), 403, "device_cap");
-  assert.deepEqual(rows().filter((r) => r.acceptance_id === a).map((r) => r.license_id).includes(p.license_id), true);
+  await err(await ask({ acceptance_id: b, device: dev(1) }), 403, "revoked");   // the old devices stay refused
+  assert.equal(count(), 2 * PERSONAL_DEVICES);
+});
+
+test("a key that changes between a refused write and its reason is asked again, then 409", async () => {
+  const acceptance_id = await accepted();
+  const { license_id } = (await issued({ acceptance_id, device: dev(1) })).payload;
+  // A D1 whose writes are refused, as if each lost to a row that was gone by the re-read.
+  const real = env.DB;
+  const writes = [];
+  env.DB = { db: real.db, prepare(sql) {
+    const st = real.prepare(sql);
+    if (!/^\s*(INSERT|UPDATE) INTO licenses|^\s*UPDATE licenses/.test(sql)) return st;
+    return { bind(...a) { st.bind(...a); return this; }, async run() { writes.push(sql); return { success: true, meta: { changes: 0 } }; } };
+  } };
+  await err(await ask({ acceptance_id, device: dev(2) }), 409, "conflict");
+  assert.equal(writes.length, 3);
+  writes.length = 0;
+  await err(await ask({ license_id, device: dev(1) }), 409, "conflict");
+  assert.equal(writes.length, 3);
+  env.DB = real;
+  assert.equal(count(), 1);
+  // Gone for real: unknown, not device_cap.
+  env.DB.db.exec("DELETE FROM licenses");
+  await err(await ask({ license_id, device: dev(1) }), 404, "unknown_license");
 });
 
 test("a released key frees its device: it renews no more, and the device may get a new key", async () => {
@@ -538,7 +577,7 @@ test("the cap's statements, as the Worker runs them, start from the email index 
                           VALUES (?, 'personal', ?, 'k', 1, 0, 9999999999, ?, 'x', 'x')`);
   for (let i = 0; i < 500; i++) { ins.run(`acc${i}xxxxx`, `p${i}@example.com`); key.run(`TPL-${i}000`, dev(i % 250), `acc${i}xxxxx`); }
   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'sqlite_stat1'").get().n, 0);
-  const args = { counted: ["acc1xxxxx", 0, dev(1)], held: ["acc1xxxxx", dev(1)],
+  const args = { counted: ["acc1xxxxx", 0, dev(1)], held: ["acc1xxxxx", dev(1)], revoked: [dev(1)],
                  insert: ["TPL-NEW0", dev(1), KID, 1, 0, 1, "acc1xxxxx", "x", 3],
                  renew: ["TPL-1000", "acc1xxxxx", 0, 1, 1, KID, "x", dev(1), 3] };
   assert.deepEqual(Object.keys(LICENSE_SQL).sort(), Object.keys(args).sort());
@@ -547,10 +586,16 @@ test("the cap's statements, as the Worker runs them, start from the email index 
     const text = plan.join("\n");
     assert.ok(!plan.some((d) => /^SCAN (l|licenses)\b/.test(d)), `${name} reads every key:\n${text}`);
     assert.ok(!plan.some((d) => /^SCAN a\b/.test(d)), `${name} reads every acceptance:\n${text}`);
-    assert.match(text, /SEARCH a USING INDEX acceptances_email_norm/, name);
-    assert.match(text, /SEARCH l USING INDEX licenses_acceptance/, name);
+    assert.ok(!plan.some((d) => /^SCAN d\b/.test(d)), `${name} reads every key:\n${text}`);
+    if (name !== "revoked") {
+      assert.match(text, /SEARCH a USING INDEX acceptances_email_norm/, name);
+      assert.match(text, /SEARCH l USING INDEX licenses_acceptance/, name);
+    }
+    // The device check, by the device's index: in the statements that write, and its own.
+    if (["revoked", "insert", "renew"].includes(name)) assert.match(text, /SEARCH d USING INDEX licenses_device \(device=\?\)/, name);
+    else assert.doesNotMatch(text, /licenses_device/, name);
     // licenses_expires would be every live personal key (a SEARCH, not a SCAN, but as many rows).
-    assert.doesNotMatch(text, /licenses_expires|licenses_device/, name);
+    assert.doesNotMatch(text, /licenses_expires/, name);
   }
 });
 
