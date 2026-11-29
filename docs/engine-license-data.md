@@ -8,7 +8,7 @@ change this note in the same PR. The code is `worker/src/index.js` (`accept()`, 
 
 ## Where
 
-Four tables in the Cloudflare D1 database `teaport-gate`, in Teaspoon AI's Cloudflare
+Five tables in the Cloudflare D1 database `teaport-gate`, in Teaspoon AI's Cloudflare
 account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/api/*`,
 `/dl/engine/*` and `/dl/models/*`, writes them:
 
@@ -21,6 +21,9 @@ account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/a
   (`POST /api/factory`). See "The factory's rows".
 - `licenses`: one row per engine license key the Worker signs (`POST /api/license`,
   teaport#474). See "License keys".
+- `license_makers`: one row per maker acceptance that ever held an appliance key (issued
+  under it, or moved to it): its id, the key's `license_id` and when. Written by a trigger
+  with the key's own write, and never changed.
 
 ## What an acceptance row holds
 
@@ -177,6 +180,11 @@ was swapped needs staff: they release its old key (`released_at`), and the new r
 a new one. It moves in one statement, so of
 records asking at once the newest ends up with it, and it never moves back to an older one
 (which gets 409 `maker_superseded`). A device with no live appliance key gets a new one.
+A maker acceptance that ever held a key (`license_makers`) never issues or receives
+another (403 `maker_spent`): a box provisioned again leaves its old record holding
+nothing, and that record's id is still in the box's old receipt, which the box's agent can
+read, so without this rule anyone with it could mint a second, perpetual key for other
+hardware. A box whose key was released gets its next key under its next record.
 The device bar above still holds: a key on a device with a revoked row moves nowhere. Nothing else about the box is sent or recorded, and the request's
 IP address, country and user agent are not stored for it (Workers Logs may still keep
 them, below).
@@ -268,6 +276,9 @@ renewal.
   for as long as the key can be in use: a renewal needs the row, and a revoked key must
   stay on the revocation list. They hold personal data only once linked to an owner
   (teaport#465), or through the factory's rows.
+- **`license_makers`:** kept for good. Its rows hold only ids and a time, and must
+  outlive the maker acceptances they name (deleted by retention), so a record's id can
+  never get a key again.
 - **Workers Logs:** Cloudflare's retention for the plan: 3 days on Workers Free, 7 days
   on Workers Paid (the same page).
 - **The box's copy:** until the box is wiped. It is the owner's own record.
