@@ -644,7 +644,7 @@ def test_main_engine_only_refuses_a_box_with_no_engine_and_runs_its_steps_in_ord
                     ("check_brain_source", "fetch_manifest", "eula_gate", "l4t_gate", "engine_libs_check",
                      "phase_engine", "detect_agent", "env_add_missing", "license_key", "wait_for_idle", "engine_swap",
                      "manifest_take", "engine_record"))
-    stubs += 'mget() { echo 1.6; }\nengine_env_lines() { ENGINE_ENV=(A=1); }\nMANIFEST_URL=mf MF="$T/mf.json" HERE="$T/src"\n'
+    stubs += 'mget() { echo 1.6; }\nengine_env_lines() { ENGINE_ENV=(A=1); }\nMANIFEST_URL=mf MF="$T/mf.json" HERE="$T/src"\nlicense_file_check() { :; }\n'
     for installed, dry in ((False, 0), (False, 1), (True, 0)):
         tmp = tempdir("teaport-eng-main-")
         _write(pathlib.Path(tmp, "src/systemd/teaport-engine.service.in"), "x\n")

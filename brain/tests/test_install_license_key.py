@@ -109,6 +109,44 @@ def test_license_file_is_installed_or_stops_the_run():
     assert rc == 1 and "DIE the license file was not installed: the engine refuses" in out and "WENT ON" not in out, out
 
 
+def _check(reply: dict, rc: int, now: bool = False, **env):
+    tmp = pathlib.Path(tempdir("teaport-license-check-"))
+    (tmp / "helper.py").write_text(FAKE_HELPER)
+    body = (STUBS + f'LICENSE_KEY_PY="{tmp}/helper.py"\nLICENSE_FILE_CHECKED=0\n' + _fn("license_file_check")
+            + _fn("license_field") + f'license_file_check "$T/opt/bin/voxtral" {"--now" if now else ""} && echo CHECKED || echo LATER\n'
+            + 'echo "WENT ON"\n')
+    p = subprocess.run(["bash", "-c", body], capture_output=True, text=True,
+                       env={**os.environ, "T": str(tmp), "FAKE_REPLY": json.dumps(reply), "FAKE_RC": str(rc),
+                            "LICENSE_FILE": "/srv/k.json", **env})
+    log = tmp / "helper.log"
+    return p.returncode, p.stdout + p.stderr, [json.loads(ln) for ln in log.read_text().splitlines()] if log.exists() else []
+
+
+def test_license_file_is_checked_before_anything_changes():
+    # The engine's verdict alone (license_key.py check, which writes nothing): valid goes on,
+    # refused stops the run, and an engine that cannot check defers to the downloaded one.
+    rc, out, calls = _check({"state": "valid", "message": "valid here: TS-1 (commercial)"}, 0)
+    assert rc == 0 and "CHECKED" in out and calls[0][:3] == ["check", "--file", "/srv/k.json"], out
+    rc, out, _ = _check({"state": "refused", "message": "the engine refuses /srv/k.json on this box: INVALID: wrong device"}, 2)
+    assert rc == 1 and "DIE the license file is refused, nothing was changed: the engine refuses" in out, out
+    assert "WENT ON" not in out
+    rc, out, _ = _check({"state": "refused", "why": "cannot_check", "message": "this engine cannot check"}, 5)
+    assert rc == 0 and "LATER" in out, out
+    rc, out, _ = _check({"state": "refused", "why": "cannot_check", "message": "this engine cannot check"}, 5, now=True)
+    assert rc == 1 and "DIE the license file cannot be checked" in out, out
+
+
+def test_the_runs_check_a_license_file_before_they_change_anything():
+    main = _fn("main")
+    assert main.index('license_file_check "$PREFIX/bin/voxtral" || true') < main.index("fetch_manifest") \
+        < main.index("eula_gate")
+    assert main.index("phase_engine") < main.index('license_file_check "$PREFIX/bin/voxtral" --now') \
+        < main.index("phase_brain")
+    only = _fn("main_engine_only")
+    assert only.index('license_file_check "$PREFIX/bin/voxtral" || true') < only.index("fetch_manifest")
+    assert only.index("phase_engine") < only.index('license_file_check "$next" --now') < only.index("env_add_missing")
+
+
 def test_a_dry_run_asks_nothing():
     rc, out, calls, _ = _run({"state": "issued"}, DRY_RUN="1")
     assert rc == 0 and calls == [] and "[dry-run] ask the license server" in out, out
@@ -184,6 +222,14 @@ def test_the_package_ships_the_helper_and_its_timer_and_no_license_file():
     unit = (REPO / "packaging/deb/teaport-license-renew.service").read_text()
     assert "ExecStart=/usr/bin/python3 -I /usr/lib/teaport/license_key.py fetch" in unit
     assert "User=" not in unit
+    # hardened: the system read-only but for its two directories, no PrivateDevices (the GPU)
+    lines = [ln for ln in unit.splitlines() if ln and not ln.startswith("#")]
+    for want in ("ProtectSystem=strict", "ReadWritePaths=-/etc/teaport -/var/lib/teaport", "ProtectHome=yes",
+                 "PrivateTmp=yes", "NoNewPrivileges=yes"):
+        assert want in lines, want
+    assert not any(ln.startswith("PrivateDevices") for ln in lines)
+    # started at install, not only at the next boot
+    assert "systemctl start teaport-license-renew.timer" in (REPO / "packaging/deb/postinst").read_text()
     # no sudoers line names it: the run user cannot run it as root
     assert "license_key" not in (REPO / "packaging/deb/sudoers-sync").read_text()
 

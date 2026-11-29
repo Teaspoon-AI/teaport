@@ -102,7 +102,9 @@
 #                          a terminal when not given
 #   TEAPORT_LICENSE_FILE   as --license-file
 #   TEAPORT_LICENSE_MODE   off, warn or on, exactly: written to engine.env as VOX_LICENSE_MODE
-#                          (unset: engine.env keeps what it has, the build default when nothing)
+#                          by a full run (unset: engine.env keeps what it has, the build default
+#                          when nothing); --only engine adds it only when engine.env has none
+#                          (env_add_missing), --only license never writes it
 #   TEAPORT_ALLOW_NON_JETSON=1   skip the Jetson/L4T gate (dev only; no real install)
 #   TEAPORT_ENABLE_BRIDGE=1      install + enable the opt-in Discord voice bridge
 #   TEAPORT_BRIDGE_GUILD_ID / TEAPORT_BRIDGE_FOLLOW_USER_ID   bridge guild + followed user
@@ -836,6 +838,29 @@ license_key() {
     refused|eula_changed)
       warn "engine license key: $msg${contact:+ (licensing: $contact)} — the engine runs without a new key under its default (warn)" ;;
     *) warn "engine license key: ${msg:-license_key.py failed (exit $rc)} — the engine runs without a new key under its default (warn)" ;;
+  esac
+}
+# license_file_check <engine binary> [--now] — --license-file's file checked by that engine,
+# before the run changes anything; nothing is written. A file the engine refuses stops the
+# run there. An engine that cannot check one (none yet, or one before license keys) returns
+# 1, and the run checks again with the engine it downloads; with --now, it stops instead.
+LICENSE_FILE_CHECKED=0
+license_file_check() {
+  [ -n "$LICENSE_FILE" ] && [ "$LICENSE_FILE_CHECKED" = 0 ] || return 0
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '  [dry-run] check %s with %s --license-status before anything changes\n' "$LICENSE_FILE" "$1"
+    return 0
+  fi
+  [ -f "$LICENSE_KEY_PY" ] || die "missing $LICENSE_KEY_PY (an incomplete checkout?)"
+  local out rc=0 msg
+  out="$(SUDO python3 -I "$LICENSE_KEY_PY" check --file "$LICENSE_FILE" --run-user "$RUN_USER" --engine "$1" \
+           --engine-env "$ETC/engine.env" --state "$STATE")" || rc=$?
+  msg="$(license_field "$out" message)"
+  case "$rc" in
+    0) LICENSE_FILE_CHECKED=1; log "license file $LICENSE_FILE: $msg" ;;
+    5) if [ "${2:-}" = --now ]; then die "the license file cannot be checked, nothing was changed: $msg"; fi
+       return 1 ;;
+    *) die "the license file is refused, nothing was changed: ${msg:-license_key.py failed (exit $rc)}" ;;
   esac
 }
 # license_field <json> <field> — a string field of license_key.py's reply, "" when absent.
@@ -4609,6 +4634,7 @@ main_engine_only() {
   # Before anything is downloaded: render_unit would only find it missing after the swap.
   [ -f "$HERE/systemd/teaport-engine.service.in" ] || die "missing unit template: $HERE/systemd/teaport-engine.service.in"
   check_brain_source   # this checkout's freshness, in what --only engine installs (ENGINE_ONLY_PATHS)
+  license_file_check "$PREFIX/bin/voxtral" || true   # before anything changes (as a full run)
   fetch_manifest
   eula_gate
   l4t_gate --plan
@@ -4622,6 +4648,10 @@ main_engine_only() {
   local freegb; freegb="$(df -Pk "$PREFIX" 2>/dev/null | awk 'NR==2{print int($4/1048576)}')" || true
   [ -n "$freegb" ] && [ "$freegb" -lt 10 ] && warn "only ${freegb}GB free at $PREFIX (a new model stages beside the live one, ~4.4GB for Voxtral; an old copy in $ENGINE_ROLLBACKS can go to make room)"
   phase_engine
+  # The binary that will run: the staged one when it is new (its license checks below too).
+  local next="$PREFIX/bin/voxtral"
+  if contains " bin/voxtral " "$ENGINE_CHANGED "; then next="$ENGINE_STAGE/bin/voxtral"; fi
+  license_file_check "$next" --now
   # engine.env before the swap: a key added now changes nothing for the engine that is
   # running (it read its environment when it started), and a file that cannot be read stops
   # the run before anything has moved. The value for a missing KOKORO_RESERVE_FPT depends
@@ -4633,9 +4663,7 @@ main_engine_only() {
   log "engine.env: only the keys it lacks are added; a value already there stays"
   env_add_missing "$ETC/engine.env" "${ENGINE_ENV[@]}"
   # The key before the swap, so an engine that enforces it starts with it: computed and checked
-  # by the binary that will run (the staged one when it is new).
-  local next="$PREFIX/bin/voxtral"
-  if contains " bin/voxtral " "$ENGINE_CHANGED "; then next="$ENGINE_STAGE/bin/voxtral"; fi
+  # by the binary that will run.
   license_key "$next"
   engine_swap
   manifest_take "$MF" engine models
@@ -4710,6 +4738,9 @@ main() {
   if [ "$ONLY" = engine ]; then main_engine_only; return; fi
   if [ "$ONLY" = license ]; then main_license_only; return; fi
   log "teaport installer  (prefix=$PREFIX, manifest=$MANIFEST_URL$([ "$DRY_RUN" = 1 ] && echo ', DRY-RUN'))"
+  # A --license-file the installed engine refuses stops the run before anything changes; with
+  # no engine yet (or one before license keys) the one phase_engine downloads checks it.
+  if [ -f "$PREFIX/bin/voxtral" ]; then license_file_check "$PREFIX/bin/voxtral" || true; fi
   # The manifest pins the license version/text, so fetch it first; the gate
   # still runs before any phase touches the system.
   fetch_manifest
@@ -4725,6 +4756,7 @@ main() {
   elif [ -n "$TLS_CERT" ]; then warn "TEAPORT_TLS_CERT is ignored: a voice-only install has no front door"; fi
   phase_sysdeps
   phase_engine
+  license_file_check "$PREFIX/bin/voxtral" --now
   phase_brain
   install_busy_lamp
   install_dns_resilience
