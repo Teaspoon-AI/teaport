@@ -229,7 +229,7 @@ A key that Teaspoon AI sends you by hand, such as a commercial license key, goes
 
 The installer copies the file next to `license.json`, has the engine check it as the user that runs the engine (`voxtral --license-status --license-file`), and moves it into place only if the engine says that it's valid on this device. Otherwise it stops with the engine's reason, and the key on the device doesn't change. The device never replaces a commercial key, and never sends it anywhere.
 
-<!-- source: brain/teaport_brain/license_key.py:625-675#d38aaf81; brain/teaport_brain/license_key.py:493-501#25abc0f4 -->
+<!-- source: brain/teaport_brain/license_key.py:642-692#d38aaf81; brain/teaport_brain/license_key.py:514-519#2c462535 -->
 
 | File | Owner and mode | What it is |
 | --- | --- | --- |
@@ -237,11 +237,11 @@ The installer copies the file next to `license.json`, has the engine check it as
 | `/etc/teaport/license-link.secret` | root, 600 | On a Teaspoon AI device, the link secret that came with its key from the factory, which links the key to its owner. Only root can read it. |
 | `/var/lib/teaport/license-key.json` | root, 644 | What the last request for the key got, for `teaport status`. No secret and no personal data. |
 
-<!-- source: brain/teaport_brain/license_key.py:20-35#bc79f73e; brain/teaport_brain/license_key.py:337-357#a7e99561 -->
+<!-- source: brain/teaport_brain/license_key.py:20-35#bc79f73e; brain/teaport_brain/license_key.py:352-372#a7e99561 -->
 
 The installer writes each file whole: a new file next to it, created with its final mode, then renamed into place. The package never ships or owns them, so an update, a removal, or a purge of the package leaves them as they are. `teaport-license-renew.timer` renews the key every day, and so does every `teaport update`.
 
-<!-- source: brain/teaport_brain/license_key.py:308-335#420177e1; packaging/nfpm.yaml:168-195#f9b1b163 -->
+<!-- source: brain/teaport_brain/license_key.py:323-350#420177e1; packaging/nfpm.yaml:168-195#f9b1b163 -->
 
 `TEAPORT_LICENSE_MODE` sets how strictly the engine checks the key, as `VOX_LICENSE_MODE` in `engine.env`:
 

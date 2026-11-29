@@ -5,7 +5,7 @@ description: Check a device against its release manifest, install the update wit
 
 The `teaport update --check` command compares the device with the release manifest and names the parts that differ; it changes nothing. `teaport update` installs a new brain, engine, or model by itself, through the installer's narrower paths: `install.sh --only brain` installs the brain package alone, and `install.sh --only engine` updates the engine alone. You can run those yourself too. A change to anything else takes a full installer run. `install.sh --rollback brain` and `install.sh --rollback engine` put the previous one back.
 
-<!-- source: cli/teaport:639-649#1d13aff3; install.sh:9-13#3bf0e543 -->
+<!-- source: cli/teaport:647-657#1d13aff3; install.sh:9-13#3bf0e543 -->
 
 ## Before you begin
 
@@ -43,7 +43,7 @@ To install what the check found:
 
 The update runs as the `teaport-update` service, and the command prints its output until it ends. The user that runs the brain can start that service without a password; anyone else is asked for an administrator's password. To install without the question, for example from a script, run `teaport update --yes`.
 
-<!-- source: cli/teaport:734-787#cdc96203 -->
+<!-- source: cli/teaport:742-795#cdc96203 -->
 
 The service reads the release manifest of the device's channel, and its signature, from the download server. It installs nothing unless the signature verifies, as [The signed release manifest](#the-signed-release-manifest) describes. The service fetches the installer of the release, at the release tag that the manifest names, and only when that tag is still at the commit the manifest names. It never runs an installer from a branch, from a tag that was moved, or from before `teaport update` existed. When the engine or the models changed, it runs `install.sh --only engine`; when the brain changed, it then runs `install.sh --only brain`. Each run downloads first. An update never goes back: when the channel you pick names an older brain or an older engine than the device has, `teaport update` installs nothing from it, and `teaport update --check` says so. To go back on purpose, use `install.sh --rollback`. Before it swaps in the new engine or brain, it waits until nobody is talking to the device: no phone call, no Talk session, and no conversation with the device's microphone. After an hour of conversation, the run stops before the swap and keeps what it downloaded, so the next try is quick. Each run puts the previous engine or brain back by itself if the new one doesn't come back healthy, as the next sections describe.
 
@@ -55,7 +55,7 @@ If the engine's license is newer than the one you accepted, the engine update st
 
 After a run that ends `done`, a run with nothing to install included, `teaport update` also starts `teaport-license-renew.service`, which renews the engine license key, and doesn't wait for it. The same service runs every day. A personal key gets another year, and the device keeps its key when the renewal is refused, so the engine goes on with the key it has until that key expires. When the engine license changed after you accepted it, the license server renews a personal key only for an acceptance of the new license: `teaport status` then says to run the installer again. Run `install.sh --only engine` from the one-line install in a terminal, accept the license, and the installer renews the key with your new acceptance. See [The engine license key](/reference/installer/#the-engine-license-key).
 
-<!-- source: packaging/deb/update_apply.py:42-44,523,543#e539033e; packaging/deb/teaport-license-renew.timer:1-16#5da2eac8; brain/teaport_brain/license_key.py:521-546#06a217c9 -->
+<!-- source: packaging/deb/update_apply.py:42-44,523,543#e539033e; packaging/deb/teaport-license-renew.timer:1-16#5da2eac8; brain/teaport_brain/license_key.py:538-563#06a217c9 -->
 
 The device updates from its own channel, `TEAPORT_UPDATE_CHANNEL` in `/etc/teaport/brain.env`. A change to the plugin or to the OpenClaw version needs a full installer run, described in [Update everything](#update-everything).
 
@@ -67,7 +67,7 @@ teaport update --status
 
 The command prints `running`, `done`, `failed`, or `interrupted`, for a run that a power cut stopped, with the step and the reason. The full output is in `/var/lib/teaport-update/log` and in `journalctl -u teaport-update`.
 
-<!-- source: cli/teaport:650-651,713-732#8393ae64; packaging/deb/update_apply.py:48-53#22b253f7 -->
+<!-- source: cli/teaport:658-659,721-740#8393ae64; packaging/deb/update_apply.py:48-53#22b253f7 -->
 
 ### Update only the brain
 

@@ -26,7 +26,7 @@ teaport logs        # what did the brain report?
 `teaport doctor --fix` runs the same checks and restarts a service whose unit
 has stopped. It prints the unit that it restarts.
 
-<!-- source: cli/teaport:6#fcb6da6d; cli/teaport:514-624#9396747d -->
+<!-- source: cli/teaport:6#fcb6da6d; cli/teaport:522-632#9396747d -->
 
 You can run the installer again at any time. It repairs an installation without
 making a second one and keeps the settings that you added yourself.
@@ -204,7 +204,7 @@ also needs up to a minute before the engine port listens.
 3. If the same check fails again, read the log. See
    [Where the logs are](#where-the-logs-are).
 
-<!-- source: cli/teaport:514-624#9396747d -->
+<!-- source: cli/teaport:522-632#9396747d -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -454,7 +454,7 @@ the installation and keeps your settings. You do this one time.
 to it (`TEAPORT_SIP_SOCKET` empty in `/etc/teaport/brain.env`); or the trunk
 registration is missing, so calls from the provider never arrive.
 
-<!-- source: cli/teaport:514-624#9396747d -->
+<!-- source: cli/teaport:522-632#9396747d -->
 
 **Fix**
 
@@ -578,7 +578,7 @@ without a valid key refuses to start and exits with status 78, and
 runs anyway and says in its journal that it has no valid key. The engine also
 reads any value other than `off`, `warn`, or `on` as `on`.
 
-<!-- source: systemd/teaport-engine.service.in:23-27#02f1867c; cli/teaport:472-512#2f3840d2 -->
+<!-- source: systemd/teaport-engine.service.in:23-27#02f1867c; cli/teaport:480-520#2f3840d2 -->
 
 **Fix**
 
@@ -599,7 +599,7 @@ reads any value other than `off`, `warn`, or `on` as `on`.
    sudo systemctl restart teaport-engine
    ```
 
-<!-- source: install.sh:4651-4661#f16ef6c7; brain/teaport_brain/license_key.py:625-675#d38aaf81 -->
+<!-- source: install.sh:4651-4661#f16ef6c7; brain/teaport_brain/license_key.py:642-692#d38aaf81 -->
 
 ## The installer can't get a license key
 
@@ -625,7 +625,7 @@ printed. For a changed license, run `install.sh --only engine` in a terminal
 and accept the license. `teaport status` shows the last answer under the
 `license key` line.
 
-<!-- source: cli/teaport:306-338#e035b8e3 -->
+<!-- source: cli/teaport:314-346#e035b8e3 -->
 
 ### `the license server issued this box's appliance key without its link secret`
 
@@ -635,7 +635,7 @@ secret to link the key to its owner later. When the key comes without it, the
 installer stops: the device could never be linked to its owner, and it isn't
 ready to ship. Nothing is written.
 
-<!-- source: brain/teaport_brain/license_key.py:579-594#239c97b3; install.sh:832#84c3beeb -->
+<!-- source: brain/teaport_brain/license_key.py:596-611#239c97b3; install.sh:832#84c3beeb -->
 
 **Fix** Provision the device again with a new factory record. Don't ship it.
 

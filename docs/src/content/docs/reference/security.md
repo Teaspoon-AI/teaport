@@ -202,7 +202,7 @@ Only root writes the engine license key and its link secret, through `license_ke
 - `/etc/teaport/license-link.secret` is root's, mode 600, from the moment the file exists: the installer creates it with that mode before it writes the secret. The run user can't read it. The helper writes it only with the key's first issue on a device that Teaspoon AI installs. After that, only `license_link.py` replaces it, at every link.
 - The helper writes each file whole, through a new file in the same folder that it renames into place. It never prints the secret, logs it, or puts it in its state file.
 
-<!-- source: brain/teaport_brain/license_key.py:20-35#bc79f73e; brain/teaport_brain/license_key.py:308-347#6ef0d8e7 -->
+<!-- source: brain/teaport_brain/license_key.py:20-35#bc79f73e; brain/teaport_brain/license_key.py:323-362#6ef0d8e7 -->
 
 ## The known window
 
