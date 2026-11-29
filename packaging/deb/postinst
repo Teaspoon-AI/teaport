@@ -90,9 +90,11 @@ if [ -n "$reload" ]; then systemctl daemon-reload; else systemctl daemon-reload 
 if [ -n "$reload" ] && systemctl is-active --quiet teaport-wifi-setup.service; then
   systemctl start "$net" || echo "teaport-brain: $net did not start: the port-80 rule of the Wi-Fi setup running now stays until it is next run or the box restarts" >&2
 fi
-# The owner's license retry (#465): the package enables its timer (timers.target.wants);
-# started now too, or it would wait for the next boot. Never a failure.
+# The owner's license retry (#465) and the engine license key's daily renewal (#474): the
+# package enables their timers (timers.target.wants); started now too, or they would wait for
+# the next boot. Never a failure.
 systemctl start teaport-license-owner.timer 2>/dev/null || true
+systemctl start teaport-license-renew.timer 2>/dev/null || true
 for unit in teaport-brain.service teaport-local-audio.service teaport-wifi-setup.service; do
   # try-restart: only a unit that is running. The wifi unit is on demand and the audio
   # bridge is optional; a brain that is enabled but stopped is the operator's to start.
