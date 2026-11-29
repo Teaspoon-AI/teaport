@@ -941,6 +941,17 @@ test("a box provisioned again gets a new link secret: the old one gets 403 after
   await err(await ask({ maker_id: m1, device: dev(7) }), 409, "maker_superseded");
 });
 
+test("the acceptance the box's setup makes (license_accept.py) is taken, and links", async () => {
+  // method tty (acceptances.method's CHECK takes tty or flag), installer "setup:" and the
+  // brain's revision, the appliance serial's hash as device_id, licensed under the box's key.
+  const box = await applianceBox();
+  const acceptance_id = await accepted({ installer: "setup:git:0123abcd", use: "licensed", license_id: box.license_id,
+                                         device_id: createHash("sha256").update("teaport-appliance:TP-20261128-0042").digest("hex") });
+  const a = { ...env.DB.db.prepare("SELECT method, installer, use_type, license_id FROM acceptances WHERE id = ?").get(acceptance_id) };
+  assert.deepEqual(a, { method: "tty", installer: "setup:git:0123abcd", use_type: "licensed", license_id: box.license_id });
+  assert.equal((await linked({ acceptance_id, ...box })).changed, true);
+});
+
 test("the acceptance must be on record, not revoked, and of the current license", async () => {
   const box = await applianceBox();
   const acceptance_id = await accepted();
