@@ -120,6 +120,16 @@ acceptances inside the database (trimmed, ASCII letters lowercased), and the Wor
 reads them. A renewal signs the same row again: it keeps its `license_id`, and records
 the new dates and `kid`.
 
+A personal key renews only while its acceptance is of the current license version, as a
+new key is issued only then. After a license change, a renewal gets 409 `eula_changed`
+(the same answer as the acceptance's own request), and nothing is written. The box keeps
+the key it has, which runs until it expires and then for the engine's 30-day grace
+(teaport#474 E2), while teaport asks for the new license to be accepted (I2). That new
+acceptance gets the same key again (same `license_id`, another year), and renewals go on
+from it. Appliance keys come with the box and renew whatever the license version (no
+personal acceptance stands behind them; the owner's link, teaport#465, carries no version
+yet).
+
 Revocations stick, as far as an email address that is not verified allows:
 - **Revoking a key bars the device**, whatever the key's tier (`personal`, `appliance` or
   `commercial`) and whatever the email address. While the device holds a revoked row that
@@ -146,7 +156,15 @@ An appliance key goes to the first device that asks with a live maker acceptance
 (design §6): the factory box, at its first boot. The id is on that box only, in its receipt,
 for at most `MAKER_MAX_DAYS` (the seal removes it); whoever else held it in that time could
 take the key for another device, and the factory box would then be refused
-(`maker_device`), which shows. Nothing else about the box is sent or recorded, and the request's
+(`maker_device`), which shows.
+
+A box provisioned again gets a new maker acceptance, but keeps its key: when the new record
+asks for a key from a device that holds a live appliance key (not revoked, not released)
+under an older maker acceptance, that key moves to the new record, with the same
+`license_id`, its `maker_id` updated and signed again. It moves in one statement, so of
+records asking at once the newest ends up with it, and it never moves back to an older one
+(which gets 409 `maker_superseded`). A device with no live appliance key gets a new one.
+The device bar above still holds: a key on a device with a revoked row moves nowhere. Nothing else about the box is sent or recorded, and the request's
 IP address, country and user agent are not stored for it (Workers Logs may still keep
 them, below).
 

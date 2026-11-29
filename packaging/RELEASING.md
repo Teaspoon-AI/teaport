@@ -454,7 +454,11 @@ runs it is the review.
       accepted, recorded under the maker's id.
     - **Provisioning a box again** (its install outlasted `MAKER_MAX_DAYS`, or its record
       was revoked): remove its `/etc/appliance-id` (the provisioning unit runs only
-      without it), and it records a new maker acceptance at its next boot.
+      without it), and it records a new maker acceptance at its next boot. The box keeps
+      its engine license key: its first-boot request with the new record moves the live
+      appliance key to it (same `license_id`; docs/engine-license-data.md, "License
+      keys"). A box whose key, or any key on it, was revoked gets none until staff
+      release that row (`released_at`) before provisioning it again.
   - **After the factory:** the owner's acceptance (teaport#465) writes a receipt
     `install.sh` takes as its own (`version`, `acceptance_id`), or every engine update
     asks again. The maker record itself stays in `maker_acceptances`, with its age past
@@ -506,6 +510,11 @@ runs it is the review.
     releases 13 months later, when every personal key has renewed. After a leak, revoking
     what it signed is by dropping the old key from releases; the revocation list
     (`/api/revocations`, W2) only lists keys by id.
+  - **A new engine license version** (the manifest's `engine.eula`): from then on every
+    personal key's renewal answers 409 `eula_changed` until its owner accepts the new
+    version, and nothing is written. The box keeps its key until it expires, plus the
+    engine's 30-day grace (teaport#474 E2); teaport asks for the license to be accepted
+    again (I2), and that acceptance renews the same key. Appliance keys renew as before.
   - **Rollbacks:** a Worker version carries the secrets it was deployed with, as with
     `FACTORY_TOKEN` above: a rollback past a rotation signs with the old key again (under
     the old `LICENSE_KID`, which the vars of that version carry too). A rollback to a
