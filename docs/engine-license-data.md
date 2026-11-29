@@ -112,16 +112,29 @@ conversations, and no email address or name. The Worker answers with the key,
 | `maker_id` | An appliance key: the maker acceptance it was issued under | As "The factory's rows" |
 | `created_at`, `signed_at` | When it was first issued, and last signed (an issue, a repeat or a renewal) | Yes, with the rest |
 | `revoked_at`, `revoke_reason` | Empty. Set only by hand, to revoke the key (no renewal; and the revocation list, once it exists). | No |
-| `released_at` | Empty. Set only by hand, when the owner asks (by email) to free a personal key's device slot: the key no longer counts toward the cap or renews, and the device may get a new key. | No |
+| `released_at` | Empty. Set only by hand, when the owner asks (by email) to free a personal key's device slot: the key no longer counts toward the cap or renews, and the device may get a new key. On a revoked row, it lifts the device's revocation. | No |
 
 A row holds no email address. The person behind a personal key is found through
 `acceptance_id`, in `acceptances`; the 3-device cap compares the email addresses of those
 acceptances inside the database (trimmed, ASCII letters lowercased), and the Worker's code never
 reads them. A renewal signs the same row again: it keeps its `license_id`, and records
-the new dates and `kid`. A revocation sticks: a device whose personal key is revoked gets no
-other under the same email address, and revoking an acceptance (`acceptances.revoked_at`)
-revokes the personal keys last issued under it the same way, even after the person accepts
-again. Freeing a device's slot is `released_at`, not a revocation.
+the new dates and `kid`.
+
+Revocations stick, as far as an email address that is not verified allows:
+- **Revoking a key** (`revoked_at`) is the device's. Under whatever email address anyone
+  asks next (the same one written another way, a `+` variant, an unrelated one), the
+  device gets no personal key: no new one, and no renewal of another person's key on it.
+  Releasing that row (`released_at`) lifts it.
+- **Revoking an acceptance** (`acceptances.revoked_at`) blocks the person: the personal keys
+  last issued under it no longer renew, and their devices get no key under that address,
+  even after the person accepts again. (Under another address they can, as for any new
+  person: the email address is not verified.)
+- **Revoked keys still count** toward the address's 3-device cap until they expire, the
+  keys of a revoked acceptance too. Revoking for abuse leaves the person, under that
+  address, with what they already held, until it expires; accepting again starts no new
+  cap.
+- **Freeing a device's slot** is `released_at`, not a revocation: the key no longer counts
+  or renews, and the device may get a new key.
 
 An appliance key goes to the first device that asks with a live maker acceptance's id
 (design §6): the factory box, at its first boot. The id is on that box only, in its receipt,
