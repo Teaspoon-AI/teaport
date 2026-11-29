@@ -46,6 +46,20 @@
 //                      the current license (409 eula_changed after a change), an appliance
 //                      key is signed again under the current key. A device with any revoked
 //                      key gets none. Only ids are sent: never audio or transcripts.
+//                      An appliance key's first issue, and its move to a box's newer maker
+//                      acceptance, also answer link_secret beside the document (top level:
+//                      {payload, signature, link_secret}), 32 random bytes, base64url,
+//                      which only this answer ever holds: the Worker keeps their SHA-256
+//                      (migrations/0005), and a move replaces it. install.sh writes it to
+//                      /etc/teaport/license-link.secret and the document alone to
+//                      license.json. Asked again for the same record, or renewed: no
+//                      secret (see applianceLicense).
+//   POST /api/license/link  {acceptance_id, license_id, device, link_secret} -> {license_id,
+//                      linked, changed}: the box's owner's acceptance, made at setup
+//                      (teaport#465), recorded against its appliance key. The secret proves
+//                      the request is the box's: license.json, which the box's agent can
+//                      read, holds none. A later link with another acceptance moves it (a
+//                      resale); the same one again changes nothing.
 //   GET|HEAD /dl/engine/*, /dl/models/*   Authorization: Bearer <token>. Streams the file
 //                      from teaport-engine-dist, with byte ranges (curl -C - resumes the
 //                      multi-GB models), and logs the download against the acceptance.
@@ -447,6 +461,19 @@ function newLicenseId() {
   return `TPL-${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => CROCKFORD[b & 31]).join("")}`;
 }
 
+// An appliance key's link secret (migrations/0005): {secret: 32 random bytes, base64url,
+// for the answer only; hash: their SHA-256, lowercase hex, for the row}.
+export const LINK_SECRET_BYTES = 32;
+const LINK_SECRET = /^[A-Za-z0-9_-]{43}$/;   // 32 bytes, base64url without padding
+
+const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+const linkHash = async (raw) => hex(await crypto.subtle.digest("SHA-256", raw));
+
+async function newLinkSecret() {
+  const raw = crypto.getRandomValues(new Uint8Array(LINK_SECRET_BYTES));
+  return { secret: b64url(raw), hash: await linkHash(raw) };
+}
+
 // The signer, with the engine major version keys are issued for; null when either is not set
 // up right (sshsig.js signer(): no secret, no public line, or a secret that is not its key).
 async function licenseSigner(env) {
@@ -548,9 +575,9 @@ export const LICENSE_SQL = {
     // An appliance key ?1 for device ?2 under maker acceptance ?6: one per maker acceptance
   // (OR IGNORE: the unique index), none for a device that holds a revoked key or already a
   // live appliance key (that one moves instead: applianceMove). first_maker_id records ?6
-  // for good: a move changes maker_id only.
-  applianceInsert: `INSERT OR IGNORE INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, first_maker_id, created_at, signed_at)
-    SELECT ?1, 'appliance', ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7 WHERE NOT EXISTS (${revokedDevice("?2")})
+  // for good: a move changes maker_id only. ?8: the hash of its link secret.
+  applianceInsert: `INSERT OR IGNORE INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, first_maker_id, created_at, signed_at, link_secret_hash)
+    SELECT ?1, 'appliance', ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7, ?8 WHERE NOT EXISTS (${revokedDevice("?2")})
       AND NOT EXISTS (${spent("?6")})
       AND NOT EXISTS (${liveAppliance("?2")})`,
   // A box provisioned again: its live appliance key, under an older maker acceptance for the
@@ -561,8 +588,9 @@ export const LICENSE_SQL = {
   // nothing). A factory record that is gone (past its retention) is older, and of the box.
   // Another serial's record never takes it: with a leaked FACTORY_TOKEN and a box's tpdev2,
   // a made-up record could otherwise take the box's key, and revoking that record (the
-  // leak's cleanup) would stop the real box's renewals.
-  applianceMove: `UPDATE OR IGNORE licenses SET maker_id = ?1, kid = ?2, signed_at = ?3
+  // leak's cleanup) would stop the real box's renewals. ?5: the hash of a new link secret,
+  // which replaces the one the box had in its previous life (the secret goes with the record).
+  applianceMove: `UPDATE OR IGNORE licenses SET maker_id = ?1, kid = ?2, signed_at = ?3, link_secret_hash = ?5
     WHERE license_id = (SELECT d.license_id FROM licenses d INDEXED BY licenses_device
         WHERE d.device = ?4 AND d.tier = 'appliance' AND d.revoked_at IS NULL AND d.released_at IS NULL
           AND (SELECT (m.created_at, m.id) < (n.created_at, n.id) AND (m.id IS NULL OR m.device_id = n.device_id)
@@ -583,6 +611,12 @@ export const LICENSE_SQL = {
   // renewed. Not when it is revoked or released, or its device holds a revoked key.
   resign: `UPDATE licenses SET kid = ?2, signed_at = ?3
     WHERE license_id = ?1 AND revoked_at IS NULL AND released_at IS NULL AND NOT EXISTS (${revokedDevice("?4")})`,
+  // Appliance key ?1 (on device ?3, its link secret's hash ?4) linked to acceptance ?2: only
+  // while it is neither revoked nor released and the hash is still that one (a move to a
+  // newer record meanwhile replaced it). By the primary key.
+  link: `UPDATE licenses SET acceptance_id = ?2
+    WHERE license_id = ?1 AND tier = 'appliance' AND device = ?3 AND link_secret_hash = ?4
+      AND revoked_at IS NULL AND released_at IS NULL`,
 };
 
 // device_cap, with how many other devices count; null when fewer than the cap do (the state
@@ -687,6 +721,12 @@ async function personalLicense(env, sig, id, device, now) {
 // A record for another serial never takes it (403 maker_serial). A record that ever held a
 // key (license_makers) never issues or receives another (403 maker_spent): the one a box
 // provisioned again leaves behind holds nothing, and its id is still in the box's old receipt.
+// The key's first issue, and a move, answer a new link secret (the header); the same record
+// asking again gets the key without one. Not a new one: the maker id is in the box's receipt
+// for MAKER_MAX_DAYS, where the box's agent can read it, and a secret minted for whoever
+// asks would let that agent link the box to any acceptance (POST /api/license/link). Nor the
+// old one, of which only the hash is kept. A box that lost the answer before it wrote the
+// secret is provisioned again (a move mints one), or linked by hand.
 async function applianceLicense(env, sig, id, device, now) {
   if (!MAKER_ID.test(id)) return fail(400, "bad_request", "maker_id: the factory install record's id, maker- and 24 characters");
   const maker = await env.DB.prepare("SELECT created_at, revoked_at FROM maker_acceptances WHERE id = ?1").bind(id).first();
@@ -695,17 +735,23 @@ async function applianceLicense(env, sig, id, device, now) {
   const find = () => env.DB.prepare("SELECT * FROM licenses WHERE maker_id = ?1").bind(id).first();
   let row = await find();
   for (let i = 0; !row && i < TRIES; i++) {
-    const moved = await env.DB.prepare(LICENSE_SQL.applianceMove).bind(id, sig.kid, iso(now), device).run();
+    // A new link secret for each write: the one that lands is answered, once.
+    const moving = await newLinkSecret();
+    const moved = await env.DB.prepare(LICENSE_SQL.applianceMove).bind(id, sig.kid, iso(now), device, moving.hash).run();
     if (moved.meta.changes === 1) {
       row = await find();
-      if (row?.device === device) return json(200, await licenseDoc(sig, payloadOf(row, sig.kid)));
+      // Still under this record, so still this secret: a later move would have changed both.
+      if (row?.device === device) return json(200, { ...(await licenseDoc(sig, payloadOf(row, sig.kid))), link_secret: moving.secret });
       continue;   // moved on to a newer record meanwhile: look again
     }
     const fresh = { license_id: newLicenseId(), tier: "appliance", device, issued_at: now, engine_major: sig.major };
+    const issuing = await newLinkSecret();
     await env.DB.prepare(LICENSE_SQL.applianceInsert)
-      .bind(fresh.license_id, device, sig.kid, sig.major, now, id, iso(now)).run();
+      .bind(fresh.license_id, device, sig.kid, sig.major, now, id, iso(now), issuing.hash).run();
     row = await find();
-    if (row?.license_id === fresh.license_id) return json(200, await licenseDoc(sig, payloadOf(fresh, sig.kid)));
+    if (row?.license_id === fresh.license_id) {
+      return json(200, { ...(await licenseDoc(sig, payloadOf(fresh, sig.kid))), link_secret: issuing.secret });
+    }
     // Another request for this maker acceptance wrote its key first: answer as for that one.
     if (row) break;
     if (await deviceRevoked(env, device)) return fail(403, "revoked", REVOKED_DEVICE);
@@ -786,6 +832,71 @@ async function license(request, env, now) {
   if (given[0] === "acceptance_id") return personalLicense(env, sig, id, b.device, now);
   if (given[0] === "maker_id") return applianceLicense(env, sig, id, b.device, now);
   return renewLicense(env, sig, id, b.device, now);
+}
+
+// --- /api/license/link: an appliance key's owner (teaport#465) -------------------------------
+
+// A refusal of the link secret: 403, the same for a key that has none (issued before
+// migrations/0005) as for one that does not match, so the answer says nothing more to whoever
+// has only the public values (the key file's license_id and device).
+const BAD_LINK = () => fail(403, "bad_link_secret", `this box's link secret does not match its license key: contact ${CONTACT}`);
+
+// Constant-time comparison of two lowercase hex digests of the same length.
+function sameHex(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+// The owner's acceptance, from the box's setup, recorded against the box's appliance key. Who
+// may: the box itself, which alone holds the link secret (root's file; the key file holds
+// none). Checked in this order, so that nothing about the key's records or the acceptance is
+// told to a request without it: the key on record, an appliance key, bound to <device>, its
+// secret's hash (constant time); then the key neither revoked nor released; then the
+// acceptance, as /api/token checks it (on record, not revoked, of its channel's current
+// license). A link to the acceptance already linked changes nothing (changed: false); one to
+// another moves it (a resale: the new owner sets the box up). Written in one statement that
+// checks the key and the hash again, so a move meanwhile (a new secret) leaves it unlinked.
+// Nothing is logged, and the answer carries neither secret nor email.
+async function link(request, env, now) {
+  const b = await body(request);
+  if (!b) return fail(400, "bad_request", "expected a JSON object of at most 4 KB");
+  for (const k of ["acceptance_id", "license_id", "device"]) {
+    if (typeof b[k] !== "string") return fail(400, "bad_request", "acceptance_id, license_id and device, each a string, with link_secret");
+  }
+  if (MAKER_ID.test(b.acceptance_id)) return fail(400, "bad_request", "acceptance_id: the owner's acceptance, not a factory install record");
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(b.acceptance_id)) return fail(400, "bad_request", "acceptance_id: the id the owner's acceptance was recorded under");
+  if (!LICENSE_ID.test(b.license_id)) return fail(400, "bad_request", "license_id: the license_id of this box's license.json");
+  if (!TPDEV2.test(b.device)) return fail(400, "bad_request", "device: this box's, from its license.json: tpdev2- and 32 lowercase hex digits");
+  // No secret, or one that is not 32 bytes of base64url, is a wrong one: 403, as for one
+  // that does not match (a request with only the public values is refused as such).
+  let raw = null;
+  if (typeof b.link_secret === "string" && LINK_SECRET.test(b.link_secret)) {
+    try { raw = unb64url(b.link_secret); } catch { raw = null; }
+  }
+  const given = raw && raw.length === LINK_SECRET_BYTES ? await linkHash(raw) : null;
+  for (let i = 0; i < TRIES; i++) {
+    const row = await env.DB.prepare(
+      "SELECT tier, device, acceptance_id, link_secret_hash, revoked_at, released_at FROM licenses WHERE license_id = ?1").bind(b.license_id).first();
+    if (!row) return fail(404, "unknown_license", "no license key is recorded under this id");
+    if (row.tier !== "appliance") return fail(403, "not_appliance", "only a Teaport appliance's license key is linked to its owner here");
+    if (row.device !== b.device) return fail(403, "device_mismatch", "this license key is bound to another device");
+    if (!given || !row.link_secret_hash || !sameHex(given, row.link_secret_hash)) return BAD_LINK();
+    if (row.revoked_at) return fail(403, "revoked", REVOKED_KEY);
+    if (row.released_at) return fail(403, "released", RELEASED_KEY);
+    const acc = await env.DB.prepare(
+      "SELECT channel, eula_version, eula_sha256, revoked_at FROM acceptances WHERE id = ?1").bind(b.acceptance_id).first();
+    if (!acc) return fail(404, "unknown_acceptance", "no acceptance is recorded under this id: accept the license again");
+    if (acc.revoked_at) return fail(403, "revoked", `this acceptance was revoked: contact ${CONTACT}`);
+    const stale = await eulaRefusal(env, acc, now);
+    if (stale) return stale;
+    if (row.acceptance_id === b.acceptance_id) return json(200, { license_id: b.license_id, linked: true, changed: false });
+    const { meta } = await env.DB.prepare(LICENSE_SQL.link).bind(b.license_id, b.acceptance_id, b.device, row.link_secret_hash).run();
+    if (meta.changes === 1) return json(200, { license_id: b.license_id, linked: true, changed: true });
+    // Changed under it (revoked, released or moved meanwhile): look again.
+  }
+  return CONFLICT();
 }
 
 // --- /dl -----------------------------------------------------------------------------------
@@ -884,7 +995,8 @@ export default {
     const url = new URL(request.url);
     const now = Math.floor(Date.now() / 1000);
     const path = url.pathname;
-    if (path === "/api/accept" || path === "/api/token" || path === "/api/factory" || path === "/api/license") {
+    if (path === "/api/accept" || path === "/api/token" || path === "/api/factory" || path === "/api/license"
+        || path === "/api/license/link") {
       if (request.method !== "POST") return fail(405, "method_not_allowed", "POST only", { allow: "POST" });
       if (env.ACCEPT_LIMIT) {
         const { success } = await env.ACCEPT_LIMIT.limit({ key: client(request).ip || "unknown" });
@@ -892,6 +1004,7 @@ export default {
       }
       if (path === "/api/factory") return factory(request, env, now);
       if (path === "/api/license") return license(request, env, now);
+      if (path === "/api/license/link") return link(request, env, now);
       return path === "/api/accept" ? accept(request, env, now) : token(request, env, now);
     }
     if (path.startsWith("/dl/engine/") || path.startsWith("/dl/models/")) {
