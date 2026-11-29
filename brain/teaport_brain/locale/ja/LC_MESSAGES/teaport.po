@@ -1050,3 +1050,6 @@ msgstr "Teaport は同意を記録中です。少ししてからもう一度お�
 
 msgid "This Teaport's license link was lost: its license key was linked with a copy of the Teaport's secret. Contact Teaspoon AI support to get it back."
 msgstr "この Teaport のライセンスのリンクが失われました。Teaport の秘密情報のコピーでライセンスキーがリンクされました。取り戻すには Teaspoon AI のサポートにお問い合わせください。"
+
+msgid "This Teaport's license link was lost: its license key gave the Teaport a new secret that never reached it in time. Contact Teaspoon AI support to get it back."
+msgstr "この Teaport のライセンスのリンクが失われました。ライセンスキーが Teaport に新しい秘密情報を渡しましたが、時間内に届きませんでした。取り戻すには Teaspoon AI のサポートにお問い合わせください。"

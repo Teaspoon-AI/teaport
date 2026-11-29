@@ -58,7 +58,9 @@
 # journal, not remembered as a refusal. Support verifies the owner and sets a one-time
 # recovery code as the key's secret (packaging/RELEASING.md); the owner types it on the box
 # (`sudo python3 license_link.py link --recovery-code`, at a prompt), it links once, before
-# it runs out, and the rotation that follows gives the box a fresh secret. A run user that
+# it runs out, and the rotation that follows gives the box a fresh secret (a lost answer
+# can be asked again with the code until the confirm, for at most a day). A box whose own
+# handover never reached it and ran out is LOST too (HANDOVER_LOST). A run user that
 # kills this helper mid-handover keeps the previous secret alive, which only the box (and
 # root) holds: it gives a party without root nothing.
 #
@@ -116,6 +118,9 @@ TPDEV2 = re.compile(r"tpdev2-[0-9a-f]{32}")
 SERVER_CODE = re.compile(r"[a-z_]{1,40}")
 LINKED, UNLINKED, NO_SECRET, NO_KEY, NO_ACCEPTANCE, LOST, QUEUED = (
     "linked", "unlinked", "no_secret", "no_key", "no_acceptance", "lost", "queued")
+# A lost link whose secret never linked on this box: a handover the box never heard of
+# (its answer lost, its day gone). Shown as LOST (status), told apart in the reply and log.
+HANDOVER_LOST = "handover_lost"
 QUEUE_NAME = "eula-queued.json"   # license_accept.QUEUE_PATH's
 # A link's handover not yet settled: root's, written before the link, gone once it is
 # confirmed or refused for good; teaport-license-owner.service runs while it is there.
@@ -387,7 +392,7 @@ def status(box: Box) -> dict:
         return {"state": NO_KEY}
     done = _read_json(box.linked) or {}
     if done.get("lost") is True and done.get("license_id") == key[0]:
-        return {"state": LOST}
+        return {"state": LOST, "why": done.get("why") or LOST}
     if not acc:
         return {"state": NO_ACCEPTANCE}
     if not os.path.lexists(box.secret):
@@ -480,14 +485,19 @@ def _link(box: Box, log, recovery: str | None = None) -> dict:
     if recovery is None and done.get("acceptance_id") == aid and done.get("license_id") == lid \
             and done.get("linked") is True:
         box.gate.remove()   # linked already: setup is finished, if a cut left the marker
+        _remove(_handover(box))   # and the handover with it: a crash cannot keep the timer on
         return {"ok": True, "linked": True, "changed": False}
     # The secret has linked before (a link answered 200 for this key): a 403 for it now is a
     # lost link, not a refusal (the module comment).
     worked = done.get("license_id") == lid and done.get("worked") is True
     mark = _fingerprint(aid, lid, secret)
     if box.caller is None and recovery is None and mark in (done.get("refused_for"), done.get("lost_for")):
-        return {"ok": False, "why": LOST if done.get("lost_for") == mark else (done.get("why") or REFUSED)}
+        return {"ok": False, "why": done.get("why") or (LOST if done.get("lost_for") == mark else REFUSED)}
     changed = False
+    # A handover marker from an earlier try that never settled: if the secret is refused now,
+    # the license server rotated it without the box hearing (an answer lost, then its day
+    # gone): a lost handover, said as a lost link, not an ordinary refusal.
+    unsettled = os.path.exists(_handover(box))
     # Until the handover settles (confirmed, or refused for good), the timer runs whatever
     # setup's state (teaport-license-owner.service's conditions): a confirm lost after setup,
     # or after an administrator's re-link, is sent again, before the license server lets the
@@ -543,15 +553,18 @@ def _link(box: Box, log, recovery: str | None = None) -> dict:
         log(f"the license server no longer links this acceptance (HTTP {status_code}, {code}): "
             "the owner accepts the license again at setup")
         return {"ok": False, "why": ACCEPT_AGAIN}
-    if status_code == 403 and code == "bad_link_secret" and worked and recovery is None:
+    if status_code == 403 and code == "bad_link_secret" and (worked or unsettled) and recovery is None:
         # Another link was made with a copy of this box's secret (someone who had root on it),
-        # and rotated it away from the box: only support can give it back (a recovery code).
-        write_file(box.linked, (json.dumps({"license_id": lid, "worked": True, "lost": True, "lost_for": mark,
-                                            "at": int(box.now())}) + "\n").encode(), 0o600)
+        # and rotated it away from the box; or a handover of the box's own never reached it
+        # and its day ran out. Either way only support can give it back (a recovery code).
+        why = LOST if worked else HANDOVER_LOST
+        write_file(box.linked, (json.dumps({"license_id": lid, "worked": worked, "lost": True, "lost_for": mark,
+                                            "why": why, "at": int(box.now())}) + "\n").encode(), 0o600)
         _remove(_handover(box))
-        log("license link lost: this box's secret no longer links its license key (someone linked it "
-            "with a copy of the secret): contact Teaspoon AI support")
-        return {"ok": False, "why": LOST}
+        log("license link lost: this box's secret no longer links its license key ("
+            + ("someone linked it with a copy of the secret" if worked else
+               "a handover of its secret never reached the box in time") + "): contact Teaspoon AI support")
+        return {"ok": False, "why": why}
     if status_code in (400, 403, 404, 409) and code != "conflict":
         write_file(box.linked, (json.dumps({"license_id": lid, "worked": worked, "refused_for": mark,
                                             "why": code or REFUSED, "status": status_code,

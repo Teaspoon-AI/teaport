@@ -350,7 +350,7 @@ class Rotating:
         given = body["link_secret"]
         if given == self.current and not self.pending:
             new = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
-            self.previous, self.current = (None if self.recovery else self.current), new
+            self.previous, self.current = self.current, new   # a recovery code too: until the confirm
             self.pending, self.recovery = True, False
             answer = {"license_id": LID, "linked": True, "changed": True, "link_secret": new}
         elif given == self.current:
@@ -438,7 +438,7 @@ def test_a_copy_that_took_the_link_makes_it_lost_and_said_and_a_recovery_code_ta
     pathlib.Path(box.record).write_text(json.dumps(rec))
     lines = []
     assert _link(box, lines) == {"ok": False, "why": ll.LOST}
-    assert ll.handle(box, "status", {}) == {"state": ll.LOST}
+    assert ll.handle(box, "status", {}) == {"state": ll.LOST, "why": ll.LOST}
     assert "license link lost" in lines[-1] and "contact Teaspoon AI support" in lines[-1]
     assert copy not in "\n".join(lines)
     # Said, not silently remembered as a refusal: the timer says LOST, and asks nothing more.
@@ -507,22 +507,50 @@ def test_a_confirm_lost_after_setup_is_sent_by_the_timer(tmp_path):
     assert not os.path.exists(handover), "settled: the timer stops"
 
 
-def test_a_recovery_code_cannot_be_used_again_after_a_lost_confirm(tmp_path):
-    server = Rotating(drop={2})
+def test_a_recovery_code_retries_a_lost_answer_and_dies_with_the_confirm(tmp_path):
+    # The first answer lost (the license server rotated, the box never heard): the code, kept
+    # as the previous until the confirm or its day, links again; after the confirm, never.
+    server = Rotating(drop={1})
     box, _ = _box(tmp_path, server=server, caller=OWNER_UID)
     code = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
     server.current, server.recovery = code, True
     assert ll.link(box, log=lambda line: None, recovery=code) == {"ok": False, "why": ll.UNREACHABLE}
-    assert server.previous is None, "the code is not kept"
-    assert ll.link(box, log=lambda line: None, recovery=code)["ok"] is False   # the code: 403
-    box.caller = None
-    assert _link(box)["linked"] is True and _secret(box) == server.current
+    assert server.previous == code and _secret(box) == SECRET, "nothing written"
+    assert ll.link(box, log=lambda line: None, recovery=code)["linked"] is True
+    assert _secret(box) == server.current and server.previous is None
+    assert server(None, {"link_secret": code})[0] == 403, "the code: dead after the confirm"
 
 
 def test_a_refusal_for_good_settles_the_handover(tmp_path):
     box, server = _box(tmp_path, server=Server((403, {"error": "revoked"})))
     _link(box)
     assert not os.path.exists(os.path.join(os.path.dirname(box.record), ll.HANDOVER_NAME))
+
+
+def test_a_handover_that_never_reached_the_box_is_a_lost_link_not_a_refusal(tmp_path):
+    # A first link whose answer was lost (the marker stays), and later the secret refused
+    # (its day ran out): said as lost, so the owner knows to ask support.
+    server = Rotating(drop={1})
+    box, _ = _box(tmp_path, server=server)
+    assert _link(box)["why"] == ll.UNREACHABLE
+    server.previous = None                      # its day is over: the box's secret is refused
+    lines = []
+    assert _link(box, lines) == {"ok": False, "why": ll.HANDOVER_LOST}
+    assert ll.handle(box, "status", {}) == {"state": ll.LOST, "why": ll.HANDOVER_LOST}
+    assert "never reached the box in time" in lines[-1]
+    assert not os.path.exists(os.path.join(os.path.dirname(box.record), ll.HANDOVER_NAME))
+
+
+def test_a_stale_handover_marker_goes_when_the_link_is_confirmed(tmp_path):
+    # A crash after the confirm left the marker: the already-linked shortcut removes it, and
+    # asks nothing, so the timer stops.
+    box, server = _box(tmp_path, server=Rotating())
+    _link(box)
+    handover = os.path.join(os.path.dirname(box.record), ll.HANDOVER_NAME)
+    pathlib.Path(handover).write_text("{}")
+    n = len(server.calls)
+    assert _link(box) == {"ok": True, "linked": True, "changed": False}
+    assert not os.path.exists(handover) and len(server.calls) == n
 
 
 # ------------------------------------------------------------------ main

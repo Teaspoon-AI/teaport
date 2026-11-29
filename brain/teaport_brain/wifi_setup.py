@@ -432,13 +432,14 @@ NO_EULA = object()
 
 def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
                 account: bool = False, login: bool = False, login_required: bool = True,
-                eula=NO_EULA, eula_accepted: dict | None = None, eula_lost: bool = False) -> str:
+                eula=NO_EULA, eula_accepted: dict | None = None, eula_lost: str | None = None) -> str:
     """The page, in t's language. `error` is already in that language. `account`: the AI
     account step is offered (the box's endpoint is OpenRouter's: main). `login`: the
     "Create your login" step is (a login is pending here: Setup.login_offered). `eula`: the
     "Read the license" step's text (render_eula), None for its line that it comes later,
     NO_EULA for no step; `eula_accepted`: the acceptance it may replace (render_eula);
-    `eula_lost`: the box's license link was lost (license_link.LOST), said with whom to ask."""
+    `eula_lost`: the box's license link was lost (license_link.LOST): the owner_license.TEXT
+    key saying why ("link_lost" or "handover_lost"), with whom to ask."""
     t = t or i18n.get(i18n.SOURCE_LANG)
     rows = []
     for i, n in enumerate(networks):
@@ -465,7 +466,7 @@ def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
         connect=html.escape(t._("Connect")),
         login=render_login(t, login_required) if login else "",
         eula=("" if eula is NO_EULA else render_eula(t, eula, eula_accepted))
-             + (f'<p class="err">{html.escape(owner_license.say(t, owner_license.TEXT["link_lost"]))}</p>'
+             + (f'<p class="err">{html.escape(owner_license.say(t, owner_license.TEXT[eula_lost]))}</p>'
                 if eula_lost else ""),
         account=render_account(t) if account else "")
 
@@ -676,7 +677,7 @@ class Setup:
         # with "Not you?" (license_accept.py's module comment says why).
         self.license_accepted: dict | None = None
         # The box's license link was lost (license_link.LOST): said on the page.
-        self.license_lost = False
+        self.license_lost = None   # the TEXT key saying why (OwnerLicense.link_lost)
         # Held by the post that is creating the login or asking for the join: a second
         # one (a second tap) meanwhile is answered as the first will be, never as an error.
         self.posting = threading.Lock()
