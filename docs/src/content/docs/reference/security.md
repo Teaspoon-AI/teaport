@@ -150,7 +150,7 @@ A device that ships ready to set up has its engine license key, but no one's acc
 
 A device that ships ready to set up comes with a Commercial License, its license key. Only the link records who owns the device: Teaspoon AI takes an acceptance from anyone, so the owner's acceptance is for personal use with no license ID, says whether the device is for personal use or for a business, and names no license key, and the device's owner is the acceptance that the device itself linked to its key, with its secret. No helper that the run user reaches writes, renames, or removes the license key, the revocation list `/etc/teaport/license-revocations.json`, or the link secret.
 
-<!-- source: brain/teaport_brain/license_accept.py:9-30#eded53ef; brain/teaport_brain/license_accept.py:57-66#9e4a5bc0; brain/teaport_brain/license_link.py:12-27#097421cb; brain/teaport_brain/license_link.py:107-111#3fe1d6ca -->
+<!-- source: brain/teaport_brain/license_accept.py:9-30#eded53ef; brain/teaport_brain/license_accept.py:57-66#9e4a5bc0; brain/teaport_brain/license_link.py:12-27#097421cb; brain/teaport_brain/license_link.py:108-112#3fe1d6ca -->
 
 ### The window before the link
 
@@ -186,7 +186,7 @@ While a link waits for the device to confirm its new secret, the previous secret
 sudo python3 /usr/lib/teaport/license_link.py link --recovery-code
 ```
 
-The code links the device one time, and that link gives the device a new secret, so the copy then links nothing. If the device misses the answer to that link, the code works again until the device confirms its new secret, for at most a day. A device whose secret never linked, and is then refused after a try that got no answer, says that its license link failed: it can't tell why (the answer to its link was lost, or its secret was set up wrong), so support finds the cause. Then the owner accepts the license with the earlier commands. Software that runs as the run user and stops the link helper in the middle of a link only keeps the device's previous secret valid for a while longer, and only the device and root hold that secret, so it gains nothing.
+The code links the device one time, and that link gives the device a new secret, so the copy then links nothing. If the device misses the answer to that link, the code works again until the device confirms its new secret, for at most a day. A device whose secret never linked and is refused, on its first try or a later one, says that its license link failed: it can't tell why (its secret was set up wrong, its key predates link secrets, someone with a copy of the secret linked first, or the answer to its link was lost), so support finds the cause. Then the owner accepts the license with the earlier commands. Software that runs as the run user and stops the link helper in the middle of a link only keeps the device's previous secret valid for a while longer, and only the device and root hold that secret, so it gains nothing.
 
 <!-- source: brain/teaport_brain/license_accept.py:23-28#53a91465; brain/teaport_brain/license_link.py:45-51#bb9d2411 -->
 

@@ -239,12 +239,15 @@ def test_a_secret_that_is_a_link_is_refused(tmp_path):
 # ------------------------------------------------------------------ the license server's answers
 
 
-def test_a_refusal_is_not_asked_again_by_the_timer_but_is_by_an_explicit_call(tmp_path):
-    box, server = _box(tmp_path, server=Server((403, {"error": "bad_link_secret", "message": "no"})))
+@pytest.mark.parametrize("code, why", [("device_mismatch", "device_mismatch"), ("bad_link_secret", ll.CAUSE_UNKNOWN)])
+def test_a_refusal_is_not_asked_again_by_the_timer_but_is_by_an_explicit_call(tmp_path, code, why):
+    # An ordinary refusal, remembered; and bad_link_secret, said as a failed link, the same way.
+    box, server = _box(tmp_path, server=Server((403, {"error": code, "message": "no"})))
     lines = []
-    assert _link(box, lines) == {"ok": False, "why": "bad_link_secret"}
-    assert "HTTP 403, bad_link_secret" in lines[-1] and SECRET not in "\n".join(lines)
-    assert _link(box) == {"ok": False, "why": "bad_link_secret"} and len(server.calls) == 1   # the timer: not again
+    assert _link(box, lines) == {"ok": False, "why": why}
+    assert (f"HTTP 403, {code}" if code != "bad_link_secret" else "license link failed") in lines[-1]
+    assert SECRET not in "\n".join(lines)
+    assert _link(box) == {"ok": False, "why": why} and len(server.calls) == 1   # the timer: not again
     box.caller = OWNER_UID
     _link(box)
     assert len(server.calls) == 2                                                            # the owner: again
@@ -458,10 +461,20 @@ def test_a_copy_that_took_the_link_makes_it_lost_and_said_and_a_recovery_code_ta
     assert server(None, {"link_secret": copy})[0] == 403
 
 
-def test_a_refusal_of_a_secret_that_never_linked_is_not_lost(tmp_path):
+def test_a_first_link_refused_bad_link_secret_is_a_failed_link_not_unlinked(tmp_path):
+    # Its very first try: the secret does not match (a factory write error, a key issued
+    # before 0005, a copy's holder who linked first). Only support fixes any of them, so it
+    # is said as lost, cause unknown, not as "unlinked". Other refusals keep their own ways.
     box, server = _box(tmp_path, server=Server((403, {"error": "bad_link_secret"})))
-    assert _link(box) == {"ok": False, "why": "bad_link_secret"}
-    assert ll.handle(box, "status", {})["state"] == ll.UNLINKED
+    assert _link(box) == {"ok": False, "why": ll.CAUSE_UNKNOWN}
+    assert ll.handle(box, "status", {}) == {"state": ll.LOST, "why": ll.CAUSE_UNKNOWN}
+    for answer, why in [((409, {"error": "eula_changed"}), ll.ACCEPT_AGAIN),
+                        ((404, {"error": "unknown_acceptance"}), ll.ACCEPT_AGAIN),
+                        ((409, {"error": "conflict"}), ll.UNREACHABLE),
+                        ((403, {"error": "device_mismatch"}), "device_mismatch")]:
+        other, _ = _box(tmp_path / answer[1]["error"], server=Server(answer))
+        assert _link(other)["why"] == why, answer
+        assert ll.handle(other, "status", {})["state"] != ll.LOST, answer
 
 
 @pytest.mark.parametrize("code", ["", "short", "x" * 43 + "\n", "!" * 43, SECRET + "A"])
@@ -527,7 +540,7 @@ def test_a_refusal_for_good_settles_the_handover(tmp_path):
     assert not os.path.exists(os.path.join(os.path.dirname(box.record), ll.HANDOVER_NAME))
 
 
-@pytest.mark.parametrize("cause", ["answer_lost", "timeout"])
+@pytest.mark.parametrize("cause", ["answer_lost", "timeout"])   # the first try: above
 def test_a_secret_that_never_linked_refused_after_a_timeout_is_a_failed_link_cause_unknown(tmp_path, cause):
     # A first try that never settled (the marker stays), then the secret refused: the box
     # never linked, so it cannot tell why (an answer lost and its day gone, a key with no

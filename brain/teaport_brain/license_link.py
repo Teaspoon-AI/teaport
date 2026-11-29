@@ -60,11 +60,12 @@
 # (`sudo python3 license_link.py link --recovery-code`, at a prompt), it links once, before
 # it runs out, and the rotation that follows gives the box a fresh secret (a lost answer
 # can be asked again with the code until the confirm, for at most a day). A secret that
-# never linked, refused after an earlier try that never settled, is LOST too, its cause
-# unknown (CAUSE_UNKNOWN): a handover answer lost, a key with no secret hash, a secret the
-# factory wrote wrong; the box cannot tell which (an answer it got would have linked, and
-# made the refusal a plain LOST). A run user that
-# kills this helper mid-handover keeps the previous secret alive, which only the box (and
+# never linked, refused with bad_link_secret (its first try or a later one), is LOST too,
+# its cause unknown (CAUSE_UNKNOWN): a secret the factory wrote wrong, a key issued before
+# its secret hash (migration 0005), a copy's holder who linked first, a handover answer
+# lost; the box cannot tell which (an answer it got would have linked, and made the
+# refusal a plain LOST), and only support puts any of them right. A run user that kills
+# this helper mid-handover keeps the previous secret alive, which only the box (and
 # root) holds: it gives a party without root nothing.
 #
 # One at a time with license_accept.py's sends (its lock, waited for at most LOCK_SECS, then
@@ -121,8 +122,8 @@ TPDEV2 = re.compile(r"tpdev2-[0-9a-f]{32}")
 SERVER_CODE = re.compile(r"[a-z_]{1,40}")
 LINKED, UNLINKED, NO_SECRET, NO_KEY, NO_ACCEPTANCE, LOST, QUEUED = (
     "linked", "unlinked", "no_secret", "no_key", "no_acceptance", "lost", "queued")
-# A lost link whose secret never linked on this box, refused after an earlier try that
-# never settled: the box cannot tell why (the module comment). Shown as LOST (status), told
+# A lost link whose secret never linked on this box, refused with bad_link_secret: the
+# box cannot tell why (the module comment). Shown as LOST (status), told
 # apart in the reply and log, in neutral words: the link failed, ask support.
 CAUSE_UNKNOWN = "cause_unknown"
 QUEUE_NAME = "eula-queued.json"   # license_accept.QUEUE_PATH's
@@ -498,10 +499,6 @@ def _link(box: Box, log, recovery: str | None = None) -> dict:
     if box.caller is None and recovery is None and mark in (done.get("refused_for"), done.get("lost_for")):
         return {"ok": False, "why": done.get("why") or (LOST if done.get("lost_for") == mark else REFUSED)}
     changed = False
-    # A handover marker from an earlier try that never settled: if the secret is refused now,
-    # something went wrong that only support can see (CAUSE_UNKNOWN), said as a failed link,
-    # not as an ordinary refusal.
-    unsettled = os.path.exists(_handover(box))
     # Until the handover settles (confirmed, or refused for good), the timer runs whatever
     # setup's state (teaport-license-owner.service's conditions): a confirm lost after setup,
     # or after an administrator's re-link, is sent again, before the license server lets the
@@ -557,18 +554,19 @@ def _link(box: Box, log, recovery: str | None = None) -> dict:
         log(f"the license server no longer links this acceptance (HTTP {status_code}, {code}): "
             "the owner accepts the license again at setup")
         return {"ok": False, "why": ACCEPT_AGAIN}
-    if status_code == 403 and code == "bad_link_secret" and (worked or unsettled) and recovery is None:
+    if status_code == 403 and code == "bad_link_secret" and recovery is None:
         # Another link was made with a copy of this box's secret (someone who had root on it),
-        # and rotated it away from the box; or, a secret that never linked, a cause the box
-        # cannot tell (CAUSE_UNKNOWN). Either way only support can put it right.
+        # and rotated it away from the box; or, a secret that never linked (on its first try
+        # too), a cause the box cannot tell (CAUSE_UNKNOWN). Either way only support can put
+        # it right, so it is said as lost, not remembered as an ordinary refusal.
         why = LOST if worked else CAUSE_UNKNOWN
         write_file(box.linked, (json.dumps({"license_id": lid, "worked": worked, "lost": True, "lost_for": mark,
                                             "why": why, "at": int(box.now())}) + "\n").encode(), 0o600)
         _remove(_handover(box))
         log("license link lost: this box's secret no longer links its license key (someone linked it "
             "with a copy of the secret): contact Teaspoon AI support" if worked else
-            "license link failed: this box's secret, which never linked, is refused after an earlier "
-            "try that never settled (cause unknown): contact Teaspoon AI support")
+            "license link failed: this box's secret, which never linked, is refused for its license "
+            "key (cause unknown): contact Teaspoon AI support")
         return {"ok": False, "why": why}
     if status_code in (400, 403, 404, 409) and code != "conflict":
         write_file(box.linked, (json.dumps({"license_id": lid, "worked": worked, "refused_for": mark,
