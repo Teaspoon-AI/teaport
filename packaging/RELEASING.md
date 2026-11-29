@@ -572,6 +572,13 @@ both namespaces (`teaport-manifest,teaport-bootstrap`): a key is trusted for not
 `packaging/build-deb.sh` refuses a release build while `manifest/allowed_signers` or
 `install-bootstrap.sh` still says `PLACEHOLDER`, or the signers file names fewer than two keys.
 
+The same key ceremony on the signing laptop also makes the engine's two offline license keys,
+`license-offline-<date>` on the main key drive and `license-offline-backup-<date>` on the backup
+drive (teaport#474; the signing helper's SETUP.md). They are separate keys from the release keys
+and sign only licenses (namespace `teaport-license`) and revocation lists
+(`teaport-revocations-v1`). Their public halves are compiled into the engine; they never go in
+`manifest/allowed_signers`, and the signing helper stops if it finds one there.
+
 **Rotation.** Boxes trust the keys in the package they have. So a key is only ever signed
 with once boxes trust it, and a lost or leaked main key is replaced through the backup:
 
