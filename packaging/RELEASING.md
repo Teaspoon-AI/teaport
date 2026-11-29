@@ -340,72 +340,102 @@ runs it is the review.
     <the id that last command printed>@100%`. A rollback to a Worker from before the
     factory kind refuses every maker acceptance (and its retention cron leaves them alone)
     until main is deployed again.
-  - **Cleaning up after a leak,** in this order: the license keys first, the maker
-    acceptances last. Revoking a maker acceptance stops its tokens and its key's
-    renewals, so a real box's key that a made-up record took must be given back before
-    that record is revoked. The suspect records are those made with the leaked secret
-    from outside the factory: below, by time and IP address (`<LEAK_START>`, an ISO time
-    such as `2026-12-01T00:00:00Z`, and `<FACTORY_IP>`); by the leaked secret's `mark`
-    (`m.mark = '<MARK>'`, every record it made, the factory's too) is the other way to
-    pick them. `wrangler` is the locked one, from `worker/`; `<NOW>` is the time, ISO.
-    1. **The suspect records:**
+  - **Cleaning up after a leak,** in this order. Rotate `FACTORY_TOKEN` first (above), so
+    no new record can be made. Then revoke the suspect maker acceptances, before touching
+    any key: the Worker refuses every mint, move and renewal under a revoked maker
+    acceptance, so that stops whatever the leak could still do with the records it made
+    (revoking one changes no license row). Only then sort their keys, revoke the made-up
+    ones and give the real ones back. `worker/test/leak-runbook.test.mjs` runs the
+    commands below, as written here, against a leak, so change them together.
+    - **The placeholders.** `<LEAK_START>` is the earliest time the secret may have been
+      out, in the stored form, with milliseconds: `2026-12-01T00:00:00.000Z`. Times are
+      compared as text, and `2026-12-01T00:00:00Z` sorts after
+      `2026-12-01T00:00:00.400Z`, so a shorter form misses that first second.
+      `<FACTORY_IPS>` is every public address the station calls from, IPv4 and IPv6,
+      quoted and comma-separated: `'198.51.100.10', '2001:db8::10'`. `<NOW>` is the
+      time, in the same form. `wrangler` is the locked one, from `worker/`.
+    - **What is a real box's key.** A key under a suspect record is real only if it was
+      made before `<LEAK_START>` (a key the record took from a box), or its `device` is
+      the `tpdev2` that the record's box (the same serial) held a key for before the leak.
+      Anything else is made-up, even under a serial Teaspoon AI sold: a made-up record
+      can name a sold serial and get a key for other hardware.
+    <!-- leak-runbook:begin -->
+    1. **The suspect records.** Compare the list with the station's own provisioning log
+       (the serial and time of each box it provisioned): a record the station made is not
+       suspect, and its address belongs in `<FACTORY_IPS>`.
 
        ```bash
-       wrangler d1 execute teaport-gate --remote --command "SELECT m.id, m.created_at, m.device_id, m.ip, m.country FROM maker_acceptances m WHERE m.created_at >= '<LEAK_START>' AND m.ip <> '<FACTORY_IP>' ORDER BY m.created_at"
+       wrangler d1 execute teaport-gate --remote --command "SELECT m.id, m.created_at, m.device_id, m.ip, m.country FROM maker_acceptances m
+         WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>) ORDER BY m.created_at"
        ```
 
-    2. **Their license keys, first:**
+    2. **Revoke them, first** (a revoked record's box gets no token, and its owner
+       accepts):
 
        ```bash
-       wrangler d1 execute teaport-gate --remote --command "SELECT l.license_id, l.device, l.created_at AS key_created, l.revoked_at, l.released_at, m.id AS maker_id, m.device_id, m.created_at FROM licenses l JOIN maker_acceptances m ON m.id = l.maker_id WHERE m.created_at >= '<LEAK_START>' AND m.ip <> '<FACTORY_IP>' ORDER BY m.device_id"
+       wrangler d1 execute teaport-gate --remote --command "UPDATE maker_acceptances SET revoked_at = '<NOW>'
+         WHERE created_at >= '<LEAK_START>' AND COALESCE(ip, '') NOT IN (<FACTORY_IPS>) AND revoked_at IS NULL"
        ```
 
-       Sort each row into one of two kinds. A **real box's key** has a `device_id` that is
-       a serial Teaspoon AI sold (`printf 'teaport-appliance:%s' "$SERIAL" | sha256sum`
-       gives it), or a `key_created` before `<LEAK_START>` (a key the record took, not one
-       it got). Any other key is a **made-up box's key**.
-    3. **Revoke the made-up boxes' keys** (the list from step 2):
+    3. **Their keys, sorted** (`kind` is `real` or `made-up`, by the rule above):
 
        ```bash
-       wrangler d1 execute teaport-gate --remote --command "UPDATE licenses SET revoked_at = '<NOW>', revoke_reason = 'FACTORY_TOKEN leak: made-up box' WHERE license_id IN ('TPL-…', 'TPL-…') AND revoked_at IS NULL"
+       wrangler d1 execute teaport-gate --remote --command "SELECT l.license_id, l.device, l.created_at AS key_created, l.revoked_at, m.id AS maker_id, m.device_id,
+         CASE WHEN l.created_at < '<LEAK_START>' OR EXISTS (SELECT 1 FROM licenses p JOIN maker_acceptances pm ON pm.id = p.maker_id
+           WHERE p.device = l.device AND p.tier = 'appliance' AND p.created_at < '<LEAK_START>' AND pm.device_id = m.device_id)
+         THEN 'real' ELSE 'made-up' END AS kind
+         FROM licenses l JOIN maker_acceptances m ON m.id = l.maker_id
+         WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>) ORDER BY kind, m.device_id"
        ```
 
-       That stops their renewals and bars their devices from any other key. It does not
-       stop the keys themselves: an appliance key never expires, and boxes learn of a
-       revocation only from the revocation list (`/api/revocations`, teaport#474 W2).
-       Until W2 ships, a revoked key keeps working, offline and on.
-    4. **Give the real boxes back their keys,** never revoking them with the made-up
-       record: for each, find the box's own record (its newest from the factory),
+    4. **Revoke the made-up keys.** That stops their renewals and bars their devices from
+       any other key. It does not stop the keys themselves: an appliance key never
+       expires, and boxes learn of a revocation only from the revocation list
+       (`/api/revocations`, teaport#474 W2). Until W2 ships, they keep working, offline and
+       on.
 
        ```bash
-       wrangler d1 execute teaport-gate --remote --command "SELECT m.id, m.created_at FROM maker_acceptances m WHERE m.device_id = '<DEVICE_ID>' AND NOT (m.created_at >= '<LEAK_START>' AND m.ip <> '<FACTORY_IP>') ORDER BY m.created_at DESC LIMIT 1"
+       wrangler d1 execute teaport-gate --remote --command "UPDATE licenses SET revoked_at = '<NOW>', revoke_reason = 'FACTORY_TOKEN leak: made-up box'
+         WHERE revoked_at IS NULL AND maker_id IN (SELECT m.id FROM maker_acceptances m
+             WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>))
+           AND NOT (created_at < '<LEAK_START>' OR EXISTS (SELECT 1 FROM licenses p JOIN maker_acceptances pm ON pm.id = p.maker_id
+             WHERE p.device = licenses.device AND p.tier = 'appliance' AND p.created_at < '<LEAK_START>'
+               AND pm.device_id = (SELECT s.device_id FROM maker_acceptances s WHERE s.id = licenses.maker_id)))"
        ```
 
-       and move the key back to it (the key file does not change: it names no maker
-       record), or, when the box has no record left (past its retention), unlink it:
+    5. **Give the real keys back:** each to its box's own newest record that is not
+       suspect (the key file does not change: it names no maker record). A box with no
+       such record left (past its retention), or whose record holds another key (the
+       one-key-per-record index refuses the move), is unlinked instead (`maker_id`
+       empty), which keeps its key renewing. Nothing here releases or revokes a real key,
+       and both statements take real keys only (the rule above), so a made-up key is
+       never given a record, even if step 4 was missed.
 
        ```bash
-       wrangler d1 execute teaport-gate --remote --command "UPDATE licenses SET maker_id = '<REAL_MAKER_ID>' WHERE license_id = '<TPL-…>'"
-       wrangler d1 execute teaport-gate --remote --command "UPDATE licenses SET maker_id = NULL WHERE license_id = '<TPL-…>'"
+       wrangler d1 execute teaport-gate --remote --command "UPDATE OR IGNORE licenses SET maker_id = (SELECT o.id FROM maker_acceptances o
+           WHERE o.device_id = (SELECT s.device_id FROM maker_acceptances s WHERE s.id = licenses.maker_id)
+             AND NOT (o.created_at >= '<LEAK_START>' AND COALESCE(o.ip, '') NOT IN (<FACTORY_IPS>)) ORDER BY o.created_at DESC LIMIT 1)
+         WHERE revoked_at IS NULL AND maker_id IN (SELECT m.id FROM maker_acceptances m
+           WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>))
+           AND (created_at < '<LEAK_START>' OR EXISTS (SELECT 1 FROM licenses p JOIN maker_acceptances pm ON pm.id = p.maker_id
+             WHERE p.device = licenses.device AND p.tier = 'appliance' AND p.created_at < '<LEAK_START>'
+               AND pm.device_id = (SELECT s.device_id FROM maker_acceptances s WHERE s.id = licenses.maker_id)))"
+       wrangler d1 execute teaport-gate --remote --command "UPDATE licenses SET maker_id = NULL
+         WHERE revoked_at IS NULL AND maker_id IN (SELECT m.id FROM maker_acceptances m
+           WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>))
+           AND (created_at < '<LEAK_START>' OR EXISTS (SELECT 1 FROM licenses p JOIN maker_acceptances pm ON pm.id = p.maker_id
+             WHERE p.device = licenses.device AND p.tier = 'appliance' AND p.created_at < '<LEAK_START>'
+               AND pm.device_id = (SELECT s.device_id FROM maker_acceptances s WHERE s.id = licenses.maker_id)))"
        ```
 
-       (If that record holds another key already, the first fails on the one-key-per-record
-       index: release one of the two.) A box that is to be provisioned again anyway can be
-       released instead (`UPDATE
-       licenses SET released_at = '<NOW>' WHERE license_id = '<TPL-…>'`): its key no
-       longer renews, and its next provisioning gets it a new one.
-    5. **Check that no live key is left under a suspect record** (it must print 0):
+    6. **Check that no live key is left under a suspect record.** It must print 0; if it
+       does not, go again from step 2.
 
        ```bash
-       wrangler d1 execute teaport-gate --remote --command "SELECT count(*) AS n FROM licenses l JOIN maker_acceptances m ON m.id = l.maker_id WHERE m.created_at >= '<LEAK_START>' AND m.ip <> '<FACTORY_IP>' AND l.revoked_at IS NULL AND l.released_at IS NULL"
+       wrangler d1 execute teaport-gate --remote --command "SELECT count(*) AS n FROM licenses l JOIN maker_acceptances m ON m.id = l.maker_id
+         WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>) AND l.revoked_at IS NULL AND l.released_at IS NULL"
        ```
-
-    6. **Only then revoke the maker acceptances** (a revoked one's next run gets no token,
-       and its owner accepts):
-
-       ```bash
-       wrangler d1 execute teaport-gate --remote --command "UPDATE maker_acceptances SET revoked_at = '<NOW>' WHERE created_at >= '<LEAK_START>' AND ip <> '<FACTORY_IP>' AND revoked_at IS NULL"
-       ```
+    <!-- leak-runbook:end -->
 
   - **Turning it off:** `wrangler secret delete FACTORY_TOKEN`. The factory then records
     nothing until a new one is set and on the station; rotate instead to keep it going.

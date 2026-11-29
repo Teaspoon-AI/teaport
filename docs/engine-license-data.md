@@ -167,9 +167,11 @@ record for another serial never takes it (403 `maker_serial`, nothing written): 
 leaked `FACTORY_TOKEN` and a box's `tpdev2` could move its key onto a made-up record, and
 revoking that record would then stop the real box's renewals. A leaked `FACTORY_TOKEN`
 still mints appliance keys for made-up boxes, and a made-up record for a box's own serial
-(serials are guessable, "The factory's rows") can take its key: after a leak, the keys are
-cleaned up before the maker acceptances are revoked (packaging/RELEASING.md, "Worker
-secrets", `FACTORY_TOKEN`, "Cleaning up after a leak"). A box whose module or serial
+(serials are guessable, "The factory's rows") can take its key. After a leak, the secret
+is rotated and the suspect maker acceptances revoked first (no mint, move or renewal goes
+on under a revoked one); then their keys are sorted, the made-up ones revoked and the real
+ones given back to their boxes' own records (packaging/RELEASING.md, "Worker secrets",
+`FACTORY_TOKEN`, "Cleaning up after a leak"). A box whose module or serial
 was swapped needs staff: they release its old key (`released_at`), and the new record gets
 a new one. It moves in one statement, so of
 records asking at once the newest ends up with it, and it never moves back to an older one
