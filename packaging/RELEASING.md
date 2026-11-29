@@ -611,56 +611,83 @@ runs it is the review.
       (someone asked with the maker id first, or the key was issued before
       migrations/0005) is a failed provisioning, to be provisioned again (the move mints a
       new secret, and unlinks the previous owner), never sealed. A renewal answers none, and
-      leaves the secret file as it is. After writing both on a box that already holds an
+      leaves the secret file as it is (every link rotates it, and the link helper writes the new one: I1 must never write it but at the first issue or a move). After writing both on a box that already holds an
       owner's acceptance, I1 is to run `/usr/lib/teaport/license_link.py link` as root (the
       timer does too, every 15 minutes while the marker is there).
 - **Re-linking an appliance to its owner** (teaport#465, the owner's decision 2026-11-28):
   an appliance whose linked acceptance is not its owner's (someone accepted the license
   on it first, and it was linked, or only `sudo` can change it now) is fixed by hand.
-  The owner sees the other acceptance on the setup page or in Settings, its email partly
-  hidden, and writes to support with the email they want on record, the box's serial and
-  its `license_id` (`sudo cat /etc/teaport/license.json`, as their login). A `license_id`
-  alone is never proof: it is in a file the box's agent can read. The box is tied to the
-  key by one of two proofs. Run by the product owner, never by an agent:
-  1. Check that the box is theirs (the sales record: serial to buyer), and compute its
-     serial's hash: `printf 'teaport-appliance:%s' '<serial>' | sha256sum`.
-  2. The box's key, which must be a live appliance key of that box. Proof A, the factory's
-     records: its maker acceptance is that serial's (this prints nothing for a key of
-     another box):
+  **Possession of the box outranks any record**, the sales record included: whoever holds
+  the box and its admin login links it, and the license server checks the box's link
+  secret, which only root on that box can read (and which every link rotates, so a
+  previous owner's copy links nothing after the next link).
+  - **The primary path, from the box, with no SQL.** The owner signs in with their login
+    and runs, on the box (`sudo` asks their password):
 
-     ```bash
-     wrangler d1 execute teaport-gate --remote --command "SELECT license_id, device, acceptance_id, link_secret_hash FROM licenses WHERE license_id = '<TPL-...>' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND (maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '<serial hash>') OR first_maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '<serial hash>'))"
-     ```
+    ```bash
+    # Read the license, and note its sha256.
+    sudo python3 /usr/lib/teaport/license_accept.py text </dev/null \
+      | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["text"]); print("sha256:", d["sha256"])' | less
+    # Accept it, in place of the acceptance on the box (their own email; personal or business).
+    sudo python3 /usr/lib/teaport/license_accept.py accept <<'EOF'
+    {"email": "owner@example.com", "owner_use": "personal", "eula_sha256": "<the sha256 above>", "replace": true}
+    EOF
+    # Link it: the box's secret is the proof.
+    sudo python3 /usr/lib/teaport/license_link.py link </dev/null
+    ```
 
-     Proof B, possession, for a box whose maker acceptances are gone (retention): the owner,
-     signed in as their login, runs this on the box (`sudo` asks their password; the secret
-     is root's alone) and sends what it prints, the SHA-256 of the box's link secret, which
-     must equal the key's `link_secret_hash` (the same query without the maker condition):
+    Support needs nothing but to check afterwards, if asked, that the key's
+    `acceptance_id` changed (proof A's first query).
+  - **The fallback, proof A, only when the box cannot reach the license server.** The
+    sales record (serial to buyer) and the factory's records of the box. Run by the product
+    owner, never by an agent. The requester's values are untrusted: type them at `read`
+    prompts (never into a command line), check each against its pattern, and handle by
+    hand anything that does not match. The statements go to a file written by `printf`
+    with the values as arguments (a fixed format, never a value inside double quotes),
+    run with `--file`:
 
-     ```bash
-     sudo python3 -c 'import base64,hashlib; s=open("/etc/teaport/license-link.secret").read().strip(); print(hashlib.sha256(base64.urlsafe_b64decode(s+"="*(-len(s)%4))).hexdigest())'
-     ```
-  3. The owner's acceptance: one from the box's setup, by that email and the serial's hash,
-     not revoked, of the current license (the version and SHA-256 in the stable manifest's
-     `engine.eula`):
+    ```bash
+    read -r -p 'license id: ' lid; read -r -p 'serial: ' serial; read -r -p 'email: ' email
+    printf '%s\n' "$lid" | grep -Eqx '[A-Z0-9][A-Z0-9-]{3,39}' || echo 'NOT A LICENSE ID: stop'
+    printf '%s\n' "$serial" | grep -Eqx '[A-Za-z0-9-]{1,64}' || echo 'NOT A SERIAL: stop'
+    printf '%s\n' "$email" | grep -Eqx '[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}' || echo 'NOT A PLAIN ADDRESS: by hand'
+    serial_hash="$(printf 'teaport-appliance:%s' "$serial" | sha256sum | cut -d' ' -f1)"
+    curl -fsS https://get.teaspoon.tech/manifest/stable.json \
+      | python3 -c 'import json,sys; e=json.load(sys.stdin)["engine"]["eula"]; print(e["version"]); print(e["sha256"])' > eula.txt
+    { read -r ver; read -r sha; } < eula.txt
+    printf '%s\n' "$ver" | grep -Eqx '[A-Za-z0-9._-]{1,32}' && printf '%s\n' "$sha" | grep -Eqx '[0-9a-f]{64}' || echo 'BAD MANIFEST: stop'
+    ```
 
-     ```bash
-     wrangler d1 execute teaport-gate --remote --command "SELECT id, created_at, eula_version, owner_use FROM acceptances WHERE lower(trim(email)) = lower(trim('<email>')) AND device_id = '<serial hash>' AND revoked_at IS NULL AND eula_version = '<current version>' AND eula_sha256 = '<current sha256>' ORDER BY created_at DESC"
-     ```
-  4. Link it, with the same proof and the same checks in the statement itself (it bypasses
-     `POST /api/license/link`, which would check them). Proof A:
+    1. The box's key, a live appliance key whose maker acceptance (or its first) is that
+       serial's; nothing prints for a key of another box:
 
-     ```bash
-     wrangler d1 execute teaport-gate --remote --command "UPDATE licenses SET acceptance_id = '<acceptance id>' WHERE license_id = '<TPL-...>' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND (maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '<serial hash>') OR first_maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '<serial hash>')) AND EXISTS (SELECT 1 FROM acceptances a WHERE a.id = '<acceptance id>' AND a.revoked_at IS NULL AND a.eula_version = '<current version>' AND a.eula_sha256 = '<current sha256>')"
-     ```
+       ```bash
+       printf "SELECT license_id, device, acceptance_id FROM licenses WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND (maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '%s') OR first_maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '%s'));\n" "$lid" "$serial_hash" "$serial_hash" > key.sql
+       wrangler d1 execute teaport-gate --remote --file key.sql
+       ```
+    2. The owner's acceptance: from the box's setup, by that email and the serial's hash,
+       not revoked, of the current license:
 
-     Proof B: the same, with `AND link_secret_hash = '<the hash the owner sent>'` in place
-     of the maker condition. It must print one row changed; none means a check failed:
-     look again from step 2.
-  If none is on record (theirs was replaced before it was sent), unlink the box, with
-  proof A or B as in step 4 (`UPDATE licenses SET acceptance_id = NULL WHERE license_id =
-  '<TPL-...>' AND tier = 'appliance' AND ...`), and send it back through setup
-  (provisioning writes the setup marker again), where the owner accepts.
+       ```bash
+       printf "SELECT id, created_at, eula_version, owner_use FROM acceptances WHERE lower(trim(email)) = lower(trim('%s')) AND device_id = '%s' AND revoked_at IS NULL AND eula_version = '%s' AND eula_sha256 = '%s' ORDER BY created_at DESC;\n" "$email" "$serial_hash" "$ver" "$sha" > acc.sql
+       wrangler d1 execute teaport-gate --remote --file acc.sql
+       ```
+    3. Link it, with the same checks in the statement itself (it bypasses
+       `POST /api/license/link`); `read -r -p 'acceptance id: ' aid` first, checked against
+       `[A-Za-z0-9_-]{8,64}`:
+
+       ```bash
+       printf '%s\n' "$aid" | grep -Eqx '[A-Za-z0-9_-]{8,64}' || echo 'NOT AN ACCEPTANCE ID: stop'
+       printf "UPDATE licenses SET acceptance_id = '%s' WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND (maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '%s') OR first_maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '%s')) AND EXISTS (SELECT 1 FROM acceptances a WHERE a.id = '%s' AND a.revoked_at IS NULL AND a.eula_version = '%s' AND a.eula_sha256 = '%s');\n" "$aid" "$lid" "$serial_hash" "$serial_hash" "$aid" "$ver" "$sha" > link.sql
+       wrangler d1 execute teaport-gate --remote --file link.sql
+       ```
+
+       It must report one row changed; none means a check failed: look again from step 1.
+    If none of the owner's acceptances is on record, unlink the box the same way
+    (`printf "UPDATE licenses SET acceptance_id = NULL WHERE license_id = '%s' AND tier = 'appliance' AND (maker_id IN (...) OR first_maker_id IN (...));\n" ...`, the same maker condition)
+    and send it back through setup (provisioning writes the setup marker again), where the
+    owner accepts. A box whose maker records are gone (retention) and that cannot reach the
+    license server has no proof but possession: it is linked from the box once it can.
 - **`LICENSE_SIGNING_KEY`** is the online license key, `prod-online-2026-12`
   (teaport#474): `POST /api/license` signs the engine's personal and appliance license
   keys with it (an SSH signature, namespace `teaport-license`). Commercial keys are never

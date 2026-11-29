@@ -143,51 +143,46 @@ these steps; the helper only relies on the marker.
 
 A device that ships ready to set up has its engine license key, but no one's acceptance of the engine license: the owner accepts it during setup. The run user must not be able to put an acceptance on the device that the owner didn't see, so neither helper takes an acceptance ID, and both talk only to Teaspoon AI's license server at `https://get.teaspoon.tech/api`, which is built into them. They ignore any other address in the installed release manifest or in a record on the device, and send nothing to it.
 
-<!-- source: brain/teaport_brain/license_accept.py:46-49#649cfed7; brain/teaport_brain/license_link.py:29-31#1cffbc65 -->
+<!-- source: brain/teaport_brain/license_accept.py:49-52#649cfed7; brain/teaport_brain/license_link.py:29-31#1cffbc65 -->
 
 - `license_accept.py` takes the owner's email address and the hash of the license text that the page showed. It sends the acceptance to Teaspoon AI itself, and records the ID that Teaspoon AI returns in `/var/lib/teaport/eula-accepted.json`, which only root can write. Offline, it keeps the email address in `/var/lib/teaport/eula-queued.json`, also root's, and sends it after the device is online. It works only while the setup marker `/var/lib/teaport-owner/license-pending` is there. It replaces an acceptance that is recorded or waiting only when the request asks for that, and only until the acceptance is linked.
 - `license_link.py` takes nothing. It reads the recorded acceptance, the license key `/etc/teaport/license.json`, and the link secret `/etc/teaport/license-link.secret`, which only root can read, and asks Teaspoon AI to link the acceptance to the key. The key file holds no secret, and the run user can read it, so the secret is what proves that the request comes from the device. For the run user, the helper works only while the setup marker is there; linking removes it. The settings' phone session can't stand in: it is signed with a key that the run user can read. Root, and an administrator who signs in and runs it with `sudo`, can always run it.
 
 Only that link records who owns the device: Teaspoon AI takes an acceptance from anyone, so the acceptance names no license key, and the device's owner is the acceptance that the device itself linked to its key, with its secret. No helper that the run user reaches writes, renames, or removes the license key, the revocation list `/etc/teaport/license-revocations.json`, or the link secret.
 
-<!-- source: brain/teaport_brain/license_accept.py:9-27#80d9d278; brain/teaport_brain/license_accept.py:54-63#9e4a5bc0; brain/teaport_brain/license_link.py:12-27#097421cb; brain/teaport_brain/license_link.py:82-85#1144ddfe -->
+<!-- source: brain/teaport_brain/license_accept.py:9-30#eded53ef; brain/teaport_brain/license_accept.py:57-66#9e4a5bc0; brain/teaport_brain/license_link.py:12-27#097421cb; brain/teaport_brain/license_link.py:90-94#3fe1d6ca -->
 
 ### The window before the link
 
-Until the device links an acceptance to its key, software that runs as the run user, such as a compromised agent, can accept the license first, with any email address. While the owner's login doesn't exist yet, it can also put its own acceptance in place of the owner's, as the owner can put theirs in place of it: the window is the login's (see [The known window](#the-known-window)). After the login exists, only an administrator who signs in and runs the helper with `sudo`, giving their password, can replace an acceptance, and only until the link. After the link, nothing on the device replaces it.
+Until the device links an acceptance to its key, software that runs as the run user, such as a compromised agent, can accept the license first, with any email address. While the owner's login doesn't exist yet, it can also put its own acceptance in place of the owner's, as the owner can put theirs in place of it: the window is the login's (see [The known window](#the-known-window)). After the login exists, only an administrator who signs in and runs the helpers with `sudo`, giving their password, can replace an acceptance and link it, after the link too. After the link, nothing that runs as the run user replaces it.
 
-The setup page and the settings show whose acceptance is recorded until setup finishes, with the part before the `@` hidden except for its first and last character, one `*` for each character in between, and the whole domain: `owner@example.com` shows as `o***r@example.com`, and a look-alike such as `ox@ex.com` shows as `o*@ex.com`. A domain with letters from another script shows in its ASCII form (`xn--...`), and an address with an invisible or control character is refused. The run user never sees the whole address there. The masked address is a hint, not a proof: another address with the same first and last character, the same length, and the same domain looks the same. When in doubt, the remedy is support.
+The setup page and the settings show whose acceptance is recorded until setup finishes, with the part before the `@` hidden except for its first and last character, one `*` for each character in between, and the whole domain: `owner@example.com` shows as `o***r@example.com`, and a look-alike such as `ox@ex.com` shows as `o*@ex.com`. A domain with letters from another script shows in its ASCII form (`xn--...`). An address with an invisible, control, or compatibility character, such as a fullwidth letter or a Kelvin sign, is refused. This also refuses the zero-width joiner and non-joiner that some Persian and Indic domain names need: an accepted trade-off. The run user never sees the whole address there. The masked address is a hint, not a proof: another address with the same first and last character, the same length, and the same domain looks the same. When in doubt, the remedy is support.
 
-<!-- source: brain/teaport_brain/license_accept.py:14-24#2226f63f; brain/teaport_brain/license_accept.py:425-481#8bf99495 -->
+<!-- source: brain/teaport_brain/license_accept.py:14-27#28616033; brain/teaport_brain/license_accept.py:428-501#29120fe2 -->
 
 The link needs the license key file and its link secret on the device. While a device doesn't hold both, nothing links and the setup marker stays: an acceptance recorded before the owner's login exists can be replaced until then, and after that only with `sudo`.
 
 <!-- source: brain/teaport_brain/license_link.py:33-35#d6d5b1b6 -->
 
-The owner's decision is to accept this window. A device whose acceptance is someone else's, after the link or after only `sudo` can change it, is fixed by Teaspoon AI support by hand. The owner sees the other acceptance in the setup page or the settings, with its email address partly hidden, and contacts support, with the email address they want on record, the device's serial number, and its license ID (`sudo cat /etc/teaport/license.json`).
-
-A license ID alone proves nothing, because the run user can read the key file. Support ties the key to the owner's device in one of two ways: through Teaspoon AI's records of installing that device at the factory, or, when those records are gone, through the device's link secret, which only root can read. For the second, the owner signs in with their login and runs this command, which asks their password and prints a hash of the secret, not the secret:
+The owner's decision is to accept this window. A device whose acceptance is someone else's, after the link or after only `sudo` can change it, is fixed by its owner on the device, with support's help: possession of the device outranks any record, the sales record included. The owner sees the other acceptance in the setup page or the settings, with its email address partly hidden, and contacts support, who sends these steps. The owner signs in with their login and runs, on the device (`sudo` asks their password):
 
 ```bash
-sudo python3 -c 'import base64,hashlib; s=open("/etc/teaport/license-link.secret").read().strip(); print(hashlib.sha256(base64.urlsafe_b64decode(s+"="*(-len(s)%4))).hexdigest())'
+# Read the license, and note its sha256.
+sudo python3 /usr/lib/teaport/license_accept.py text </dev/null \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["text"]); print("sha256:", d["sha256"])' | less
+# Accept it in place of the acceptance on the device, with your own email address.
+sudo python3 /usr/lib/teaport/license_accept.py accept <<'EOF'
+{"email": "owner@example.com", "owner_use": "personal", "eula_sha256": "<the sha256 above>", "replace": true}
+EOF
+# Link it to the device's license key.
+sudo python3 /usr/lib/teaport/license_link.py link </dev/null
 ```
 
-Support compares it with the hash that Teaspoon AI keeps for the key. Support then finds the owner's acceptance by their email address and the device's serial number, checks that it is of the current license, and links it, in place of the other one. If the owner has no acceptance on record, support unlinks the device and sends it back through setup, where the owner accepts the license. Teaspoon AI staff run these statements on Teaspoon AI's license database, never the device; the link is:
+Use `"owner_use": "business"` for a business. The link needs no record of the owner at Teaspoon AI: the device's link secret, which only root can read, is the proof. Every link replaces that secret, so a copy that someone made while they had root on the device, such as a previous owner, links nothing after the next link.
 
-```sql
-UPDATE licenses SET acceptance_id = '<the owner's acceptance ID>'
-WHERE license_id = '<the device's license ID>' AND tier = 'appliance'
-  AND revoked_at IS NULL AND released_at IS NULL
-  AND (maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '<serial hash>')
-       OR first_maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '<serial hash>'))
-  AND EXISTS (SELECT 1 FROM acceptances a WHERE a.id = '<the owner's acceptance ID>'
-              AND a.revoked_at IS NULL AND a.eula_version = '<current version>'
-              AND a.eula_sha256 = '<current SHA-256>');
-```
+<!-- source: brain/teaport_brain/license_accept.py:23-28#53a91465; brain/teaport_brain/license_link.py:45-51#bb9d2411 -->
 
-With the second proof, `AND link_secret_hash = '<the hash the owner sent>'` takes the place of the `maker_id` condition. `packaging/RELEASING.md` in the teaport repository has the full procedure.
-
-<!-- source: worker/src/index.js:659-664#682b54cb -->
+Only when the device can't reach Teaspoon AI's license server does support link it from Teaspoon AI's side, through the sales record and Teaspoon AI's records of installing the device at the factory. A license ID alone proves nothing, because the run user can read the key file. Teaspoon AI staff check every value the requester sends against a strict pattern before it goes into a statement, handle anything else by hand, and write the statements to a file that they run, never the device. `packaging/RELEASING.md` in the teaport repository has the procedure.
 
 ## The known window
 

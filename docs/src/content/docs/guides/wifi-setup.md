@@ -73,7 +73,7 @@ To accept the license on the setup page, follow these steps:
 
 The setup network has no internet, so the device keeps your acceptance and sends it to Teaspoon AI itself after it is online, within about 15 minutes. Teaspoon AI records your email address, whether the device is for personal use or for a business, the license version and the exact text that you accepted, and a hash of the device's serial number. The device keeps its own copy of the record, readable only by root, as [The engine's license](/reference/licenses/#the-engines-license) describes.
 
-<!-- source: brain/teaport_brain/license_accept.py:10-13,28-33,35-44,51-54#562ff085; packaging/deb/teaport-license-owner.timer:12-13#8d460fc9 -->
+<!-- source: brain/teaport_brain/license_accept.py:10-13,31-36,38-47,54-57#562ff085; packaging/deb/teaport-license-owner.timer:12-13#8d460fc9 -->
 
 Then the device links your acceptance to its license key, which records you with Teaspoon AI as the device's owner. It can do that only when it holds its license key file and the link secret that came with it. While a device doesn't hold both, your acceptance stays recorded but not linked, and the device links it as soon as it has them. Setup is finished when the link is made.
 
@@ -93,13 +93,13 @@ If the device has no copy of the license to show, the step says that you read an
 
 Until setup finishes, the step shows whose acceptance is recorded. It shows the email address with the part before the `@` hidden, except for its first and last character, one `*` for each character in between: `owner@example.com` shows as `o***r@example.com`. If that isn't your address, someone or something on the device accepted the license before you. The hidden address is only a hint: a different address can look the same. If you're unsure, contact support.
 
-<!-- source: brain/teaport_brain/license_accept.py:425-456#5537e457; brain/teaport_brain/wifi_setup.py:391-421#8ac86ac9 -->
+<!-- source: brain/teaport_brain/license_accept.py:428-465#96d21c2b; brain/teaport_brain/wifi_setup.py:391-421#8ac86ac9 -->
 
-While the device has no login yet, you can put your own acceptance in its place: type your email address in the step, choose personal use or a business, select the checkbox, and tap **Connect**. After you create your login, only that login can replace it, through `sudo`, until the device links the acceptance to its key. After the link, nothing on the device replaces it. [Security model](/reference/security/#the-window-before-the-link) describes this window.
+While the device has no login yet, you can put your own acceptance in its place: type your email address in the step, choose personal use or a business, select the checkbox, and tap **Connect**. After you create your login, only that login can replace it, through `sudo`, as the next section shows; nothing that runs without your password can. [Security model](/reference/security/#the-window-before-the-link) describes this window.
 
-<!-- source: brain/teaport_brain/license_accept.py:14-24#2226f63f; brain/teaport_brain/license_accept.py:469-481#1c33744e; brain/teaport_brain/wifi_setup.py:823-831#859eee77 -->
+<!-- source: brain/teaport_brain/license_accept.py:14-27#28616033; brain/teaport_brain/license_accept.py:480-501#40b09503; brain/teaport_brain/wifi_setup.py:823-831#859eee77 -->
 
-If the acceptance on a linked device isn't yours, contact Teaspoon AI. Teaspoon AI support re-links the device by hand. To ask for it, send support the email address that you want on record, the device's serial number, and its license ID, the `license_id` in its key file, which you can read with your login: `sudo cat /etc/teaport/license.json`. Support checks that the device is yours, and can ask you to run a command with your login that prints a hash of the device's link secret, as [Security model](/reference/security/#the-window-before-the-link) shows. Then support finds your acceptance by that email address and the device's serial number, and records it as the device's owner, in place of the other one. If you have no acceptance on record, support unlinks the device and sends it back through setup, where you accept the license yourself.
+If the acceptance on a linked device isn't yours, contact Teaspoon AI. Support sends you the commands that you run on the device with your login, to accept the license in place of the other acceptance and link yours to the device's key, as [Security model](/reference/security/#the-window-before-the-link) shows. The device's link secret proves that you hold the device: holding the device outranks any record.
 
 To change the email address after the link, contact Teaspoon AI the same way. When the device changes owners, the new owner accepts the license during their own setup.
 

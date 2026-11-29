@@ -121,7 +121,8 @@ conversations, and no email address or name. The Worker answers with the key,
 | `first_maker_id` | An appliance key: the maker acceptance it was first issued under. A move never changes it; a leak's cleanup sorts keys by it. | As "The factory's rows" |
 | `created_at`, `signed_at` | When it was first issued, and last signed (an issue, a repeat or a renewal) | Yes, with the rest |
 | `revoked_at`, `revoke_reason` | Empty. Set only by hand, to revoke the key (no renewal; and the revocation list, once it exists). | No |
-| `link_secret_hash` | An appliance key: SHA-256 of its link secret (migrations/0005), the 32 random bytes the Worker answers once, with the key's first issue or its move to a newer maker acceptance (a move replaces it). Not the secret, which only the box keeps (`/etc/teaport/license-link.secret`). Empty for other keys, and for appliance keys issued before 0005 (those are linked by hand). | No |
+| `link_secret_hash` | An appliance key: SHA-256 of its link secret (migrations/0005), the 32 random bytes the Worker answers once, with the key's first issue, its move to a newer maker acceptance, or a link (each replaces it: every link rotates the secret). Not the secret, which only the box keeps (`/etc/teaport/license-link.secret`). Empty for other keys, and for appliance keys issued before 0005 (those are linked by hand). | No |
+| `link_secret_prev_hash` | An appliance key: during a link's handover, the hash of the secret the box presented, still valid until the box shows the new one (its next request, sent at once); then empty. | No |
 | `released_at` | Empty. Set only by hand, when the owner asks (by email) to free a personal key's device slot: the key no longer counts toward the cap or renews, and the device may get a new key. On a revoked row of any tier, it lifts the bar on the device. | No |
 
 A row holds no email address. The person behind a personal key is found through
@@ -234,7 +235,9 @@ The appliance key holds no personal data, so its owner is recorded against it in
 acceptance `id`, the key's `license_id` and `device`, and the box's link secret. The Worker
 checks the secret against `link_secret_hash` (the key file holds no secret, and the box's
 agent can read it), and the acceptance as `/api/token` does, then writes the acceptance's
-`id` into the key's `acceptance_id`. Nothing else is written: no IP address, country, user
+`id` into the key's `acceptance_id`, and rotates the link secret: the answer carries a new
+one, whose hash replaces the old (kept as `link_secret_prev_hash` until the box shows the new
+one), so a copy of an older secret links nothing. Nothing else is written: no IP address, country, user
 agent or time of the link is stored (Workers Logs may still keep them, below). A link to the
 acceptance already linked changes nothing; a link to another (a resale: the new owner's
 setup) replaces it, so the row then leads to the new owner only. A box provisioned again at
