@@ -311,10 +311,13 @@ teaport#474): the key's terms and signature, as in "License keys", and no person
 beyond its `license_id` and `device`. It leaves the box only as those two ids, in a
 renewal or a link. Beside it, `/etc/teaport/license-link.secret` (root's, 0600), the link
 secret: it leaves the box only in `POST /api/license/link`.
-`/var/lib/teaport/license-key.json` (root's, 0644) says what the box's last ask for its key
-got, for `teaport status`: the state, the server's error code and message (which name
-Teaspoon AI's licensing contact, never the owner), the `license_id`, tier and expiry, and
-on a factory box the maker acceptance's `id`. No email address and no secret.
+`/var/lib/teaport/license-key.json` (root's, 0600) says what the box's last ask for its key
+got: the state, the server's error code and message (which name Teaspoon AI's licensing
+contact, never the owner), the `license_id`, tier and expiry, and on a factory box the
+maker acceptance's `id`, the `license_id` its link secret was written for, and the secret's
+SHA-256 (not the secret). `/var/lib/teaport/license-key-status.json` (0644) is the same
+without the maker acceptance and the hash, for `teaport status`. No email address and no
+secret in either.
 A factory box's owner's acceptance at setup is kept in the same receipt,
 `/var/lib/teaport/eula-accepted.json` (`"method": "setup"`, the `id`, the email, the use and
 `owner_use`), with the accepted text beside it, which the factory install keeps

@@ -21,7 +21,7 @@ You need:
   repository, and the service runs `~/teaport-sip/build/teaport-sip`.
 - Access to the device as the user the teaport services run as.
 
-<!-- source: install.sh:4266-4267#439739d4; cli/teaport:37-39#8d57683f -->
+<!-- source: install.sh:4291-4292#439739d4; cli/teaport:37-39#8d57683f -->
 
 ## Turn on telephony
 
@@ -49,13 +49,13 @@ To configure the line, follow these steps:
    password, and enables the service. If the registration fails, the wizard
    writes nothing and telephony stays off.
 
-<!-- source: cli/teaport:913-921#27174433; cli/teaport:30,37#80224d4c; cli/teaport:1827-1836#938e530e; cli/teaport:2027-2028#fed8b523 -->
+<!-- source: cli/teaport:916-924#27174433; cli/teaport:30,37#80224d4c; cli/teaport:1830-1839#938e530e; cli/teaport:2030-2031#fed8b523 -->
 
 Run the wizard as the user the services run as. As root, add `sudo -E`: a plain
 `sudo` resets `HOME`, so the wizard writes a configuration the gateway never
 reads, and it refuses to.
 
-<!-- source: cli/teaport:1344-1350,1365#f979126a -->
+<!-- source: cli/teaport:1347-1353,1368#f979126a -->
 
 ### Turn it on without prompts
 
@@ -73,7 +73,7 @@ Replace the following:
 - `SIP_USER`: the username the trunk assigns you.
 - `SIP_PASSWORD`: the trunk password.
 
-<!-- source: cli/teaport:1784-1791#3a2472e8 -->
+<!-- source: cli/teaport:1787-1794#3a2472e8 -->
 
 ### Use an existing gateway configuration
 
@@ -92,7 +92,7 @@ the brain answers the call, after a couple of rings. If a gateway or SIP
 front-end launched by hand is still running, the command refuses and names it:
 the service it is about to enable needs port 5060 and the socket.
 
-<!-- source: cli/teaport:1653-1656#bafef1f1; cli/teaport:1862-1872#f6ff2e6c; cli/teaport:1894-1897#e22022c1 -->
+<!-- source: cli/teaport:1656-1659#bafef1f1; cli/teaport:1865-1875#f6ff2e6c; cli/teaport:1897-1900#e22022c1 -->
 
 ### Change the trunk later
 
@@ -105,7 +105,7 @@ does not know. Before the test registration, the wizard lists by name the
 settings it keeps. To keep nothing and write a fresh template, run
 `teaport sip configure --fresh`.
 
-<!-- source: cli/teaport:930-933#c26fec26; cli/teaport:934-951#e3a362d0; cli/teaport:1061-1067#b5bd2dd5 -->
+<!-- source: cli/teaport:933-936#c26fec26; cli/teaport:937-954#e3a362d0; cli/teaport:1064-1070#b5bd2dd5 -->
 
 ## Check the line
 
@@ -117,7 +117,7 @@ in it, and the registration from this run:
 teaport sip status
 ```
 
-<!-- source: cli/teaport:1974-2001#e661c53b; cli/teaport:1166-1174#9fceb4c7 -->
+<!-- source: cli/teaport:1977-2004#e661c53b; cli/teaport:1169-1177#9fceb4c7 -->
 
 To follow the gateway's journal:
 
@@ -127,7 +127,7 @@ teaport logs sip -f
 
 The call's own lines are in the brain's journal, `teaport logs brain`.
 
-<!-- source: cli/teaport:19,899-903#0ac45871; brain/teaport_brain/sip_server.py:497#f51c16f8 -->
+<!-- source: cli/teaport:19,902-906#0ac45871; brain/teaport_brain/sip_server.py:497#f51c16f8 -->
 
 ## Keep the line running
 
@@ -149,7 +149,7 @@ teaport sip restart
 
 The command waits for the trunk's `200 OK`; the brain reconnects on its own.
 
-<!-- source: cli/teaport:1939-1945,2035#a48b0483 -->
+<!-- source: cli/teaport:1942-1948,2038#a48b0483 -->
 
 The gateway cancels echo for the caller. `teaport sip aec` prints the current
 acoustic echo cancellation (AEC) setting:
@@ -166,7 +166,7 @@ teaport sip aec off
 teaport sip aec on
 ```
 
-<!-- source: cli/teaport:1947-1962,1970-1971,2034#6acaab27 -->
+<!-- source: cli/teaport:1950-1965,1973-1974,2037#6acaab27 -->
 
 To turn telephony off:
 
@@ -178,7 +178,7 @@ The command stops and disables the gateway. The configuration stays at
 `~/.config/teaport/teaport-sip.conf`; add `--purge` to remove it too. Run the
 wizard again to turn telephony back on.
 
-<!-- source: cli/teaport:2004-2011,2036#4454f6b2 -->
+<!-- source: cli/teaport:2007-2014,2039#4454f6b2 -->
 
 The configuration is the gateway's own `key=value` format: `registrar_uri`,
 `id_uri`, `username`, `password`, `uds_path`, `aec`, `auto_answer`, and more.
@@ -188,7 +188,7 @@ confirmed, because the gateway still runs the configuration it started with.
 Nothing about the line lives in `/tmp`: the configuration is in
 `~/.config/teaport`, the socket in `/run/teaport`, and the logs in journald.
 
-<!-- source: cli/teaport:37,39#1bfec8de; cli/teaport:978-997#50069afa; systemd/teaport-sip.service.in:9-11,30-36#29a2dda2; cli/teaport:930-933#c26fec26; cli/teaport:1203-1215#399f6773 -->
+<!-- source: cli/teaport:37,39#1bfec8de; cli/teaport:981-1000#50069afa; systemd/teaport-sip.service.in:9-11,30-36#29a2dda2; cli/teaport:933-936#c26fec26; cli/teaport:1206-1218#399f6773 -->
 
 ## A call during a conversation
 
@@ -203,7 +203,7 @@ The brain answers the call, not the gateway. The delay is a setting,
 pipeline and words its greeting during the ring, so the greeting plays as
 soon as the caller is connected. See [the settings reference](/reference/settings/#sip-front-end).
 
-<!-- source: brain/teaport_brain/sip_server.py:27-34#aa05fcee; brain/teaport_brain/config_schema.toml:1961-1971#a986d676; cli/teaport:1868-1870#ba0dcf82 -->
+<!-- source: brain/teaport_brain/sip_server.py:27-34#aa05fcee; brain/teaport_brain/config_schema.toml:1961-1971#a986d676; cli/teaport:1871-1873#ba0dcf82 -->
 
 While the call rings, the agent asks the live conversation, in the
 conversation's language: *"Someone's calling me — Ann Smith. Should I step away

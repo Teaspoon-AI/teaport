@@ -196,13 +196,15 @@ Only when the device can't reach Teaspoon AI's license server does support link 
 
 Only root writes the engine license key and its link secret, through `license_key.py`: the installer runs it from its checkout, and `teaport-license-renew.service` and `teaport update` run the package's copy. No `sudo` rule names it, so the run user can't run it as root. It sends Teaspoon AI's license server, the same one that the other license helpers have built in, the IDs that a key request needs, and nothing else: no audio, no transcripts, and no conversations.
 
-<!-- source: brain/teaport_brain/license_key.py:1-18#31e795d3; brain/teaport_brain/license_key.py:72-73#3bbe1ada -->
+<!-- source: brain/teaport_brain/license_key.py:1-18#31e795d3; brain/teaport_brain/license_key.py:85-86#3bbe1ada -->
 
 - `/etc/teaport/license.json` is root's, readable by the group of the user that runs the engine, mode 640. The run user, and so the agent, can read it, by design: it holds a license ID, the device ID, dates and a signature, no secret and no personal data, and a copy is useless on other hardware. The run user can't replace, rename, or remove it, because `/etc/teaport` is root's.
 - `/etc/teaport/license-link.secret` is root's, mode 600, from the moment the file exists: the installer creates it with that mode before it writes the secret. The run user can't read it. The helper writes it only with the key's first issue on a device that Teaspoon AI installs. After that, only `license_link.py` replaces it, at every link.
-- The helper writes each file whole, through a new file in the same folder that it renames into place. It never prints the secret, logs it, or puts it in its state file.
+- The helper writes each file whole, through a new file in the same folder that it renames into place. It never prints the secret, logs it, or puts it in its state files. Its own record, `/var/lib/teaport/license-key.json`, is root's with mode 600; `teaport status` reads a copy without the factory record, `license-key-status.json`.
+- It runs the engine's checks as the user that runs the engine, through `/usr/bin/setpriv`, with a fixed `PATH` and nothing else in the environment of the root process. The values in `engine.env`, which the run user's configuration page can change, reach only the engine itself, after the switch to that user.
+- `teaport-license-renew.service` runs it with the rest of the system read-only, except `/etc/teaport` and `/var/lib/teaport`, with home folders hidden, a private `/tmp`, and no way to gain privileges.
 
-<!-- source: brain/teaport_brain/license_key.py:20-35#bc79f73e; brain/teaport_brain/license_key.py:323-362#6ef0d8e7 -->
+<!-- source: brain/teaport_brain/license_key.py:20-45#dbecb607; brain/teaport_brain/license_key.py:355-427#930ca683; brain/teaport_brain/license_key.py:219-238#e709ee5c; packaging/deb/teaport-license-renew.service:21-29#18178505 -->
 
 ## The known window
 
