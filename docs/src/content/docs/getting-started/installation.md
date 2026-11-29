@@ -182,7 +182,7 @@ teaport has three optional components. The installer sets up none of them by def
   and speaks without a phone. Turn it on with `TEAPORT_ENABLE_LOCAL_AUDIO=1`. See
   [Use a microphone on the device](/guides/local-audio/).
 
-<!-- source: install.sh:85,88,4171#2f2e05c5; cli/teaport:438#2b50b5c9; systemd/teaport-local-audio.service.in:10#c9bc2a05 -->
+<!-- source: install.sh:85,88,4171#2f2e05c5; cli/teaport:440#2b50b5c9; systemd/teaport-local-audio.service.in:10#c9bc2a05 -->
 
 ## Check the installation
 
@@ -194,7 +194,7 @@ teaport has three optional components. The installer sets up none of them by def
 
    All three services show `active`, with the engine and brain ports and the memory use.
 
-   <!-- source: cli/teaport:5,251,1903#678e2a72 -->
+   <!-- source: cli/teaport:5,253,1905#678e2a72 -->
 
 2. Run the health check:
 
@@ -206,7 +206,7 @@ teaport has three optional components. The installer sets up none of them by def
    configuration, the services, and the ports. Every check prints `ok`, or a warning that
    says what to fix.
 
-   <!-- source: cli/teaport:6,386-420#4ebc3a82 -->
+   <!-- source: cli/teaport:6,388-422#4ebc3a82 -->
 
 3. Optional: to confirm that speech recognition uses the fast path, read the engine's first
    messages:

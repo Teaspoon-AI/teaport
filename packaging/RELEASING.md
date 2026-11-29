@@ -648,7 +648,8 @@ runs it is the review.
     box says so (`license link lost` on its setup page, in Settings and in `teaport
     status`, and in the journal). Nothing can tell the real box from such a copy, so staff
     decide who the owner is, and give them a one-time recovery code, which the box presents
-    in place of its secret: it links once, within 24 hours, and the rotation that follows
+    in place of its secret: it links once, within 24 hours (a lost answer to that link can be
+    asked again until the box confirms its new secret, for at most a day), and the rotation that follows
     gives the box a fresh secret, so the copy then links nothing.
     - **Who the owner is (support's judgement, recorded with the request):** the sales
       record (serial to buyer) for a box sold by Teaspoon AI and not sold on; else a proof
@@ -668,9 +669,11 @@ runs it is the review.
     ends the step before anything is built; anything that does not fit is done by hand. No
     free-form text reaches SQL: an acceptance is found by email only when the address is a
     plain ASCII one with no quote, else by hand, and then by its id. The statements go to a
-    file written by `printf` with the values as arguments (a fixed format), run with
-    `--file`. Paste these functions into a bash shell (nothing runs until one is called),
-    then call them in order (worker/test/relink-runbook.test.mjs runs them as written):
+    file written by `printf` with the values as arguments (a fixed format): a write runs
+    with `--file`, a SELECT with `--command` given that file's text as one argument. Paste these functions into a bash shell (nothing runs until one is called),
+    then call them in order (worker/test/relink-runbook.test.mjs runs them as written, against
+    a stub of wrangler that answers as wrangler 4.166 does: the query API's rows for a
+    `--command`, the import API's summary for a `--file`):
 
     <!-- relink-runbook:begin -->
     ```bash
@@ -685,11 +688,19 @@ runs it is the review.
       sha="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["engine"]["eula"]["sha256"])' manifest.json)" || return 1
       [[ "$ver" =~ ^[A-Za-z0-9._-]{1,32}$ && "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo 'bad manifest: stop' >&2; return 1; }
     }
-    relink_changed() {   # $1: a statement file: run it, and stop unless it changed exactly one row
-      local out n
-      out="$(wrangler d1 execute teaport-gate --remote --json --file "$1")" || return 1
-      n="$(printf '%s' "$out" | python3 -I -c 'import json,sys; print(sum(int(r.get("meta", {}).get("changes", 0)) for r in json.load(sys.stdin)))')" || return 1
-      [[ "$n" == 1 ]] || { echo "$1 changed $n rows, not 1: stop" >&2; return 1; }
+    relink_rows() {   # $1: a SELECT's file, through D1's query API (--command): how many rows it finds
+      local out
+      out="$(wrangler d1 execute teaport-gate --remote --json --command "$(cat "$1")")" || return 1
+      printf '%s' "$out" | python3 -I -c 'import json,sys; print(sum(len(r.get("results") or []) for r in json.load(sys.stdin) if isinstance(r, dict)))'
+    }
+    relink_one() {   # $1: a SELECT's file: stop unless it finds exactly one row
+      local n
+      n="$(relink_rows "$1")" || return 1
+      [[ "$n" == 1 ]] || { echo "$1 found $n rows, not 1: stop" >&2; return 1; }
+    }
+    relink_write() {   # $1: a statement's file, through D1's import API (--file), whose answer is
+      # a summary, not the rows it changed: the SELECTs before and after it say what it did
+      wrangler d1 execute teaport-gate --remote --json --file "$1" > /dev/null
     }
     relink_maker() {   # the key is that serial's: its maker acceptance, or its first
       printf "(maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '%s') OR first_maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '%s'))" "$serial_hash" "$serial_hash"
@@ -697,7 +708,7 @@ runs it is the review.
     relink_key() {   # 1. the box's key, a live appliance key of that serial (nothing prints for another box's)
       relink_values || return 1
       printf "SELECT license_id, device, acceptance_id, link_recovery_expires FROM licenses WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s;\n" "$lid" "$(relink_maker)" > key.sql
-      wrangler d1 execute teaport-gate --remote --file key.sql
+      wrangler d1 execute teaport-gate --remote --command "$(cat key.sql)"
     }
     relink_find() {   # 2. the owner's acceptances, by a plain email only
       relink_values || return 1
@@ -705,19 +716,29 @@ runs it is the review.
       [[ "$email" =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}$ ]] \
         || { echo 'not a plain address: find the acceptance by hand, then use its id' >&2; return 1; }
       printf "SELECT id, created_at, eula_version, owner_use FROM acceptances WHERE lower(email) = lower('%s') AND device_id = '%s' AND revoked_at IS NULL AND eula_version = '%s' AND eula_sha256 = '%s' ORDER BY created_at DESC;\n" "$email" "$serial_hash" "$ver" "$sha" > acc.sql
-      wrangler d1 execute teaport-gate --remote --file acc.sql
+      wrangler d1 execute teaport-gate --remote --command "$(cat acc.sql)"
     }
     relink_link() {   # 3. the fallback link: the acceptance on the key, checked in the statement itself
       relink_values || return 1
       read -r -p 'acceptance id: ' aid || return 1
       [[ "$aid" =~ ^[A-Za-z0-9_-]{8,64}$ && ! "$aid" =~ ^maker- ]] || { echo 'not an acceptance id: stop' >&2; return 1; }
-      printf "UPDATE licenses SET acceptance_id = '%s' WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s AND EXISTS (SELECT 1 FROM acceptances a WHERE a.id = '%s' AND a.revoked_at IS NULL AND a.eula_version = '%s' AND a.eula_sha256 = '%s');\n" "$aid" "$lid" "$(relink_maker)" "$aid" "$ver" "$sha" > link.sql
-      relink_changed link.sql
+      local where
+      where="$(printf "license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s AND EXISTS (SELECT 1 FROM acceptances a WHERE a.id = '%s' AND a.revoked_at IS NULL AND a.eula_version = '%s' AND a.eula_sha256 = '%s')" "$lid" "$(relink_maker)" "$aid" "$ver" "$sha")"
+      printf 'SELECT license_id FROM licenses WHERE %s;\n' "$where" > link-before.sql
+      relink_one link-before.sql || return 1
+      printf "UPDATE licenses SET acceptance_id = '%s' WHERE %s;\n" "$aid" "$where" > link.sql
+      relink_write link.sql || return 1
+      printf "SELECT license_id FROM licenses WHERE license_id = '%s' AND acceptance_id = '%s';\n" "$lid" "$aid" > link-after.sql
+      relink_one link-after.sql
     }
     relink_unlink() {   # none of the owner's acceptances on record: unlink, and send the box through setup again
       relink_values || return 1
+      printf "SELECT license_id FROM licenses WHERE license_id = '%s' AND tier = 'appliance' AND %s;\n" "$lid" "$(relink_maker)" > unlink-before.sql
+      relink_one unlink-before.sql || return 1
       printf "UPDATE licenses SET acceptance_id = NULL WHERE license_id = '%s' AND tier = 'appliance' AND %s;\n" "$lid" "$(relink_maker)" > unlink.sql
-      relink_changed unlink.sql
+      relink_write unlink.sql || return 1
+      printf "SELECT license_id FROM licenses WHERE license_id = '%s' AND acceptance_id IS NULL;\n" "$lid" > unlink-after.sql
+      relink_one unlink-after.sql
     }
     relink_recovery() {   # a one-time recovery code for the verified owner, for 24 hours
       relink_values || return 1   # the box's values again, fresh: never what an earlier step left
@@ -726,9 +747,14 @@ runs it is the review.
       { read -r code; read -r code_hash; } < code.txt
       shred -u code.txt 2>/dev/null || rm -f code.txt
       [[ "$code" =~ ^[A-Za-z0-9_-]{43}$ && "$code_hash" =~ ^[0-9a-f]{64}$ ]] || { echo 'no code: stop' >&2; return 1; }
+      printf "SELECT license_id FROM licenses WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s;\n" "$lid" "$(relink_maker)" > recovery-before.sql
+      relink_one recovery-before.sql || return 1
       # The end, by the database's own clock: no shell date, nothing to parse wrong.
       printf "UPDATE licenses SET link_secret_hash = '%s', link_secret_prev_hash = NULL, link_secret_prev_expires = NULL, link_recovery_expires = strftime('%%Y-%%m-%%dT%%H:%%M:%%SZ', 'now', '+24 hours') WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s;\n" "$code_hash" "$lid" "$(relink_maker)" > recovery.sql
-      relink_changed recovery.sql || return 1
+      relink_write recovery.sql || return 1
+      # The code only once the key holds it: its hash, an end, and no handover left.
+      printf "SELECT license_id FROM licenses WHERE license_id = '%s' AND link_secret_hash = '%s' AND link_recovery_expires IS NOT NULL AND link_secret_prev_hash IS NULL AND link_secret_prev_expires IS NULL;\n" "$lid" "$code_hash" > recovery-after.sql
+      relink_one recovery-after.sql || return 1
       echo "give the verified owner this code, by a channel of theirs, never in the request's thread: $code"
     }
     ```
@@ -736,7 +762,10 @@ runs it is the review.
 
     For the fallback link, `relink_key`, `relink_find` and `relink_link`; for a lost link,
     `relink_key` then `relink_recovery` (each step reads the box's values again, fresh). Every write
-    stops unless wrangler reports exactly one row changed, and the code is shown only then. A box whose maker acceptances are gone (retention)
+    is checked by SELECTs through D1's query API: one before it must find exactly the row
+    it is for, one after it must find that row holding what it wrote (wrangler's answer to a
+    `--file` run is the import API's summary, with no rows changed in it), and the code is
+    shown only then. A box whose maker acceptances are gone (retention)
     has none of these: it is linked from the box, once it can reach the license server, or
     released and provisioned again.
 - **`LICENSE_SIGNING_KEY`** is the online license key, `prod-online-2026-12`
