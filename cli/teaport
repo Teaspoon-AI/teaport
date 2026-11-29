@@ -261,7 +261,7 @@ except Exception: print("")' 2>/dev/null)" || return 0
 # checks at start and once a day (VOX_LICENSE_MODE in engine.env: off, warn or on; anything
 # else fails closed to on). install.sh and teaport-license-renew.timer ask for and renew it
 # (license_key.py), and say what the last ask got in LICENSE_KEY_STATE.
-LICENSE_KEY_STATE="${TEAPORT_LICENSE_KEY_STATE:-/var/lib/teaport/license-key.json}"
+LICENSE_KEY_STATE="${TEAPORT_LICENSE_KEY_STATE:-/var/lib/teaport/license-key-status.json}"
 LICENSE_JSON=/etc/teaport/license.json
 LICENSE_SECRET=/etc/teaport/license-link.secret
 engine_prop() { systemctl show -p "$1" --value teaport-engine.service 2>/dev/null || true; }
@@ -317,7 +317,7 @@ license_renewal() {
 try: s = json.load(open(sys.argv[1]))
 except Exception: sys.exit(0)
 st, msg, contact = s.get("state"), s.get("message") or "", s.get("contact")
-if st in ("eula_changed", "refused", "fatal", "failed", "unavailable", "none"):
+if st in ("eula_changed", "refused", "fatal", "failed", "unavailable", "none", "kept_valid"):
     print("%s\t%s%s" % (st, msg, " (licensing: %s)" % contact if contact and contact not in msg else ""))' "$LICENSE_KEY_STATE" 2>/dev/null || true
 }
 license_line() {  # the key, as a status line; nothing on a box whose engine has no keys
@@ -341,7 +341,7 @@ license_line() {  # the key, as a status line; nothing on a box whose engine has
   printf '  %-28s %s\n' "license key" "$(c "$col" "$text")"
   local ren; ren="$(license_renewal)"
   case "${ren%%$'\t'*}" in
-    eula_changed|refused|fatal) printf '  %-28s %s\n' "" "$(c "$YEL" "${ren#*$'\t'}")" ;;
+    eula_changed|refused|fatal|kept_valid) printf '  %-28s %s\n' "" "$(c "$YEL" "${ren#*$'\t'}")" ;;
   esac
 }
 
@@ -488,8 +488,11 @@ license_check() {
     esac
   fi
   local f own
+  if [ -L "$LICENSE_JSON" ]; then
+    warnc "$LICENSE_JSON is a symbolic link: the installer and the daily renewal never replace it, and the engine reads what it points to — make it a file of root's, mode 0640, to have it renewed"
+  fi
   for f in "$LICENSE_JSON" "$LICENSE_SECRET"; do
-    [ -e "$f" ] || continue
+    [ -e "$f" ] && [ ! -L "$f" ] || continue
     own="$(stat -c '%U %a' "$f" 2>/dev/null || true)"
     case "$f:$own" in
       "$LICENSE_JSON:root 640"|"$LICENSE_JSON:root 600"|"$LICENSE_SECRET:root 600") ;;
@@ -515,7 +518,7 @@ license_check() {
   local ren; ren="$(license_renewal)"
   case "${ren%%$'\t'*}" in
     fatal) failc "license key: ${ren#*$'\t'}" ;;
-    eula_changed|refused|failed|unavailable) warnc "license key: ${ren#*$'\t'}" ;;
+    eula_changed|refused|failed|unavailable|kept_valid) warnc "license key: ${ren#*$'\t'}" ;;
   esac
 }
 

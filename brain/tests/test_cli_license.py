@@ -149,6 +149,14 @@ def test_doctor_checks_the_key_files_owner_and_mode():
         assert out.count("FAIL ") == 2 and "mode 0640" in out and "mode 0600" in out, out
 
 
+def test_doctor_warns_of_a_symlinked_license_json():
+    t = _box("valid")
+    (t / "elsewhere.json").write_text("{}")
+    os.symlink(t / "elsewhere.json", t / "license.json")
+    out = _call(t, "license_check")
+    assert "WARN " in out and "is a symbolic link" in out and "FAIL" not in out, out
+
+
 def test_doctor_warns_of_a_unit_that_retries_exit_78():
     out = _call(_box("valid", props={"RestartPreventExitStatus": ""}), "license_check")
     assert "WARN teaport-engine.service retries a start refused for want of a license key" in out, out
@@ -171,6 +179,11 @@ def test_a_changed_license_is_said_with_the_key():
     assert "WARN license key: the engine license changed to v2.0" in _call(t, "license_check")
     st = {"state": "refused", "why": "device_cap", "message": "3 other devices", "contact": "licensing@example.com"}
     assert "(licensing: licensing@example.com)" in _call(_box("valid", state=st), "license_check")
+    st = {"state": "kept_valid", "why": "new_key_refused_here",
+          "message": "the license server's renewed key is not one this engine accepts (INVALID: unknown key): kept the key this box holds, which it accepts"}
+    t = _box("valid", state=st)
+    assert "kept the key this box holds" in _call(t, "license_line")
+    assert "WARN license key: the license server's renewed key" in _call(t, "license_check")
     st = {"state": "renewed", "message": "renewed"}
     assert "renewed" not in _call(_box("valid", state=st), "license_line")
 
