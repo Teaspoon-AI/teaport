@@ -8,8 +8,8 @@
 -- the record it was issued under. A renewal re-signs the same row (same license_id), so
 -- revoking one id stops it for good, however often it was renewed. A device holds at most
 -- one personal key per email address that is not released (the Worker's insert checks it).
--- Revoking a key, of any tier, is the device's: it gets no personal key under any email
--- address until the row is released. Revoking an acceptance (acceptances.revoked_at) revokes the personal
+-- Revoking a key, of any tier, is the device's: it gets no new key and no renewal of any
+-- tier, under any email address, until the row is released. Revoking an acceptance (acceptances.revoked_at) revokes the personal
 -- keys last issued under it for that person. Revoked keys count toward the person's cap
 -- until they expire. No email and no name:
 -- the key file holds none, and this row reaches the person only through acceptance_id.
@@ -28,8 +28,8 @@ CREATE TABLE licenses (
   created_at    TEXT NOT NULL,              -- ISO 8601, UTC: first issued
   signed_at     TEXT NOT NULL,              -- ISO 8601, UTC: last signed (an issue, a repeat or a renewal)
   revoked_at    TEXT,                       -- set by hand: no renewal, and (W2) on the revocation list; it sticks:
-                                            -- the device (whatever this key's tier) gets no personal key under any
-                                            -- email address, and a personal key counts toward its person's cap until
+                                            -- the device (whatever this key's tier) gets no new key and no renewal
+                                            -- of any tier, and a personal key counts toward its person's cap until
                                             -- it expires
   revoke_reason TEXT,
   released_at   TEXT                        -- set by hand: a personal key's slot freed (the owner asked, by email),

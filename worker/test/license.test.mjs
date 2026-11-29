@@ -318,6 +318,26 @@ test("a revoked appliance or commercial key bars its device from a personal key 
   await issued({ acceptance_id: a, device: dev(9) });
 });
 
+test("a device with a revoked personal key gets no appliance key, nor renews one, until released", async () => {
+  const a = await accepted();
+  const { license_id: personal } = (await issued({ acceptance_id: a, device: dev(7) })).payload;
+  // An appliance key already on the box, then its personal key revoked.
+  const m1 = await maker();
+  const { license_id: appliance } = (await issued({ maker_id: m1, device: dev(7) })).payload;
+  env.DB.db.prepare("UPDATE licenses SET revoked_at = 'now' WHERE license_id = ?").run(personal);
+  await err(await ask({ license_id: appliance, device: dev(7) }), 403, "revoked");   // no renewal
+  await err(await ask({ maker_id: m1, device: dev(7) }), 403, "revoked");             // nor asked again
+  const m2 = await maker();                                                            // nor a new one
+  await err(await ask({ maker_id: m2, device: dev(7) }), 403, "revoked");
+  assert.equal(rows().filter((r) => r.tier === "appliance").length, 1);
+  // Releasing the revoked row lifts it, on every path.
+  env.DB.db.prepare("UPDATE licenses SET released_at = 'now' WHERE license_id = ?").run(personal);
+  await issued({ license_id: appliance, device: dev(7) });
+  await issued({ maker_id: m1, device: dev(7) });
+  const fresh = (await issued({ maker_id: m2, device: dev(7) })).payload;
+  assert.notEqual(fresh.license_id, appliance);
+});
+
 test("a revoked acceptance revokes its personal keys: no renewal, and accepting again brings back neither them nor a new cap", async () => {
   const a = await accepted();
   const p = (await issued({ acceptance_id: a, device: dev(1) })).payload;
@@ -602,6 +622,7 @@ test("the cap's statements, as the Worker runs them, start from the email index 
   for (let i = 0; i < 500; i++) { ins.run(`acc${i}xxxxx`, `p${i}@example.com`); key.run(`TPL-${i}000`, dev(i % 250), `acc${i}xxxxx`); }
   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'sqlite_stat1'").get().n, 0);
   const args = { counted: ["acc1xxxxx", 0, dev(1)], held: ["acc1xxxxx", dev(1)], revoked: [dev(1)],
+                 applianceInsert: ["TPL-NEWA", dev(1), KID, 1, 0, "maker-x", "x"], resign: ["TPL-1000", KID, "x", dev(1)],
                  insert: ["TPL-NEW0", dev(1), KID, 1, 0, 1, "acc1xxxxx", "x", 3],
                  renew: ["TPL-1000", "acc1xxxxx", 0, 1, 1, KID, "x", dev(1), 3] };
   assert.deepEqual(Object.keys(LICENSE_SQL).sort(), Object.keys(args).sort());
@@ -611,12 +632,12 @@ test("the cap's statements, as the Worker runs them, start from the email index 
     assert.ok(!plan.some((d) => /^SCAN (l|licenses)\b/.test(d)), `${name} reads every key:\n${text}`);
     assert.ok(!plan.some((d) => /^SCAN a\b/.test(d)), `${name} reads every acceptance:\n${text}`);
     assert.ok(!plan.some((d) => /^SCAN d\b/.test(d)), `${name} reads every key:\n${text}`);
-    if (name !== "revoked") {
+    if (!["revoked", "applianceInsert", "resign"].includes(name)) {
       assert.match(text, /SEARCH a USING INDEX acceptances_email_norm/, name);
       assert.match(text, /SEARCH l USING INDEX licenses_acceptance/, name);
     }
     // The device check, by the device's index: in the statements that write, and its own.
-    if (["revoked", "insert", "renew"].includes(name)) assert.match(text, /SEARCH d USING INDEX licenses_device \(device=\?\)/, name);
+    if (["revoked", "insert", "renew", "applianceInsert", "resign"].includes(name)) assert.match(text, /SEARCH d USING INDEX licenses_device \(device=\?\)/, name);
     else assert.doesNotMatch(text, /licenses_device/, name);
     // licenses_expires would be every live personal key (a SEARCH, not a SCAN, but as many rows).
     assert.doesNotMatch(text, /licenses_expires/, name);

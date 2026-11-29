@@ -122,11 +122,15 @@ the new dates and `kid`.
 
 Revocations stick, as far as an email address that is not verified allows:
 - **Revoking a key bars the device**, whatever the key's tier (`personal`, `appliance` or
-  `commercial`) and whatever the email address. Under whatever address anyone asks next
-  (the same one written another way, a `+` variant, an unrelated one), the device gets no
-  personal key: no new one, and no renewal of another person's key on it. So a box whose
-  appliance key was revoked (a stolen appliance, say) cannot switch to a personal key.
-  Releasing that row (`released_at`) lifts the bar.
+  `commercial`) and whatever the email address. While the device holds a revoked row that
+  is not released, it gets no new key and no renewal of any tier: no personal key under
+  whatever address anyone asks next (the same one written another way, a `+` variant, an
+  unrelated one), no renewal of another person's key on it, and no appliance key, new,
+  asked for again or renewed. So a box whose appliance key was revoked (a stolen
+  appliance, say) cannot switch to a personal key, nor a device whose personal key was
+  revoked to an appliance one. Releasing that row (`released_at`) lifts the bar; a box
+  that comes back to the factory after a revocation is released by staff before it is
+  provisioned again.
 - **Revoking an acceptance** (`acceptances.revoked_at`) blocks the person: the personal keys
   last issued under it no longer renew, and their devices get no key under that address,
   even after the person accepts again. (Under another address they can, as for any new

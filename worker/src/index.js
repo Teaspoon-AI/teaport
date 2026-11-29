@@ -472,11 +472,19 @@ const iso = (now) => new Date(now * 1000).toISOString();
 
 // An existing key signed again as it stands, under the current key (an appliance key: its
 // terms never change; only kid follows the signing key).
+// Written first, then signed, as the personal keys are, and refused in the same statement
+// when the key is revoked or released, or its device holds any revoked key.
 async function resign(env, sig, row, now) {
-  const doc = await licenseDoc(sig, payloadOf(row, sig.kid));
-  await env.DB.prepare("UPDATE licenses SET kid = ?2, signed_at = ?3 WHERE license_id = ?1")
-    .bind(row.license_id, sig.kid, iso(now)).run();
-  return json(200, doc);
+  for (let i = 0; i < TRIES; i++) {
+    const { meta } = await env.DB.prepare(LICENSE_SQL.resign).bind(row.license_id, sig.kid, iso(now), row.device).run();
+    if (meta.changes === 1) return json(200, await licenseDoc(sig, payloadOf(row, sig.kid)));
+    const cur = await env.DB.prepare("SELECT revoked_at, released_at FROM licenses WHERE license_id = ?1").bind(row.license_id).first();
+    if (!cur) return fail(404, "unknown_license", "no license key is recorded under this id: run the installer again to get one");
+    if (cur.revoked_at) return fail(403, "revoked", REVOKED_KEY);
+    if (cur.released_at) return fail(403, "released", RELEASED_KEY);
+    if (await deviceRevoked(env, row.device)) return fail(403, "revoked", REVOKED_DEVICE);
+  }
+  return CONFLICT();
 }
 
 // The personal keys of the person behind acceptance <acc>: every key issued under an
@@ -496,8 +504,9 @@ const mine = (acc) => `acceptances a INDEXED BY acceptances_email_norm
 const counted = (acc, now, device) => `SELECT count(DISTINCT l.device) FROM ${mine(acc)}
   AND l.released_at IS NULL AND l.expires_at > ${now} AND l.device <> ${device}`;
 // <device> holds a revoked key that is not released, of any tier, under any email address:
-// revoking a key is the device's, whoever asks next (a revoked appliance or commercial key
-// does not become a personal one). By licenses_device, named as above.
+// revoking a key is the device's, whoever asks next. No new key and no renewal of any tier
+// on it until that row is released (a revoked appliance key does not become a personal one,
+// nor a revoked personal key an appliance one). By licenses_device, named as above.
 const revokedDevice = (device) => `SELECT 1 FROM licenses d INDEXED BY licenses_device
   WHERE d.device = ${device} AND d.revoked_at IS NOT NULL AND d.released_at IS NULL`;
 
@@ -526,6 +535,14 @@ export const LICENSE_SQL = {
   renew: `UPDATE licenses SET acceptance_id = ?2, issued_at = ?3, expires_at = ?4, engine_major = ?5, kid = ?6, signed_at = ?7
     WHERE license_id = ?1 AND revoked_at IS NULL AND released_at IS NULL
       AND NOT EXISTS (${revokedDevice("?8")}) AND (${counted("?2", "?3", "?8")}) < ?9`,
+  // An appliance key ?1 for device ?2 under maker acceptance ?6: one per maker acceptance
+  // (OR IGNORE: the unique index), none for a device that holds a revoked key.
+  applianceInsert: `INSERT OR IGNORE INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, created_at, signed_at)
+    SELECT ?1, 'appliance', ?2, ?3, ?4, ?5, ?6, ?7, ?7 WHERE NOT EXISTS (${revokedDevice("?2")})`,
+  // Key ?1 (on device ?4) signed again under kid ?2: an appliance key asked for again or
+  // renewed. Not when it is revoked or released, or its device holds a revoked key.
+  resign: `UPDATE licenses SET kid = ?2, signed_at = ?3
+    WHERE license_id = ?1 AND revoked_at IS NULL AND released_at IS NULL AND NOT EXISTS (${revokedDevice("?4")})`,
 };
 
 // device_cap, with how many other devices count; null when fewer than the cap do (the state
@@ -614,7 +631,7 @@ async function personalLicense(env, sig, id, device, now) {
 // The appliance key of a factory install (teaport#464), with the maker acceptance's id from
 // the box's receipt, while that gets tokens (makerState). One key per maker acceptance, held
 // by migrations/0004's unique index: asked again for the same device, the same key, signed
-// again; for another device, refused. So the key goes to the first device to ask with the id
+// again; for another device, refused; for a device holding any revoked key, none. So the key goes to the first device to ask with the id
 // (design §6): the factory box, whose receipt alone holds it, for at most MAKER_MAX_DAYS.
 async function applianceLicense(env, sig, id, device, now) {
   if (!MAKER_ID.test(id)) return fail(400, "bad_request", "maker_id: the factory install record's id, maker- and 24 characters");
@@ -625,15 +642,15 @@ async function applianceLicense(env, sig, id, device, now) {
   let row = await find();
   if (!row) {
     const fresh = { license_id: newLicenseId(), tier: "appliance", device, issued_at: now, engine_major: sig.major };
-    const doc = await licenseDoc(sig, payloadOf(fresh, sig.kid));
-    await env.DB.prepare(
-      `INSERT OR IGNORE INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, created_at, signed_at)
-       VALUES (?1, 'appliance', ?2, ?3, ?4, ?5, ?6, ?7, ?7)`,
-    ).bind(fresh.license_id, device, sig.kid, sig.major, now, id, iso(now)).run();
+    await env.DB.prepare(LICENSE_SQL.applianceInsert)
+      .bind(fresh.license_id, device, sig.kid, sig.major, now, id, iso(now)).run();
     row = await find();
-    if (row?.license_id === fresh.license_id) return json(200, doc);
+    if (row?.license_id === fresh.license_id) return json(200, await licenseDoc(sig, payloadOf(fresh, sig.kid)));
     // Another request for this maker acceptance wrote its key first: answer as for that one.
-    if (!row) return fail(500, "internal", "the license key was not recorded: try again");
+    if (!row) {
+      if (await deviceRevoked(env, device)) return fail(403, "revoked", REVOKED_DEVICE);
+      return CONFLICT();
+    }
   }
   if (row.device !== device) {
     return fail(403, "maker_device", `this factory install record already has a license key, for another device: contact ${CONTACT}`);
