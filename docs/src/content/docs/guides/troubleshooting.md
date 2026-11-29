@@ -216,7 +216,7 @@ and some corporate networks block it.
 
    Caddy must listen on port 443, and the gateway on `127.0.0.1:18789`.
 
-<!-- source: install.sh:2983#2ca3ef5a; install.sh:3431-3500#d970b544 -->
+<!-- source: install.sh:3061#2ca3ef5a; install.sh:3509-3578#d970b544 -->
 
 ## The page opens but nothing happens
 
@@ -241,7 +241,7 @@ Always use `#`.
 
 The token is also in `~/.openclaw/openclaw.json`, under `gateway.auth.token`.
 
-<!-- source: install.sh:2811-2824#3bb53588; install.sh:2810-2823#e0d335b8 -->
+<!-- source: install.sh:2896-2909#3bb53588; install.sh:2895-2908#e0d335b8 -->
 
 ## The gateway restarts again and again
 
@@ -272,7 +272,7 @@ From then on, use `openclaw gateway restart`. Do not pair `stop` with `start`.
 **Cause** The gateway is a systemd user service. A user service starts when the
 user signs in. A device with no screen never signs in.
 
-<!-- source: install.sh:2829-2833#bf1269bd -->
+<!-- source: install.sh:2758-2759,2768-2771#51486645 -->
 
 **Fix**
 
@@ -303,7 +303,7 @@ or configure plugins.entries.device-pair.config.publicUrl.
 front door. The pairing plugin does not know that the front door exists. It
 needs the public URL.
 
-<!-- source: install.sh:2371-2388#ffe8b2e4 -->
+<!-- source: install.sh:2424-2441#ffe8b2e4 -->
 
 **Fix**
 
@@ -374,7 +374,7 @@ cause.
 Each code carries a token. The token stops after 10 minutes. Every `openclaw qr`
 makes a new code. Do not scan a photograph of an old code.
 
-<!-- source: install.sh:3431-3500#d970b544; install.sh:3298-3348#a3eb07c3; install.sh:3280-3283,3298-3352#49197cea -->
+<!-- source: install.sh:3509-3578#d970b544; install.sh:3376-3426#a3eb07c3; install.sh:3358-3361,3376-3430#49197cea -->
 
 ### The phone pairs, but it has no permissions
 
@@ -419,7 +419,7 @@ door's configuration or `brain.env`.
 [Install teaport](/getting-started/installation/#install-teaport). A re-run repairs
 the installation and keeps your settings. You do this one time.
 
-<!-- source: install.sh:3520-3524#3c1e6011; install.sh:3604-3607#b1e28ef5 -->
+<!-- source: install.sh:3598-3602#3c1e6011; install.sh:3682-3685#b1e28ef5 -->
 
 ## Phone calls go unanswered
 
@@ -487,7 +487,7 @@ read Chinese through the Mandarin dictionary,
 speak without tones. The other voices are not affected. The installer's checks
 report `running WITHOUT the Mandarin dict`.
 
-<!-- source: install.sh:1431-1436#5b5b2217; install.sh:4314-4317#3dd0b60f -->
+<!-- source: install.sh:1431-1436#5b5b2217; install.sh:4392-4395#3dd0b60f -->
 
 **Fix**
 
@@ -517,7 +517,7 @@ when `engine.env` sets `VOX_TTS_WATERMARK=0`. If `engine.env` sets
 watermark, and the installer's checks report `running WITHOUT the AI
 watermark`.
 
-<!-- source: install.sh:1277-1279,3238-3242,4321-4323,1441-1443#41f37ed9 -->
+<!-- source: install.sh:1277-1279,3316-3320,4399-4401,1441-1443#41f37ed9 -->
 
 **Fix**
 
@@ -612,7 +612,7 @@ The installer's model question offers the name the endpoint takes:
 `openai/gpt-oss-120b` for OpenRouter, `gpt-oss-120b` for any other endpoint. A
 model you type yourself is written as you typed it.
 
-<!-- source: install.sh:2918-2926,2953-2959#4287c4a8; install.sh:2973-2976#cefd034b -->
+<!-- source: install.sh:2996-3004,3031-3037#4287c4a8; install.sh:3051-3054#cefd034b -->
 
 A re-run that names an endpoint and no model keeps the model the device has while
 the endpoint takes the same kind of name, and writes the new endpoint's name when it
@@ -620,7 +620,7 @@ moves between OpenRouter and any other endpoint. A move between two other endpoi
 Groq and Cerebras for example, keeps a model you chose yourself; if the new endpoint
 doesn't serve that name, give the model too, at the prompt or in `TEAPORT_LLM_MODEL`.
 
-<!-- source: install.sh:2963-2971#b3851890 -->
+<!-- source: install.sh:3041-3049#b3851890 -->
 
 ## teaport says it can't answer questions yet
 
@@ -728,7 +728,7 @@ run out, and asks you to connect your own account.
 token. It then skips the memory tools, and logs
 `no gateway token; skipping tool`.
 
-<!-- source: brain/teaport_brain/openclaw_client.py:149#d3cc622a; install.sh:2811-2824#3bb53588; install.sh:2810-2823#e0d335b8 -->
+<!-- source: brain/teaport_brain/openclaw_client.py:149#d3cc622a; install.sh:2896-2909#3bb53588; install.sh:2895-2908#e0d335b8 -->
 
 **Fix**
 

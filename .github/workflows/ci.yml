@@ -311,9 +311,18 @@ jobs:
           for want in 'agent: installing OpenClaw (openclaw@' 'npm install -g openclaw@' '--allow-scripts=openclaw,' 'openclaw onboard --non-interactive' '--auth-choice skip' '--skip-daemon'; do
             case "$out" in *"$want"*) ;; *) echo "::error::the --install-agent dry-run does not show: $want"; exit 1 ;; esac
           done
-          # The option is for a full run only, and the variable takes one agent.
-          if bash install.sh --only brain --install-agent --dry-run; then echo "::error::--only brain --install-agent was taken"; exit 1; fi
-          if TEAPORT_INSTALL_AGENT=nemoclaw bash install.sh --dry-run; then echo "::error::TEAPORT_INSTALL_AGENT=nemoclaw was taken"; exit 1; fi
+          # The option is for a full run only, and the variable takes one agent: each refused
+          # as a usage error (exit 2, its own words), in a run that would otherwise go through,
+          # so that any other failure does not pass for the refusal.
+          refused() {  # refused <what> <words> <command...>
+            local what="$1" words="$2" rc=0 err; shift 2
+            err="$("$@" 2>&1 >/dev/null)" || rc=$?
+            if [ "$rc" != 2 ]; then echo "::error::$what: exit $rc, not 2 (a usage error)"; printf '%s\n' "$err"; exit 1; fi
+            case "$err" in *"$words"*) ;; *) echo "::error::$what: not refused for that reason"; printf '%s\n' "$err"; exit 1 ;; esac
+          }
+          export TEAPORT_ALLOW_NON_JETSON=1 TEAPORT_MANIFEST_URL="$PWD/manifest/stable.json"
+          refused "--only brain --install-agent" "--install-agent is part of a full run" bash install.sh --only brain --install-agent --dry-run
+          refused "TEAPORT_INSTALL_AGENT=nemoclaw" "unknown agent 'nemoclaw'" env TEAPORT_INSTALL_AGENT=nemoclaw bash install.sh --dry-run
       - name: Installer dry-run (--only brain)
         # The incremental brain update path. Off-appliance it warns that there is no
         # install to update and shows the plan anyway: stage, self-check, swap, restart.

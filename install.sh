@@ -2217,24 +2217,74 @@ openclaw_spec() {
 # as for Caddy (install_caddy_apt): apt reads both as its _apt user.
 NODESOURCE_KEYRING=/usr/share/keyrings/nodesource.gpg
 NODESOURCE_APT_LIST=/etc/apt/sources.list.d/nodesource.list
-# Empty when there is no node: `|| true`, or under pipefail a box without one stops the run.
-node_major() { { node --version 2>/dev/null || true; } | sed -n 's/^v\([0-9][0-9]*\)\..*/\1/p'; }
+# The key's fingerprint, as NodeSource publishes it: a key served with any other is not
+# theirs, and is refused before apt ever trusts it.
+NODESOURCE_KEY_FPR=6F71F525282841EEDAF851B42F59B5F99B1BE0B4
+# OpenClaw's engines.node for openclaw.version (2026.10.5: >=24.16.0 <25 || >=26.1.0), as
+# "low-high" pairs, high exclusive and empty for none: its own start-up check refuses any
+# other Node (onboard exits 1). Look again when openclaw.version moves, as for
+# OPENCLAW_ALLOW_SCRIPTS.
+OPENCLAW_NODE_RANGES="24.16.0-25 26.1.0-"
+# ver_lt <a> <b> — version a sorts before b (sort -V). No head in a pipe: see contains.
+ver_lt() {
+  local first; first="$(printf '%s\n%s\n' "$1" "$2" | sort -V)"
+  [ "$1" != "$2" ] && [ "${first%%$'\n'*}" = "$1" ]
+}
+# node_version — the node on PATH, without its v; empty when there is none.
+node_version() { local v; v="$(node --version 2>/dev/null || true)"; printf '%s' "${v#v}"; }
+# node_fits [version] — the node on PATH (or <version>) is one OpenClaw runs on.
+node_fits() {
+  local v="${1-$(node_version)}" r lo hi
+  case "$v" in ''|*[!0-9.]*) return 1 ;; esac
+  for r in $OPENCLAW_NODE_RANGES; do
+    lo="${r%-*}"; hi="${r#*-}"
+    ver_lt "$v" "$lo" && continue
+    [ -z "$hi" ] || ver_lt "$v" "$hi" || continue
+    return 0
+  done
+  return 1
+}
+# fetch_nodesource_key <out> — NodeSource's repo key, dearmored into <out>, only when it is
+# the one key with NODESOURCE_KEY_FPR. gpg reads it in a throwaway home: nothing is imported.
+fetch_nodesource_key() {
+  local out="$1" gh asc colons line pubs=0 fpr="" want_fpr=""
+  gh="$(mktemp -d)"; asc="$gh/key.asc"
+  if ! curl -q -1sLf 'https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key' -o "$asc"; then
+    rm -rf "$gh"; die "cannot fetch the NodeSource repo key"
+  fi
+  colons="$(GNUPGHOME="$gh" gpg --batch --show-keys --with-colons "$asc" 2>/dev/null || true)"
+  # The primary key's fingerprint is the fpr line right after its pub line (a subkey's
+  # follows its sub line); one pub only, so no second key rides in with it.
+  while IFS= read -r line; do
+    case "$line" in
+      pub:*) pubs=$((pubs + 1)); want_fpr=1 ;;
+      sub:*) want_fpr="" ;;
+      fpr:*) if [ -n "$want_fpr" ]; then fpr="$(printf '%s' "$line" | cut -d: -f10)"; want_fpr=""; fi ;;
+    esac
+  done <<< "$colons"
+  if [ "$pubs" != 1 ] || [ "$fpr" != "$NODESOURCE_KEY_FPR" ]; then
+    rm -rf "$gh"
+    die "the NodeSource repo key is not the expected one (fingerprint ${fpr:-none}, $pubs key(s); expected $NODESOURCE_KEY_FPR): not trusting it"
+  fi
+  GNUPGHOME="$gh" gpg --batch --dearmor < "$asc" > "$out" || { rm -rf "$gh"; die "cannot read the NodeSource repo key"; }
+  rm -rf "$gh"
+}
 install_node_apt() {
   local want tmp got
   want="$(mget openclaw.node 2>/dev/null || true)"; want="${want:-24}"
   case "$want" in ''|*[!0-9]*) die "the manifest's openclaw.node is not a Node.js major version: $(printf '%q' "$want")" ;; esac
-  got="$(node_major)"
-  if [ -n "$got" ] && [ "$got" -ge "$want" ] && have npm; then
-    log "Node.js $(node --version) is here (OpenClaw needs $want or newer)"; return 0
+  got="$(node_version)"
+  if node_fits "$got" && have npm; then
+    log "Node.js v$got is here (OpenClaw runs on it: $OPENCLAW_NODE_RANGES)"; return 0
   fi
-  if [ "$DRY_RUN" = 1 ]; then printf '  [dry-run] add the NodeSource apt repo for Node.js %s.x (key and list root:root 0644) + apt-get install -y nodejs\n' "$want"; return; fi
-  log "Node.js $want.x from NodeSource (OpenClaw needs it; this box has ${got:+Node $got}${got:-no Node.js})"
+  if [ "$DRY_RUN" = 1 ]; then printf '  [dry-run] add the NodeSource apt repo for Node.js %s.x (key %s, key and list root:root 0644) + apt-get install -y nodejs\n' "$want" "$NODESOURCE_KEY_FPR"; return; fi
+  log "Node.js $want.x from NodeSource (OpenClaw needs it; this box has $(if [ -n "$got" ]; then printf 'Node v%s' "$got"; else printf 'no Node.js'; fi))"
+  # Before phase_sysdeps' update: a fresh box may have no package lists yet.
+  SUDO apt-get update -qq
   SUDO apt-get install -y ca-certificates curl gnupg
   if [ ! -f "$NODESOURCE_KEYRING" ]; then
     tmp="$(mktemp)"
-    if ! curl -q -1sLf 'https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key' | SUDO gpg --dearmor > "$tmp"; then
-      rm -f "$tmp"; die "cannot fetch the NodeSource repo key"
-    fi
+    fetch_nodesource_key "$tmp"
     SUDO install -D -m 0644 -o root -g root "$tmp" "$NODESOURCE_KEYRING" || { rm -f "$tmp"; die "cannot install the NodeSource repo key"; }
     rm -f "$tmp"
   fi
@@ -2245,16 +2295,19 @@ install_node_apt() {
     || die "cannot set $NODESOURCE_KEYRING and $NODESOURCE_APT_LIST to root:root 0644"
   SUDO apt-get update -qq
   SUDO apt-get install -y nodejs
-  got="$(node_major)"
-  if [ -z "$got" ] || [ "$got" -lt "$want" ] || ! have npm; then
-    die "Node.js $want.x did not install (node: $(node --version 2>/dev/null || echo none))"
+  hash -r
+  got="$(node_version)"
+  if ! node_fits "$got" || ! have npm; then
+    die "Node.js $want.x did not install as OpenClaw needs it (node on PATH: ${got:+v$got}${got:-none}$(have node && printf ' at %s' "$(command -v node)"); OpenClaw runs on $OPENCLAW_NODE_RANGES)"
   fi
 }
 
 # npm 11 (Node 24's) runs no package's install scripts unless they are allowed, and says so
 # only in a warning: without these OpenClaw installs without its postinstall (its bundled
-# plugins) and koffi without its native build. The packages of openclaw.version that have
-# them, as `npm install -g` lists them; look again when openclaw.version moves.
+# plugins). The packages of openclaw.version that have them, as npm's warning lists them, so
+# none is left to a check that is not there: koffi's (a build from source only where its
+# prebuilt package has no binary; linux arm64 has one) and esbuild's (a check of its binary)
+# are allowed with it. Look again when openclaw.version moves.
 OPENCLAW_ALLOW_SCRIPTS=openclaw,@google/genai,esbuild,koffi,protobufjs
 # install_agent — run before detect_agent when the agent is asked for.
 install_agent() {
@@ -2701,9 +2754,41 @@ plugin_consent_flag() {
   case "$help" in *--accept-capabilities*) printf -- '--accept-capabilities\n' ;; esac
 }
 
+# user_manager — the run user's systemd manager, which the gateway (a user unit) and every
+# systemctl --user below need. Linger first: without it the user manager runs only while
+# the user is logged in, so a headless box would reboot into no gateway and no front door,
+# and enabling it starts the manager now. Then XDG_RUNTIME_DIR, which is how systemctl --user
+# (and `openclaw gateway install`, which calls it) finds that manager: a run with no login
+# session has none -- factory-firstboot is a system unit with User= and no PAM session --
+# and there they fail ("systemctl --user unavailable"), stopping the run before the
+# gateway is installed (#479). A run as root for another user (TEAPORT_USER) talks to
+# root's own manager, as before.
+USER_MANAGER_WAIT_SECS=30
+user_manager() {
+  if ! contains '=yes' "$(loginctl show-user "$RUN_USER" --property=Linger 2>/dev/null || true)"; then
+    log "enabling systemd linger for $RUN_USER (user gateway must survive reboot)"
+    SUDO loginctl enable-linger "$RUN_USER"
+  fi
+  [ "$DRY_RUN" != 1 ] || return 0
+  local uid dir i=0; uid="$(id -u "$RUN_USER")"
+  [ "$(id -u)" = "$uid" ] || return 0
+  dir="/run/user/$uid"
+  # The manager's own socket: up a moment after linger starts user@$uid.service.
+  while [ ! -S "$dir/systemd/private" ] && [ "$i" -lt $((USER_MANAGER_WAIT_SECS * 2)) ]; do
+    sleep 0.5; i=$((i + 1))
+  done
+  [ -S "$dir/systemd/private" ] \
+    || die "no systemd user manager for $RUN_USER after ${USER_MANAGER_WAIT_SECS} s ($dir/systemd/private): the OpenClaw gateway is a user unit (check: systemctl status user@$uid.service)"
+  if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    export XDG_RUNTIME_DIR="$dir"
+    log "  no login session: using $RUN_USER's user manager at $dir"
+  fi
+}
+
 agent_openclaw() {
   resolve_gateway_token
   log "host OpenClaw — installing the plugin + wiring talk.realtime"
+  user_manager
   # Loopback, not the docker bridge: OpenClaw runs on the host, beside the brain.
   local brain_ws="ws://127.0.0.1:${BRAIN_PORT}/talk"
 
@@ -2824,13 +2909,6 @@ JSON
     else
       warn "no gateway.auth.token in openclaw.json — memory recall and OpenClaw tools will be skipped"
     fi
-  fi
-
-  # The gateway is a systemd *user* service, so without linger it does not start until the
-  # user logs in — a headless appliance would reboot into no gateway and no front door.
-  if ! contains '=yes' "$(loginctl show-user "$RUN_USER" --property=Linger 2>/dev/null || true)"; then
-    log "enabling systemd linger for $RUN_USER (user gateway must survive reboot)"
-    SUDO loginctl enable-linger "$RUN_USER"
   fi
 
   log "host OpenClaw wired — verify with: openclaw gateway status"
