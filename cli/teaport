@@ -283,6 +283,9 @@ unit_env_value() {
 engine_license_status() {
   local bin="$PREFIX/bin/voxtral" user envs=() line k v
   [ -x "$bin" ] || return 1
+  # An engine release before license keys is never handed the flag: one that took it for a
+  # run would load its models beside the live engine's.
+  engine_has --license-status || return 1
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line#"${line%%[![:space:]]*}"}"
     case "$line" in ''|'#'*|';'*) continue ;; *=*) ;; *) continue ;; esac
@@ -298,6 +301,11 @@ engine_license_status() {
   else
     "${cmd[@]}" 2>/dev/null
   fi
+}
+# engine_has <flag> — the installed engine's --help lists it (license_key.py's engine_has).
+engine_has() {
+  local h; h="$("$PREFIX/bin/voxtral" --help 2>&1 || true)"
+  grep -qE -- "^[[:space:]]+$1([[:space:]]|\$)" <<< "$h"
 }
 # lic_field <status text> <field> — one "Field:   value" line of --license-status.
 lic_field() { sed -n "s/^$2:[[:space:]]*//p" <<< "$1" | head -1; }

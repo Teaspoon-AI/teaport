@@ -209,10 +209,23 @@ def run_tool(box: Box, argv: list[str]) -> tuple[int, str, str]:
     return p.returncode, p.stdout, p.stderr
 
 
+def engine_has(box: Box, flag: str) -> bool:
+    """The engine's --help lists `flag`. Asked first, every time: an engine release before
+    license keys is never handed a flag it does not know (one that took it for a run would
+    load its models beside the live engine's, on a box with no memory to spare)."""
+    rc, out, err = box.tool(box, [box.engine, "--help"])
+    return re.search(rf"(?m)^\s+{re.escape(flag)}(\s|$)", out + err) is not None
+
+
+NO_KEYS = "this engine release has no license keys (it predates them): there is no key to ask for"
+
+
 def device_id(box: Box) -> tuple[str | None, str]:
     """(this box's tpdev2 id, why not), as the engine computes it."""
     if not os.path.isfile(box.engine):
         return None, f"no engine at {box.engine}"
+    if not engine_has(box, "--device-id"):
+        return None, NO_KEYS
     rc, out, err = box.tool(box, [box.engine, "--device-id"])
     dev = out.strip()
     if rc == 0 and TPDEV2.fullmatch(dev):
@@ -225,6 +238,8 @@ def device_id(box: Box) -> tuple[str | None, str]:
 def engine_status(box: Box, path: str | None = None) -> tuple[int, dict]:
     """`voxtral --license-status [--license-file path]`: (exit status, its fields by name:
     "Result", "Tier", ...). No "Result" field: an engine without license keys."""
+    if not engine_has(box, "--license-status"):
+        return 2, {}
     argv = [box.engine, "--license-status"] + (["--license-file", path] if path else [])
     rc, out, _ = box.tool(box, argv)
     fields = {}
@@ -493,6 +508,8 @@ def fetch(box: Box) -> dict:
 def _fetch(box: Box) -> dict:
     device, why = device_id(box)
     if not device:
+        if why == NO_KEYS:
+            return {"state": NONE, "why": "no_license_keys", "message": why}
         return {"state": FAILED, "why": "no_device_id", "message": why}
     held = held_key(box)
     if held and held["tier"] == "commercial":

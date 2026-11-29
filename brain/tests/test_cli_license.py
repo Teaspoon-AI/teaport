@@ -16,15 +16,20 @@ import appliance
 from tempdirs import tempdir
 
 CLI = pathlib.Path(__file__).resolve().parents[2] / "cli" / "teaport"
-FNS = ("c", "engine_prop", "engine_refused", "unit_env_value", "engine_license_status", "lic_field",
+FNS = ("c", "engine_prop", "engine_refused", "unit_env_value", "engine_has", "engine_license_status", "lic_field",
        "license_renewal", "license_line", "license_check")
 
 # The engine, as --license-status prints (voxtral_license_key.c, cmd_status): its verdict from
 # $T/verdict, its enforcement from the VOX_LICENSE_MODE it was given.
 FAKE_VOXTRAL = r'''#!/bin/sh
 T="$(dirname "$(dirname "$0")")"
+if [ "$1" = --help ]; then
+  echo "Usage: voxtral -d <model_dir> [options]"
+  [ -f "$T/old-engine" ] || printf '  --license-status    Print the license\n  --device-id         Print this id\n'
+  exit 0
+fi
 [ "$1" = --license-status ] || exit 2
-[ -f "$T/old-engine" ] && { echo "unknown option: --license-status" >&2; exit 2; }
+[ -f "$T/old-engine" ] && { touch "$T/old-engine-ran"; exit 2; }
 echo "License file:   /etc/teaport/license.json (default)"
 echo "Enforcement:    ${VOX_LICENSE_MODE:-warn} (seen: ${VOX_LICENSE_MODE-unset}; shell: ${SHELL_ONLY-unset})"
 echo "This device:    tpdev2-abababababababababababababababab (from: gpu-uuid,dt-serial)"
@@ -154,6 +159,7 @@ def test_an_engine_without_license_keys_says_nothing_in_status():
     t = _box(old=True)
     assert _call(t, "license_line").strip() == ""
     assert "OK engine license key: not used by this engine release" in _call(t, "license_check")
+    assert not (t / "old-engine-ran").exists()   # only its --help was run
 
 
 def test_a_changed_license_is_said_with_the_key():

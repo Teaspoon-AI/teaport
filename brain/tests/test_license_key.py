@@ -72,8 +72,13 @@ class Engine:
     def __init__(self, device=DEVICE, valid=True):
         self.device, self.valid, self.calls = device, valid, []
 
+    HELP = ("Usage: voxtral -d <model_dir> [options]\n  --license-status    Print the license and whether it is "
+            "valid here; exit 0/1\n  --license-file PATH\n  --device-id         Print this device's id\n")
+
     def __call__(self, box, argv):
         self.calls.append(argv)
+        if argv[1:] == ["--help"]:
+            return 0, self.HELP, ""
         if argv[1:] == ["--device-id"]:
             return (0, self.device + "\n", "(from: gpu-uuid,dt-serial)\n") if self.device else (1, "", "No device identity\n")
         if argv[1] == "--license-status":
@@ -382,7 +387,7 @@ def test_the_device_id_is_the_engines_with_engine_env(tmp_path):
     engine = Engine()
     box = _box(tmp_path, engine=engine, receipt=PERSONAL, engine_env="CUDA_VISIBLE_DEVICES=0\n")
     lk.fetch(box)
-    assert engine.calls[0] == [box.engine, "--device-id"]
+    assert engine.calls[:2] == [[box.engine, "--help"], [box.engine, "--device-id"]]
     assert lk.env_file(box.engine_env) == {"CUDA_VISIBLE_DEVICES": "0"}
 
 
@@ -414,15 +419,32 @@ def test_license_file_refuses_an_invalid_one_and_changes_nothing(tmp_path, conte
     assert lk.main(["install", "--file", str(f)], box=box) == 2
 
 
-def test_license_file_needs_an_engine_that_checks_keys(tmp_path):
+def test_an_engine_before_license_keys_is_never_handed_their_flags(tmp_path):
+    # Its --help lists neither flag: nothing but --help is run, and nothing is asked.
+    seen, server = [], Server()
+
     def old_engine(box, argv):
-        return 2, "", "unknown option --license-status\n"
+        seen.append(argv)
+        return 0, "Usage: voxtral -d <model_dir> [options]\n  --serve PORT\n", ""
+    box = _box(tmp_path, server, engine=old_engine, receipt=PERSONAL)
+    r = lk.fetch(box)
+    assert r["state"] == lk.NONE and r["why"] == "no_license_keys", r
+    assert seen == [[box.engine, "--help"]] and server.calls == []
+
+
+def test_license_file_needs_an_engine_that_checks_keys(tmp_path):
+    seen = []
+
+    def old_engine(box, argv):
+        seen.append(argv)
+        return 0, "Usage: voxtral -d <model_dir> [options]\n", ""
     box = _box(tmp_path, engine=old_engine)
     f = tmp_path / "k.json"
     f.write_text(json.dumps(_doc("commercial")))
     with pytest.raises(lk.Refused, match="cannot check"):
         lk.install(box, str(f))
     assert not os.path.exists(box.license_path)
+    assert all(a[1:] == ["--help"] for a in seen), seen
 
 
 # ------------------------------------------------------------------ VOX_LICENSE_MODE
