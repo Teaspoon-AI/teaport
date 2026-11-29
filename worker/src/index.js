@@ -31,6 +31,18 @@
 //                      gets tokens with it. One row each time (a box provisioned again gets
 //                      a new one); at most FACTORY_DAILY_MAX boxes, and MAKER_PER_BOX_DAY
 //                      records a box, in any 24 hours.
+//   POST /api/license  {acceptance_id, device} | {maker_id, device} | {license_id, device}
+//                      -> license.json, {payload, signature}: an engine license key
+//                      (teaport#474), bound to the box's tpdev2 device id (`voxtral
+//                      --device-id`), signed as an SSH signature with LICENSE_SIGNING_KEY
+//                      (src/sshsig.js). With the acceptance id from the box's receipt, a
+//                      personal key for a year, on at most PERSONAL_DEVICES devices per
+//                      email address (a licensed acceptance's key comes with its license,
+//                      by hand). With a maker acceptance's id (a factory install, while it
+//                      gets tokens), the box's appliance key, which never expires: one per
+//                      maker acceptance, for one device. With a license id, a renewal: a
+//                      personal key gets another year, an appliance key is signed again
+//                      under the current key. Only ids are sent: never audio or transcripts.
 //   GET|HEAD /dl/engine/*, /dl/models/*   Authorization: Bearer <token>. Streams the file
 //                      from teaport-engine-dist, with byte ranges (curl -C - resumes the
 //                      multi-GB models), and logs the download against the acceptance.
@@ -58,9 +70,16 @@
 // password manager, never in git, R2, a GitHub secret or a box (packaging/RELEASING.md,
 // "Worker secrets").
 //
+// LICENSE_SIGNING_KEY (a Worker secret, optional; unset, /api/license signs nothing) is the
+// online license key, prod-online-2026-12: a PKCS#8 PEM. It signs only as the key that
+// LICENSE_PUBKEY (a var: its OpenSSH public line, labelled LICENSE_KID) names, so a Worker
+// deployed before the key exists, or with the wrong one, answers 503 and records nothing.
+//
 // Bindings (wrangler.toml): DIST (teaport-engine-dist), PUBLIC (teaport-get, read for the
 // manifests), DB (D1, schema in migrations/), ACCEPT_LIMIT (rate limit per IP on /api/*,
 // optional). Tests: node --test worker/test/*.test.mjs (from the repo root; no dependencies).
+
+import { b64, jcs, resetSigners, signer } from "./sshsig.js";
 
 export const TOKEN_TTL_SECS = 24 * 3600;
 const MANIFEST_TTL_MS = 60 * 1000;
@@ -79,7 +98,7 @@ export const MAKER_PER_BOX_DAY = 10;
 
 const manifests = new Map();   // channel -> {at, eula: {version, sha256}}
 
-export function resetCache() { manifests.clear(); }
+export function resetCache() { manifests.clear(); resetSigners(); }
 
 function json(status, body, extra = {}) {
   return new Response(JSON.stringify(body), {
@@ -407,6 +426,200 @@ async function factory(request, env, now) {
   return json(200, { acceptance_id: id, expires_at: new Date((now + makerTtl(env)) * 1000).toISOString() });
 }
 
+// --- /api/license: engine license keys -------------------------------------------------------
+
+const CONTACT = "stefano@teaspoon.tech";
+const LICENSE_NS = "teaport-license";
+const LICENSE_ID = /^[A-Z0-9][A-Z0-9-]{3,39}$/;
+const TPDEV2 = /^tpdev2-[0-9a-f]{32}$/;
+const KID = /^[A-Za-z0-9._-]{1,64}$/;
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+export const PERSONAL_DAYS = 365;
+// The most devices one email address holds personal keys on (EULA §3.1/§3.2).
+export const PERSONAL_DEVICES = 3;
+
+// "TPL-" and 20 characters of Crockford base32: 100 random bits (256 is a multiple of 32,
+// so b & 31 is uniform).
+function newLicenseId() {
+  return `TPL-${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => CROCKFORD[b & 31]).join("")}`;
+}
+
+// The signer, with the engine major version keys are issued for; null when either is not set
+// up right (sshsig.js signer(): no secret, no public line, or a secret that is not its key).
+async function licenseSigner(env) {
+  const major = Number(env.LICENSE_ENGINE_MAJOR);
+  if (!Number.isSafeInteger(major) || major < 1 || typeof env.LICENSE_KID !== "string" || !KID.test(env.LICENSE_KID)) {
+    return null;
+  }
+  const s = await signer(env.LICENSE_SIGNING_KEY, env.LICENSE_PUBKEY, env.LICENSE_KID);
+  return s && { kid: s.kid, sign: s.sign, major };
+}
+
+// The payload of a licenses row (v=2, the design's appendix), signed by <kid>.
+function payloadOf(row, kid) {
+  const p = { v: 2, license_id: row.license_id, tier: row.tier, device: row.device,
+              issued_at: row.issued_at, engine_major: row.engine_major, kid };
+  if (row.expires_at !== null && row.expires_at !== undefined) p.expires_at = row.expires_at;
+  return p;
+}
+
+// license.json: the payload, and the base64 of the SSHSIG blob over JCS(payload).
+async function licenseDoc(sig, payload) {
+  return { payload, signature: b64(await sig.sign(LICENSE_NS, enc.encode(jcs(payload)))) };
+}
+
+const iso = (now) => new Date(now * 1000).toISOString();
+
+// A personal key for <device> under acceptance <acc>: <id> is the license it renews (or
+// issues again), null for a new one. A year from now, signed, then recorded. The cap: the
+// devices other than this one holding an unexpired, unrevoked personal key under the
+// acceptance's email address (compared in SQL, normalized: the address never reaches this
+// code). (Counted, then written: k requests at once can go k-1 over.)
+async function signPersonal(env, sig, { id, acc, device, major }, now) {
+  const { n } = await env.DB.prepare(
+    `SELECT count(DISTINCT l.device) AS n FROM licenses l JOIN acceptances a ON a.id = l.acceptance_id
+     WHERE lower(trim(a.email)) = (SELECT lower(trim(email)) FROM acceptances WHERE id = ?1)
+       AND l.tier = 'personal' AND l.revoked_at IS NULL AND l.expires_at > ?2 AND l.device <> ?3`,
+  ).bind(acc, now, device).first();
+  if (n >= PERSONAL_DEVICES) {
+    return fail(403, "device_cap", `this email address holds personal license keys on ${n} other devices, the most personal use allows (${PERSONAL_DEVICES}). A device drops out when its key expires; to free one sooner, or for a commercial license, contact ${CONTACT}. Teaspoon AI may decline any key request.`,
+                {}, { contact: CONTACT });
+  }
+  const row = { license_id: id ?? newLicenseId(), tier: "personal", device, issued_at: now,
+                expires_at: now + PERSONAL_DAYS * 86400, engine_major: major };
+  const doc = await licenseDoc(sig, payloadOf(row, sig.kid));
+  if (id) {
+    await env.DB.prepare(
+      `UPDATE licenses SET acceptance_id = ?2, issued_at = ?3, expires_at = ?4, engine_major = ?5, kid = ?6, signed_at = ?7
+       WHERE license_id = ?1`,
+    ).bind(id, acc, row.issued_at, row.expires_at, major, sig.kid, iso(now)).run();
+  } else {
+    await env.DB.prepare(
+      `INSERT INTO licenses (license_id, tier, device, kid, engine_major, issued_at, expires_at, acceptance_id,
+         created_at, signed_at) VALUES (?1, 'personal', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)`,
+    ).bind(row.license_id, device, sig.kid, major, row.issued_at, row.expires_at, acc, iso(now)).run();
+  }
+  return json(200, doc);
+}
+
+// An existing key signed again as it stands, under the current key (an appliance key: its
+// terms never change; only kid follows the signing key).
+async function resign(env, sig, row, now) {
+  const doc = await licenseDoc(sig, payloadOf(row, sig.kid));
+  await env.DB.prepare("UPDATE licenses SET kid = ?2, signed_at = ?3 WHERE license_id = ?1")
+    .bind(row.license_id, sig.kid, iso(now)).run();
+  return json(200, doc);
+}
+
+const REVOKED_KEY = `this license key was revoked: contact ${CONTACT}`;
+
+// A personal key, with the acceptance id from the box's receipt: what /api/token takes, and
+// as /api/token checks it (on record, not revoked, of the current license). A device that
+// already holds an unrevoked personal key under the same email address gets that key again
+// (same license_id, another year), so it never counts twice.
+async function personalLicense(env, sig, id, device, now) {
+  if (MAKER_ID.test(id)) return fail(400, "bad_request", "acceptance_id: a factory install record's id goes in maker_id");
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return fail(400, "bad_request", "acceptance_id: the id your acceptance was recorded under");
+  const row = await env.DB.prepare(
+    "SELECT channel, eula_version, eula_sha256, use_type, revoked_at FROM acceptances WHERE id = ?1").bind(id).first();
+  if (!row) return fail(404, "unknown_acceptance", "no acceptance is recorded under this id: accept the license again");
+  if (row.revoked_at) return fail(403, "revoked", `this acceptance was revoked: contact ${CONTACT}`);
+  if (row.use_type !== "personal") {
+    return fail(403, "licensed_use", `a licensed acceptance's license key comes with its Teaspoon AI license, not from here: contact ${CONTACT}`,
+                {}, { contact: CONTACT });
+  }
+  const eula = await currentEula(env, row.channel, now * 1000);
+  if (!eula) return fail(503, "no_license", `the ${row.channel} channel has no published license`);
+  if (row.eula_version !== eula.version || row.eula_sha256 !== eula.sha256) {
+    return fail(409, "eula_changed", `the license changed to version ${eula.version}: read and accept it`, {}, { eula_version: eula.version, eula_sha256: eula.sha256 });
+  }
+  const held = await env.DB.prepare(
+    `SELECT l.license_id FROM licenses l JOIN acceptances a ON a.id = l.acceptance_id
+     WHERE l.device = ?2 AND l.tier = 'personal' AND l.revoked_at IS NULL
+       AND lower(trim(a.email)) = (SELECT lower(trim(email)) FROM acceptances WHERE id = ?1)
+     ORDER BY l.signed_at DESC LIMIT 1`,
+  ).bind(id, device).first();
+  return signPersonal(env, sig, { id: held?.license_id ?? null, acc: id, device, major: sig.major }, now);
+}
+
+// The appliance key of a factory install (teaport#464), with the maker acceptance's id from
+// the box's receipt, while that gets tokens (makerState). One key per maker acceptance, held
+// by migrations/0004's unique index: asked again for the same device, the same key, signed
+// again; for another device, refused.
+async function applianceLicense(env, sig, id, device, now) {
+  if (!MAKER_ID.test(id)) return fail(400, "bad_request", "maker_id: the factory install record's id, maker- and 24 characters");
+  const maker = await env.DB.prepare("SELECT created_at, revoked_at FROM maker_acceptances WHERE id = ?1").bind(id).first();
+  const st = makerState(env, maker, now);
+  if (st.refuse) return st.refuse;
+  const find = () => env.DB.prepare("SELECT * FROM licenses WHERE maker_id = ?1").bind(id).first();
+  let row = await find();
+  if (!row) {
+    const fresh = { license_id: newLicenseId(), tier: "appliance", device, issued_at: now, engine_major: sig.major };
+    const doc = await licenseDoc(sig, payloadOf(fresh, sig.kid));
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, created_at, signed_at)
+       VALUES (?1, 'appliance', ?2, ?3, ?4, ?5, ?6, ?7, ?7)`,
+    ).bind(fresh.license_id, device, sig.kid, sig.major, now, id, iso(now)).run();
+    row = await find();
+    if (row?.license_id === fresh.license_id) return json(200, doc);
+    // Another request for this maker acceptance wrote its key first: answer as for that one.
+    if (!row) return fail(500, "internal", "the license key was not recorded: try again");
+  }
+  if (row.device !== device) {
+    return fail(403, "maker_device", `this factory install record already has a license key, for another device: contact ${CONTACT}`);
+  }
+  if (row.revoked_at) return fail(403, "revoked", REVOKED_KEY);
+  return resign(env, sig, row, now);
+}
+
+// A renewal, with the license id from the box's license.json and the device it is bound to.
+// Either is on the box's key file, which only works on that device anyway: what a renewal
+// returns is useful nowhere else. The key's record must still stand (not revoked; for a
+// personal key, its acceptance on record and not revoked; the cap again, which an unexpired
+// key passes, as its device is already counted). The license id stays: a revocation reaches
+// every renewal of it.
+async function renewLicense(env, sig, id, device, now) {
+  if (!LICENSE_ID.test(id)) return fail(400, "bad_request", "license_id: the license_id of this box's license.json");
+  const row = await env.DB.prepare("SELECT * FROM licenses WHERE license_id = ?1").bind(id).first();
+  if (!row) return fail(404, "unknown_license", "no license key is recorded under this id: run the installer again to get one");
+  if (row.revoked_at) return fail(403, "revoked", REVOKED_KEY);
+  if (row.device !== device) return fail(403, "device_mismatch", "this license key is bound to another device");
+  if (row.tier === "personal") {
+    const acc = await env.DB.prepare("SELECT revoked_at FROM acceptances WHERE id = ?1").bind(row.acceptance_id).first();
+    if (!acc) return fail(404, "unknown_acceptance", "the acceptance this key was issued under is no longer on record: run the installer again to accept the license");
+    if (acc.revoked_at) return fail(403, "revoked", `this acceptance was revoked: contact ${CONTACT}`);
+    // The major version it was issued for: a renewal never moves a box to keys its engine refuses.
+    return signPersonal(env, sig, { id, acc: row.acceptance_id, device, major: row.engine_major }, now);
+  }
+  if (row.tier === "appliance") {
+    // Not the maker acceptance's MAKER_MAX_DAYS: an appliance key outlives its factory record.
+    const maker = row.maker_id
+      ? await env.DB.prepare("SELECT revoked_at FROM maker_acceptances WHERE id = ?1").bind(row.maker_id).first() : null;
+    if (maker?.revoked_at) return fail(403, "revoked", `this box's factory install record was revoked: contact ${CONTACT}`);
+    return resign(env, sig, row, now);
+  }
+  return fail(403, "commercial", `a commercial license key is renewed by Teaspoon AI, not here: contact ${CONTACT}`, {}, { contact: CONTACT });
+}
+
+async function license(request, env, now) {
+  const b = await body(request);
+  if (!b) return fail(400, "bad_request", "expected a JSON object of at most 4 KB");
+  const given = ["acceptance_id", "maker_id", "license_id"].filter((k) => b[k] !== undefined);
+  if (given.length !== 1 || typeof b[given[0]] !== "string") {
+    return fail(400, "bad_request", "one of acceptance_id (personal use), maker_id (a factory install) or license_id (a renewal), with device");
+  }
+  if (typeof b.device !== "string" || !TPDEV2.test(b.device)) {
+    return fail(400, "bad_request", "device: this box's, from `voxtral --device-id`: tpdev2- and 32 lowercase hex digits");
+  }
+  // Before any lookup or write: unable to sign, it records nothing.
+  const sig = await licenseSigner(env);
+  if (!sig) return fail(503, "license_unavailable", "the license server cannot issue license keys now: try again later");
+  const id = b[given[0]];
+  if (given[0] === "acceptance_id") return personalLicense(env, sig, id, b.device, now);
+  if (given[0] === "maker_id") return applianceLicense(env, sig, id, b.device, now);
+  return renewLicense(env, sig, id, b.device, now);
+}
+
 // --- /dl -----------------------------------------------------------------------------------
 
 const DENIED = "This file downloads only after the Teaport Engine License is accepted: install with "
@@ -503,13 +716,14 @@ export default {
     const url = new URL(request.url);
     const now = Math.floor(Date.now() / 1000);
     const path = url.pathname;
-    if (path === "/api/accept" || path === "/api/token" || path === "/api/factory") {
+    if (path === "/api/accept" || path === "/api/token" || path === "/api/factory" || path === "/api/license") {
       if (request.method !== "POST") return fail(405, "method_not_allowed", "POST only", { allow: "POST" });
       if (env.ACCEPT_LIMIT) {
         const { success } = await env.ACCEPT_LIMIT.limit({ key: client(request).ip || "unknown" });
         if (!success) return fail(429, "rate_limited", "too many requests: try again in a minute");
       }
       if (path === "/api/factory") return factory(request, env, now);
+      if (path === "/api/license") return license(request, env, now);
       return path === "/api/accept" ? accept(request, env, now) : token(request, env, now);
     }
     if (path.startsWith("/dl/engine/") || path.startsWith("/dl/models/")) {
@@ -545,4 +759,9 @@ export async function expire(env, now) {
     "DELETE FROM downloads WHERE acceptance_id IN (SELECT id FROM maker_acceptances WHERE created_at < ?1)",
   ).bind(cutoff).run();
   await env.DB.prepare("DELETE FROM maker_acceptances WHERE created_at < ?1").bind(cutoff).run();
+  // License keys (migrations/0004): a personal key's row once it has been expired that long.
+  // Appliance and commercial keys never expire, so their rows stay: a renewal needs one, and
+  // a revoked one must stay on the revocation list for as long as its key file can exist.
+  await env.DB.prepare("DELETE FROM licenses WHERE tier = 'personal' AND expires_at < ?1")
+    .bind(now - days * 86400).run();
 }
