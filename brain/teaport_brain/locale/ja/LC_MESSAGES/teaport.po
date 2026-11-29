@@ -1032,3 +1032,18 @@ msgstr "もう一度同意する"
 
 msgid "Accept the license first, then create your login."
 msgstr "先にライセンスに同意してから、ログインを作成してください。"
+
+msgid "What will you use Teaport for?"
+msgstr "Teaport を何に使いますか？"
+
+msgid "Personal use"
+msgstr "個人での利用"
+
+msgid "A business"
+msgstr "事業での利用"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "Teaport を個人で使うか、事業で使うかを選んでください。"
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "Teaport は同意を記録中です。少ししてからもう一度お試しください。"

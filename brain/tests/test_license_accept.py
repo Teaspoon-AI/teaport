@@ -104,8 +104,8 @@ def _offline(box, server):
     server.online = False
 
 
-def _accept(box, email=EMAIL, sha=SHA):
-    return la.handle(box, "accept", {"email": email, "eula_sha256": sha})
+def _accept(box, email=EMAIL, sha=SHA, owner_use="personal"):
+    return la.handle(box, "accept", {"email": email, "eula_sha256": sha, "owner_use": owner_use})
 
 
 def _mode(path):
@@ -155,7 +155,7 @@ def test_the_id_recorded_is_the_one_the_license_server_returned(tmp_path):
 
 def test_once_setup_is_finished_it_refuses(tmp_path):
     box, server = _box(tmp_path, gate=False)
-    for verb, req in (("accept", {"email": EMAIL, "eula_sha256": SHA}), ("text", {})):
+    for verb, req in (("accept", {"email": EMAIL, "eula_sha256": SHA, "owner_use": "personal"}), ("text", {})):
         with pytest.raises(la.Refused) as e:
             la.handle(box, verb, req)
         assert e.value.why == la.NOT_OFFERED
@@ -219,12 +219,12 @@ def test_not_you_replaces_the_acceptance_until_the_link_is_made(tmp_path):
     # the owner accepts again in its place, while setup is unfinished and nothing is linked.
     box, server = _box(tmp_path, server=Server(accept=(200, {"acceptance_id": "Mallory0000000000000001"})))
     _accept(box, "mallory@example.net")
-    assert la.handle(box, "status", {}) == {"state": la.RECORDED, "email": "m***@e***.net", "replaceable": True}
+    assert la.handle(box, "status", {}) == {"state": la.RECORDED, "email": "m*****y@example.net", "replaceable": True}
     server.accept = (200, {"acceptance_id": AID})
     with pytest.raises(la.Refused) as e:
         _accept(box)                                   # without replace: refused, as before
     assert e.value.why == la.ACCEPTED
-    assert la.handle(box, "accept", {"email": EMAIL, "eula_sha256": SHA, "replace": True}) == {"ok": True, "state": la.RECORDED}
+    assert la.handle(box, "accept", {"email": EMAIL, "eula_sha256": SHA, "replace": True, "owner_use": "personal"}) == {"ok": True, "state": la.RECORDED}
     rec = json.loads(pathlib.Path(box.record).read_text())
     assert (rec["acceptance_id"], rec["email"]) == (AID, EMAIL)
     # Once linked, nothing replaces it outside a new setup: the link removes the marker, and
@@ -232,33 +232,143 @@ def test_not_you_replaces_the_acceptance_until_the_link_is_made(tmp_path):
     _linked(box)
     assert la.handle(box, "status", {})["replaceable"] is False
     with pytest.raises(la.Refused) as e:
-        la.handle(box, "accept", {"email": "mallory@example.net", "eula_sha256": SHA, "replace": True})
+        la.handle(box, "accept", {"email": "mallory@example.net", "eula_sha256": SHA, "replace": True, "owner_use": "personal"})
     assert e.value.why == la.ACCEPTED
     os.unlink(box.gate.path)
     with pytest.raises(la.Refused) as e:
-        la.handle(box, "accept", {"email": "mallory@example.net", "eula_sha256": SHA, "replace": True})
+        la.handle(box, "accept", {"email": "mallory@example.net", "eula_sha256": SHA, "replace": True, "owner_use": "personal"})
     assert e.value.why == la.NOT_OFFERED
     assert json.loads(pathlib.Path(box.record).read_text())["email"] == EMAIL
+
+
+RUN_UID, ADMIN_UID = 1001, 1002
+
+
+def _as(box, caller, login_pending):
+    """`box` as the run user (or an administrator) asks, with the owner's login still to
+    make or made (the login's pending marker, root's here = this test's uid)."""
+    owner = os.path.dirname(box.gate.path)
+    login = os.path.join(owner, "pending")
+    if login_pending:
+        pathlib.Path(login).write_text("")
+        os.chmod(login, 0o600)
+    elif os.path.exists(login):
+        os.unlink(login)
+    box.login, box.caller, box._run_uid = la.Marker(login, owner=os.getuid()), caller, RUN_UID
+    return box
+
+
+def _replace(box, email):
+    return la.handle(box, "accept", {"email": email, "eula_sha256": SHA, "owner_use": "personal", "replace": True})
+
+
+def test_for_the_run_user_not_you_lasts_as_long_as_the_login_is_to_make(tmp_path):
+    # The window is the login's: an agent's swap of the owner's acceptance (before any link:
+    # every box until the key and its secret are written) is refused once the login exists.
+    box, server = _box(tmp_path, server=Server(accept=(200, {"acceptance_id": AID})))
+    _as(box, RUN_UID, login_pending=True)
+    _accept(box)
+    assert la.handle(box, "status", {})["replaceable"] is True
+    server.accept = (200, {"acceptance_id": "Mallory0000000000000001"})
+    assert _replace(box, "ox@ex.com")["ok"] is True                    # during setup: the owner can, so can it
+    server.accept = (200, {"acceptance_id": AID})
+    assert _replace(box, EMAIL)["ok"] is True                          # and the owner takes it back
+    _as(box, RUN_UID, login_pending=False)                             # the owner's login is made
+    assert la.handle(box, "status", {}) == {"state": la.RECORDED, "email": "o***r@example.com", "replaceable": False}
+    with pytest.raises(la.Refused) as e:
+        _replace(box, "ox@ex.com")
+    assert e.value.why == la.ACCEPTED
+    assert json.loads(pathlib.Path(box.record).read_text())["email"] == EMAIL
+    # A run user that cannot be told from another counts as the run user.
+    box._run_uid = None
+    box.caller = ADMIN_UID
+    with pytest.raises(la.Refused):
+        _replace(box, "ox@ex.com")
+    # An administrator (sudo with their password) still can, until the link; root too.
+    box._run_uid = RUN_UID
+    for caller in (ADMIN_UID, None):
+        box.caller = caller
+        assert la.handle(box, "status", {})["replaceable"] is True
+    box.caller = ADMIN_UID
+    server.accept = (200, {"acceptance_id": "Owner2000000000000000001"})
+    assert _replace(box, "owner2@example.com")["ok"] is True
+    _linked(box, "Owner2000000000000000001")
+    with pytest.raises(la.Refused):
+        _replace(box, EMAIL)
+
+
+def test_the_caller_is_sudos_word(monkeypatch):
+    monkeypatch.setenv("SUDO_UID", str(RUN_UID))
+    assert la.Box.real().caller == RUN_UID
+    monkeypatch.delenv("SUDO_UID")
+    assert la.Box.real().caller is None
+
+
+def test_a_request_waits_for_a_send_at_most_lock_secs_then_hears_busy(tmp_path, monkeypatch):
+    import fcntl
+    box, server = _box(tmp_path)
+    la.handle(box, "text", {})
+    monkeypatch.setattr(la, "LOCK_SECS", 0.3)
+    fd = os.open(box.lock, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)   # a send under way (the timer's, say)
+    try:
+        with pytest.raises(la.Refused) as e:
+            _accept(box)
+        assert e.value.why == la.BUSY and server.posts() == []
+        with pytest.raises(la.Refused):
+            la.handle(box, "flush", {})
+    finally:
+        os.close(fd)
+    assert _accept(box)["ok"] is True
+    from teaport_brain import owner_license
+    assert la.LOCK_SECS < owner_license.HELPER_SECS
+    assert la.BUSY in owner_license.WHY
+
+
+@pytest.mark.parametrize("use", [None, "", "commercial", "licensed", 1])
+def test_personal_or_business_is_required_and_nothing_else(tmp_path, use):
+    box, server = _box(tmp_path)
+    req = {"email": EMAIL, "eula_sha256": SHA, **({} if use is None else {"owner_use": use})}
+    with pytest.raises(la.Refused) as e:
+        la.handle(box, "accept", req)
+    assert e.value.why == la.USE and server.posts() == []
+
+
+def test_a_business_owner_sends_no_license_id(tmp_path):
+    box, server = _box(tmp_path)
+    _accept(box, owner_use="business")
+    [body] = server.posts()
+    assert (body["use"], body["owner_use"], "license_id" in body) == ("personal", "business", False)
+    assert json.loads(pathlib.Path(box.record).read_text())["owner_use"] == "business"
 
 
 def test_not_you_replaces_a_queued_acceptance_too(tmp_path):
     box, server = _box(tmp_path)
     _offline(box, server)
     _accept(box, "mallory@example.net")
-    assert la.handle(box, "status", {}) == {"state": la.QUEUED, "email": "m***@e***.net", "replaceable": True}
-    la.handle(box, "accept", {"email": EMAIL, "eula_sha256": SHA, "replace": True})
+    assert la.handle(box, "status", {}) == {"state": la.QUEUED, "email": "m*****y@example.net", "replaceable": True}
+    la.handle(box, "accept", {"email": EMAIL, "eula_sha256": SHA, "replace": True, "owner_use": "personal"})
     assert json.loads(pathlib.Path(box.queue).read_text())["email"] == EMAIL
     server.online = True
     la.handle(box, "flush", {})
     assert [b["email"] for b in server.posts()][-1] == EMAIL
     with pytest.raises(la.Refused):
-        la.handle(box, "accept", {"email": EMAIL, "eula_sha256": SHA, "replace": "yes"})
+        la.handle(box, "accept", {"email": EMAIL, "eula_sha256": SHA, "replace": "yes", "owner_use": "personal"})
 
 
-@pytest.mark.parametrize("email, masked", [("owner@example.com", "o***@e***.com"), ("a@b.co.uk", "a***@b***.uk"),
-                                           ("x@localhost", "x***@l***"), ("nope", None), (None, None)])
+@pytest.mark.parametrize("email, masked", [("owner@example.com", "o***r@example.com"), ("a@b.co.uk", "*@b.co.uk"),
+                                           ("ox@ex.com", "o*@ex.com"), ("mallory@example.net", "m*****y@example.net"),
+                                           ("nope", None), (None, None)])
 def test_the_email_is_shown_masked(email, masked):
     assert la.mask(email) == masked
+
+
+def test_a_lookalike_does_not_look_like_the_owners_address():
+    # The first mask (o***@e***.com) showed ox@ex.com and owner@example.com alike.
+    owner = la.mask("owner@example.com")
+    for lookalike in ("ox@ex.com", "oxxxr@ex.com", "oxxxr@example.co", "o1234r@example.com", "oxxr@example.com"):
+        assert la.mask(lookalike) != owner, lookalike
+    assert "wne" not in owner, "the whole address is never shown to the run user"
 
 
 def test_one_send_at_a_time_accept_and_the_timers_flush_post_once(tmp_path):
@@ -315,15 +425,17 @@ def test_online_it_records_the_owners_acceptance_with_teaspoon_ai(tmp_path):
     assert _accept(box, "  " + EMAIL + " ") == {"ok": True, "state": la.RECORDED}
     [body] = server.posts()
     assert body == {"channel": "stable", "eula_version": "2.0", "eula_sha256": SHA, "email": EMAIL,
-                    "use": "personal", "device_id": hashlib.sha256(f"teaport-appliance:{SERIAL}".encode()).hexdigest(),
+                    "use": "personal", "owner_use": "personal",
+                    "device_id": hashlib.sha256(f"teaport-appliance:{SERIAL}".encode()).hexdigest(),
                     "method": "tty", "installer": "setup:git:0123abcd"}
     assert "acceptance_id" not in body and "license_id" not in body
     rec = json.loads(pathlib.Path(box.record).read_text())
     assert rec == {"version": "2.0", "sha256": SHA, "date": rec["date"], "method": "setup", "acceptance_id": AID,
-                   "recorded_with": API, "email": EMAIL, "use": "personal", "channel": "stable"}
+                   "recorded_with": API, "email": EMAIL, "use": "personal", "owner_use": "personal",
+                   "channel": "stable"}
     assert _mode(box.record) == 0o600 and not os.path.exists(box.queue)
     assert pathlib.Path(box.text_path("2.0")).read_text() == TEXT and _mode(box.text_path("2.0")) == 0o644
-    assert la.handle(box, "status", {}) == {"state": la.RECORDED, "email": "o***@e***.com", "replaceable": True}
+    assert la.handle(box, "status", {}) == {"state": la.RECORDED, "email": "o***r@example.com", "replaceable": True}
 
 
 FIXTURE = ROOT / "worker/test/fixtures/setup-accept.json"
@@ -335,7 +447,7 @@ def test_the_body_it_sends_is_the_fixture_the_workers_tests_send():
     import tempfile
     with tempfile.TemporaryDirectory() as d:
         box, server = _box(pathlib.Path(d) / "box")
-        _accept(box)
+        _accept(box, owner_use="business")
         [body] = server.posts()
     assert body == json.loads(FIXTURE.read_text()), "regenerate the fixture from send()'s body"
 
@@ -520,16 +632,16 @@ def _main(monkeypatch, capsys, box, verb, req):
 
 def test_main_takes_its_request_on_stdin_and_the_email_reaches_no_output(monkeypatch, capsys, tmp_path):
     box, server = _box(tmp_path)
-    rc, reply, err = _main(monkeypatch, capsys, box, "accept", {"email": EMAIL, "eula_sha256": SHA})
+    rc, reply, err = _main(monkeypatch, capsys, box, "accept", {"email": EMAIL, "eula_sha256": SHA, "owner_use": "personal"})
     assert rc == 0 and reply == {"ok": True, "state": la.RECORDED}
     assert EMAIL not in json.dumps(reply) + err
-    rc, reply, err = _main(monkeypatch, capsys, box, "accept", {"email": "stranger@example.org", "eula_sha256": SHA})
+    rc, reply, err = _main(monkeypatch, capsys, box, "accept", {"email": "stranger@example.org", "eula_sha256": SHA, "owner_use": "personal"})
     assert rc == 2 and reply["why"] == la.ACCEPTED and "stranger" not in json.dumps(reply) + err
     # An error nobody expected, by its type alone.
     def boom(*a, **k):
         raise RuntimeError(f"failed for {EMAIL}")
     box2, _ = _box(tmp_path / "x", server=boom)
-    rc, reply, err = _main(monkeypatch, capsys, box2, "accept", {"email": EMAIL, "eula_sha256": SHA})
+    rc, reply, err = _main(monkeypatch, capsys, box2, "accept", {"email": EMAIL, "eula_sha256": SHA, "owner_use": "personal"})
     assert rc == 1 and reply == {"ok": False, "why": la.FAILED} and err == "license_accept: RuntimeError\n"
 
 
@@ -559,7 +671,7 @@ def test_the_package_ships_the_helper_on_the_system_python_with_its_sudoers_line
     from teaport_brain import owner_license
     assert owner_license.ACCEPT_HELPER == "/usr/lib/teaport/license_accept.py"
     imports = set(re.findall(r"^(?:import|from) ([\w.]+)", (ROOT / "brain/teaport_brain/license_accept.py").read_text(), re.M))
-    assert imports <= {"fcntl", "hashlib", "json", "os", "re", "stat", "sys", "tempfile", "time",
+    assert imports <= {"fcntl", "hashlib", "json", "os", "pwd", "re", "stat", "subprocess", "sys", "tempfile", "time",
                        "urllib.error", "urllib.request"}, imports
     sync = (ROOT / "packaging/deb/sudoers-sync").read_text()
     assert "accept=/usr/lib/teaport/license_accept.py" in sync

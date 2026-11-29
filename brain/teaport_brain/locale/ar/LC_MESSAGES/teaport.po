@@ -938,3 +938,18 @@ msgstr "الموافقة مرة أخرى"
 
 msgid "Accept the license first, then create your login."
 msgstr "وافق على الترخيص أولًا، ثم أنشئ حساب تسجيل الدخول."
+
+msgid "What will you use Teaport for?"
+msgstr "لأي غرض ستستخدم Teaport؟"
+
+msgid "Personal use"
+msgstr "استخدام شخصي"
+
+msgid "A business"
+msgstr "نشاط تجاري"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "اختر ما إذا كان Teaport للاستخدام الشخصي أو لنشاط تجاري."
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "يسجّل Teaport موافقة الآن. حاول مرة أخرى بعد قليل."

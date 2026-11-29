@@ -966,7 +966,8 @@ async def eula_state(request: Request):
 
 @router.post("/api/eula")
 async def eula_accept(request: Request):
-    """{email, accept: true, eula_sha256 (of the text shown), replace}: the owner's
+    """{email, accept: true, eula_sha256 (of the text shown), owner_use (personal or
+    business), replace}: the owner's
     acceptance, recorded (or queued) and linked; with replace, in place of the one on the box
     while it may still be replaced. {ok, why, state, message}: a refusal is a 200 with ok
     false, as the card shows it in place."""
@@ -980,7 +981,8 @@ async def eula_accept(request: Request):
             or not isinstance(body.get("eula_sha256"), str):
         raise HTTPException(status_code=400, detail="email and eula_sha256 must be text")
     ok, why = await asyncio.to_thread(_owner_license().accept, body["email"], body["eula_sha256"],
-                                      body.get("accept") is True, body.get("replace") is True)
+                                      body.get("accept") is True, body.get("owner_use"),
+                                      body.get("replace") is True)
     logger.info("config: the owner's license acceptance " + (why if ok else f"not recorded ({why})")
                 + " from Settings")
     t = _reader(request)

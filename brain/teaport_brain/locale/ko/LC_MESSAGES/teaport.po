@@ -1036,3 +1036,18 @@ msgstr "다시 동의하기"
 
 msgid "Accept the license first, then create your login."
 msgstr "먼저 라이선스에 동의한 다음 로그인을 만드세요."
+
+msgid "What will you use Teaport for?"
+msgstr "Teaport를 어디에 사용하시나요?"
+
+msgid "Personal use"
+msgstr "개인 용도"
+
+msgid "A business"
+msgstr "사업 용도"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "Teaport를 개인 용도로 쓸지 사업 용도로 쓸지 선택해 주세요."
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "Teaport가 동의를 기록하는 중이에요. 잠시 후 다시 시도해 주세요."

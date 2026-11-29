@@ -935,3 +935,18 @@ msgstr "Принять ещё раз"
 
 msgid "Accept the license first, then create your login."
 msgstr "Сначала примите лицензию, затем создайте учётную запись."
+
+msgid "What will you use Teaport for?"
+msgstr "Для чего вы будете использовать Teaport?"
+
+msgid "Personal use"
+msgstr "Личное использование"
+
+msgid "A business"
+msgstr "Компания"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "Выберите, для личного использования Teaport или для компании."
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "Teaport уже записывает согласие. Попробуйте ещё раз через минуту."

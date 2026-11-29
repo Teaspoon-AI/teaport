@@ -35,6 +35,11 @@ TEXT = {
                 "then accept it to finish setting up Teaport."),
     "email": N_("Your email address"),
     "email_note": N_("Teaspoon AI records who accepted the license, with this address."),
+    # What the owner uses the box for (license_accept.OWNER_USES): recorded with the
+    # acceptance, never with a license id.
+    "use": N_("What will you use Teaport for?"),
+    "use_personal": N_("Personal use"),
+    "use_business": N_("A business"),
     "tick": N_("I have read the Teaport Engine License and I accept it."),
     "accept": N_("I accept"),
     "accepting": N_("Recording your acceptance…"),
@@ -62,6 +67,8 @@ WHY = {
     license_accept.DROPPED: N_("Teaspoon AI didn't take this acceptance. Read the license "
                                "again and accept it."),
     license_accept.FAILED: N_("Teaport couldn't record your acceptance. Try again."),
+    license_accept.USE: N_("Choose whether Teaport is for personal use or for a business."),
+    license_accept.BUSY: N_("Teaport is busy recording an acceptance. Try again in a moment."),
     license_accept.REFUSED: N_("Teaport couldn't record your acceptance. Try again."),
 }
 
@@ -125,16 +132,21 @@ class License:
             return {"version": r.get("version"), "sha256": r["sha256"], "text": r["text"]}
         return None
 
-    def accept(self, email: str, sha256: str, ticked: bool, replace: bool = False) -> tuple[bool, str]:
+    def accept(self, email: str, sha256: str, ticked: bool, owner_use: str | None = None,
+               replace: bool = False) -> tuple[bool, str]:
         """(True, QUEUED or RECORDED) once the acceptance is on the box, else (False, a WHY
-        code). `replace`: in place of the one on the box ("Not you? Accept again", while the
+        code). `owner_use`: personal or business, as the owner chose. `replace`: in place of
+        the one on the box ("Not you? Accept again", while the
         helper says it may). Recorded: linked to the box's key at once (link(); a link that
         fails is retried by the timer, and never undoes the acceptance)."""
         if not ticked:
             return False, UNTICKED
         if not isinstance(email, str) or not license_accept.EMAIL.match(email.strip()):
             return False, license_accept.EMAIL_BAD
-        r = self._accept("accept", {"email": email.strip(), "eula_sha256": sha256, "replace": replace is True})
+        if owner_use not in license_accept.OWNER_USES:
+            return False, license_accept.USE
+        r = self._accept("accept", {"email": email.strip(), "eula_sha256": sha256, "owner_use": owner_use,
+                                    "replace": replace is True})
         if r.get("ok") is True and r.get("state") in (QUEUED, RECORDED):
             if r["state"] == RECORDED:
                 self.link()

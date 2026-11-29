@@ -927,3 +927,18 @@ msgstr "重新接受"
 
 msgid "Accept the license first, then create your login."
 msgstr "请先接受许可协议，再创建登录账户。"
+
+msgid "What will you use Teaport for?"
+msgstr "你会把 Teaport 用于什么？"
+
+msgid "Personal use"
+msgstr "个人使用"
+
+msgid "A business"
+msgstr "企业使用"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "请选择 Teaport 是个人使用还是企业使用。"
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "Teaport 正在记录一项接受。请稍后再试。"

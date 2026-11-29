@@ -927,3 +927,18 @@ msgstr "Opnieuw accepteren"
 
 msgid "Accept the license first, then create your login."
 msgstr "Accepteer eerst de licentie en maak daarna je login aan."
+
+msgid "What will you use Teaport for?"
+msgstr "Waarvoor ga je Teaport gebruiken?"
+
+msgid "Personal use"
+msgstr "Persoonlijk gebruik"
+
+msgid "A business"
+msgstr "Een bedrijf"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "Kies of Teaport voor persoonlijk gebruik of voor een bedrijf is."
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "Teaport legt al een akkoord vast. Probeer het zo opnieuw."

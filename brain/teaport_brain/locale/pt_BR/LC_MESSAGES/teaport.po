@@ -927,3 +927,18 @@ msgstr "Aceitar de novo"
 
 msgid "Accept the license first, then create your login."
 msgstr "Aceite a licença primeiro e depois crie seu login."
+
+msgid "What will you use Teaport for?"
+msgstr "Para que você vai usar o Teaport?"
+
+msgid "Personal use"
+msgstr "Uso pessoal"
+
+msgid "A business"
+msgstr "Uma empresa"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "Escolha se o Teaport é para uso pessoal ou para uma empresa."
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "O Teaport está registrando uma aceitação. Tente de novo daqui a pouco."

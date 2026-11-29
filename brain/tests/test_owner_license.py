@@ -90,7 +90,9 @@ def test_the_step_shows_the_whole_license_and_requires_the_email_and_the_tick():
     assert "Read the license" in plain and TEXT in plain and "<b>&</b>" in plain
     assert "<b>" not in page.split("<pre", 1)[1].split("</pre>", 1)[0]   # escaped
     assert 'type="email" id="eula_email" name="eula_email"' in page and 'name="eula_accept" value="yes" required' in page
-    assert page.count(" required") == 2 and f'name="eula_sha256" value="{SHA}"' in page
+    assert page.count(" required") == 3 and f'name="eula_sha256" value="{SHA}"' in page
+    assert 'name="eula_use" value="personal" required' in page and 'name="eula_use" value="business"' in page
+    assert "What will you use Teaport for?" in plain and "A business" in plain
     assert "I have read the Teaport Engine License and I accept it." in plain
     # Not offered: no step. Offered with no copy to show: the line that it comes later.
     assert 'name="eula_email"' not in ws.render_page([], "", EN)
@@ -102,16 +104,21 @@ def test_the_step_shows_the_whole_license_and_requires_the_email_and_the_tick():
 
 
 def test_the_form_carries_the_email_the_tick_and_the_text_shown():
-    assert ws.parse_eula(b"eula_email=a%40b.c&eula_accept=yes&eula_sha256=" + SHA.encode()) == ("a@b.c", True, SHA)
-    assert ws.parse_eula(b"ssid=home") == ("", False, "")
+    assert ws.parse_eula(b"eula_email=a%40b.c&eula_accept=yes&eula_use=business&eula_sha256=" + SHA.encode()) == (
+        "a@b.c", True, SHA, "business")
+    assert ws.parse_eula(b"ssid=home") == ("", False, "", "")
     assert ws.parse_eula(b"eula_accept=on")[1] is False
 
 
 @pytest.mark.parametrize("form, says", [
     ({"eula_email": EMAIL, "eula_sha256": SHA}, "Tick the box to accept the license."),
-    ({"eula_accept": "yes", "eula_sha256": SHA}, "Enter your email address."),
-    ({"eula_email": "not-an-email", "eula_accept": "yes", "eula_sha256": SHA}, "Enter your email address."),
+    ({"eula_accept": "yes", "eula_sha256": SHA, "eula_use": "business"}, "Enter your email address."),
+    ({"eula_email": "not-an-email", "eula_accept": "yes", "eula_sha256": SHA, "eula_use": "business"}, "Enter your email address."),
     ({}, "Tick the box to accept the license."),
+    ({"eula_email": EMAIL, "eula_accept": "yes", "eula_sha256": SHA},
+     "Choose whether Teaport is for personal use or for a business."),
+    ({"eula_email": EMAIL, "eula_accept": "yes", "eula_sha256": SHA, "eula_use": "licensed"},
+     "Choose whether Teaport is for personal use or for a business."),
 ])
 def test_setup_cannot_finish_until_the_license_is_accepted(tmp_path, form, says):
     lic, box, server, links = _license(tmp_path, online=False)
@@ -132,7 +139,7 @@ def test_a_license_that_changed_while_it_was_read_shows_the_new_one_and_no_join(
         # Published meanwhile: a new text, and the manifest naming it.
         server.text = b"Teaport Engine License 2.0\nThe new terms.\n"
         server.manifest["engine"]["eula"]["sha256"] = hashlib.sha256(server.text).hexdigest()
-        reply = page.post(eula_email=EMAIL, eula_accept="yes", eula_sha256=SHA)
+        reply = page.post(eula_email=EMAIL, eula_accept="yes", eula_sha256=SHA, eula_use="personal")
         assert "The license changed while you were reading it. Read it again." in reply
         assert "The new terms." in reply and f'value="{SHA}"' not in reply
         assert page.setup.request is None and not os.path.exists(box.record)
@@ -144,7 +151,7 @@ def test_offline_the_acceptance_is_queued_before_the_join_and_the_join_goes_on(t
     lic, box, server, links = _license(tmp_path, online=False)
     nm, pages = FakeNM([(True, "", "home")]), []
     rc, seen = _run_setup(nm, license=lic, pages=pages, post=[
-        {"ssid": "home", "password": "homepass1", "eula_email": EMAIL, "eula_accept": "yes", "eula_sha256": SHA}])
+        {"ssid": "home", "password": "homepass1", "eula_email": EMAIL, "eula_accept": "yes", "eula_sha256": SHA, "eula_use": "business"}])
     assert rc == 0 and [s["phase"] for s in seen] == ["scanning", "ap_up", "joining", "connected"]
     assert 'name="eula_email"' in pages[0] and TEXT.splitlines()[0] in html.unescape(pages[0])
     q = json.loads(pathlib.Path(box.queue).read_text())
@@ -165,7 +172,7 @@ def test_the_license_and_the_login_on_one_page_both_come_before_the_join(tmp_pat
     tools, marker, login = _login(tmp_path)
     nm, pages = FakeNM([(True, "", "home")]), []
     rc, _ = _run_setup(nm, license=lic, login=login, pages=pages, post=[
-        {"ssid": "home", "password": "homepass1", "eula_email": EMAIL, "eula_accept": "yes", "eula_sha256": SHA,
+        {"ssid": "home", "password": "homepass1", "eula_email": EMAIL, "eula_accept": "yes", "eula_sha256": SHA, "eula_use": "business",
          "login_password": GOOD, "login_again": GOOD}])
     assert rc == 0 and 'name="eula_email"' in pages[0] and 'name="login_password"' in pages[0]
     assert json.loads(pathlib.Path(box.record).read_text())["email"] == EMAIL
@@ -186,7 +193,7 @@ def test_without_setup_to_finish_the_page_has_no_step(tmp_path):
     lic, box, server, _ = _license(tmp_path, gate=False)
     nm, pages = FakeNM([(True, "", "home")]), []
     rc, _ = _run_setup(nm, license=lic, pages=pages, post=[
-        {"ssid": "home", "password": "homepass1", "eula_email": EMAIL, "eula_accept": "yes", "eula_sha256": SHA}])
+        {"ssid": "home", "password": "homepass1", "eula_email": EMAIL, "eula_accept": "yes", "eula_sha256": SHA, "eula_use": "business"}])
     assert rc == 0 and 'name="eula_email"' not in pages[0] and "Read the license" not in pages[0]
     assert server.posts() == [] and not os.path.exists(box.queue)   # fields posted anyway are not acted on
 
@@ -291,10 +298,10 @@ def test_only_setup_waits_nothing_else_asks_for_the_license(monkeypatch):
 
 def test_an_acceptance_recorded_is_linked_at_once_and_a_queued_one_is_not(tmp_path):
     lic, box, server, links = _license(tmp_path)
-    assert lic.accept(EMAIL, SHA, True) == (True, owner_license.RECORDED) and links == [("link", {})]
+    assert lic.accept(EMAIL, SHA, True, "personal") == (True, owner_license.RECORDED) and links == [("link", {})]
     (tmp_path / "q").mkdir()
     lic2, box2, server2, links2 = _license(tmp_path / "q", online=False)
-    assert lic2.accept(EMAIL, SHA, True) == (True, owner_license.QUEUED) and links2 == []
+    assert lic2.accept(EMAIL, SHA, True, "personal") == (True, owner_license.QUEUED) and links2 == []
 
 
 def test_a_typo_costs_no_sudo():
@@ -356,12 +363,13 @@ def test_the_card_records_the_acceptance_once_and_says_so(settings):
     client, box, server, links, lines = settings
     r = client.post("/api/eula", headers=H, json={"email": EMAIL, "eula_sha256": SHA}).json()
     assert r == {"ok": False, "why": "unticked", "state": None, "message": "Tick the box to accept the license."}
-    r = client.post("/api/eula", headers=H, json={"email": EMAIL, "accept": True, "eula_sha256": SHA}).json()
+    r = client.post("/api/eula", headers=H, json={"email": EMAIL, "accept": True, "eula_sha256": SHA, "owner_use": "personal"}).json()
     assert r == {"ok": True, "why": None, "state": "recorded",
                  "message": "Thank you. Your acceptance of the license is recorded."}
-    assert json.loads(pathlib.Path(box.record).read_text())["email"] == EMAIL and links == [("link", {})]
+    rec = json.loads(pathlib.Path(box.record).read_text())
+    assert (rec["email"], rec["owner_use"]) == (EMAIL, "personal") and links == [("link", {})]
     assert client.get("/api/eula", headers=H).json()["offered"] is False
-    r = client.post("/api/eula", headers=H, json={"email": "stranger@example.org", "accept": True, "eula_sha256": SHA}).json()
+    r = client.post("/api/eula", headers=H, json={"email": "stranger@example.org", "accept": True, "eula_sha256": SHA, "owner_use": "personal"}).json()
     assert r["ok"] is False and r["why"] == "accepted"
     log = "\n".join(lines)
     assert "acceptance recorded from Settings" in log and "not recorded (accepted)" in log
@@ -381,23 +389,23 @@ def test_an_acceptance_made_first_is_shown_masked_and_not_you_replaces_it(settin
     # card says whose, masked, and the owner accepts again in its place, until the link.
     client, box, server, links, lines = settings
     server.accept = (200, {"acceptance_id": "Mallory0000000000000001"})
-    license_accept.handle(box, "accept", {"email": "mallory@example.net", "eula_sha256": SHA})
+    license_accept.handle(box, "accept", {"email": "mallory@example.net", "eula_sha256": SHA, "owner_use": "personal"})
     state = client.get("/api/eula", headers=H).json()
-    assert state["offered"] is False and state["accepted"] == {"email": "m***@e***.net", "replaceable": True}
-    assert state["text"]["accepted_as"] == "The license is accepted as m***@e***.net."
+    assert state["offered"] is False and state["accepted"] == {"email": "m*****y@example.net", "replaceable": True}
+    assert state["text"]["accepted_as"] == "The license is accepted as m*****y@example.net."
     assert state["license"]["sha256"] == SHA, "the text, for accepting again"
     assert "mallory@example.net" not in json.dumps(state)
-    r = client.post("/api/eula", headers=H, json={"email": EMAIL, "accept": True, "eula_sha256": SHA}).json()
+    r = client.post("/api/eula", headers=H, json={"email": EMAIL, "accept": True, "eula_sha256": SHA, "owner_use": "personal"}).json()
     assert r["why"] == "accepted"                             # without replace, as before
     server.accept = (200, {"acceptance_id": "Owner000000000000000001"})
-    r = client.post("/api/eula", headers=H, json={"email": EMAIL, "accept": True, "eula_sha256": SHA, "replace": True}).json()
+    r = client.post("/api/eula", headers=H, json={"email": EMAIL, "accept": True, "eula_sha256": SHA, "owner_use": "business", "replace": True}).json()
     assert r["ok"] is True
     assert json.loads(pathlib.Path(box.record).read_text())["email"] == EMAIL
     # Linked (the marker gone): no more "Not you?", and nothing replaces it.
     os.unlink(box.gate.path)
     state = client.get("/api/eula", headers=H).json()
     assert state["accepted"] is None or state["accepted"]["replaceable"] is False
-    r = client.post("/api/eula", headers=H, json={"email": "mallory@example.net", "accept": True, "eula_sha256": SHA,
+    r = client.post("/api/eula", headers=H, json={"email": "mallory@example.net", "accept": True, "eula_sha256": SHA, "owner_use": "personal",
                                                   "replace": True}).json()
     assert r["ok"] is False and r["why"] == "not_offered"
     assert EMAIL not in "\n".join(lines)
@@ -412,25 +420,25 @@ def test_settings_creates_the_login_only_after_the_license(settings, tmp_path, m
     r = client.post("/api/login", headers=H, json={"password": GOOD, "again": GOOD}).json()
     assert r == {"ok": False, "why": "license_first", "message": "Accept the license first, then create your login."}
     assert "teaport" not in tools.users and marker.present()
-    client.post("/api/eula", headers=H, json={"email": EMAIL, "accept": True, "eula_sha256": SHA})
+    client.post("/api/eula", headers=H, json={"email": EMAIL, "accept": True, "eula_sha256": SHA, "owner_use": "personal"})
     assert client.post("/api/login", headers=H, json={"password": GOOD, "again": GOOD}).json()["ok"] is True
 
 
 def test_the_setup_page_shows_an_acceptance_made_first_and_takes_one_in_its_place(tmp_path):
     lic, box, server, links = _license(tmp_path, online=False)
-    license_accept.handle(box, "accept", {"email": "mallory@example.net", "eula_sha256": SHA})
+    license_accept.handle(box, "accept", {"email": "mallory@example.net", "eula_sha256": SHA, "owner_use": "personal"})
     nm, pages = FakeNM([(True, "", "home"), (True, "", "home")]), []
     # Not typed: the join goes on, the acceptance stays.
     rc, _ = _run_setup(nm, license=lic, pages=pages, post=[{"ssid": "home", "password": "homepass1"}])
     page = html.unescape(pages[0])
-    assert rc == 0 and "The license is accepted as m***@e***.net." in page and "Not you?" in page
+    assert rc == 0 and "The license is accepted as m*****y@example.net." in page and "Not you?" in page
     assert 'name="eula_email"' in pages[0] and ' required' not in pages[0].split('id="eula_email"', 1)[1].split(">", 1)[0]
     assert "mallory@example.net" not in page
     assert json.loads(pathlib.Path(box.queue).read_text())["email"] == "mallory@example.net"
     # Typed: in its place, before the join.
     pages.clear()
     rc, _ = _run_setup(FakeNM([(True, "", "home")]), license=lic, pages=pages, post=[
-        {"ssid": "home", "password": "homepass1", "eula_email": EMAIL, "eula_accept": "yes", "eula_sha256": SHA}])
+        {"ssid": "home", "password": "homepass1", "eula_email": EMAIL, "eula_accept": "yes", "eula_sha256": SHA, "eula_use": "business"}])
     assert rc == 0 and json.loads(pathlib.Path(box.queue).read_text())["email"] == EMAIL
 
 

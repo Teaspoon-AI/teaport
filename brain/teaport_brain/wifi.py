@@ -292,6 +292,7 @@ details.acct p{margin:8px 0 0}
 overflow-wrap:anywhere;font-size:13px;line-height:1.5;background:var(--surface);
 border:1px solid var(--border-strong);border-radius:var(--radius)}
 .eula .show{align-items:flex-start;color:var(--text)}
+.eula p.f{margin:18px 0 0;font-weight:600;color:var(--text)}
 /* The phone's own fonts, per script: the page sets lang, and a Han character must be
    drawn in the Japanese, Chinese or Korean form its reader expects (one code point,
    three glyph styles). Each list names the platform fonts (iOS/macOS, Android = Noto,

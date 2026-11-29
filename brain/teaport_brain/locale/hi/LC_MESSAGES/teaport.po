@@ -1032,3 +1032,18 @@ msgstr "फिर से स्वीकार करें"
 
 msgid "Accept the license first, then create your login."
 msgstr "पहले लाइसेंस स्वीकार करें, फिर अपना लॉगिन बनाएं।"
+
+msgid "What will you use Teaport for?"
+msgstr "आप Teaport का इस्तेमाल किसके लिए करेंगे?"
+
+msgid "Personal use"
+msgstr "निजी इस्तेमाल"
+
+msgid "A business"
+msgstr "कोई व्यवसाय"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "चुनें कि Teaport निजी इस्तेमाल के लिए है या किसी व्यवसाय के लिए।"
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "Teaport अभी एक स्वीकृति दर्ज कर रहा है। थोड़ी देर में फिर से कोशिश करें।"

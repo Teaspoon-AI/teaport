@@ -42,8 +42,8 @@
 #   - any other refusal (the secret, the key): remembered for that acceptance, key and secret
 #     (LINKED_PATH): root's own call does not ask again until one of them changes; the run
 #     user or the owner may.
-# One at a time with license_accept.py's sends (its lock): a replaced acceptance is never
-# linked as the old one.
+# One at a time with license_accept.py's sends (its lock, waited for at most LOCK_SECS, then
+# BUSY): a replaced acceptance is never linked as the old one.
 #
 # Verbs (the only argument; the request is a JSON object on stdin, the reply one on stdout;
 # a request this does not do gets {"refused": why, "why": code} and exit 2):
@@ -100,6 +100,8 @@ REFUSED, SETUP_DONE, UNREACHABLE, FAILED, OTHER_SERVER, ACCEPT_AGAIN = (
 # step is offered again (the module comment).
 STALE = {(409, "eula_changed"), (404, "unknown_acceptance")}
 LOCK_NAME = ".eula-accept.lock"   # license_accept.LOCK_NAME
+LOCK_SECS = 30                     # license_accept.LOCK_SECS
+BUSY = "busy"
 TOOL_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 
 
@@ -332,6 +334,10 @@ def _allowed(box: Box) -> None:
                       SETUP_DONE)
 
 
+class _Busy(Exception):
+    """The lock was held past LOCK_SECS."""
+
+
 class _Locked:
     """license_accept's lock (the module comment): an flock on root's file beside the record."""
 
@@ -340,8 +346,16 @@ class _Locked:
 
     def __enter__(self):
         self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        fcntl.flock(self.fd, fcntl.LOCK_EX)
-        return self
+        deadline = time.monotonic() + LOCK_SECS
+        while True:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    os.close(self.fd)
+                    raise _Busy from None
+                time.sleep(0.2)
 
     def __exit__(self, *exc):
         os.close(self.fd)
@@ -351,8 +365,12 @@ def link(box: Box, log=lambda line: sys.stderr.write(f"license_link: {line}\n"))
     _allowed(box)
     if not os.path.isdir(os.path.dirname(box.record)):
         return {"ok": True, "linked": False, "why": NO_ACCEPTANCE}
-    with _Locked(box):
-        return _link(box, log)
+    try:
+        with _Locked(box):
+            return _link(box, log)
+    except _Busy:
+        # Held by a send or a link that takes its time: the next call (the timer's) links.
+        return {"ok": False, "why": BUSY}
 
 
 def _link(box: Box, log) -> dict:

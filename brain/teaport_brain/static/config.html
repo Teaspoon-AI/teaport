@@ -326,6 +326,8 @@
   /* The license the owner accepts (#465): its whole text, in a box of its own that scrolls. */
   .account .eula-text { max-height: 320px; overflow: auto; margin: 16px 0 0; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; border: 1px solid var(--border-strong); border-radius: var(--control-radius); background: var(--surface); font-family: var(--mono); }
   .account .eula-tick { display: flex; gap: 8px; align-items: flex-start; }
+  .account .eula-use { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .account .eula-use legend { padding: 0; margin: 0 0 4px; }
   .account .banner { margin: 12px 0 0; }
   .account > .group-blurb + .group-blurb { margin-top: 10px; }
   .adv-toggle { margin: 0 0 24px; }
@@ -920,6 +922,9 @@
     const doc = h('pre', { class: 'eula-text', tabindex: '0', lang: 'en', dir: 'ltr' }, l.license.text);
     const email = h('input', { type: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: 'false', 'aria-label': T.email, placeholder: T.email });
     const tick = h('input', { type: 'checkbox' });
+    // What the owner uses the box for: personal or business (recorded with the acceptance).
+    const use = (value, label) => h('label', { class: 'eula-tick' }, h('input', { type: 'radio', name: 'eula_use', value }), h('span', {}, label));
+    const uses = h('fieldset', { class: 'eula-use' }, h('legend', {}, T.use), use('personal', T.use_personal), use('business', T.use_business));
     const out = h('p', { class: 'acct-msg', 'aria-live': 'polite' });
     const btn = h('button', { class: 'btn-primary', type: 'submit' }, again ? T.again : T.accept);
     const form = h('form', { class: 'acct-form', onsubmit: async (e) => {
@@ -927,7 +932,7 @@
       if (!email.value.trim()) { email.focus(); return; }
       btn.disabled = true; out.className = 'acct-msg'; out.textContent = T.accepting;
       try {
-        const res = await api('/api/eula', { method: 'POST', body: JSON.stringify({ email: email.value, accept: tick.checked, eula_sha256: l.license.sha256, replace: again }) });
+        const res = await api('/api/eula', { method: 'POST', body: JSON.stringify({ email: email.value, accept: tick.checked, eula_sha256: l.license.sha256, owner_use: (uses.querySelector('input:checked') || {}).value || null, replace: again }) });
         out.className = 'acct-msg ' + (res.body.ok ? 'ok' : 'err'); out.textContent = res.body.message || res.body.detail || '';
         // Done, or accepted elsewhere first: the form goes, the message stays. A license
         // that changed meanwhile: the card again, with the new text.
@@ -935,7 +940,7 @@
         else if (res.body.why === 'changed' || res.body.why === 'dropped') { await renderEula(); $('#eula .group-body').append(out); }
       } catch (err) { out.className = 'acct-msg err'; out.textContent = err.message; }
       finally { btn.disabled = false; }
-    } }, email, h('p', { class: 'note' }, T.email_note),
+    } }, email, h('p', { class: 'note' }, T.email_note), uses,
       h('label', { class: 'eula-tick' }, tick, h('span', {}, T.tick)),
       h('div', { class: 'acct-actions' }, btn));
     // "Not you?": the form stays folded until asked for; a pending step shows it at once.

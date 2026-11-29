@@ -408,16 +408,22 @@ def render_eula(t: i18n.T, doc: dict | None, accepted: dict | None = None) -> st
             '<input type="email" id="eula_email" name="eula_email" autocomplete="email" '
             f'autocapitalize="none" spellcheck="false"{need} maxlength="254">'
             f'<p class="hint">{say("email_note")}</p>'
+            f'<p class="f">{say("use")}</p>'
+            f'<label class="show"><input type="radio" name="eula_use" value="personal"{need}> '
+            f'<span>{say("use_personal")}</span></label>'
+            f'<label class="show"><input type="radio" name="eula_use" value="business"> '
+            f'<span>{say("use_business")}</span></label>'
             f'<label class="show"><input type="checkbox" name="eula_accept" value="yes"{need}> '
             f'<span>{say("tick")}</span></label>'
             f'<input type="hidden" name="eula_sha256" value="{html.escape(doc["sha256"], quote=True)}"></div>')
 
 
-def parse_eula(body: bytes) -> tuple[str, bool, str]:
-    """(email, ticked, the SHA-256 of the text shown) from the posted form."""
+def parse_eula(body: bytes) -> tuple[str, bool, str, str]:
+    """(email, ticked, the SHA-256 of the text shown, personal or business ("" for none))
+    from the posted form."""
     form = urllib.parse.parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
     return ((form.get("eula_email") or [""])[0], (form.get("eula_accept") or [""])[0] == "yes",
-            (form.get("eula_sha256") or [""])[0])
+            (form.get("eula_sha256") or [""])[0], (form.get("eula_use") or [""])[0])
 
 
 # The license step's place on the page (render_page's `eula`): not offered.
@@ -815,10 +821,10 @@ class Setup:
                 if error:
                     return page(lambda t: t._(error))
                 if setup.license_doc is not None and (setup.license_offered or setup.license_accepted):
-                    email, ticked, sha = parse_eula(body)
+                    email, ticked, sha, use = parse_eula(body)
                     # Required while nothing is accepted; to replace one, only when typed.
                     if setup.license_offered or email.strip():
-                        why = setup.accept_license(email, ticked, sha, replace=not setup.license_offered)
+                        why = setup.accept_license(email, ticked, sha, use, replace=not setup.license_offered)
                         if why:
                             return page(lambda t: owner_license.say(t, owner_license.WHY[why]))
                 made = False
@@ -853,12 +859,13 @@ class Setup:
                                self.license_accepted and self.license_doc is not None) else NO_EULA,
                            eula_accepted=None if self.license_offered else self.license_accepted)
 
-    def accept_license(self, email: str, ticked: bool, sha256: str, replace: bool = False) -> str:
+    def accept_license(self, email: str, ticked: bool, sha256: str, owner_use: str = "",
+                       replace: bool = False) -> str:
         """The owner's acceptance from the page's step: "" once it is on the box (queued
         until the box is online, or recorded), else the WHY code. One made elsewhere
         meanwhile, or a step no longer offered, takes the step off the page; a license that
         changed meanwhile shows the new text. Logged by outcome only: the email stays here."""
-        ok, why = self.license.accept(email, sha256, ticked, replace)
+        ok, why = self.license.accept(email, sha256, ticked, owner_use, replace)
         if ok or why in (license_accept.ACCEPTED, license_accept.NOT_OFFERED):
             self.license_offered = False
             accepted = self.license.accepted()
