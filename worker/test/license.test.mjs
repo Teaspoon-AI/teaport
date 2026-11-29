@@ -1144,7 +1144,7 @@ test("a link asked again after the license changed hears it is linked, not 409",
   assert.equal(row(box.license_id).acceptance_id, acceptance_id);
 });
 
-test("migration 0006 only adds acceptances.owner_use: the Worker before it still writes and reads its rows", () => {
+test("migration 0006 only adds acceptances.owner_use and request_id: the Worker before it still writes and reads its rows", () => {
   const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort();
   assert.equal(files[5], "0006_owner_use.sql");
   const db = new DatabaseSync(":memory:");
@@ -1155,11 +1155,67 @@ test("migration 0006 only adds acceptances.owner_use: the Worker before it still
   db.exec(readFileSync(new URL(files[5], MIGRATIONS), "utf8"));
   for (const t of tables.filter((x) => x !== "acceptances")) assert.deepEqual(shape(t), old[t], t);
   const now = shape("acceptances");
-  assert.deepEqual(now.slice(0, -1), old.acceptances);
-  assert.deepEqual([now.at(-1).name, now.at(-1).notnull, now.at(-1).dflt_value], ["owner_use", 0, null]);
+  assert.deepEqual(now.slice(0, -2), old.acceptances);
+  assert.deepEqual(now.slice(-2).map((c) => [c.name, c.notnull, c.dflt_value]), [["owner_use", 0, null], ["request_id", 0, null]]);
   // The Worker before it: its insert, naming no owner_use.
   db.prepare(`INSERT INTO acceptances (id, created_at, channel, eula_version, eula_sha256, name, email, use_type, method, installer)
               VALUES ('a', 'x', 'stable', '1.0', 'x', '', 'ada@example.com', 'personal', 'tty', 'unknown')`).run();
   assert.equal(db.prepare("SELECT owner_use FROM acceptances").get().owner_use, null);
   assert.throws(() => db.prepare("UPDATE acceptances SET owner_use = 'commercial'").run(), /CHECK/);
+});
+
+// --- a request sent again, emails that look like others, and a schema without 0006 ----------
+
+const acceptBody = (extra = {}) => ({ eula_version: "1.0", eula_sha256: SHA, email: "ada@example.com", use: "personal",
+  method: "tty", installer: "setup:git:0123abcd", owner_use: "personal", ...extra });
+
+test("a request sent again with its request_id records one acceptance and answers its id again", async () => {
+  const request_id = "Req_0123456789abcdefghijk";
+  const first = await call("POST", "/api/accept", { body: acceptBody({ request_id }) });
+  assert.equal(first.status, 200, await first.clone().text());
+  const a = await first.json();
+  const again = await (await call("POST", "/api/accept", { body: acceptBody({ request_id }) })).json();
+  assert.equal(again.acceptance_id, a.acceptance_id);
+  assert.ok(again.token, "a token again, for the same acceptance");
+  assert.equal(env.DB.db.prepare("SELECT count(*) AS n FROM acceptances WHERE request_id = ?").get(request_id).n, 1);
+  // At once, still one row.
+  const ids = await Promise.all([1, 2, 3].map(() => call("POST", "/api/accept", { body: acceptBody({ request_id: "Req_zzzzzzzzzzzzzzzzzzzzz" }) })
+    .then((r) => r.json()).then((j) => j.acceptance_id)));
+  assert.equal(new Set(ids).size, 1);
+  // The same id with another email, license or use: someone else's.
+  for (const other of [{ email: "mallory@example.net" }, { owner_use: "business" }]) {
+    await err(await call("POST", "/api/accept", { body: acceptBody({ request_id, ...other }) }), 409, "request_id_reused");
+  }
+  for (const bad of ["short", "x".repeat(65), "has space 0123456789abcd", 12]) {
+    await err(await call("POST", "/api/accept", { body: acceptBody({ request_id: bad }) }), 400, "bad_request");
+  }
+  // Without a request_id, each request is its own row, as before.
+  await accepted();
+  await accepted();
+  assert.equal(env.DB.db.prepare("SELECT count(*) AS n FROM acceptances WHERE request_id IS NULL").get().n, 2);
+});
+
+test("an email with a control or format character is refused", async () => {
+  for (const email of ["ow\u200bner@example.com", "owner@\u202emoc.elpmaxe", "owner@example.com\u200b",
+                       "own\u2060er@example.com", "own\ufeffer@example.com", "own\u0085er@example.com"]) {
+    await err(await call("POST", "/api/accept", { body: acceptBody({ email }) }), 400, "bad_request");
+  }
+  // An international domain as such is an address.
+  assert.ok(await accepted({ email: "owner@bücher.example" }));
+});
+
+test("without migration 0006, an installer's acceptance is recorded as before", async () => {
+  const db = new DatabaseSync(":memory:");
+  for (const f of readdirSync(MIGRATIONS).filter((n) => n.endsWith(".sql")).sort().slice(0, 5)) {
+    db.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
+  }
+  env.DB = { db, prepare(sql) {
+    let args = [];
+    const st = { bind(...a) { args = a; return st; },
+                 async run() { const r = db.prepare(sql).run(...args); return { success: true, meta: { changes: Number(r.changes) } }; },
+                 async first() { return db.prepare(sql).get(...args) ?? null; } };
+    return st;
+  } };
+  const id = await accepted();
+  assert.equal(db.prepare("SELECT count(*) AS n FROM acceptances WHERE id = ?").get(id).n, 1);
 });

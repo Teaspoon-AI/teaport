@@ -10,7 +10,7 @@
 // brain package stay public in teaport-get.
 //
 //   POST /api/accept   {channel, eula_version, eula_sha256, email, use, license_id,
-//                       device_id, method, installer, owner_use}
+//                       device_id, method, installer, owner_use, request_id}
 //                      -> {acceptance_id, token, expires_at}. The license version and
 //                      sha256 must be the current ones: the channel's manifest's
 //                      engine.eula, read from teaport-get. The acceptance is recorded with
@@ -109,6 +109,8 @@ const DEVICE = /^[0-9a-f]{16,128}$/;
 // A maker acceptance's id: "maker-" and the 24 characters of randomId(). An acceptance's id
 // is those 24 characters alone, so the two never meet.
 const MAKER_ID = /^maker-[A-Za-z0-9_-]{24}$/;
+// A sender's own id for an acceptance (POST /api/accept's request_id): 16 random bytes or more.
+const REQUEST_ID = /^[A-Za-z0-9_-]{22,64}$/;
 // The most maker acceptances one box gets in any 24 hours, under one FACTORY_TOKEN: the
 // station records one each time a box provisions, a few for a box retried or provisioned
 // again; more is a leaked secret minting them.
@@ -319,7 +321,9 @@ async function accept(request, env, now) {
   // empty. An installer from before that still sends one; it is ignored rather than refused,
   // so released installers keep working.
   const email = text(b.email, 254);
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  // No control or format character anywhere (Unicode Cc, Cf: a zero-width space, a
+  // right-to-left override), which would make one address look like another.
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || /[\p{Cc}\p{Cf}]/u.test(email)) {
     return fail(400, "bad_request", "email: an email address");
   }
   if (b.use !== "personal" && b.use !== "licensed") {
@@ -356,15 +360,39 @@ async function accept(request, env, now) {
     }
     ownerUse = b.owner_use;
   }
+  // The sender's own id for this acceptance (migrations/0006), so a request sent again after
+  // its answer was lost (a box's setup, killed mid-POST, asks again) records no second row:
+  // the same id answers again, with the acceptance it recorded the first time.
+  let requestId = null;
+  if (b.request_id !== undefined && b.request_id !== null) {
+    if (typeof b.request_id !== "string" || !REQUEST_ID.test(b.request_id)) {
+      return fail(400, "bad_request", "request_id: 22 to 64 base64url characters");
+    }
+    requestId = b.request_id;
+  }
 
   const id = randomId();
   const c = client(request);
+  // The columns of migrations/0006 only when they are set: an installer's acceptance (neither)
+  // is written as by the Worker before it, so it works against a schema without 0006.
+  const extra = [["owner_use", ownerUse], ["request_id", requestId]].filter(([, v]) => v !== null);
   await env.DB.prepare(
-    `INSERT INTO acceptances (id, created_at, channel, eula_version, eula_sha256, name, email, use_type,
-       license_id, device_id, method, installer, ip, country, user_agent, last_token_at, owner_use)
-     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?2, ?15)`,
+    `INSERT ${requestId ? "OR IGNORE " : ""}INTO acceptances (id, created_at, channel, eula_version, eula_sha256, name, email, use_type,
+       license_id, device_id, method, installer, ip, country, user_agent, last_token_at${extra.map(([k]) => `, ${k}`).join("")})
+     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?2${extra.map((_, i) => `, ?${15 + i}`).join("")})`,
   ).bind(id, new Date(now * 1000).toISOString(), channel, eula.version, eula.sha256, email, b.use,
-         license, device, b.method, b.installer, c.ip, c.country, c.ua, ownerUse).run();
+         license, device, b.method, b.installer, c.ip, c.country, c.ua, ...extra.map(([, v]) => v)).run();
+  if (requestId) {
+    // This request's row, or the one it recorded before (OR IGNORE: the unique index): the
+    // same acceptance only if it is the same request again, else the id is someone else's.
+    const row = await env.DB.prepare(
+      "SELECT id, channel, eula_sha256, email, owner_use FROM acceptances WHERE request_id = ?1").bind(requestId).first();
+    if (!row || row.channel !== channel || row.eula_sha256 !== eula.sha256 || row.email !== email
+        || row.owner_use !== ownerUse) {
+      return fail(409, "request_id_reused", "request_id: another acceptance was recorded under this id");
+    }
+    return json(200, { acceptance_id: row.id, ...(await issue(env, row.id, channel, eula, now)) });
+  }
   return json(200, { acceptance_id: id, ...(await issue(env, id, channel, eula, now)) });
 }
 

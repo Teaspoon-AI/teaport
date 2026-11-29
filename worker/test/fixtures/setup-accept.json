@@ -7,5 +7,6 @@
   "owner_use": "business",
   "device_id": "2885e10276d45dd5bc62c2a8d39be7a1aaca9b3904011c17048d557e6d80b4a7",
   "method": "tty",
-  "installer": "setup:git:0123abcd"
+  "installer": "setup:git:0123abcd",
+  "request_id": "Req_0123456789abcdefghijk"
 }
