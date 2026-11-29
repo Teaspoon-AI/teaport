@@ -16,7 +16,13 @@
 #   - only ids are sent: the acceptance or maker id, the license id, the device id;
 #   - --license-file's file is installed only once the engine says it is valid here, and a
 #     file that is not exactly {payload, signature}, or one the engine refuses, changes nothing;
-#   - VOX_LICENSE_MODE: only off, warn or on are values the engine takes as written.
+#   - VOX_LICENSE_MODE: only off, warn or on are values the engine takes as written;
+#   - a new key the engine refuses never replaces a key it accepts (KEPT_VALID), and goes in
+#     when the box holds none it accepts; a device id that changed under a key the engine
+#     accepts asks for nothing; a symbolic link at license.json is never replaced;
+#   - a factory box that wrote its record's secret is never FATAL for a re-ask of it, after any
+#     outcome in between, a crash before the status, or install.sh racing the timer;
+#   - the root side of the engine's run (setpriv) has none of engine.env's environment.
 # Every id, key and secret here is made up for the test.
 #
 # Run: python test_license_key.py   (or via pytest test_suite.py)
@@ -69,8 +75,13 @@ class Server:
 class Engine:
     """The engine's --device-id and --license-status, as license_key.py runs them."""
 
-    def __init__(self, device=DEVICE, valid=True):
+    def __init__(self, device=DEVICE, valid=True, engine_device=None, reads=None):
+        # device: what --device-id prints (`reads`: one per call, in turn); engine_device: the
+        # id the engine's own check sees (the device's by default); valid=False: this build
+        # trusts no key (before the key ceremony). A key signed under kid FUTURE-* is one this
+        # engine does not trust yet.
         self.device, self.valid, self.calls = device, valid, []
+        self.engine_device, self.reads = engine_device or device, list(reads or [])
 
     HELP = ("Usage: voxtral -d <model_dir> [options]\n  --license-status    Print the license and whether it is "
             "valid here; exit 0/1\n  --license-file PATH\n  --device-id         Print this device's id\n")
@@ -80,7 +91,8 @@ class Engine:
         if argv[1:] == ["--help"]:
             return 0, self.HELP, ""
         if argv[1:] == ["--device-id"]:
-            return (0, self.device + "\n", "(from: gpu-uuid,dt-serial)\n") if self.device else (1, "", "No device identity\n")
+            dev = self.reads.pop(0) if self.reads else self.device
+            return (0, dev + "\n", "(from: gpu-uuid,dt-serial)\n") if dev else (1, "", "No device identity\n")
         if argv[1] == "--license-status":
             path = argv[3] if len(argv) > 3 else box.license_path
             try:
@@ -88,9 +100,9 @@ class Engine:
                 p = doc["payload"]
             except Exception:
                 return 1, "License file:   x\nResult:         INVALID: malformed license -- not JSON\n", ""
-            ok = self.valid and p.get("device") == self.device
+            ok = self.valid and p.get("device") == self.engine_device and not str(p.get("kid")).startswith("FUTURE")
             out = (f"License file:   {path} (--license-file)\nEnforcement:    warn (build default; VOX_LICENSE_MODE unset)\n"
-                   f"This device:    {self.device} (from: gpu-uuid,dt-serial)\nLicense id:     {p.get('license_id')}\n"
+                   f"This device:    {self.engine_device} (from: gpu-uuid,dt-serial)\nLicense id:     {p.get('license_id')}\n"
                    f"Tier:           {p.get('tier')}\nExpires:        never\n"
                    f"Result:         {'VALID' if ok else 'INVALID: wrong device -- issued for a different device'}\n")
             return (0 if ok else 1), out, ""
@@ -111,12 +123,10 @@ def _box(tmp_path, server=None, engine=None, receipt=None, key=None, secret=None
     if secret is not None:
         (etc / "license-link.secret").write_text(secret + "\n")
         (etc / "license-link.secret").chmod(0o600)
-    links = []
     box = lk.Box(license_path=str(etc / "license.json"), secret_path=str(etc / "license-link.secret"),
                  state=str(state), engine=str(tmp_path / "voxtral"), engine_env=str(etc / "engine.env"),
                  run_user="nobody", net=server or Server(), tool=engine or Engine(),
-                 link=lambda b: links.append(b) or "linked", root=False, log=lambda line: None)
-    box.links = links
+                 root=False, log=lambda line: None)
     return box
 
 
@@ -148,6 +158,8 @@ def test_only_payload_and_signature_reach_license_json(tmp_path):
     # and the secret is in its own file, nowhere in the reply or the status
     assert open(box.secret_path).read() == SECRET + "\n"
     assert SECRET not in json.dumps(r) and SECRET not in open(box.status_path).read()
+    assert SECRET not in open(box.public_path).read() and MAKER not in open(box.public_path).read()
+    assert _mode(box.status_path) == 0o600 and _mode(box.public_path) == 0o644
 
 
 def test_a_personal_first_key_from_the_installers_acceptance(tmp_path):
@@ -239,22 +251,6 @@ def test_a_renewal_never_touches_the_secret(tmp_path):
         after = os.stat(box.secret_path)
         assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
         assert set(_license(box)) == {"payload", "signature"}
-        assert box.links == []   # nothing new to link: no first issue
-
-
-def test_a_first_issue_on_a_box_with_its_owners_acceptance_links_it(tmp_path):
-    # The record holds the owner's acceptance (setup's) when the key arrives: linked at once.
-    box = _box(tmp_path, Server((200, {**_doc("appliance"), "link_secret": SECRET})), receipt=FACTORY)
-    lk.fetch(box)
-    assert box.links == []   # a factory record is no owner's acceptance
-    real = lk.owner_acceptance
-    try:
-        lk.owner_acceptance = lambda b: True
-        box2 = _box(tmp_path / "2", Server((200, {**_doc("appliance"), "link_secret": SECRET})), receipt=FACTORY)
-        r = lk.fetch(box2)
-    finally:
-        lk.owner_acceptance = real
-    assert len(box2.links) == 1 and r["linked"] == "linked"
 
 
 # ------------------------------------------------------------------ renewals
@@ -279,7 +275,7 @@ def test_eula_changed_keeps_the_key_and_says_to_accept_again(tmp_path):
     assert r["state"] == lk.EULA_CHANGED and r["eula_version"] == "2.0", r
     assert "accept" in r["message"] and "install.sh" in r["message"]
     assert open(box.license_path).read() == before
-    st = json.loads(open(box.status_path).read())
+    st = json.loads(open(box.public_path).read())
     assert st["state"] == "eula_changed" and st["eula_version"] == "2.0"
     assert lk.main(["fetch"], box=box) == 0
 
@@ -360,7 +356,9 @@ def test_503_and_the_403s_write_nothing_and_go_on(tmp_path, status, answer, stat
     assert r["state"] == state, r
     assert not os.path.exists(box.license_path) and not os.path.exists(box.secret_path)
     if status == 403:
-        assert r["why"] == answer["error"] and r.get("contact") == CONTACT if CONTACT in answer["message"] else True
+        assert r["why"] == answer["error"], r
+        if CONTACT in answer["message"]:
+            assert r.get("contact") == CONTACT, r
         assert answer["message"] in r["message"]
     assert lk.main(["fetch"], box=_box(tmp_path / "m", Server((status, answer)), receipt=receipt)) == 0
 
@@ -486,6 +484,200 @@ def test_main_refuses_unknown_arguments_and_non_root():
     if os.geteuid() != 0:
         assert lk.main(["fetch"]) == 2
 
+
+
+# ------------------------------------------------------------------ the engine checks every new key
+
+def test_a_key_the_engine_refuses_never_replaces_one_it_accepts(tmp_path):
+    # A renewal signed under a key this engine does not trust yet (a rotation ahead of the
+    # release that trusts it): the valid key stays, loudly, and the status says so.
+    ahead = _doc(issued_at=200, kid="FUTURE-online-2027-12")
+    logs = []
+    box = _box(tmp_path, Server((200, ahead)), receipt=PERSONAL, key=_doc())
+    box.log = logs.append
+    before = open(box.license_path).read()
+    r = lk.fetch(box)
+    assert r["state"] == lk.KEPT_VALID and r["license_id"] == LID, r
+    assert open(box.license_path).read() == before
+    assert any("kept the key this box holds" in ln for ln in logs), logs
+    assert json.loads(open(box.public_path).read())["state"] == "kept_valid"
+    assert not [n for n in os.listdir(os.path.dirname(box.license_path)) if n.startswith(".")]
+    # an appliance's re-sign the same way, its secret untouched
+    box = _box(tmp_path / "a", Server((200, {**ahead, "payload": {**ahead["payload"], "tier": "appliance"}})),
+               key=_doc("appliance"), secret=SECRET)
+    assert lk.fetch(box)["state"] == lk.KEPT_VALID
+    assert _license(box) == _doc("appliance") and open(box.secret_path).read() == SECRET + "\n"
+
+
+def test_with_no_valid_key_held_the_new_one_goes_in_unverified(tmp_path):
+    # Before the key ceremony this build trusts no key: every key is unverifiable, and one is
+    # still better than none (harmless under warn).
+    box = _box(tmp_path, Server((200, _doc())), Engine(valid=False), receipt=PERSONAL)
+    assert lk.fetch(box)["state"] == lk.ISSUED and _license(box) == _doc()
+    # a held key the engine refuses (expired, say) is renewed by one it cannot verify either
+    renewed = _doc(issued_at=300)
+    box = _box(tmp_path / "r", Server((200, renewed)), Engine(valid=False), receipt=PERSONAL, key=_doc())
+    assert lk.fetch(box)["state"] == lk.RENEWED and _license(box) == renewed
+    # and a factory first issue, its secret with it
+    box = _box(tmp_path / "f", Server((200, {**_doc("appliance"), "link_secret": SECRET})), Engine(valid=False),
+               receipt=FACTORY)
+    assert lk.fetch(box)["state"] == lk.ISSUED and _license(box) == _doc("appliance")
+
+
+def test_a_device_id_misread_under_a_valid_key_asks_nothing(tmp_path):
+    # --device-id reads another id this time (the GPU not ready), the engine accepts the held
+    # key: nothing is asked, so no personal device slot is taken.
+    server = Server((200, _doc(device=OTHER_DEVICE)))
+    box = _box(tmp_path, server, Engine(device=OTHER_DEVICE, engine_device=DEVICE), receipt=PERSONAL, key=_doc())
+    before = open(box.license_path).read()
+    r = lk.fetch(box)
+    assert r["state"] == lk.KEPT and r["why"] == "device_id_misread", r
+    assert server.calls == [] and open(box.license_path).read() == before
+
+
+def test_a_new_device_is_asked_for_only_when_its_id_reads_the_same_twice(tmp_path):
+    server = Server((200, _doc(device=OTHER_DEVICE)))
+    third = "tpdev2-" + "ef" * 16
+    box = _box(tmp_path, server, Engine(engine_device=OTHER_DEVICE, reads=[OTHER_DEVICE, third]),
+               receipt=PERSONAL, key=_doc())
+    assert lk.fetch(box)["state"] == lk.FAILED and server.calls == []
+    box = _box(tmp_path / "2", server, Engine(device=OTHER_DEVICE), receipt=PERSONAL, key=_doc())
+    assert lk.fetch(box)["state"] == lk.ISSUED and server.calls == [(f"{API}/license", {"acceptance_id": AID, "device": OTHER_DEVICE})]
+
+
+def test_a_symlinked_license_json_is_never_replaced(tmp_path):
+    server = Server((200, _doc(lid="TPL-NEWNEWNEWNEWNEWNEWNE")))
+    box = _box(tmp_path, server, receipt=PERSONAL)
+    real = tmp_path / "commercial.json"
+    real.write_text(json.dumps(_doc("commercial", lid="TS-2026-0042")))
+    os.symlink(real, box.license_path)
+    r = lk.fetch(box)
+    assert r["state"] == lk.KEPT and r["why"] == "symlink", r
+    assert os.path.islink(box.license_path) and server.calls == []
+    assert json.loads(real.read_text())["payload"]["tier"] == "commercial"
+
+
+# ------------------------------------------------------------------ a factory box's record, day after day
+
+DAY1 = (200, {**_doc("appliance"), "link_secret": SECRET})
+
+
+@pytest.mark.parametrize("day2", [(502, {}), (503, {"error": "license_unavailable"}),
+                                  (409, {"error": "conflict"}), (0, {})])
+def test_a_factory_box_survives_a_failed_day_then_a_reask(tmp_path, day2):
+    # day 1 issues with the secret; day 2 the server fails (the maker ask and the fallback
+    # renewal both); day 3 the same record answers without a secret, as it always does.
+    server = Server(DAY1, day2, day2, (200, _doc("appliance")))
+    box = _box(tmp_path, server, receipt=FACTORY)
+    assert lk.fetch(box)["state"] == lk.ISSUED
+    assert lk.fetch(box)["state"] in (lk.UNREACHABLE, lk.UNAVAILABLE)
+    r = lk.fetch(box)
+    assert r["state"] == lk.RENEWED, r
+    assert open(box.secret_path).read() == SECRET + "\n"
+
+
+def test_a_factory_box_survives_the_fallback_renewal(tmp_path):
+    # day 2 the record is refused (past its time) and the held key renews by its id; day 3 the
+    # record answers again, without a secret.
+    server = Server(DAY1, (409, {"error": "maker_expired", "message": "x"}), (200, _doc("appliance")),
+                    (200, _doc("appliance")))
+    box = _box(tmp_path, server, receipt=FACTORY)
+    lk.fetch(box)
+    assert lk.fetch(box)["state"] == lk.RENEWED
+    assert lk.fetch(box)["state"] == lk.RENEWED
+
+
+def test_a_crash_before_the_status_is_recoverable(tmp_path, monkeypatch):
+    # Both files written, the run killed before its final status: the binding was recorded
+    # before the secret, so the re-ask is told from a failed provisioning.
+    server = Server(DAY1, (200, _doc("appliance")))
+    box = _box(tmp_path, server, receipt=FACTORY)
+    monkeypatch.setattr(lk, "write_status", lambda *a, **k: None)
+    assert lk.fetch(box)["state"] == lk.ISSUED
+    monkeypatch.undo()
+    assert os.path.exists(box.license_path) and os.path.exists(box.secret_path)
+    assert lk.fetch(box)["state"] == lk.RENEWED
+    # killed after the binding but before the secret went in: that is a failed provisioning
+    server = Server(DAY1, (200, _doc("appliance")))
+    box = _box(tmp_path / "2", server, receipt=FACTORY)
+
+    def killed(*a):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(lk, "write_secret", killed)
+    with pytest.raises(KeyboardInterrupt):
+        lk.fetch(box)
+    monkeypatch.undo()
+    assert lk.fetch(box)["state"] == lk.FATAL and not os.path.exists(box.license_path)
+
+
+def test_a_secret_from_another_life_does_not_pass_for_this_records(tmp_path):
+    # A box provisioned again whose new record someone else asked with first: the old secret
+    # and a key of the same license_id are on it, but no binding to this record.
+    box = _box(tmp_path, Server((200, _doc("appliance"))), receipt=FACTORY, key=_doc("appliance"), secret=SECRET)
+    assert lk.fetch(box)["state"] == lk.FATAL
+
+
+def test_the_timer_racing_install_sh(tmp_path):
+    # Two runs at once on one box: the lock orders them, and the second reads the first's
+    # binding (recorded inside the lock).
+    import threading
+    server = Server(DAY1, (200, _doc("appliance")))
+    a, b = _box(tmp_path, server, receipt=FACTORY), None
+    b = lk.Box(license_path=a.license_path, secret_path=a.secret_path, state=a.state, engine=a.engine,
+               engine_env=a.engine_env, run_user="nobody", net=server, tool=Engine(), root=False, log=lambda line: None)
+    out = []
+    ts = [threading.Thread(target=lambda bx=bx: out.append(lk.fetch(bx)["state"])) for bx in (a, b)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert sorted(out) == sorted([lk.ISSUED, lk.RENEWED]), out
+
+
+# ------------------------------------------------------------------ the root side of the engine's run
+
+def test_engine_env_never_reaches_a_root_process(tmp_path, monkeypatch):
+    env_path = tmp_path / "engine.env"
+    env_path.write_text("PATH=/tmp/evil\nGLIBC_TUNABLES=glibc.malloc.check=3\nCUDA_VISIBLE_DEVICES=0\n")
+    seen = {}
+
+    class P:
+        returncode, stdout, stderr = 0, "", ""
+
+    def run(cmd, **kw):
+        seen["cmd"], seen["env"] = cmd, kw["env"]
+        return P()
+    monkeypatch.setattr(lk.subprocess, "run", run)
+    import pwd
+    me = pwd.getpwuid(os.getuid()).pw_name
+    box = lk.Box(engine_env=str(env_path), run_user="nobody" if me != "nobody" else "daemon", root=True,
+                 state=str(tmp_path))
+    lk.run_tool(box, ["/opt/teaport/bin/voxtral", "--help"])
+    cmd, env = seen["cmd"], seen["env"]
+    assert cmd[0] == "/usr/bin/setpriv" and env == lk.TOOL_ENV, (cmd, env)
+    # engine.env only after the switch, as env -i's arguments
+    i = cmd.index("--")
+    assert cmd[i + 1:i + 3] == ["/usr/bin/env", "-i"], cmd
+    assert "GLIBC_TUNABLES=glibc.malloc.check=3" in cmd[i:] and "PATH=/tmp/evil" in cmd[i:]
+    assert not any("GLIBC" in c or "evil" in c for c in cmd[:i]), cmd
+    assert cmd[-2:] == ["/opt/teaport/bin/voxtral", "--help"]
+
+
+# ------------------------------------------------------------------ check, before a run changes anything
+
+def test_check_writes_nothing(tmp_path):
+    box = _box(tmp_path)
+    f = tmp_path / "k.json"
+    f.write_text(json.dumps(_doc("commercial", lid="TS-2026-0042")))
+    assert lk.main(["check", "--file", str(f)], box=box) == 0
+    assert not os.path.exists(box.license_path)
+    assert not [n for n in os.listdir(os.path.dirname(box.license_path)) if n.startswith(".")]
+    f.write_text(json.dumps(_doc("commercial", device=OTHER_DEVICE)))
+    assert lk.main(["check", "--file", str(f)], box=box) == 2
+
+    def old_engine(box, argv):
+        return 0, "Usage: voxtral\n", ""
+    assert lk.main(["check", "--file", str(f)], box=_box(tmp_path / "o", engine=old_engine)) == lk.CANNOT_CHECK_EXIT
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
