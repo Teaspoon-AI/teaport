@@ -861,3 +861,57 @@ msgstr "Teaport konnte deine Anmeldung nicht erstellen. Versuch es noch einmal."
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport konnte deine Anmeldung nicht erstellen. Du kannst dich jetzt verbinden und die Anmeldung später in den Einstellungen erstellen."
 
+# The owner's license (#465): the setup page's step and the Settings card (owner_license.py).
+msgid "Read the license"
+msgstr "Lies die Lizenz"
+
+msgid "Teaport's speech engine comes with the Teaport Engine License. Read it, then accept it to finish setting up Teaport."
+msgstr "Die Sprach-Engine von Teaport kommt mit der Teaport Engine License. Lies sie und akzeptiere sie, um die Einrichtung von Teaport abzuschließen."
+
+msgid "Your email address"
+msgstr "Deine E-Mail-Adresse"
+
+msgid "Teaspoon AI records who accepted the license, with this address."
+msgstr "Teaspoon AI speichert mit dieser Adresse, wer die Lizenz akzeptiert hat."
+
+msgid "I have read the Teaport Engine License and I accept it."
+msgstr "Ich habe die Teaport Engine License gelesen und akzeptiere sie."
+
+msgid "I accept"
+msgstr "Ich akzeptiere"
+
+msgid "Recording your acceptance…"
+msgstr "Deine Zustimmung wird gespeichert…"
+
+msgid "Thank you. Your acceptance of the license is recorded."
+msgstr "Danke. Deine Zustimmung zur Lizenz ist gespeichert."
+
+msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
+msgstr "Danke. Teaport meldet deine Zustimmung an Teaspoon AI, sobald es online ist."
+
+msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "Du liest und akzeptierst die Teaport Engine License in den Einstellungen, sobald Teaport online ist."
+
+msgid "Tick the box to accept the license."
+msgstr "Setze das Häkchen, um die Lizenz zu akzeptieren."
+
+msgid "Enter your email address."
+msgstr "Gib deine E-Mail-Adresse ein."
+
+msgid "The license is already accepted on this Teaport."
+msgstr "Die Lizenz ist auf diesem Teaport schon akzeptiert."
+
+msgid "Accepting the license isn't available on this Teaport."
+msgstr "Die Lizenz kann auf diesem Teaport nicht akzeptiert werden."
+
+msgid "The license changed while you were reading it. Read it again."
+msgstr "Die Lizenz hat sich geändert, während du sie gelesen hast. Lies sie noch einmal."
+
+msgid "Teaport can't show the license right now. Try again once it's online."
+msgstr "Teaport kann die Lizenz gerade nicht anzeigen. Versuch es noch einmal, sobald es online ist."
+
+msgid "Teaspoon AI didn't take this acceptance. Read the license again and accept it."
+msgstr "Teaspoon AI hat diese Zustimmung nicht angenommen. Lies die Lizenz noch einmal und akzeptiere sie."
+
+msgid "Teaport couldn't record your acceptance. Try again."
+msgstr "Teaport konnte deine Zustimmung nicht speichern. Versuch es noch einmal."

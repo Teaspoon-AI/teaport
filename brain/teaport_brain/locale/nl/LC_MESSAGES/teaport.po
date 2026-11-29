@@ -861,3 +861,57 @@ msgstr "Teaport kon je login niet aanmaken. Probeer het opnieuw."
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport kon je login niet aanmaken. Je kunt nu verbinding maken en je login later aanmaken in Instellingen."
 
+# The owner's license (#465): the setup page's step and the Settings card (owner_license.py).
+msgid "Read the license"
+msgstr "Lees de licentie"
+
+msgid "Teaport's speech engine comes with the Teaport Engine License. Read it, then accept it to finish setting up Teaport."
+msgstr "De spraakengine van Teaport wordt geleverd met de Teaport Engine License. Lees die en accepteer die om het instellen van Teaport af te ronden."
+
+msgid "Your email address"
+msgstr "Je e-mailadres"
+
+msgid "Teaspoon AI records who accepted the license, with this address."
+msgstr "Teaspoon AI legt met dit adres vast wie de licentie heeft geaccepteerd."
+
+msgid "I have read the Teaport Engine License and I accept it."
+msgstr "Ik heb de Teaport Engine License gelezen en ga ermee akkoord."
+
+msgid "I accept"
+msgstr "Ik ga akkoord"
+
+msgid "Recording your acceptance…"
+msgstr "Je akkoord wordt vastgelegd…"
+
+msgid "Thank you. Your acceptance of the license is recorded."
+msgstr "Bedankt. Je akkoord met de licentie is vastgelegd."
+
+msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
+msgstr "Bedankt. Teaport legt je akkoord bij Teaspoon AI vast zodra Teaport online is."
+
+msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "Je leest en accepteert de Teaport Engine License in Instellingen zodra Teaport online is."
+
+msgid "Tick the box to accept the license."
+msgstr "Vink het vakje aan om de licentie te accepteren."
+
+msgid "Enter your email address."
+msgstr "Vul je e-mailadres in."
+
+msgid "The license is already accepted on this Teaport."
+msgstr "De licentie is op deze Teaport al geaccepteerd."
+
+msgid "Accepting the license isn't available on this Teaport."
+msgstr "De licentie accepteren is op deze Teaport niet beschikbaar."
+
+msgid "The license changed while you were reading it. Read it again."
+msgstr "De licentie is veranderd terwijl je die las. Lees die opnieuw."
+
+msgid "Teaport can't show the license right now. Try again once it's online."
+msgstr "Teaport kan de licentie nu niet tonen. Probeer het opnieuw zodra Teaport online is."
+
+msgid "Teaspoon AI didn't take this acceptance. Read the license again and accept it."
+msgstr "Teaspoon AI heeft dit akkoord niet aangenomen. Lees de licentie opnieuw en accepteer die."
+
+msgid "Teaport couldn't record your acceptance. Try again."
+msgstr "Teaport kon je akkoord niet vastleggen. Probeer het opnieuw."

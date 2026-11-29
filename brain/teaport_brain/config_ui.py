@@ -13,6 +13,10 @@ runs, this is a static file and a few file reads.
     POST /api/restart        {unit} — deferred restart through config_apply
     GET  /api/login          whether the owner's login is pending (#421), and its words
     POST /api/login          {password, again} — creates it, through owner_login
+    GET  /api/eula           whether the owner's license step is pending (#465), the
+                             license's text, and the step's words
+    POST /api/eula           {email, accept, eula_sha256} — the owner accepts it, through
+                             owner_license
     GET  /licenses           the open-source licenses page (static/licenses.html); its data is
                              GET /api/licenses and GET /api/licenses/{package} (licenses.py)
 
@@ -910,6 +914,63 @@ async def login_create(request: Request):
     t = _reader(request)
     msgid = owner_login.TEXT["created"] if ok else owner_login.WHY[why]
     return {"ok": ok, "why": why or None, "message": owner_login.say(t, msgid)}
+
+
+# ------------------------------------------------------------------ the owner's license
+# The "Read the license" card (#465), beside "Create your login": offered while setup is
+# unfinished on a box provisioning marked for it and nobody has accepted the license there
+# yet, for an owner whose box got online without the setup page (or whose setup page had no
+# copy of the license to show). Setup finishes only once it is accepted; nothing else on
+# the box waits for it (the engine runs under the box's appliance key). The recording is
+# owner_license's, through license_accept and license_link as root; the email goes there
+# and nowhere else (no log line, no answer).
+
+
+def _owner_license():
+    """Replaced in tests."""
+    from teaport_brain import owner_license
+    return owner_license.License()
+
+
+@router.get("/api/eula")
+async def eula_state(request: Request):
+    """Whether the card is offered, the license's text when it is, and the card's words in
+    the reader's language. The text is the helper's (the channel's manifest, checked)."""
+    from teaport_brain import owner_license
+    _authorize(request)
+    t = _reader(request)
+    lic = _owner_license()
+    state = await asyncio.to_thread(lic.state)
+    doc = await asyncio.to_thread(lic.text) if state == owner_license.PENDING else None
+    return {"offered": state == owner_license.PENDING, "state": state,
+            "license": doc, "lang": t.lang.replace("_", "-"), "dir": t.dir,
+            "text": {k: owner_license.say(t, v) for k, v in owner_license.TEXT.items()},
+            "why_unavailable": (owner_license.say(t, owner_license.WHY["unavailable"])
+                                if state == owner_license.PENDING and doc is None else None)}
+
+
+@router.post("/api/eula")
+async def eula_accept(request: Request):
+    """{email, accept: true, eula_sha256 (of the text shown)}: the owner's acceptance,
+    recorded (or queued) and linked. {ok, why, state, message}: a refusal is a 200 with ok
+    false, as the card shows it in place."""
+    from teaport_brain import owner_license
+    _authorize(request)
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="the request is not JSON") from None
+    if not isinstance(body, dict) or not isinstance(body.get("email"), str) \
+            or not isinstance(body.get("eula_sha256"), str):
+        raise HTTPException(status_code=400, detail="email and eula_sha256 must be text")
+    ok, why = await asyncio.to_thread(_owner_license().accept, body["email"], body["eula_sha256"],
+                                      body.get("accept") is True)
+    logger.info("config: the owner's license acceptance " + (why if ok else f"not recorded ({why})")
+                + " from Settings")
+    t = _reader(request)
+    msgid = owner_license.TEXT[why] if ok else owner_license.WHY[why]
+    return {"ok": ok, "why": None if ok else why, "state": why if ok else None,
+            "message": owner_license.say(t, msgid)}
 
 
 @router.post("/api/restart")

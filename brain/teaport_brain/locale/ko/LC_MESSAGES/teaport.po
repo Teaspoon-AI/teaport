@@ -970,3 +970,57 @@ msgstr "Teaport가 로그인을 만들지 못했어요. 다시 시도해 주세�
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport가 로그인을 만들지 못했어요. 지금 연결하고 나중에 설정에서 로그인을 만들 수 있어요."
 
+# The owner's license (#465): the setup page's step and the Settings card (owner_license.py).
+msgid "Read the license"
+msgstr "라이선스 읽기"
+
+msgid "Teaport's speech engine comes with the Teaport Engine License. Read it, then accept it to finish setting up Teaport."
+msgstr "Teaport의 음성 엔진에는 Teaport Engine License가 함께 제공돼요. 읽고 동의하면 Teaport 설정이 끝나요."
+
+msgid "Your email address"
+msgstr "이메일 주소"
+
+msgid "Teaspoon AI records who accepted the license, with this address."
+msgstr "Teaspoon AI는 이 주소로 라이선스에 동의한 사람을 기록해요."
+
+msgid "I have read the Teaport Engine License and I accept it."
+msgstr "Teaport Engine License를 읽었고 이에 동의합니다."
+
+msgid "I accept"
+msgstr "동의합니다"
+
+msgid "Recording your acceptance…"
+msgstr "동의를 기록하고 있어요…"
+
+msgid "Thank you. Your acceptance of the license is recorded."
+msgstr "감사합니다. 라이선스 동의가 기록됐어요."
+
+msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
+msgstr "감사합니다. Teaport가 온라인이 되면 동의를 Teaspoon AI에 기록해요."
+
+msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "Teaport가 온라인이 되면 설정에서 Teaport Engine License를 읽고 동의하게 돼요."
+
+msgid "Tick the box to accept the license."
+msgstr "라이선스에 동의하려면 상자에 체크해 주세요."
+
+msgid "Enter your email address."
+msgstr "이메일 주소를 입력해 주세요."
+
+msgid "The license is already accepted on this Teaport."
+msgstr "이 Teaport에서는 이미 라이선스에 동의했어요."
+
+msgid "Accepting the license isn't available on this Teaport."
+msgstr "이 Teaport에서는 라이선스에 동의할 수 없어요."
+
+msgid "The license changed while you were reading it. Read it again."
+msgstr "읽는 동안 라이선스가 바뀌었어요. 다시 읽어 주세요."
+
+msgid "Teaport can't show the license right now. Try again once it's online."
+msgstr "Teaport가 지금은 라이선스를 보여 줄 수 없어요. 온라인이 된 뒤 다시 시도해 주세요."
+
+msgid "Teaspoon AI didn't take this acceptance. Read the license again and accept it."
+msgstr "Teaspoon AI가 이 동의를 받지 않았어요. 라이선스를 다시 읽고 동의해 주세요."
+
+msgid "Teaport couldn't record your acceptance. Try again."
+msgstr "Teaport가 동의를 기록하지 못했어요. 다시 시도해 주세요."

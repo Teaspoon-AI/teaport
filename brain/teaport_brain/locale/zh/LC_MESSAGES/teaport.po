@@ -861,3 +861,57 @@ msgstr "Teaport 没能创建你的登录账户。请再试一次。"
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport 没能创建你的登录账户。你可以先连接，以后再到设置中创建。"
 
+# The owner's license (#465): the setup page's step and the Settings card (owner_license.py).
+msgid "Read the license"
+msgstr "阅读许可协议"
+
+msgid "Teaport's speech engine comes with the Teaport Engine License. Read it, then accept it to finish setting up Teaport."
+msgstr "Teaport 的语音引擎附带 Teaport Engine License。请阅读并接受它，以完成 Teaport 的设置。"
+
+msgid "Your email address"
+msgstr "你的电子邮件地址"
+
+msgid "Teaspoon AI records who accepted the license, with this address."
+msgstr "Teaspoon AI 会用这个地址记录是谁接受了许可协议。"
+
+msgid "I have read the Teaport Engine License and I accept it."
+msgstr "我已阅读并接受 Teaport Engine License。"
+
+msgid "I accept"
+msgstr "我接受"
+
+msgid "Recording your acceptance…"
+msgstr "正在记录你的接受…"
+
+msgid "Thank you. Your acceptance of the license is recorded."
+msgstr "谢谢。你对许可协议的接受已记录。"
+
+msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
+msgstr "谢谢。Teaport 联网后会将你的接受记录到 Teaspoon AI。"
+
+msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "Teaport 联网后，你可以在设置中阅读并接受 Teaport Engine License。"
+
+msgid "Tick the box to accept the license."
+msgstr "勾选方框以接受许可协议。"
+
+msgid "Enter your email address."
+msgstr "请输入你的电子邮件地址。"
+
+msgid "The license is already accepted on this Teaport."
+msgstr "这台 Teaport 上已接受过许可协议。"
+
+msgid "Accepting the license isn't available on this Teaport."
+msgstr "这台 Teaport 上无法接受许可协议。"
+
+msgid "The license changed while you were reading it. Read it again."
+msgstr "你阅读期间许可协议有了变化。请重新阅读。"
+
+msgid "Teaport can't show the license right now. Try again once it's online."
+msgstr "Teaport 现在无法显示许可协议。请在联网后重试。"
+
+msgid "Teaspoon AI didn't take this acceptance. Read the license again and accept it."
+msgstr "Teaspoon AI 没有接收这次接受。请重新阅读许可协议并接受。"
+
+msgid "Teaport couldn't record your acceptance. Try again."
+msgstr "Teaport 没能记录你的接受。请再试一次。"

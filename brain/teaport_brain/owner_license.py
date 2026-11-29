@@ -1,0 +1,130 @@
+#
+# teaport — the owner accepts the Teaport Engine License at setup (#465), from the run
+# user's side: what the setup page (wifi_setup.py, offline) and Settings (config_ui.py,
+# online) share -- whether the step is offered, the license's text, accepting it, and the
+# words the owner reads about it.
+#
+# The recording is license_accept.py's, as root, behind its sudoers line: it takes the
+# owner's email, makes POST /api/accept itself (or queues it, offline) and records the id
+# the license server returns. Then license_link.py, the same way, puts that acceptance on
+# the box's appliance key. The run user is the agent's: it may ask, never decide, and it
+# never names an acceptance. The email goes to the helper and nowhere else (no log line, no
+# answer). Only setup is held up until the owner accepts: the engine runs all the while,
+# under the appliance key the box shipped with (#474, the owner's decision 2026-11-28).
+# No Pipecat import: the setup unit runs this alone on a box short of memory.
+#
+from teaport_brain import license_accept, license_link, root_helper
+from teaport_brain.i18n import N_
+
+# The root-owned copies the sudoers lines name (packaging/deb/sudoers-sync).
+ACCEPT_HELPER = "/usr/lib/teaport/license_accept.py"
+LINK_HELPER = "/usr/lib/teaport/license_link.py"
+# Each helper's longest path: a manifest, the text and the POST, each to its own limit,
+# and a margin for python's start.
+HELPER_SECS = 3 * license_accept.NET_SECS + 15
+HELPER_STOP_SECS = 10
+PENDING, QUEUED, RECORDED, NOT_OFFERED = (license_accept.PENDING, license_accept.QUEUED,
+                                          license_accept.RECORDED, license_accept.NOT_OFFERED)
+# Why an acceptance did not happen, beyond the helper's codes: the box was not ticked.
+UNTICKED = "unticked"
+
+# What the owner reads, in their language (say()).
+TEXT = {
+    "title": N_("Read the license"),
+    "intro": N_("Teaport's speech engine comes with the Teaport Engine License. Read it, "
+                "then accept it to finish setting up Teaport."),
+    "email": N_("Your email address"),
+    "email_note": N_("Teaspoon AI records who accepted the license, with this address."),
+    "tick": N_("I have read the Teaport Engine License and I accept it."),
+    "accept": N_("I accept"),
+    "accepting": N_("Recording your acceptance…"),
+    "recorded": N_("Thank you. Your acceptance of the license is recorded."),
+    "queued": N_("Thank you. Teaport records your acceptance with Teaspoon AI once it's online."),
+    # The setup page, offline, on a box that has no copy of the license yet.
+    "later": N_("You'll read and accept the Teaport Engine License in Settings once Teaport "
+                "is online."),
+}
+WHY = {
+    UNTICKED: N_("Tick the box to accept the license."),
+    license_accept.EMAIL_BAD: N_("Enter your email address."),
+    license_accept.ACCEPTED: N_("The license is already accepted on this Teaport."),
+    license_accept.NOT_OFFERED: N_("Accepting the license isn't available on this Teaport."),
+    license_accept.CHANGED: N_("The license changed while you were reading it. Read it again."),
+    license_accept.UNAVAILABLE: N_("Teaport can't show the license right now. Try again "
+                                   "once it's online."),
+    license_accept.DROPPED: N_("Teaspoon AI didn't take this acceptance. Read the license "
+                               "again and accept it."),
+    license_accept.FAILED: N_("Teaport couldn't record your acceptance. Try again."),
+    license_accept.REFUSED: N_("Teaport couldn't record your acceptance. Try again."),
+}
+
+
+def say(t, msgid: str) -> str:
+    """`msgid` (one of TEXT's or WHY's) in t's language."""
+    return t._(msgid)
+
+
+def sudo_helper(helper: str, verb: str, req: dict) -> dict:
+    return root_helper.call(helper, verb, req, timeout=HELPER_SECS,
+                            stop_secs=HELPER_STOP_SECS, name="the license helper")
+
+
+class License:
+    """The owner's acceptance. `accept_helper` and `link_helper` (verb, req) -> reply are
+    injectable; given `box` (and `link_box`, tests), the requests run in-process through
+    the helpers' handle()."""
+
+    def __init__(self, accept_helper=None, link_helper=None, box=None, link_box=None):
+        if accept_helper is None:
+            accept_helper = (self._in_process(license_accept, box) if box is not None
+                             else lambda verb, req: sudo_helper(ACCEPT_HELPER, verb, req))
+        if link_helper is None:
+            link_helper = (self._in_process(license_link, link_box) if link_box is not None
+                           else lambda verb, req: sudo_helper(LINK_HELPER, verb, req))
+        self._accept, self._link = accept_helper, link_helper
+
+    @staticmethod
+    def _in_process(module, box):
+        def call(verb: str, req: dict) -> dict:
+            try:
+                return module.handle(box, verb, req)
+            except module.Refused as e:
+                return {"ok": False, "err": str(e), "why": e.why}
+        return call
+
+    def state(self) -> str:
+        """PENDING, QUEUED, RECORDED or NOT_OFFERED. A helper that cannot answer (no sudoers
+        line, an install without it) offers nothing: the step is only shown when it can work."""
+        state = self._accept("status", {}).get("state")
+        return state if state in (PENDING, QUEUED, RECORDED) else NOT_OFFERED
+
+    def pending(self) -> bool:
+        return self.state() == PENDING
+
+    def text(self) -> dict | None:
+        """{version, sha256, text} of the license to accept now, or None (no copy on the box
+        and no way to fetch one, or nothing offered)."""
+        r = self._accept("text", {})
+        if isinstance(r.get("text"), str) and isinstance(r.get("sha256"), str):
+            return {"version": r.get("version"), "sha256": r["sha256"], "text": r["text"]}
+        return None
+
+    def accept(self, email: str, sha256: str, ticked: bool) -> tuple[bool, str]:
+        """(True, QUEUED or RECORDED) once the acceptance is on the box, else (False, a WHY
+        code). Recorded: linked to the box's key at once (link(); a link that fails is
+        retried by the timer, and never undoes the acceptance)."""
+        if not ticked:
+            return False, UNTICKED
+        if not isinstance(email, str) or not license_accept.EMAIL.match(email.strip()):
+            return False, license_accept.EMAIL_BAD
+        r = self._accept("accept", {"email": email.strip(), "eula_sha256": sha256})
+        if r.get("ok") is True and r.get("state") in (QUEUED, RECORDED):
+            if r["state"] == RECORDED:
+                self.link()
+            return True, r["state"]
+        why = r.get("why")
+        return False, why if why in WHY else license_accept.FAILED
+
+    def link(self) -> bool:
+        """The recorded acceptance on the box's key, through the link helper: whether it is."""
+        return self._link("link", {}).get("linked") is True

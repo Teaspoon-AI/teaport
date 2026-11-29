@@ -451,16 +451,17 @@ class FakeAvahi:
 
 
 def _run_setup(nm, minutes=1.0, post=None, screen=None, ssid="teaport-9e35", avahi=None,
-               lang=None, page_lang=None, login=None, pages=None):
+               lang=None, page_lang=None, login=None, pages=None, license=None):
     """Run a Setup in a thread on a free port; post(form) each time the AP comes up. The
     page is bound to 127.0.0.1 here (on the box: wifi.AP_ADDRESS). The return code is
     the exception instead when the run raised one. `lang`: the language the brain handed
     over (an i18n.T); `page_lang`: the page's, posted as its form does (?lang=). `login`:
     the owner's login (an owner_login.Login); `pages`: a list the pages served (the setup
-    page before each post, then its answer) are appended to."""
+    page before each post, then its answer) are appended to; `license`: the owner's
+    license step (an owner_license.License)."""
     status = _Recorded(tempdir())
     setup = ws.Setup(nm, status, port=0, minutes=minutes, screen=screen, bind="127.0.0.1",
-                     lang=lang, login=login)
+                     lang=lang, login=login, license=license)
     _no_avahi(setup, avahi)
     result = {}
 

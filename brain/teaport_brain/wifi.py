@@ -274,7 +274,7 @@ p{color:var(--muted);margin:0 0 16px}
 .net{display:flex;align-items:center;gap:12px;padding:12px 14px;background:var(--surface);
 border:1px solid var(--border-strong);border-radius:var(--radius);margin:8px 0;cursor:pointer}
 .net span{flex:1;overflow-wrap:anywhere}.net small{color:var(--faint)}
-input[type=text],input[type=password]{width:100%;box-sizing:border-box;height:48px;padding:0 14px;
+input[type=text],input[type=password],input[type=email]{width:100%;box-sizing:border-box;height:48px;padding:0 14px;
 border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--surface);color:inherit;font:inherit}
 label.f{display:block;margin:18px 0 6px;font-weight:600}
 button{margin-top:20px;width:100%;height:48px;border:0;border-radius:var(--radius);
@@ -286,6 +286,12 @@ details.acct p{margin:8px 0 0}
 .login{margin:26px 0 0}.login h2{font-size:20px;line-height:1.3;margin:0 0 4px}
 .login p{margin:0}.login p.hint{margin:8px 0 0;color:var(--faint);font-size:14px}
 .show{display:flex;gap:8px;align-items:center;color:var(--muted);margin-top:8px}
+.eula{margin:26px 0 0}.eula h2{font-size:20px;line-height:1.3;margin:0 0 4px}
+.eula p{margin:0}.eula p.hint{margin:8px 0 0;color:var(--faint);font-size:14px}
+.eula pre{max-height:16rem;overflow:auto;margin:12px 0 0;padding:10px 12px;white-space:pre-wrap;
+overflow-wrap:anywhere;font-size:13px;line-height:1.5;background:var(--surface);
+border:1px solid var(--border-strong);border-radius:var(--radius)}
+.eula .show{align-items:flex-start;color:var(--text)}
 /* The phone's own fonts, per script: the page sets lang, and a Han character must be
    drawn in the Japanese, Chinese or Korean form its reader expects (one code point,
    three glyph styles). Each list names the platform fonts (iOS/macOS, Android = Noto,

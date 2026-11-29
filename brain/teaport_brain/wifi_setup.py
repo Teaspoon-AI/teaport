@@ -49,6 +49,16 @@
 #      which also defeats DNS rebinding -- NM's dnsmasq answers every name with the box),
 #      a post must come from the page itself (Handler._cross_site), and a second tap
 #      while the first is under way gets the first one's answer, not an error.
+#      Beside it, on a box provisioning marked for it, a "Read the license" step (#465):
+#      the Teaport Engine License's whole text, the owner's email and a box to tick
+#      (owner_license.py). Required while setup is unfinished and nobody has accepted the
+#      license there, as the login is: the join waits for it, as setup can finish only once
+#      it is accepted. It needs no internet either: the acceptance is recorded with Teaspoon
+#      AI once the box is online (license_accept.py's queue, sent as root), so it is taken
+#      as the form arrives, before the join; one the helper refuses brings the page back
+#      with the reason and no join. A box with no copy of the license to show (and no
+#      internet to fetch one) says the license comes in Settings once it is online, and
+#      joins without it. Only setup waits: the engine runs all the while.
 #   5. ten minutes without success, or the unit stopped (a spoken "cancel", SIGTERM):
 #      the access point goes down, a half-done join is undone, and the connection the
 #      box had before is brought back up.
@@ -91,7 +101,8 @@ import urllib.parse
 import ipaddress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from teaport_brain import ai_account, conversation_log, display, i18n, owner_login
+from teaport_brain import ai_account, conversation_log, display, i18n, owner_license, owner_login
+from teaport_brain import license_accept
 from teaport_brain.i18n import N_
 from teaport_brain.settings import setting, state_dir
 from teaport_brain.wifi import AP_ADDRESS, AP_PREFIX, CONNECT_WAIT_SECS, NM, PAGE_CSS, logo_html
@@ -290,6 +301,7 @@ PAGE = """<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="ut
 <label class="f" for="pw">{password}</label>
 <input type="password" id="pw" name="password" autocomplete="off" autocapitalize="none" spellcheck="false">
 <label class="show"><input type="checkbox" onclick="pw.type=this.checked?'text':'password'"> {show}</label>
+{eula}
 {login}
 {account}
 <button type="submit">{connect}</button>
@@ -376,11 +388,45 @@ def render_login(t: i18n.T, required: bool = True) -> str:
             + f'<p class="hint">{say("rule")}</p></div>')
 
 
+def render_eula(t: i18n.T, doc: dict | None) -> str:
+    """The "Read the license" step (#465): the license's whole text (`doc`, {version,
+    sha256, text}: as published, in English), the owner's email and the box to tick, all
+    required, and the text's SHA-256, so the acceptance is of what was shown. With no `doc`
+    (no copy on the box, no internet), the line that it comes in Settings later."""
+    def say(key):
+        return html.escape(owner_license.say(t, owner_license.TEXT[key]))
+    if doc is None:
+        return f'<div class="eula"><h2>{say("title")}</h2><p class="hint">{say("later")}</p></div>'
+    return (f'<div class="eula"><h2>{say("title")}</h2><p>{say("intro")}</p>'
+            f'<pre lang="en" dir="ltr" tabindex="0">{html.escape(doc["text"])}</pre>'
+            f'<label class="f" for="eula_email">{say("email")}</label>'
+            '<input type="email" id="eula_email" name="eula_email" autocomplete="email" '
+            'autocapitalize="none" spellcheck="false" required maxlength="254">'
+            f'<p class="hint">{say("email_note")}</p>'
+            f'<label class="show"><input type="checkbox" name="eula_accept" value="yes" required> '
+            f'<span>{say("tick")}</span></label>'
+            f'<input type="hidden" name="eula_sha256" value="{html.escape(doc["sha256"], quote=True)}"></div>')
+
+
+def parse_eula(body: bytes) -> tuple[str, bool, str]:
+    """(email, ticked, the SHA-256 of the text shown) from the posted form."""
+    form = urllib.parse.parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+    return ((form.get("eula_email") or [""])[0], (form.get("eula_accept") or [""])[0] == "yes",
+            (form.get("eula_sha256") or [""])[0])
+
+
+# The license step's place on the page (render_page's `eula`): not offered.
+NO_EULA = object()
+
+
 def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
-                account: bool = False, login: bool = False, login_required: bool = True) -> str:
+                account: bool = False, login: bool = False, login_required: bool = True,
+                eula=NO_EULA) -> str:
     """The page, in t's language. `error` is already in that language. `account`: the AI
     account step is offered (the box's endpoint is OpenRouter's: main). `login`: the
-    "Create your login" step is (a login is pending here: Setup.login_offered)."""
+    "Create your login" step is (a login is pending here: Setup.login_offered). `eula`: the
+    "Read the license" step's text (render_eula), None for its line that it comes later,
+    NO_EULA for no step."""
     t = t or i18n.get(i18n.SOURCE_LANG)
     rows = []
     for i, n in enumerate(networks):
@@ -406,6 +452,7 @@ def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
         show=html.escape(t._("Show password")),
         connect=html.escape(t._("Connect")),
         login=render_login(t, login_required) if login else "",
+        eula="" if eula is NO_EULA else render_eula(t, eula),
         account=render_account(t) if account else "")
 
 
@@ -583,7 +630,8 @@ class Setup:
     def __init__(self, nm: NM, status: Status, port: int = PAGE_PORT, minutes: float = MINUTES,
                  bind: str | None = None, screen: display.Screen | None = None,
                  account: str | None = None, lang: i18n.T | None = None,
-                 login: owner_login.Login | None = None):
+                 login: owner_login.Login | None = None,
+                 license: owner_license.License | None = None):
         self.nm, self.status, self.port = nm, status, port
         self.screen = screen
         # The language of whoever reads the screen (_text): the voice's to begin with
@@ -603,6 +651,13 @@ class Setup:
         self.login_offered = False
         # A create failed for the system's reason in this run: the step may be left empty.
         self.login_skippable = False
+        # The owner's license (#465): asked once, as the run begins (_run), whether the step
+        # is pending here, and the text to show (None: no copy, and no internet). Only an
+        # acceptance from this page changes that (or one made elsewhere meanwhile, which
+        # the helper's refusal says, and which takes the step away).
+        self.license = license
+        self.license_offered = False
+        self.license_doc: dict | None = None
         # Held by the post that is creating the login or asking for the join: a second
         # one (a second tap) meanwhile is answered as the first will be, never as an error.
         self.posting = threading.Lock()
@@ -751,6 +806,10 @@ class Setup:
                     return (lambda t: setup.page(said(t), t)), False
                 if error:
                     return page(lambda t: t._(error))
+                if setup.license_offered and setup.license_doc is not None:   # required
+                    why = setup.accept_license(*parse_eula(body))
+                    if why:
+                        return page(lambda t: owner_license.say(t, owner_license.WHY[why]))
                 made = False
                 login_password, login_again = parse_login(body)
                 skipped = setup.login_skippable and not (login_password.reveal() or login_again.reveal())
@@ -778,7 +837,21 @@ class Setup:
     def page(self, error: str, t: i18n.T) -> str:
         """The setup page as this run offers it, `error` (in t's language) on top."""
         return render_page(self.networks, error, t, account=self.account is not None,
-                           login=self.login_offered, login_required=not self.login_skippable)
+                           login=self.login_offered, login_required=not self.login_skippable,
+                           eula=self.license_doc if self.license_offered else NO_EULA)
+
+    def accept_license(self, email: str, ticked: bool, sha256: str) -> str:
+        """The owner's acceptance from the page's step: "" once it is on the box (queued
+        until the box is online, or recorded), else the WHY code. One made elsewhere
+        meanwhile, or a step no longer offered, takes the step off the page; a license that
+        changed meanwhile shows the new text. Logged by outcome only: the email stays here."""
+        ok, why = self.license.accept(email, sha256, ticked)
+        if ok or why in (license_accept.ACCEPTED, license_accept.NOT_OFFERED):
+            self.license_offered = False
+        elif why in (license_accept.CHANGED, license_accept.DROPPED):
+            self.license_doc = self.license.text()
+        log("the owner's license acceptance: " + (why if ok else f"not recorded ({why})"))
+        return "" if ok else why
 
     def create_login(self, password: owner_login.Secret, again: owner_login.Secret) -> str:
         """The owner's login from the page's two passwords: "" once it exists, else the
@@ -939,6 +1012,8 @@ class Setup:
     def _run(self, dev: str, ssid: str, password: str) -> int:
         self.status.set("scanning")
         self.login_offered = self.login is not None and self.login.pending()
+        self.license_offered = self.license is not None and self.license.pending()
+        self.license_doc = self.license.text() if self.license_offered else None
         self.networks = [n for n in self.nm.scan(dev) if n["ssid"] != ssid]
         log(f"{len(self.networks)} networks in range; previous connection: "
             f"{self.previous['name'] if self.previous else 'none'}")
@@ -1064,7 +1139,7 @@ def main(argv=None) -> int:
     setup = Setup(nm, status, port=args.port, minutes=args.minutes,
                   screen=display.Screen("wifi-setup"),
                   account=base_url if ai_account.is_openrouter(base_url) else None,
-                  lang=lang, login=owner_login.Login())
+                  lang=lang, login=owner_login.Login(), license=owner_license.License())
     signal.signal(signal.SIGTERM, _on_sigterm)
     return setup.run(ssid, password)
 
