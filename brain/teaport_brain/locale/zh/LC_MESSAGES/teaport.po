@@ -942,3 +942,6 @@ msgstr "请选择 Teaport 是个人使用还是企业使用。"
 
 msgid "Teaport is busy recording an acceptance. Try again in a moment."
 msgstr "Teaport 正在记录一项接受。请稍后再试。"
+
+msgid "This Teaport's license link was lost: its license key was linked with a copy of the Teaport's secret. Contact Teaspoon AI support to get it back."
+msgstr "这台 Teaport 的许可链接已丢失：有人用 Teaport 密钥的副本链接了它的许可证密钥。请联系 Teaspoon AI 支持以找回。"

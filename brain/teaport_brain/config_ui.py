@@ -958,7 +958,10 @@ async def eula_state(request: Request):
     words = {k: owner_license.say(t, v) for k, v in owner_license.TEXT.items() if k != "accepted_as"}
     if accepted:
         words["accepted_as"] = owner_license.say(t, owner_license.TEXT["accepted_as"], email=accepted["email"])
-    return {"offered": state == owner_license.PENDING, "state": state, "accepted": accepted,
+    lost = await asyncio.to_thread(lic.link_lost)
+    if lost:
+        words["link_lost"] = owner_license.say(t, owner_license.TEXT["link_lost"])
+    return {"offered": state == owner_license.PENDING, "state": state, "accepted": accepted, "link_lost": lost,
             "license": doc, "lang": t.lang.replace("_", "-"), "dir": t.dir, "text": words,
             "why_unavailable": (owner_license.say(t, owner_license.WHY["unavailable"])
                                 if wanted and doc is None else None)}

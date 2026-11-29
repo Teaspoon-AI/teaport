@@ -470,11 +470,13 @@ def linked(box: Box, aid: str) -> bool:
 
 
 def state(box: Box) -> str:
+    """QUEUED while an acceptance waits to be sent during setup, even one in place of the
+    record (the newer one), else RECORDED, PENDING or NOT_OFFERED."""
+    if box.gate.present() and _read_json(box.queue):
+        return QUEUED
     if recorded(box):
         return RECORDED
-    if not box.gate.present():
-        return NOT_OFFERED
-    return QUEUED if _read_json(box.queue) else PENDING
+    return PENDING if box.gate.present() else NOT_OFFERED
 
 
 def open_to(box: Box) -> bool:
@@ -559,7 +561,7 @@ def send(box: Box) -> str:
                "email": q["email"], "use": "personal", "owner_use": q.get("owner_use"),
                "channel": q["channel"]}
         # The record first, then the queue: a cut between the two leaves both, and the next
-        # flush finds the record and drops the queue (recorded() wins in state()).
+        # flush sends the queue again, which its request_id makes the same acceptance.
         write_file(box.record, (json.dumps(rec) + "\n").encode(), 0o600)
         _remove(box.queue)
         return RECORDED
@@ -606,11 +608,11 @@ def accept(box: Box, req: dict) -> dict:
              "sha256": eula["sha256"], "owner_use": req["owner_use"], "device_id": device_id(box),
              "installer": installer(box), "request_id": box.token(),
              "queued_at": int(box.now())}
-        # Replaced (checked above: this helper's own, and not linked): the queue takes its
-        # place, and the record goes once the new one is sent (send() writes it over).
+        # Replaced (checked above): the queue takes its place, and the record stays until the
+        # new one is recorded (send() writes it over then): a send that fails, waits or is
+        # dropped leaves the box's receipt as it was, which install.sh and `teaport update`
+        # get their tokens with.
         write_file(box.queue, (json.dumps(q) + "\n").encode(), 0o600)
-        if replace and recorded(box):
-            _remove(box.record)
         got = send(box)
         if got == QUEUED and not box.gate.present():
             # An administrator's, after setup: no timer sends a queue then (flush()), so it

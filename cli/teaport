@@ -231,6 +231,23 @@ confvals()  { sed -nE "s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*//p" "$1" 2>/de
 # ---- status ----------------------------------------------------------------
 svc_line()  { local st; st="$(active "$1")"; local col="$RED"; [ "$st" = active ] && col="$GREEN"; printf '  %-28s %s\n' "$1" "$(c "$col" "$st")"; }
 port_line() { if listening "$1"; then printf '  %-28s %s\n' "port :$1 ($2)" "$(c "$GREEN" listening)"; else printf '  %-28s %s\n' "port :$1 ($2)" "$(c "$RED" 'not listening')"; fi; }
+# license_link_line -- the owner's link of the box's license key (#465), as its root helper
+# (license_link.py status, through its sudoers line) says it: a line only on a box that has
+# one, and LOST loudly: a copy of the box's secret took the link, and support gives it back.
+license_link_line() {
+  [ -f /usr/lib/teaport/license_link.py ] || return 0
+  local state
+  state="$(sudo -n /usr/bin/python3 /usr/lib/teaport/license_link.py status </dev/null 2>/dev/null \
+    | python3 -I -c 'import json,sys
+try: print(json.load(sys.stdin).get("state", ""))
+except Exception: print("")' 2>/dev/null)" || return 0
+  case "$state" in
+    linked)   printf '  %-28s %s\n' "license link" "linked to the box's owner" ;;
+    unlinked) printf '  %-28s %s\n' "license link" "not linked yet (the owner's setup links it)" ;;
+    lost)     printf '  %-28s %s\n' "license link" "LOST: its key was linked with a copy of the box's secret; contact Teaspoon AI support" ;;
+  esac
+}
+
 cmd_status() {
   echo "teaport — status"
   svc_line teaport-engine
@@ -246,6 +263,7 @@ cmd_status() {
   credit_line
   update_line
   agent_key_line
+  license_link_line
   port_line "$ENGINE_PORT" engine
   port_line "$BRAIN_PORT" "brain /talk"
   have free && printf '  %-28s %s\n' memory "$(free -h | awk 'NR==2{print $3" used, "$7" avail / "$2" total"}')"

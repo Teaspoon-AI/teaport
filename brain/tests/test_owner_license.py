@@ -54,6 +54,8 @@ def _license(tmp_path, online=True, gate=True, text_kept=True):
     links = []
 
     def link(verb, req):
+        if verb == "status":
+            return {"state": "unlinked"}
         links.append((verb, req))
         return {"ok": True, "linked": True, "changed": True}
     return owner_license.License(box=box, link_helper=link), box, server, links
@@ -440,6 +442,20 @@ def test_the_setup_page_shows_an_acceptance_made_first_and_takes_one_in_its_plac
     rc, _ = _run_setup(FakeNM([(True, "", "home")]), license=lic, pages=pages, post=[
         {"ssid": "home", "password": "homepass1", "eula_email": EMAIL, "eula_accept": "yes", "eula_sha256": SHA, "eula_use": "business"}])
     assert rc == 0 and json.loads(pathlib.Path(box.queue).read_text())["email"] == EMAIL
+
+
+def test_a_lost_license_link_is_said_on_the_card_and_the_page(settings, monkeypatch):
+    client, box, server, links, _ = settings
+    lost = owner_license.License(accept_helper=lambda verb, req: {"state": "not_offered"},
+                                 link_helper=lambda verb, req: {"state": "lost"} if verb == "status" else {})
+    monkeypatch.setattr(config_ui, "_owner_license", lambda: lost)
+    state = client.get("/api/eula", headers=H).json()
+    assert state["link_lost"] is True and "Contact Teaspoon AI support" in state["text"]["link_lost"]
+    page = html.unescape(ws.render_page([], "", EN, eula_lost=True))
+    assert "license link was lost" in page and "Contact Teaspoon AI support" in page
+    assert "license link was lost" not in html.unescape(ws.render_page([], "", EN))
+    cfg = (ROOT / "brain/teaport_brain/static/config.html").read_text()
+    assert "l.link_lost" in cfg and "T.link_lost" in cfg
 
 
 def test_the_page_draws_the_card_from_the_routes():

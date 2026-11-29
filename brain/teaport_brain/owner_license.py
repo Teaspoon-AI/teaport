@@ -54,6 +54,10 @@ TEXT = {
     "accepted_as": N_("The license is accepted as {email}."),
     "not_you": N_("Not you? Read the license and accept it again with your own email address."),
     "again": N_("Accept again"),
+    # The box's secret no longer links its key (license_link.LOST): someone linked it with a
+    # copy; support gives the owner a recovery code.
+    "link_lost": N_("This Teaport's license link was lost: its license key was linked with a copy "
+                    "of the Teaport's secret. Contact Teaspoon AI support to get it back."),
     # Settings' login card while the license waits (the login comes after it, as on the page).
     "login_first": N_("Accept the license first, then create your login."),
 }
@@ -154,6 +158,10 @@ class License:
             return True, r["state"]
         why = r.get("why")
         return False, why if why in WHY else license_accept.FAILED
+
+    def link_lost(self) -> bool:
+        """The box's secret linked once and no longer does (license_link.LOST)."""
+        return self._link("status", {}).get("state") == license_link.LOST
 
     def link(self) -> bool:
         """The recorded acceptance on the box's key, through the link helper: whether it is."""

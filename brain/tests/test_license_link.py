@@ -114,7 +114,7 @@ def test_it_links_the_acceptance_on_the_record_with_the_key_and_the_secret(tmp_p
     assert server.calls == [(f"{API}/license/link",
                              {"acceptance_id": AID, "license_id": LID, "device": DEVICE, "link_secret": SECRET})]
     done = json.loads(pathlib.Path(box.linked).read_text())
-    assert done == {"acceptance_id": AID, "license_id": LID, "linked": True, "at": 1764300000}
+    assert done == {"acceptance_id": AID, "license_id": LID, "linked": True, "worked": True, "at": 1764300000}
     assert os.stat(box.linked).st_mode & 0o777 == 0o600
     # Setup is finished: the marker is gone.
     assert not os.path.exists(box.gate.path)
@@ -420,6 +420,72 @@ def test_the_owner_holding_the_box_re_links_it_through_the_endpoint(tmp_path):
     box.caller = OWNER_UID
     assert _link(box) == {"ok": True, "linked": True, "changed": True}
     assert json.loads(pathlib.Path(box.linked).read_text())["acceptance_id"] == "TheRealOwner000000000001"
+
+
+def test_a_copy_that_took_the_link_makes_it_lost_and_said_and_a_recovery_code_takes_it_back(tmp_path):
+    server = Rotating()
+    box, _ = _box(tmp_path, server=server)
+    _link(box)                                        # the setup's link; someone with root copies it
+    copy = _secret(box)
+    # A copy holder links with it (rotating it away), and the box's next link gets 403.
+    server(None, {"link_secret": copy})
+    server(None, {"link_secret": server.current})
+    rec = json.loads(pathlib.Path(box.record).read_text())
+    rec["acceptance_id"] = "NewOwner0123456789abcdef"     # the new owner's setup
+    pathlib.Path(box.record).write_text(json.dumps(rec))
+    lines = []
+    assert _link(box, lines) == {"ok": False, "why": ll.LOST}
+    assert ll.handle(box, "status", {}) == {"state": ll.LOST}
+    assert "license link lost" in lines[-1] and "contact Teaspoon AI support" in lines[-1]
+    assert copy not in "\n".join(lines)
+    # Said, not silently remembered as a refusal: the timer says LOST, and asks nothing more.
+    n = len(server.calls)
+    assert _link(box) == {"ok": False, "why": ll.LOST} and len(server.calls) == n
+    # Support sets a recovery code; the owner types it, as their login (sudo, password).
+    code = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+    server.current, server.previous = code, None
+    box.caller = RUN_UID
+    with pytest.raises(ll.Refused):                       # never the run user's
+        ll.link(box, log=lambda line: None, recovery=code)
+    box.caller = OWNER_UID
+    assert ll.link(box, log=lambda line: None, recovery=code) == {"ok": True, "linked": True, "changed": True}
+    assert _secret(box) == server.current != code, "a fresh secret, the code never written"
+    assert ll.handle(box, "status", {}) == {"state": ll.LINKED}
+    # The copy links nothing now.
+    assert server(None, {"link_secret": copy})[0] == 403
+
+
+def test_a_refusal_of_a_secret_that_never_linked_is_not_lost(tmp_path):
+    box, server = _box(tmp_path, server=Server((403, {"error": "bad_link_secret"})))
+    assert _link(box) == {"ok": False, "why": "bad_link_secret"}
+    assert ll.handle(box, "status", {})["state"] == ll.UNLINKED
+
+
+@pytest.mark.parametrize("code", ["", "short", "x" * 43 + "\n", "!" * 43, SECRET + "A"])
+def test_a_recovery_code_that_is_not_one_is_refused_before_anything_is_sent(tmp_path, code):
+    box, server = _box(tmp_path, caller=OWNER_UID)
+    with pytest.raises(ll.Refused):
+        ll.link(box, log=lambda line: None, recovery=code)
+    assert server.calls == []
+
+
+def test_main_takes_the_recovery_code_at_its_prompt_never_its_arguments(monkeypatch, capsys, tmp_path):
+    server = Rotating()
+    box, _ = _box(tmp_path, server=server, caller=OWNER_UID)
+    code = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+    server.current = code
+    box.recovery_prompt = lambda: code + "\n"
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert ll.main(["link", "--recovery-code"], box=box) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out)["linked"] is True and code not in out.out + out.err
+    assert ll.main(["link", "--recovery-code", code], box=box) == 2   # never on the command line
+
+
+def test_a_waiting_acceptance_is_never_linked_as_the_one_it_replaces(tmp_path):
+    box, server = _box(tmp_path)
+    pathlib.Path(os.path.dirname(box.record), "eula-queued.json").write_text("{}")
+    assert _link(box) == {"ok": True, "linked": False, "why": ll.QUEUED} and server.calls == []
 
 
 # ------------------------------------------------------------------ main

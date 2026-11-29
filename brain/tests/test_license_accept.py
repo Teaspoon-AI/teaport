@@ -317,6 +317,29 @@ def test_for_the_run_user_not_you_lasts_as_long_as_the_login_is_to_make(tmp_path
     assert e.value.why == la.UNAVAILABLE and not os.path.exists(box.queue)
 
 
+@pytest.mark.parametrize("answer", [(503, {"error": "no_license"}), (429, {"error": "rate_limited"}), (0, {}),
+                                    (409, {"error": "eula_changed"})])
+def test_a_replace_that_is_not_recorded_leaves_the_receipt_as_it_was(tmp_path, answer):
+    # During setup (queued, or dropped) and after it (an administrator's): the record install.sh
+    # and `teaport update` get their tokens with is never removed before a new one is recorded.
+    for gate in (True, False):
+        box, server = _box(tmp_path / f"{gate}{answer[0]}", caller=ADMIN_UID)
+        _accept(box)
+        before = pathlib.Path(box.record).read_text()
+        if not gate:
+            os.unlink(box.gate.path)
+        if answer[0] == 0:
+            server.online = False
+            la.handle(box, "text", {}) if gate else None
+        server.accept = answer
+        try:
+            _replace(box, "owner2@example.com")
+        except la.Refused:
+            pass
+        assert pathlib.Path(box.record).read_text() == before, (gate, answer)
+        assert la.handle(box, "status", {})["state"] in (la.RECORDED, la.QUEUED)
+
+
 def test_the_caller_is_sudos_word(monkeypatch):
     monkeypatch.setenv("SUDO_UID", str(RUN_UID))
     assert la.Box.real().caller == RUN_UID

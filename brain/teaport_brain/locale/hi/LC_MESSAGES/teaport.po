@@ -1047,3 +1047,6 @@ msgstr "चुनें कि Teaport निजी इस्तेमाल क
 
 msgid "Teaport is busy recording an acceptance. Try again in a moment."
 msgstr "Teaport अभी एक स्वीकृति दर्ज कर रहा है। थोड़ी देर में फिर से कोशिश करें।"
+
+msgid "This Teaport's license link was lost: its license key was linked with a copy of the Teaport's secret. Contact Teaspoon AI support to get it back."
+msgstr "इस Teaport का लाइसेंस लिंक खो गया है: इसकी लाइसेंस कुंजी Teaport के सीक्रेट की एक कॉपी से लिंक कर दी गई। इसे वापस पाने के लिए Teaspoon AI सपोर्ट से संपर्क करें।"

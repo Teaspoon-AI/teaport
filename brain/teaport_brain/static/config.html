@@ -911,8 +911,15 @@
     let l;
     try { l = (await api('/api/eula')).body; } catch (e) { sec.hidden = true; return; }
     const again = !!(l.accepted && l.accepted.replaceable);
-    if (!l.offered && !again) { sec.hidden = true; return; }
     const T = l.text || {};
+    // The box's secret no longer links its key: said, with who to ask (support's recovery code).
+    if (l.link_lost && !l.offered && !again) {
+      sec.replaceChildren(h('div', { class: 'group-head' }, h('h2', {}, T.title)),
+        h('div', { class: 'group-body' }, h('p', { class: 'acct-msg err' }, T.link_lost)));
+      sec.hidden = false;
+      return;
+    }
+    if (!l.offered && !again) { sec.hidden = true; return; }
     const head = h('div', { class: 'group-head' }, h('h2', {}, T.title), h('p', { class: 'group-blurb' }, again ? T.accepted_as : T.intro));
     if (!l.license) {
       sec.replaceChildren(head, h('div', { class: 'group-body' }, h('p', { class: 'acct-msg err' }, l.why_unavailable || '')));

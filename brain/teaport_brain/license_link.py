@@ -50,6 +50,18 @@
 # whichever secret the box holds. After it, a copy of an older secret (a previous owner had
 # root on the box) links nothing.
 #
+# Whoever links first wins: a copy of the secret, made by someone who had root on the box (a
+# previous owner), can take the link, and rotates it away from the box. Nothing can tell the
+# real box from such a copy, so a contest is made visible and recoverable (the owner's
+# decision, 2026-11-28: support fixes a wrong link): a 403 bad_link_secret for a secret that
+# linked before is LOST, said in status (the setup page, Settings, `teaport status`) and the
+# journal, not remembered as a refusal. Support verifies the owner and sets a one-time
+# recovery code as the key's secret (packaging/RELEASING.md); the owner types it on the box
+# (`sudo python3 license_link.py link --recovery-code`, at a prompt), it links once, before
+# it runs out, and the rotation that follows gives the box a fresh secret. A run user that
+# kills this helper mid-handover keeps the previous secret alive, which only the box (and
+# root) holds: it gives a party without root nothing.
+#
 # One at a time with license_accept.py's sends (its lock, waited for at most LOCK_SECS, then
 # BUSY): a replaced acceptance is never linked as the old one.
 #
@@ -102,7 +114,9 @@ ACCEPTANCE_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 LICENSE_ID = re.compile(r"[A-Z0-9][A-Z0-9-]{3,39}")
 TPDEV2 = re.compile(r"tpdev2-[0-9a-f]{32}")
 SERVER_CODE = re.compile(r"[a-z_]{1,40}")
-LINKED, UNLINKED, NO_SECRET, NO_KEY, NO_ACCEPTANCE = "linked", "unlinked", "no_secret", "no_key", "no_acceptance"
+LINKED, UNLINKED, NO_SECRET, NO_KEY, NO_ACCEPTANCE, LOST, QUEUED = (
+    "linked", "unlinked", "no_secret", "no_key", "no_acceptance", "lost", "queued")
+QUEUE_NAME = "eula-queued.json"   # license_accept.QUEUE_PATH's
 REFUSED, SETUP_DONE, UNREACHABLE, FAILED, OTHER_SERVER, ACCEPT_AGAIN = (
     "refused", "setup_done", "unreachable", "failed", "other_server", "accept_again")
 # The license server's answers that mean the acceptance is no longer one it links: the setup
@@ -210,12 +224,21 @@ class Box:
         self.record, self.linked, self.gate = record, linked, gate or Marker()
         self.license_path, self.secret, self.net, self.now = license_path, secret, net, now
         self.caller, self.secret_owner = caller, secret_owner
+        self.recovery_prompt = _prompt   # main()'s for --recovery-code (a test's own)
         self._run_uid = run_uid
 
     def run_uid(self) -> int | None:
         if callable(self._run_uid):
             return self._run_uid()
         return self._run_uid
+
+    def by_run_user(self) -> bool:
+        """The request is the run user's (its sudoers line), or cannot be told from one
+        (license_accept.Box.by_run_user's rule)."""
+        if self.caller is None or self.caller == 0:
+            return False
+        run = self.run_uid()
+        return run is None or self.caller == run
 
     @classmethod
     def real(cls) -> "Box":
@@ -353,11 +376,13 @@ def status(box: Box) -> dict:
     acc, key = acceptance(box), appliance_key(box)
     if not key:
         return {"state": NO_KEY}
+    done = _read_json(box.linked) or {}
+    if done.get("lost") is True and done.get("license_id") == key[0]:
+        return {"state": LOST}
     if not acc:
         return {"state": NO_ACCEPTANCE}
     if not os.path.lexists(box.secret):
         return {"state": NO_SECRET}
-    done = _read_json(box.linked) or {}
     ok = done.get("acceptance_id") == acc[0] and done.get("license_id") == key[0] and done.get("linked") is True
     return {"state": LINKED if ok else UNLINKED}
 
@@ -402,25 +427,38 @@ class _Locked:
         os.close(self.fd)
 
 
-def link(box: Box, log=lambda line: sys.stderr.write(f"license_link: {line}\n")) -> dict:
+def link(box: Box, log=lambda line: sys.stderr.write(f"license_link: {line}\n"),
+         recovery: str | None = None) -> dict:
+    """The recorded acceptance on the box's key. `recovery`: a one-time recovery code support
+    gave the box's verified owner (the module comment), presented in place of the secret;
+    only an administrator's or root's (it was typed at their prompt, main)."""
     _allowed(box)
+    if recovery is not None:
+        if box.by_run_user():
+            raise Refused("a recovery code is an administrator's: run it with sudo, as your login")
+        if not (isinstance(recovery, str) and SECRET.fullmatch(recovery) and not recovery.endswith("\n")):
+            raise Refused("that is not a recovery code: 43 letters, digits, - and _", FAILED)
     if not os.path.isdir(os.path.dirname(box.record)):
         return {"ok": True, "linked": False, "why": NO_ACCEPTANCE}
     try:
         with _Locked(box):
-            return _link(box, log)
+            return _link(box, log, recovery)
     except _Busy:
         # Held by a send or a link that takes its time: the next call (the timer's) links.
         return {"ok": False, "why": BUSY}
 
 
-def _link(box: Box, log) -> dict:
+def _link(box: Box, log, recovery: str | None = None) -> dict:
     acc, key = acceptance(box), appliance_key(box)
     if not key:
         return {"ok": True, "linked": False, "why": NO_KEY}
     if not acc:
         return {"ok": True, "linked": False, "why": NO_ACCEPTANCE}
-    secret = link_secret(box)
+    if os.path.lexists(os.path.join(os.path.dirname(box.record), QUEUE_NAME)):
+        # A newer acceptance waits to be sent (one in place of this record's): never link
+        # the one it replaces. The timer sends it, then links it.
+        return {"ok": True, "linked": False, "why": QUEUED}
+    secret = recovery or link_secret(box)
     if secret is None:
         log(f"no link secret on this box ({box.secret}, written by install.sh since teaport#475): "
             "nothing is linked; Teaspoon AI links the owner by hand")
@@ -430,12 +468,16 @@ def _link(box: Box, log) -> dict:
         log("the box's record names another license server than this helper's: nothing is sent")
         return {"ok": False, "why": OTHER_SERVER}
     done = _read_json(box.linked) or {}
-    if done.get("acceptance_id") == aid and done.get("license_id") == lid and done.get("linked") is True:
+    if recovery is None and done.get("acceptance_id") == aid and done.get("license_id") == lid \
+            and done.get("linked") is True:
         box.gate.remove()   # linked already: setup is finished, if a cut left the marker
         return {"ok": True, "linked": True, "changed": False}
+    # The secret has linked before (a link answered 200 for this key): a 403 for it now is a
+    # lost link, not a refusal (the module comment).
+    worked = done.get("license_id") == lid and done.get("worked") is True
     mark = _fingerprint(aid, lid, secret)
-    if box.caller is None and done.get("refused_for") == mark:
-        return {"ok": False, "why": done.get("why") or REFUSED}
+    if box.caller is None and recovery is None and mark in (done.get("refused_for"), done.get("lost_for")):
+        return {"ok": False, "why": LOST if done.get("lost_for") == mark else (done.get("why") or REFUSED)}
     changed = False
     for _ in range(HANDOVERS):
         status_code, data = box.net(f"{API}/license/link",
@@ -448,12 +490,13 @@ def _link(box: Box, log) -> dict:
         if not (status_code == 200 and answer.get("linked") is True):
             break
         changed = changed or answer.get("changed") is not False
+        worked = True
         new = answer.get("link_secret")
         if new is None:
             # No new secret: the handover is confirmed (the one sent is the current one), so
             # the link is made and setup is finished.
             write_file(box.linked, (json.dumps({"acceptance_id": aid, "license_id": lid, "linked": True,
-                                                "at": int(box.now())}) + "\n").encode(), 0o600)
+                                                "worked": True, "at": int(box.now())}) + "\n").encode(), 0o600)
             box.gate.remove()
             log("the owner's acceptance is linked to this box's license key"
                 + ("" if changed else " (it was already)"))
@@ -465,6 +508,10 @@ def _link(box: Box, log) -> dict:
             return {"ok": False, "why": FAILED}
         write_secret(box, new)
         secret = new
+        # The secret has linked: a later 403 for it is a lost link (said, not remembered as a
+        # refusal), whatever comes of the confirm.
+        write_file(box.linked, (json.dumps({"license_id": lid, "acceptance_id": aid, "worked": True,
+                                            "at": int(box.now())}) + "\n").encode(), 0o600)
     else:
         log("the license server's handover did not settle: the timer asks again")
         return {"ok": False, "why": UNREACHABLE}
@@ -475,12 +522,22 @@ def _link(box: Box, log) -> dict:
         rec = _read_json(box.record) or {}
         if rec.get("method") == "setup" and rec.get("acceptance_id") == aid:
             _remove(box.record)
-        _remove(box.linked)
+        write_file(box.linked, (json.dumps({"license_id": lid, "worked": worked,
+                                            "at": int(box.now())}) + "\n").encode(), 0o600)
         log(f"the license server no longer links this acceptance (HTTP {status_code}, {code}): "
             "the owner accepts the license again at setup")
         return {"ok": False, "why": ACCEPT_AGAIN}
+    if status_code == 403 and code == "bad_link_secret" and worked and recovery is None:
+        # Another link was made with a copy of this box's secret (someone who had root on it),
+        # and rotated it away from the box: only support can give it back (a recovery code).
+        write_file(box.linked, (json.dumps({"license_id": lid, "worked": True, "lost": True, "lost_for": mark,
+                                            "at": int(box.now())}) + "\n").encode(), 0o600)
+        log("license link lost: this box's secret no longer links its license key (someone linked it "
+            "with a copy of the secret): contact Teaspoon AI support")
+        return {"ok": False, "why": LOST}
     if status_code in (400, 403, 404, 409) and code != "conflict":
-        write_file(box.linked, (json.dumps({"refused_for": mark, "why": code or REFUSED, "status": status_code,
+        write_file(box.linked, (json.dumps({"license_id": lid, "worked": worked, "refused_for": mark,
+                                            "why": code or REFUSED, "status": status_code,
                                             "at": int(box.now())}) + "\n").encode(), 0o600)
         log(f"the license server refused the link (HTTP {status_code}{', ' + code if code else ''})")
         return {"ok": False, "why": code or REFUSED}
@@ -488,7 +545,7 @@ def _link(box: Box, log) -> dict:
     return {"ok": False, "why": UNREACHABLE}
 
 
-def handle(box: Box, verb: str, req) -> dict:
+def handle(box: Box, verb: str, req, recovery: str | None = None) -> dict:
     if not isinstance(req, dict):
         raise Refused("the request must be a JSON object")
     if verb not in ("status", "link"):
@@ -496,7 +553,12 @@ def handle(box: Box, verb: str, req) -> dict:
     if req:
         # An acceptance id above all: this links the one on the box's record, never one given.
         raise Refused(f"{verb} takes nothing: not {', '.join(sorted(map(str, req)))}")
-    return status(box) if verb == "status" else link(box)
+    return status(box) if verb == "status" else link(box, recovery=recovery)
+
+
+def _prompt() -> str:
+    import getpass
+    return getpass.getpass("Recovery code from Teaspoon AI support: ")
 
 
 def _reply(obj: dict) -> None:
@@ -509,8 +571,10 @@ def main(argv: list[str] | None = None, box: Box | None = None) -> int:
     if box is None and os.geteuid() != 0:
         _reply({"refused": "run as root, through the sudoers line", "why": REFUSED})
         return 2
-    if len(argv) != 1:
-        _reply({"refused": "usage: license_link.py <verb> (nothing on stdin, or {})", "why": REFUSED})
+    recovering = argv == ["link", "--recovery-code"]
+    if len(argv) != 1 and not recovering:
+        _reply({"refused": "usage: license_link.py <verb> (nothing on stdin, or {}) | link --recovery-code",
+                "why": REFUSED})
         return 2
     try:
         data = sys.stdin.read(MAX_REQUEST + 1) if not sys.stdin.isatty() else ""
@@ -520,7 +584,10 @@ def main(argv: list[str] | None = None, box: Box | None = None) -> int:
             req = json.loads(data) if data.strip() else {}
         except ValueError:
             raise Refused("the request is not JSON") from None
-        reply = handle(box or Box.real(), argv[0], req)
+        # The code is typed at a prompt on the terminal, never a command line (ps shows those)
+        # nor stdin a caller could have filled.
+        code = (box.recovery_prompt if box is not None else _prompt)() if recovering else None
+        reply = handle(box or Box.real(), argv[0], req, recovery=code.strip() if code else None)
     except Refused as e:
         _reply({"refused": str(e), "why": e.why})
         return 2

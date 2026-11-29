@@ -432,12 +432,13 @@ NO_EULA = object()
 
 def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
                 account: bool = False, login: bool = False, login_required: bool = True,
-                eula=NO_EULA, eula_accepted: dict | None = None) -> str:
+                eula=NO_EULA, eula_accepted: dict | None = None, eula_lost: bool = False) -> str:
     """The page, in t's language. `error` is already in that language. `account`: the AI
     account step is offered (the box's endpoint is OpenRouter's: main). `login`: the
     "Create your login" step is (a login is pending here: Setup.login_offered). `eula`: the
     "Read the license" step's text (render_eula), None for its line that it comes later,
-    NO_EULA for no step; `eula_accepted`: the acceptance it may replace (render_eula)."""
+    NO_EULA for no step; `eula_accepted`: the acceptance it may replace (render_eula);
+    `eula_lost`: the box's license link was lost (license_link.LOST), said with whom to ask."""
     t = t or i18n.get(i18n.SOURCE_LANG)
     rows = []
     for i, n in enumerate(networks):
@@ -463,7 +464,9 @@ def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
         show=html.escape(t._("Show password")),
         connect=html.escape(t._("Connect")),
         login=render_login(t, login_required) if login else "",
-        eula="" if eula is NO_EULA else render_eula(t, eula, eula_accepted),
+        eula=("" if eula is NO_EULA else render_eula(t, eula, eula_accepted))
+             + (f'<p class="err">{html.escape(owner_license.say(t, owner_license.TEXT["link_lost"]))}</p>'
+                if eula_lost else ""),
         account=render_account(t) if account else "")
 
 
@@ -672,6 +675,8 @@ class Setup:
         # An acceptance on the box that may still be replaced ({email: masked, ...}), shown
         # with "Not you?" (license_accept.py's module comment says why).
         self.license_accepted: dict | None = None
+        # The box's license link was lost (license_link.LOST): said on the page.
+        self.license_lost = False
         # Held by the post that is creating the login or asking for the join: a second
         # one (a second tap) meanwhile is answered as the first will be, never as an error.
         self.posting = threading.Lock()
@@ -857,7 +862,8 @@ class Setup:
                            login=self.login_offered, login_required=not self.login_skippable,
                            eula=self.license_doc if self.license_offered or (
                                self.license_accepted and self.license_doc is not None) else NO_EULA,
-                           eula_accepted=None if self.license_offered else self.license_accepted)
+                           eula_accepted=None if self.license_offered else self.license_accepted,
+                           eula_lost=self.license_lost)
 
     def accept_license(self, email: str, ticked: bool, sha256: str, owner_use: str = "",
                        replace: bool = False) -> str:
@@ -1038,6 +1044,7 @@ class Setup:
         accepted = self.license.accepted() if self.license is not None and not self.license_offered else None
         self.license_accepted = accepted if accepted and accepted["replaceable"] else None
         self.license_doc = self.license.text() if self.license_offered or self.license_accepted else None
+        self.license_lost = self.license is not None and self.license.link_lost()
         self.networks = [n for n in self.nm.scan(dev) if n["ssid"] != ssid]
         log(f"{len(self.networks)} networks in range; previous connection: "
             f"{self.previous['name'] if self.previous else 'none'}")

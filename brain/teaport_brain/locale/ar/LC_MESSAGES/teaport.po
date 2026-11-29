@@ -953,3 +953,6 @@ msgstr "اختر ما إذا كان Teaport للاستخدام الشخصي أو
 
 msgid "Teaport is busy recording an acceptance. Try again in a moment."
 msgstr "يسجّل Teaport موافقة الآن. حاول مرة أخرى بعد قليل."
+
+msgid "This Teaport's license link was lost: its license key was linked with a copy of the Teaport's secret. Contact Teaspoon AI support to get it back."
+msgstr "فُقد ربط ترخيص جهاز Teaport هذا: رُبط مفتاح ترخيصه بنسخة من سرّ Teaport. تواصل مع دعم Teaspoon AI لاستعادته."
