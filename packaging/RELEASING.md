@@ -352,21 +352,35 @@ runs it is the review.
       compared as text, and `2026-12-01T00:00:00Z` sorts after
       `2026-12-01T00:00:00.400Z`, so a shorter form misses that first second.
       `<FACTORY_IPS>` is every public address the station calls from, IPv4 and IPv6,
-      quoted and comma-separated: `'198.51.100.10', '2001:db8::10'`. `<NOW>` is the
-      time, in the same form. `wrangler` is the locked one, from `worker/`.
-    - **What is a real box's key.** A key under a suspect record is real only if it was
-      made before `<LEAK_START>` (a key the record took from a box), or its `device` is
-      the `tpdev2` that the record's box (the same serial) held a key for before the leak.
-      Anything else is made-up, even under a serial Teaspoon AI sold: a made-up record
-      can name a sold serial and get a key for other hardware.
+      quoted and comma-separated: `'198.51.100.10', '2001:db8::10'`. `<KNOWN_RECORD>` is
+      the id of a maker acceptance the station made with the leaked secret (it gives the
+      secret's `mark`). `<NOW>` is the time, in the same form as `<LEAK_START>`.
+      `wrangler` is the locked one, from `worker/`.
+    - **What is a real box's key.** A key under a suspect record is real if it was made
+      before `<LEAK_START>`, or it was first issued (`first_maker_id`, which a move never
+      changes) under a record that is not suspect: a real box's key that a suspect record
+      took, the box built before or during the leak. It is also real if its `device` is
+      the `tpdev2` the same serial's box held a key for before the leak (a key bound to
+      that box's own hardware is of use on that box only). Anything else is made-up: a key
+      first issued under a suspect record, even one moved on to another suspect record,
+      and even under a serial Teaspoon AI sold, as a made-up record can name a sold serial
+      and get a key for other hardware.
     <!-- leak-runbook:begin -->
-    1. **The suspect records.** Compare the list with the station's own provisioning log
-       (the serial and time of each box it provisioned): a record the station made is not
-       suspect, and its address belongs in `<FACTORY_IPS>`.
+    1. **The suspect records,** and a check of `<LEAK_START>`. Compare both lists with the
+       station's own provisioning log (the serial and time of each box it provisioned). A
+       record in the first list that the station made is not suspect: its address belongs
+       in `<FACTORY_IPS>`. The second list is every record the leaked secret made before
+       `<LEAK_START>` (by its `mark`), with whether it came from a factory address: if any
+       of them is missing from the station's log, the secret was out earlier. Move
+       `<LEAK_START>` before it and start again from here; a `<LEAK_START>` set too late
+       finds nothing, and the check in step 6 would still print 0.
 
        ```bash
        wrangler d1 execute teaport-gate --remote --command "SELECT m.id, m.created_at, m.device_id, m.ip, m.country FROM maker_acceptances m
          WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>) ORDER BY m.created_at"
+       wrangler d1 execute teaport-gate --remote --command "SELECT m.id, m.created_at, m.device_id, m.ip, COALESCE(m.ip, '') IN (<FACTORY_IPS>) AS from_factory
+         FROM maker_acceptances m WHERE m.mark = (SELECT k.mark FROM maker_acceptances k WHERE k.id = '<KNOWN_RECORD>')
+           AND m.created_at < '<LEAK_START>' ORDER BY m.created_at DESC"
        ```
 
     2. **Revoke them, first** (a revoked record's box gets no token, and its owner
@@ -380,9 +394,12 @@ runs it is the review.
     3. **Their keys, sorted** (`kind` is `real` or `made-up`, by the rule above):
 
        ```bash
-       wrangler d1 execute teaport-gate --remote --command "SELECT l.license_id, l.device, l.created_at AS key_created, l.revoked_at, m.id AS maker_id, m.device_id,
-         CASE WHEN l.created_at < '<LEAK_START>' OR EXISTS (SELECT 1 FROM licenses p JOIN maker_acceptances pm ON pm.id = p.maker_id
-           WHERE p.device = l.device AND p.tier = 'appliance' AND p.created_at < '<LEAK_START>' AND pm.device_id = m.device_id)
+       wrangler d1 execute teaport-gate --remote --command "SELECT l.license_id, l.device, l.created_at AS key_created, l.first_maker_id, l.revoked_at, m.id AS maker_id, m.device_id,
+         CASE WHEN (l.created_at < '<LEAK_START>'
+           OR l.first_maker_id IS NULL OR l.first_maker_id NOT IN (SELECT f.id FROM maker_acceptances f WHERE f.created_at >= '<LEAK_START>' AND COALESCE(f.ip, '') NOT IN (<FACTORY_IPS>))
+           OR EXISTS (SELECT 1 FROM licenses p JOIN maker_acceptances pm ON pm.id = p.maker_id
+             WHERE p.device = l.device AND p.tier = 'appliance' AND p.created_at < '<LEAK_START>'
+               AND pm.device_id = (SELECT s.device_id FROM maker_acceptances s WHERE s.id = l.maker_id)))
          THEN 'real' ELSE 'made-up' END AS kind
          FROM licenses l JOIN maker_acceptances m ON m.id = l.maker_id
          WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>) ORDER BY kind, m.device_id"
@@ -396,11 +413,12 @@ runs it is the review.
 
        ```bash
        wrangler d1 execute teaport-gate --remote --command "UPDATE licenses SET revoked_at = '<NOW>', revoke_reason = 'FACTORY_TOKEN leak: made-up box'
-         WHERE revoked_at IS NULL AND maker_id IN (SELECT m.id FROM maker_acceptances m
-             WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>))
-           AND NOT (created_at < '<LEAK_START>' OR EXISTS (SELECT 1 FROM licenses p JOIN maker_acceptances pm ON pm.id = p.maker_id
-             WHERE p.device = licenses.device AND p.tier = 'appliance' AND p.created_at < '<LEAK_START>'
-               AND pm.device_id = (SELECT s.device_id FROM maker_acceptances s WHERE s.id = licenses.maker_id)))"
+         WHERE revoked_at IS NULL AND maker_id IN (SELECT m.id FROM maker_acceptances m WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>))
+           AND NOT (licenses.created_at < '<LEAK_START>'
+             OR licenses.first_maker_id IS NULL OR licenses.first_maker_id NOT IN (SELECT f.id FROM maker_acceptances f WHERE f.created_at >= '<LEAK_START>' AND COALESCE(f.ip, '') NOT IN (<FACTORY_IPS>))
+             OR EXISTS (SELECT 1 FROM licenses p JOIN maker_acceptances pm ON pm.id = p.maker_id
+               WHERE p.device = licenses.device AND p.tier = 'appliance' AND p.created_at < '<LEAK_START>'
+                 AND pm.device_id = (SELECT s.device_id FROM maker_acceptances s WHERE s.id = licenses.maker_id)))"
        ```
 
     5. **Give the real keys back:** each to its box's own newest record that is not
@@ -415,17 +433,19 @@ runs it is the review.
        wrangler d1 execute teaport-gate --remote --command "UPDATE OR IGNORE licenses SET maker_id = (SELECT o.id FROM maker_acceptances o
            WHERE o.device_id = (SELECT s.device_id FROM maker_acceptances s WHERE s.id = licenses.maker_id)
              AND NOT (o.created_at >= '<LEAK_START>' AND COALESCE(o.ip, '') NOT IN (<FACTORY_IPS>)) ORDER BY o.created_at DESC LIMIT 1)
-         WHERE revoked_at IS NULL AND maker_id IN (SELECT m.id FROM maker_acceptances m
-           WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>))
-           AND (created_at < '<LEAK_START>' OR EXISTS (SELECT 1 FROM licenses p JOIN maker_acceptances pm ON pm.id = p.maker_id
-             WHERE p.device = licenses.device AND p.tier = 'appliance' AND p.created_at < '<LEAK_START>'
-               AND pm.device_id = (SELECT s.device_id FROM maker_acceptances s WHERE s.id = licenses.maker_id)))"
+         WHERE revoked_at IS NULL AND maker_id IN (SELECT m.id FROM maker_acceptances m WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>))
+           AND (licenses.created_at < '<LEAK_START>'
+             OR licenses.first_maker_id IS NULL OR licenses.first_maker_id NOT IN (SELECT f.id FROM maker_acceptances f WHERE f.created_at >= '<LEAK_START>' AND COALESCE(f.ip, '') NOT IN (<FACTORY_IPS>))
+             OR EXISTS (SELECT 1 FROM licenses p JOIN maker_acceptances pm ON pm.id = p.maker_id
+               WHERE p.device = licenses.device AND p.tier = 'appliance' AND p.created_at < '<LEAK_START>'
+                 AND pm.device_id = (SELECT s.device_id FROM maker_acceptances s WHERE s.id = licenses.maker_id)))"
        wrangler d1 execute teaport-gate --remote --command "UPDATE licenses SET maker_id = NULL
-         WHERE revoked_at IS NULL AND maker_id IN (SELECT m.id FROM maker_acceptances m
-           WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>))
-           AND (created_at < '<LEAK_START>' OR EXISTS (SELECT 1 FROM licenses p JOIN maker_acceptances pm ON pm.id = p.maker_id
-             WHERE p.device = licenses.device AND p.tier = 'appliance' AND p.created_at < '<LEAK_START>'
-               AND pm.device_id = (SELECT s.device_id FROM maker_acceptances s WHERE s.id = licenses.maker_id)))"
+         WHERE revoked_at IS NULL AND maker_id IN (SELECT m.id FROM maker_acceptances m WHERE m.created_at >= '<LEAK_START>' AND COALESCE(m.ip, '') NOT IN (<FACTORY_IPS>))
+           AND (licenses.created_at < '<LEAK_START>'
+             OR licenses.first_maker_id IS NULL OR licenses.first_maker_id NOT IN (SELECT f.id FROM maker_acceptances f WHERE f.created_at >= '<LEAK_START>' AND COALESCE(f.ip, '') NOT IN (<FACTORY_IPS>))
+             OR EXISTS (SELECT 1 FROM licenses p JOIN maker_acceptances pm ON pm.id = p.maker_id
+               WHERE p.device = licenses.device AND p.tier = 'appliance' AND p.created_at < '<LEAK_START>'
+                 AND pm.device_id = (SELECT s.device_id FROM maker_acceptances s WHERE s.id = licenses.maker_id)))"
        ```
 
     6. **Check that no live key is left under a suspect record.** It must print 0; if it
