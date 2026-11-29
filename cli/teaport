@@ -278,7 +278,7 @@ unit_env_value() {
   printf '%s' "$v"
 }
 # engine_license_status — `voxtral --license-status` as the engine runs: as its user (from
-# root, setpriv), with engine.env's values and nothing of this shell's environment. Prints
+# root, python's own switch), with engine.env's values and nothing of this shell's environment. Prints
 # what the engine prints, nothing for an engine without license keys; exits as it does.
 engine_license_status() {
   local bin="$PREFIX/bin/voxtral" user envs=() line k v
@@ -294,13 +294,21 @@ engine_license_status() {
     v="$(unit_env_value <(printf '%s\n' "$line") "$k")"
     envs+=("$k=$v")
   done < <(cat "$ETC/engine.env" 2>/dev/null || true)
-  local cmd=(env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C ${envs[@]+"${envs[@]}"} "$bin" --license-status)
   user="$(engine_prop User)"; user="${user:-root}"
-  if [ "$(id -u)" = 0 ] && [ "$user" != root ]; then
-    setpriv --reuid="$user" --regid="$(id -g "$user")" --init-groups -- "${cmd[@]}" 2>/dev/null
-  else
-    "${cmd[@]}" 2>/dev/null
-  fi
+  # The values go to python on stdin (NUL-separated), never on a command line (ps shows
+  # those, to every user): python runs the engine with them as its environment alone, as
+  # the engine's user from root (subprocess's own switch, with the user's groups, video and
+  # render among them, as initgroups gives them), so no root process holds them either.
+  { if [ ${#envs[@]} -gt 0 ]; then printf '%s\0' "${envs[@]}"; fi; } | python3 -I -c 'import os,pwd,subprocess,sys
+env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+env.update(kv.split("=", 1) for kv in sys.stdin.buffer.read().decode(errors="replace").split("\0") if "=" in kv)
+bin, user = sys.argv[1], sys.argv[2]
+switch = {}
+if os.geteuid() == 0 and user != "root":
+    pw = pwd.getpwnam(user)
+    switch = {"user": pw.pw_uid, "group": pw.pw_gid, "extra_groups": os.getgrouplist(user, pw.pw_gid)}
+p = subprocess.run([bin, "--license-status"], env=env, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/", **switch)
+sys.exit(p.returncode)' "$bin" "$user"
 }
 # engine_has <flag> — the installed engine's --help lists it (license_key.py's engine_has).
 engine_has() {

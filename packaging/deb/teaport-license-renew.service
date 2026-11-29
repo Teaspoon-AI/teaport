@@ -20,7 +20,7 @@ StandardInput=null
 TimeoutStartSec=300
 # It writes license.json, the link secret and its state, nothing else: the rest of the system
 # is read-only to it, homes are hidden, /tmp is its own, and nothing it runs gains privileges
-# (setpriv only drops them, for the engine's --device-id and --license-status). No
+# (the switch to the engine's user only drops them, for its --device-id and --license-status). No
 # PrivateDevices: the engine reads the GPU's UUID. A path not there is skipped (-).
 ProtectSystem=strict
 ReadWritePaths=-/etc/teaport -/var/lib/teaport

@@ -120,6 +120,25 @@ def test_the_engine_sees_engine_env_and_not_the_callers_environment():
     assert "Enforcement:    on (seen: on;" in out, out
 
 
+def test_engine_env_values_are_on_no_command_line():
+    # The engine sees engine.env's values in its environment; no process's argv holds one (the
+    # fake engine reads its parent's command line, python's, which is the CLI's child).
+    t = _box("valid", "CUDA_VISIBLE_DEVICES=sekrit-value-42\n")
+    probe = t / "bin" / "voxtral"
+    probe.write_text(FAKE_VOXTRAL.replace('[ "$1" = --license-status ] || exit 2',
+        '[ "$1" = --license-status ] || exit 2\n'
+        'tr "\\0" " " < /proc/$PPID/cmdline > "$T/parent-argv"; tr "\\0" " " < /proc/$$/cmdline > "$T/argv"\n'
+        'printf %s "$CUDA_VISIBLE_DEVICES" > "$T/seen-env"'))
+    _call(t, "engine_license_status")
+    assert (t / "seen-env").read_text() == "sekrit-value-42"
+    for f in ("argv", "parent-argv"):
+        assert "sekrit" not in (t / f).read_text(), (f, (t / f).read_text())
+    # and none on the way there: an `env -i KEY=VALUE ...` or a setpriv would hold them in its
+    # argv until it execs the engine, which the engine cannot see
+    fn = _fn("engine_license_status")
+    assert "env -i" not in fn and "setpriv" not in fn and '"${envs[@]}"' in fn.split("| python3")[0], fn
+
+
 def test_a_refused_start_is_said():
     t = _box("invalid", "VOX_LICENSE_MODE=on\n", props={"Result": "exit-code", "ExecMainStatus": "78"})
     assert "the engine refused to start: no valid license key (exit 78)" in _call(t, "license_line")
