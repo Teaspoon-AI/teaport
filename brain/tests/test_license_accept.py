@@ -45,6 +45,7 @@ EMAIL = "owner@example.com"
 SERIAL = "TP-20261128-0042"
 AID = "Acc0123456789abcdefABCDEF"
 REQUEST_ID = "Req_0123456789abcdefghijk"   # the queue's own id (send())
+RUN_UID, ADMIN_UID = 1001, 1002
 
 
 def manifest(version="2.0", sha=SHA, channel="stable"):
@@ -77,9 +78,11 @@ class Server:
         return [b for u, b in self.calls if u.endswith("/accept")]
 
 
-def _box(tmp_path, gate=True, factory=True, server=None, installed=None):
+def _box(tmp_path, gate=True, factory=True, server=None, installed=None, login_pending=True, caller=None):
     """A pretend box: /var/lib/teaport, provisioning's marker (root's here = this test's
-    uid), the installed manifest, its serial and machine id."""
+    uid), the login's pending marker, the installed manifest, its serial and machine id. As
+    the run user asks (its sudoers line: the setup page, Settings, the agent), unless
+    `caller` says another (ADMIN_UID: an administrator's sudo; 0: root, the timer)."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     state = tmp_path / "state"
     state.mkdir()
@@ -88,6 +91,9 @@ def _box(tmp_path, gate=True, factory=True, server=None, installed=None):
     if gate:
         (owner / "license-pending").write_text("")
         (owner / "license-pending").chmod(0o600)
+    if login_pending:
+        (owner / "pending").write_text("")
+        (owner / "pending").chmod(0o600)
     (tmp_path / "manifest.json").write_text(json.dumps(installed or manifest()))
     if factory:
         (tmp_path / "appliance-id").write_text(SERIAL + "\n")
@@ -96,7 +102,9 @@ def _box(tmp_path, gate=True, factory=True, server=None, installed=None):
     server = server or Server()
     box = la.Box(str(state), la.Marker(str(owner / "license-pending"), owner=os.getuid()),
                  str(tmp_path / "manifest.json"), str(tmp_path / "appliance-id"), str(tmp_path / "machine-id"),
-                 str(tmp_path / "build.json"), net=server, now=lambda: 1764300000, token=lambda: REQUEST_ID)
+                 str(tmp_path / "build.json"), net=server, now=lambda: 1764300000, token=lambda: REQUEST_ID,
+                 login=la.Marker(str(owner / "pending"), owner=os.getuid()),
+                 caller=RUN_UID if caller is None else caller, run_uid=RUN_UID)
     return box, server
 
 
@@ -243,9 +251,6 @@ def test_not_you_replaces_the_acceptance_until_the_link_is_made(tmp_path):
     assert json.loads(pathlib.Path(box.record).read_text())["email"] == EMAIL
 
 
-RUN_UID, ADMIN_UID = 1001, 1002
-
-
 def _as(box, caller, login_pending):
     """`box` as the run user (or an administrator) asks, with the owner's login still to
     make or made (the login's pending marker, root's here = this test's uid)."""
@@ -295,8 +300,21 @@ def test_for_the_run_user_not_you_lasts_as_long_as_the_login_is_to_make(tmp_path
     server.accept = (200, {"acceptance_id": "Owner2000000000000000001"})
     assert _replace(box, "owner2@example.com")["ok"] is True
     _linked(box, "Owner2000000000000000001")
-    with pytest.raises(la.Refused):
-        _replace(box, EMAIL)
+    os.unlink(box.gate.path)                                           # setup is finished
+    # After the link: never the run user; the administrator holding the box still can
+    # (support's re-link: possession outranks any record), online only.
+    box.caller = RUN_UID
+    for f in (lambda: _replace(box, "ox@ex.com"), lambda: _accept(box, "ox@ex.com")):
+        with pytest.raises(la.Refused):
+            f()
+    box.caller = ADMIN_UID
+    server.accept = (200, {"acceptance_id": "Owner3000000000000000001"})
+    assert _replace(box, EMAIL)["ok"] is True
+    assert json.loads(pathlib.Path(box.record).read_text())["acceptance_id"] == "Owner3000000000000000001"
+    server.online = False
+    with pytest.raises(la.Refused) as e:
+        _replace(box, "owner4@example.com")
+    assert e.value.why == la.UNAVAILABLE and not os.path.exists(box.queue)
 
 
 def test_the_caller_is_sudos_word(monkeypatch):
@@ -391,7 +409,8 @@ def test_the_email_is_shown_masked(email, masked):
     assert la.mask(email) == masked
 
 
-@pytest.mark.parametrize("email", ["ow\u200bner@example.com", "owner@\u202emoc.elpmaxe", "owner@example.com\u200b",
+@pytest.mark.parametrize("email", ["owner@ex\uff41mple.com", "\u212aelvin@example.com", "owner\u2161@example.com",
+                                   "ow\u200bner@example.com", "owner@\u202emoc.elpmaxe", "owner@example.com\u200b",
                                    "own\u2060er@example.com", "own\ufeffer@example.com", "own\u0085er@example.com",
                                    "own\x07er@example.com", "\u202downer@example.com"])
 def test_an_email_with_a_control_or_format_character_is_refused(tmp_path, email):
@@ -399,6 +418,22 @@ def test_an_email_with_a_control_or_format_character_is_refused(tmp_path, email)
     with pytest.raises(la.Refused) as e:
         _accept(box, email)
     assert e.value.why == la.EMAIL_BAD and server.posts() == []
+
+
+def test_the_length_is_254_bytes_of_utf8_as_the_worker_counts_it():
+    # A 4-byte emoji counts 4 (worker/test: the same boundary).
+    at = lambda n, pad: "\U0001F600" * n + "a" * pad + "@example.com"
+    ok = at(10, 254 - 40 - len("@example.com"))
+    assert len(ok.encode()) == 254 and la.valid_email(ok)
+    assert not la.valid_email(at(10, 254 - 40 - len("@example.com") + 1))
+    # Code points would have taken it: 10 emoji are 10, not 40.
+    assert len(at(10, 254 - 40 - len("@example.com") + 1)) < 254
+
+
+def test_zwnj_and_zwj_domains_are_refused_a_trade_off():
+    # Some Persian and Indic domains need them; refused all the same (docs: security.md).
+    for email in ("owner@\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.example", "owner@\u0915\u094d\u200d\u0937.example"):
+        assert not la.valid_email(email)
 
 
 def test_an_international_domain_is_masked_in_its_ascii_form():

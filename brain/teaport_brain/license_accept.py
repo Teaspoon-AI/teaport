@@ -11,17 +11,20 @@
 #     acceptance id (a request that names one, or anything not listed below, is refused).
 #     It makes POST <API>/accept itself and records the id the license server returns, so
 #     the record can only ever name an acceptance made here, with the email the owner typed;
-#   - it works only while setup is unfinished: while provisioning's marker (GATE_PATH, in
-#     the same root-only directory as the login's, login_apply.py) is there. An acceptance
-#     recorded (RECORD_PATH) or queued (QUEUE_PATH) is replaced only by a request that says
-#     so (replace: the page's "Not you? Accept again", shown with the recorded email masked,
-#     status), and only until the link is made (license_link.py removes the marker then)
-#     and, for the run user, only while the owner's login is still to be made (the login's
+#   - for the run user, it works only while setup is unfinished: while provisioning's marker
+#     (GATE_PATH, in the same root-only directory as the login's, login_apply.py) is there.
+#     An acceptance recorded (RECORD_PATH) or queued (QUEUE_PATH) is replaced only by a
+#     request that says so (replace: the page's "Not you? Accept again", shown with the
+#     recorded email masked, status), only until the link is made (license_link.py removes
+#     the marker then) and only while the owner's login is still to be made (the login's
 #     marker, LOGIN_PENDING_PATH): the window an agent could accept first in, with any email,
 #     is the login's, and the page shows the owner whose email is recorded, so they can take
-#     it back (docs: security.md). After the login, only an administrator (sudo with their
-#     password: SUDO_UID is not the run user's) replaces it, and after the link nobody does
-#     on the box: support re-links it by hand (the owner's decision, 2026-11-28);
+#     it back (docs: security.md);
+#   - an administrator (sudo with their password: SUDO_UID is not the run user's), or root,
+#     may accept, and replace, at any time, after the link too: the owner holding the box
+#     puts their own acceptance on it and links it (license_link.py), which is support's
+#     re-link for a wrong link (the owner's decision, 2026-11-28): possession of the box
+#     outranks any record. Only online then: no timer sends a queue after setup;
 #   - the text the owner accepts is the one the page showed: the page names its SHA-256
 #     (eula_sha256), and the helper refuses it unless it is the current license's, read
 #     from the channel's manifest and checked against it (text).
@@ -423,11 +426,19 @@ def recorded(box: Box) -> dict | None:
 
 
 def valid_email(email) -> bool:
-    """An address the license server takes (its own rule, worker/src/index.js accept()), and
-    with no control or format character anywhere (Unicode Cc, Cf: a zero-width space, a
-    right-to-left override), which would make one address look like another."""
-    return (isinstance(email, str) and len(email.strip()) <= 254 and bool(EMAIL.match(email.strip()))
-            and not any(unicodedata.category(c) in ("Cc", "Cf") for c in email))
+    """An address the license server takes (its own rule, worker/src/index.js accept()): at
+    most 254 bytes of UTF-8 (both count bytes); no control or format character anywhere
+    (Unicode Cc, Cf: a zero-width space, a right-to-left override; also ZWNJ and ZWJ, which
+    some Persian and Indic domains need: refused all the same, a trade-off accepted); and as
+    NFKC leaves it (a fullwidth letter, a Kelvin sign, a Roman numeral would read as another
+    address's, and the mask's IDNA step would fold them): what would make one address look
+    like another."""
+    if not isinstance(email, str):
+        return False
+    e = email.strip()
+    return (len(e.encode("utf-8", "surrogatepass")) <= 254 and bool(EMAIL.match(e))
+            and not any(unicodedata.category(c) in ("Cc", "Cf", "Cs") for c in email)
+            and unicodedata.normalize("NFKC", email) == email)
 
 
 def mask(email) -> str | None:
@@ -466,15 +477,23 @@ def state(box: Box) -> str:
     return QUEUED if _read_json(box.queue) else PENDING
 
 
+def open_to(box: Box) -> bool:
+    """Who asks may accept here now: anyone while setup is unfinished (the marker), and an
+    administrator (sudo with their password, or root) at any time: the owner holding the box
+    puts their own acceptance on it (support's re-link: possession outranks any record)."""
+    return box.gate.present() or not box.by_run_user()
+
+
 def replaceable(box: Box) -> bool:
     """The acceptance on the box may still be replaced (accept with replace), by whoever asks:
-    this helper's, recorded or queued, while setup is unfinished and before its link is made;
-    for the run user, only while the owner's login is still to be made."""
-    if not box.gate.present():
-        return False
-    if box.by_run_user() and not box.login.present():
-        return False
+    this helper's, recorded or queued. For the run user, only while setup is unfinished,
+    before its link is made and while the owner's login is still to be made; for an
+    administrator, at any time (open_to)."""
     rec = recorded(box)
+    if not box.by_run_user():
+        return rec is None or rec.get("method") == "setup"
+    if not box.gate.present() or not box.login.present():
+        return False
     if rec:
         return rec.get("method") == "setup" and not linked(box, rec["acceptance_id"])
     return _read_json(box.queue) is not None
@@ -551,7 +570,7 @@ def send(box: Box) -> str:
 
 
 def text(box: Box) -> dict:
-    if not box.gate.present():
+    if not open_to(box):
         raise Refused("setup is finished on this box: the license is accepted through it no more", NOT_OFFERED)
     eula = current(box)
     body = license_text(box, eula) if eula else None
@@ -562,7 +581,7 @@ def text(box: Box) -> dict:
 
 def accept(box: Box, req: dict) -> dict:
     with _Locked(box):
-        if not box.gate.present():
+        if not open_to(box):
             raise Refused("setup is finished on this box: the license is accepted through it no more", NOT_OFFERED)
         replace = req.get("replace", False)
         if replace not in (True, False):
@@ -593,6 +612,11 @@ def accept(box: Box, req: dict) -> dict:
         if replace and recorded(box):
             _remove(box.record)
         got = send(box)
+        if got == QUEUED and not box.gate.present():
+            # An administrator's, after setup: no timer sends a queue then (flush()), so it
+            # is sent now or not at all.
+            _remove(box.queue)
+            raise Refused("the license server cannot be reached now: try again online", UNAVAILABLE)
     if got == DROPPED:
         return {"ok": False, "why": DROPPED}
     return {"ok": True, "state": got}

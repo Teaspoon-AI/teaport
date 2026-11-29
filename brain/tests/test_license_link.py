@@ -333,6 +333,95 @@ def test_no_secret_yet_keeps_the_record_and_the_marker_and_links_once_it_is_ther
     assert _link(box)["linked"] is True and not os.path.exists(box.gate.path)
 
 
+class Rotating:
+    """The license server's handover (worker/src/index.js link()): a link with the current
+    secret and none pending answers a new one, keeping the presented one as the previous; the
+    current one with one pending confirms (no new secret); the previous one again mints
+    another. Each request logged; `drop`: the requests (by number) whose answer is lost."""
+
+    def __init__(self, current=SECRET, drop=()):
+        self.current, self.previous, self.calls, self.drop, self.n = current, None, [], set(drop), 0
+
+    def __call__(self, url, body):
+        self.n += 1
+        self.calls.append(body["link_secret"])
+        given = body["link_secret"]
+        if given == self.current and self.previous is None:
+            new = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+            self.previous, self.current = self.current, new
+            answer = {"license_id": LID, "linked": True, "changed": True, "link_secret": new}
+        elif given == self.current:
+            self.previous = None
+            answer = {"license_id": LID, "linked": True, "changed": False}
+        elif given == self.previous:
+            new = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+            self.current = new
+            answer = {"license_id": LID, "linked": True, "changed": False, "link_secret": new}
+        else:
+            return 403, json.dumps({"error": "bad_link_secret"}).encode()
+        if self.n in self.drop:
+            return 0, b""
+        return 200, json.dumps(answer).encode()
+
+
+def _secret(box):
+    return pathlib.Path(box.secret).read_text().strip()
+
+
+def test_a_link_writes_the_new_secret_and_shows_it_before_it_is_done(tmp_path):
+    server = Rotating()
+    box, _ = _box(tmp_path, server=server)
+    assert _link(box) == {"ok": True, "linked": True, "changed": True}
+    assert server.calls[0] == SECRET and server.calls[1] == _secret(box) == server.current, "the confirm"
+    assert len(server.calls) == 2 and server.previous is None
+    assert os.stat(box.secret).st_mode & 0o777 == 0o600 and _secret(box) != SECRET
+    assert not os.path.exists(box.gate.path) and json.loads(pathlib.Path(box.linked).read_text())["linked"] is True
+
+
+def test_a_secret_the_box_could_not_write_is_minted_again_and_nothing_is_locked_out(tmp_path, monkeypatch):
+    server = Rotating()
+    box, _ = _box(tmp_path, server=server)
+    real = ll.write_secret
+    monkeypatch.setattr(ll, "write_secret", lambda box, secret: (_ for _ in ()).throw(OSError(28, "No space left")))
+    with pytest.raises(OSError):
+        _link(box)
+    assert _secret(box) == SECRET and os.path.exists(box.gate.path) and not os.path.exists(box.linked)
+    monkeypatch.setattr(ll, "write_secret", real)
+    assert _link(box)["linked"] is True            # the old one again: another, written, confirmed
+    assert server.calls[:2] == [SECRET, SECRET] and _secret(box) == server.current and server.previous is None
+
+
+def test_a_lost_confirm_is_sent_again_with_the_new_secret(tmp_path):
+    server = Rotating(drop={2})
+    box, _ = _box(tmp_path, server=server)
+    assert _link(box) == {"ok": False, "why": ll.UNREACHABLE}
+    assert _secret(box) == server.current and os.path.exists(box.gate.path), "written, not yet confirmed"
+    assert _link(box)["linked"] is True and server.previous is None
+    assert server.calls[-1] == _secret(box)
+
+
+def test_a_new_secret_that_is_not_one_is_not_written(tmp_path):
+    box, server = _box(tmp_path, server=Server((200, {"linked": True, "changed": True, "link_secret": "../../etc/passwd"})))
+    assert _link(box) == {"ok": False, "why": ll.FAILED}
+    assert _secret(box) == SECRET and os.path.exists(box.gate.path)
+
+
+def test_the_owner_holding_the_box_re_links_it_through_the_endpoint(tmp_path):
+    # Support's primary re-link: after the link, the administrator (sudo, their password) puts
+    # their own acceptance on the box and links it; the server checks the box's secret.
+    server = Rotating()
+    box, _ = _box(tmp_path, server=server, caller=RUN_UID)
+    _link(box)
+    rec = json.loads(pathlib.Path(box.record).read_text())
+    rec["acceptance_id"] = "TheRealOwner000000000001"      # license_accept.py, as the admin
+    pathlib.Path(box.record).write_text(json.dumps(rec))
+    with pytest.raises(ll.Refused):                         # the run user cannot, setup being done
+        _link(box)
+    box.caller = OWNER_UID
+    assert _link(box) == {"ok": True, "linked": True, "changed": True}
+    assert json.loads(pathlib.Path(box.linked).read_text())["acceptance_id"] == "TheRealOwner000000000001"
+
+
 # ------------------------------------------------------------------ main
 
 

@@ -13,8 +13,10 @@
 # Run: python test_license_protected.py   (or via pytest test_suite.py)
 #
 import importlib.util
+import json
 import os
 import pathlib
+import stat
 import time
 
 import pytest
@@ -184,33 +186,45 @@ def _tree(root):
     return out
 
 
-def test_a_whole_setup_leaves_the_key_and_the_secret_as_they_were(tmp_path):
+def test_a_whole_setup_leaves_the_key_as_it_was_and_the_secret_only_to_the_servers_handover(tmp_path):
     # The accept helper and the link helper, end to end against pretend servers: they read
-    # license.json and the secret, and write only the record, the link's record and the
-    # marker's removal.
+    # license.json and the secret, and write only the record, the link's record, the
+    # marker's removal, and the secret the license server handed over with the link
+    # (license_link.write_secret: the one write of a protected file, of the server's value).
     from test_license_accept import _accept, _box as accept_box
-    from test_license_link import Server, _box as link_box
+    from test_license_link import Rotating, _box as link_box
     abox, _ = accept_box(tmp_path / "a")
-    lbox, server = link_box(tmp_path / "l", record=False)
+    server = Rotating()
+    lbox, _ = link_box(tmp_path / "l", record=False, server=server)
     lbox.record, lbox.linked = abox.record, abox.linked
     lbox.gate = license_link.Marker(abox.gate.path, owner=os.getuid())
     etc = os.path.dirname(lbox.license_path)
     revocations = pathlib.Path(etc, "license-revocations.json")
     revocations.write_text('{"payload": {}, "signature": "x"}\n')
-    before = _tree(etc)
+    secret = os.path.join(etc, "license-link.secret")
+    before = {p: v for p, v in _tree(etc).items() if p != secret}
     _accept(abox)
     assert license_link.link(lbox, log=lambda line: None)["linked"] is True
-    assert _tree(etc) == before
+    after = _tree(etc)
+    assert {p: v for p, v in after.items() if p != secret} == before
+    assert after[secret] == ((server.current + "\n").encode(), before_mode(after[secret]))
     assert sorted(os.listdir(abox.state_dir)) == [".eula-accept.lock", "EULA-v2.0.txt", "eula-accepted.json",
                                                   "license-link.json"]
     assert not os.path.exists(abox.gate.path)
-    # A refusal, a stale answer, no secret: still nothing there changes.
+    # A refusal, a stale answer: nothing there changes, the secret neither.
+    held = _tree(etc)
     for answer in ((403, {"error": "bad_link_secret"}), (409, {"error": "eula_changed"})):
         if os.path.exists(lbox.linked):
             pathlib.Path(lbox.linked).unlink()
-        server.answer = answer
+        lbox.net = lambda url, body, a=answer: (a[0], json.dumps(a[1]).encode())
         license_link.link(lbox, log=lambda line: None)
-        assert _tree(etc) == before
+        assert _tree(etc) == held
+
+
+def before_mode(entry):
+    """The secret's mode, which must be 0600."""
+    assert stat.S_IMODE(entry[1]) == 0o600
+    return entry[1]
 
 
 # ------------------------------------------------------------------ update_apply

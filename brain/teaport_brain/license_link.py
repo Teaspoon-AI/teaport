@@ -42,6 +42,14 @@
 #   - any other refusal (the secret, the key): remembered for that acceptance, key and secret
 #     (LINKED_PATH): root's own call does not ask again until one of them changes; the run
 #     user or the owner may.
+# Every link rotates the secret (the handover): the answer carries a new one, written here
+# (write_secret: root's 0600, atomically) in place of the old, and shown to the license
+# server at once with the same link (the confirm, answered with no new secret); only then
+# is the link recorded and the marker gone. Until the confirm, the license server still
+# takes the old secret, so a write that failed, or a confirm that was lost, is retried with
+# whichever secret the box holds. After it, a copy of an older secret (a previous owner had
+# root on the box) links nothing.
+#
 # One at a time with license_accept.py's sends (its lock, waited for at most LOCK_SECS, then
 # BUSY): a replaced acceptance is never linked as the old one.
 #
@@ -80,7 +88,8 @@ GATE_PATH = "/var/lib/teaport-owner/license-pending"   # license_accept.GATE_PAT
 LICENSE_PATH = "/etc/teaport/license.json"
 SECRET_PATH = "/etc/teaport/license-link.secret"
 # The engine's license files (teaport#474 F1): no root helper the run user reaches writes,
-# renames or removes them. The one list: every other helper's copy must equal it (tests).
+# renames or removes them, but for one write here: write_secret, the new link secret a link
+# answers with (the handover). The one list: every other helper's copy must equal it (tests).
 PROTECTED = ("/etc/teaport/license.json", "/etc/teaport/license-revocations.json",
              "/etc/teaport/license-link.secret")
 BRAIN_UNIT = "teaport-brain.service"
@@ -101,6 +110,8 @@ REFUSED, SETUP_DONE, UNREACHABLE, FAILED, OTHER_SERVER, ACCEPT_AGAIN = (
 STALE = {(409, "eula_changed"), (404, "unknown_acceptance")}
 LOCK_NAME = ".eula-accept.lock"   # license_accept.LOCK_NAME
 LOCK_SECS = 30                     # license_accept.LOCK_SECS
+# A link and its confirm, and a retry of each: the handover (the module comment).
+HANDOVERS = 4
 BUSY = "busy"
 TOOL_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 
@@ -226,6 +237,36 @@ def _read_json(path: str, limit: int = 65536) -> dict | None:
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def write_secret(box: Box, secret: str) -> None:
+    """The new link secret a link answered with (the handover), in place of the box's: root's
+    alone (0600), whole or not at all (a temporary file beside it, synced, renamed, the
+    directory synced). The one write of a PROTECTED file any helper the run user reaches
+    makes, and only of what the license server answered over its own TLS to API: the run
+    user names nothing in it. Never through write_file, whose guard() refuses it."""
+    directory = os.path.dirname(box.secret)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".license-link.secret.")
+    try:
+        os.fchmod(fd, 0o600)
+        if os.geteuid() == 0:
+            os.fchown(fd, box.secret_owner, 0)
+        with os.fdopen(fd, "wb") as f:
+            f.write((secret + "\n").encode("ascii"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, box.secret)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    dfd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
 
 
 def _remove(path: str) -> None:
@@ -395,20 +436,38 @@ def _link(box: Box, log) -> dict:
     mark = _fingerprint(aid, lid, secret)
     if box.caller is None and done.get("refused_for") == mark:
         return {"ok": False, "why": done.get("why") or REFUSED}
-    status_code, data = box.net(f"{API}/license/link",
-                                {"acceptance_id": aid, "license_id": lid, "device": device, "link_secret": secret})
-    try:
-        answer = json.loads(data) if status_code else {}
-    except ValueError:
-        answer = {}
-    answer = answer if isinstance(answer, dict) else {}
-    if status_code == 200 and answer.get("linked") is True:
-        write_file(box.linked, (json.dumps({"acceptance_id": aid, "license_id": lid, "linked": True,
-                                            "at": int(box.now())}) + "\n").encode(), 0o600)
-        box.gate.remove()
-        log("the owner's acceptance is linked to this box's license key"
-            + ("" if answer.get("changed") is not False else " (it was already)"))
-        return {"ok": True, "linked": True, "changed": answer.get("changed") is not False}
+    changed = False
+    for _ in range(HANDOVERS):
+        status_code, data = box.net(f"{API}/license/link",
+                                    {"acceptance_id": aid, "license_id": lid, "device": device, "link_secret": secret})
+        try:
+            answer = json.loads(data) if status_code else {}
+        except ValueError:
+            answer = {}
+        answer = answer if isinstance(answer, dict) else {}
+        if not (status_code == 200 and answer.get("linked") is True):
+            break
+        changed = changed or answer.get("changed") is not False
+        new = answer.get("link_secret")
+        if new is None:
+            # No new secret: the handover is confirmed (the one sent is the current one), so
+            # the link is made and setup is finished.
+            write_file(box.linked, (json.dumps({"acceptance_id": aid, "license_id": lid, "linked": True,
+                                                "at": int(box.now())}) + "\n").encode(), 0o600)
+            box.gate.remove()
+            log("the owner's acceptance is linked to this box's license key"
+                + ("" if changed else " (it was already)"))
+            return {"ok": True, "linked": True, "changed": changed}
+        # The handover (the module comment): the new secret written, then shown at once. A
+        # write that fails leaves the old one, which the license server still takes.
+        if not (isinstance(new, str) and SECRET.fullmatch(new) and not new.endswith("\n")):
+            log("the license server answered a link secret that is not one: nothing written")
+            return {"ok": False, "why": FAILED}
+        write_secret(box, new)
+        secret = new
+    else:
+        log("the license server's handover did not settle: the timer asks again")
+        return {"ok": False, "why": UNREACHABLE}
     code = answer.get("error") if isinstance(answer.get("error"), str) and SERVER_CODE.fullmatch(answer["error"]) else None
     if (status_code, code) in STALE:
         # Accepted again from the setup step: the setup's record goes, the marker stays. An
