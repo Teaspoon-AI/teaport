@@ -192,6 +192,18 @@ The code links the device one time, and that link gives the device a new secret,
 
 Only when the device can't reach Teaspoon AI's license server does support link it from Teaspoon AI's side, through the sales record and Teaspoon AI's records of installing the device at the factory. A license ID alone proves nothing, because the run user can read the key file. Teaspoon AI staff check every value the requester sends against a strict pattern before it goes into a statement, handle anything else by hand, and write the statements to a file that they run, never the device. `packaging/RELEASING.md` in the teaport repository has the procedure.
 
+## The engine license key's files
+
+Only root writes the engine license key and its link secret, through `license_key.py`: the installer runs it from its checkout, and `teaport-license-renew.service` and `teaport update` run the package's copy. No `sudo` rule names it, so the run user can't run it as root. It sends Teaspoon AI's license server, the same one that the other license helpers have built in, the IDs that a key request needs, and nothing else: no audio, no transcripts, and no conversations.
+
+<!-- source: brain/teaport_brain/license_key.py:1-18#31e795d3; brain/teaport_brain/license_key.py:72-73#3bbe1ada -->
+
+- `/etc/teaport/license.json` is root's, readable by the group of the user that runs the engine, mode 640. The run user, and so the agent, can read it, by design: it holds a license ID, the device ID, dates and a signature, no secret and no personal data, and a copy is useless on other hardware. The run user can't replace, rename, or remove it, because `/etc/teaport` is root's.
+- `/etc/teaport/license-link.secret` is root's, mode 600, from the moment the file exists: the installer creates it with that mode before it writes the secret. The run user can't read it. The helper writes it only with the key's first issue on a device that Teaspoon AI installs. After that, only `license_link.py` replaces it, at every link.
+- The helper writes each file whole, through a new file in the same folder that it renames into place. It never prints the secret, logs it, or puts it in its state file.
+
+<!-- source: brain/teaport_brain/license_key.py:20-35#bc79f73e; brain/teaport_brain/license_key.py:308-347#6ef0d8e7 -->
+
 ## The known window
 
 The window lasts until the owner creates the login, not only until the device is set

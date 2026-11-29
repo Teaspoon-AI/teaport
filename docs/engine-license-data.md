@@ -106,7 +106,18 @@ After the engine is downloaded, the box asks for its engine license key (`POST
 (personal use) or the maker acceptance's (a box at the factory), or the key's
 `license_id` (a renewal), and the box's `tpdev2` device id. Never audio, transcripts or
 conversations, and no email address or name. The Worker answers with the key,
-`license.json`, and records it:
+`license.json`, and records it.
+
+What sends it, on the box (teaport#474 I1): `brain/teaport_brain/license_key.py`, as root,
+run by `install.sh` after the engine download (a full run, `--only engine`, `--only
+license`), every day by `teaport-license-renew.timer`, and by `teaport update` after every
+run. The body is exactly one of `{acceptance_id, device}` (an acceptance made with
+`install.sh`; a setup's acceptance never asks for a key), `{maker_id, device}` (the factory
+receipt) or `{license_id, device}` (the key the box holds; after a license change, the
+receipt's newer `{acceptance_id, device}` once more). `device` is what `voxtral --device-id`
+prints on the box. Nothing else goes in it, and it goes only to the license server built into
+the helper (`https://get.teaspoon.tech/api`). A commercial key, installed by hand with
+`install.sh --license-file`, is checked by the engine on the box and never sent anywhere.
 
 | Column of `licenses` | Content | Personal data? |
 | --- | --- | --- |
@@ -300,6 +311,10 @@ teaport#474): the key's terms and signature, as in "License keys", and no person
 beyond its `license_id` and `device`. It leaves the box only as those two ids, in a
 renewal or a link. Beside it, `/etc/teaport/license-link.secret` (root's, 0600), the link
 secret: it leaves the box only in `POST /api/license/link`.
+`/var/lib/teaport/license-key.json` (root's, 0644) says what the box's last ask for its key
+got, for `teaport status`: the state, the server's error code and message (which name
+Teaspoon AI's licensing contact, never the owner), the `license_id`, tier and expiry, and
+on a factory box the maker acceptance's `id`. No email address and no secret.
 A factory box's owner's acceptance at setup is kept in the same receipt,
 `/var/lib/teaport/eula-accepted.json` (`"method": "setup"`, the `id`, the email, the use and
 `owner_use`), with the accepted text beside it, which the factory install keeps
