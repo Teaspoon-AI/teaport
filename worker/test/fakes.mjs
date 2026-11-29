@@ -40,7 +40,10 @@ export function d1() {
       let args = [];
       const stmt = {
         bind(...a) { args = a; return stmt; },
-        async run() { db.prepare(sql).run(...args); return { success: true }; },
+        async run() {   // as D1's: meta.changes, the rows written
+          const r = db.prepare(sql).run(...args);
+          return { success: true, meta: { changes: Number(r.changes) } };
+        },
         async first() { return db.prepare(sql).get(...args) ?? null; },
       };
       return stmt;

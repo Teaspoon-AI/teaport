@@ -470,38 +470,6 @@ async function licenseDoc(sig, payload) {
 
 const iso = (now) => new Date(now * 1000).toISOString();
 
-// A personal key for <device> under acceptance <acc>: <id> is the license it renews (or
-// issues again), null for a new one. A year from now, signed, then recorded. The cap: the
-// devices other than this one holding an unexpired, unrevoked personal key under the
-// acceptance's email address (compared in SQL, normalized: the address never reaches this
-// code). (Counted, then written: k requests at once can go k-1 over.)
-async function signPersonal(env, sig, { id, acc, device, major }, now) {
-  const { n } = await env.DB.prepare(
-    `SELECT count(DISTINCT l.device) AS n FROM licenses l JOIN acceptances a ON a.id = l.acceptance_id
-     WHERE lower(trim(a.email)) = (SELECT lower(trim(email)) FROM acceptances WHERE id = ?1)
-       AND l.tier = 'personal' AND l.revoked_at IS NULL AND l.expires_at > ?2 AND l.device <> ?3`,
-  ).bind(acc, now, device).first();
-  if (n >= PERSONAL_DEVICES) {
-    return fail(403, "device_cap", `this email address holds personal license keys on ${n} other devices, the most personal use allows (${PERSONAL_DEVICES}). A device drops out when its key expires; to free one sooner, or for a commercial license, contact ${CONTACT}. Teaspoon AI may decline any key request.`,
-                {}, { contact: CONTACT });
-  }
-  const row = { license_id: id ?? newLicenseId(), tier: "personal", device, issued_at: now,
-                expires_at: now + PERSONAL_DAYS * 86400, engine_major: major };
-  const doc = await licenseDoc(sig, payloadOf(row, sig.kid));
-  if (id) {
-    await env.DB.prepare(
-      `UPDATE licenses SET acceptance_id = ?2, issued_at = ?3, expires_at = ?4, engine_major = ?5, kid = ?6, signed_at = ?7
-       WHERE license_id = ?1`,
-    ).bind(id, acc, row.issued_at, row.expires_at, major, sig.kid, iso(now)).run();
-  } else {
-    await env.DB.prepare(
-      `INSERT INTO licenses (license_id, tier, device, kid, engine_major, issued_at, expires_at, acceptance_id,
-         created_at, signed_at) VALUES (?1, 'personal', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)`,
-    ).bind(row.license_id, device, sig.kid, major, row.issued_at, row.expires_at, acc, iso(now)).run();
-  }
-  return json(200, doc);
-}
-
 // An existing key signed again as it stands, under the current key (an appliance key: its
 // terms never change; only kid follows the signing key).
 async function resign(env, sig, row, now) {
@@ -511,12 +479,74 @@ async function resign(env, sig, row, now) {
   return json(200, doc);
 }
 
+// The personal keys of the person behind acceptance <acc>: every key issued under an
+// acceptance of the same email address (lowercased and trimmed in SQL, so the address never
+// reaches this code). It starts from the acceptances, by acceptances_email_norm, then their
+// keys by licenses_acceptance, both by name: D1 keeps no planner statistics (no ANALYZE),
+// and without them SQLite may start from licenses and read every personal key there is.
+const mine = (acc) => `acceptances a INDEXED BY acceptances_email_norm
+  CROSS JOIN licenses l INDEXED BY licenses_acceptance ON l.acceptance_id = a.id
+  WHERE lower(trim(a.email)) = (SELECT lower(trim(email)) FROM acceptances WHERE id = ${acc}) AND l.tier = 'personal'`;
+// The devices other than <device> that count toward the cap: holding an unexpired personal
+// key, not revoked, not released, under an acceptance that is not revoked.
+const counted = (acc, now, device) => `SELECT count(DISTINCT l.device) FROM ${mine(acc)}
+  AND a.revoked_at IS NULL AND l.revoked_at IS NULL AND l.released_at IS NULL AND l.expires_at > ${now} AND l.device <> ${device}`;
+
+// The statements of the cap. Each write is one statement that checks and writes at once (D1
+// runs one at a time), so requests at the same moment can neither pass the cap together nor
+// give one device two keys. Exported for the tests' EXPLAIN QUERY PLAN.
+export const LICENSE_SQL = {
+  // ?1 acceptance: the devices counted (for the refusal's message).
+  counted: `SELECT (${counted("?1", "?2", "?3")}) AS n`,
+  // ?1 acceptance, ?2 device: the device's key under this person, unless released. At most
+  // one (insert below): live, or revoked (itself, or through its acceptance), which sticks.
+  held: `SELECT l.license_id, l.revoked_at, a.revoked_at AS acceptance_revoked_at FROM ${mine("?1")}
+    AND l.device = ?2 AND l.released_at IS NULL ORDER BY l.created_at DESC LIMIT 1`,
+  // A new key: only when the device holds none under this person (released ones aside) and
+  // fewer than ?9 other devices count.
+  insert: `INSERT INTO licenses (license_id, tier, device, kid, engine_major, issued_at, expires_at, acceptance_id, created_at, signed_at)
+    SELECT ?1, 'personal', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8
+    WHERE NOT EXISTS (SELECT 1 FROM ${mine("?7")} AND l.device = ?2 AND l.released_at IS NULL)
+      AND (${counted("?7", "?5", "?2")}) < ?9`,
+  // Another year for key ?1 on device ?8, under acceptance ?2: only while it is neither revoked
+  // nor released, and fewer than ?9 other devices count.
+  renew: `UPDATE licenses SET acceptance_id = ?2, issued_at = ?3, expires_at = ?4, engine_major = ?5, kid = ?6, signed_at = ?7
+    WHERE license_id = ?1 AND revoked_at IS NULL AND released_at IS NULL AND (${counted("?2", "?3", "?8")}) < ?9`,
+};
+
+async function capRefusal(env, acc, device, now) {
+  const { n } = await env.DB.prepare(LICENSE_SQL.counted).bind(acc, now, device).first();
+  return fail(403, "device_cap", `this email address holds personal license keys on ${n} other devices, the most personal use allows (${PERSONAL_DEVICES}). A device drops out when its key expires; to free one sooner, or for a commercial license, contact ${CONTACT}. Teaspoon AI may decline any key request.`,
+              {}, { contact: CONTACT });
+}
+
 const REVOKED_KEY = `this license key was revoked: contact ${CONTACT}`;
+const RELEASED_KEY = "this license key's device was released from its owner's devices: run the installer again for a new key";
+
+const personalTerms = (license_id, device, major, now) => ({
+  license_id, tier: "personal", device, issued_at: now, expires_at: now + PERSONAL_DAYS * 86400, engine_major: major });
+
+// Key <id> (device <device>, engine <major>) another year, under acceptance <acc>: written
+// first, then signed. Not written: it was revoked or released meanwhile, or the cap is full.
+async function renewPersonal(env, sig, { id, acc, device, major }, now) {
+  const row = personalTerms(id, device, major, now);
+  const { meta } = await env.DB.prepare(LICENSE_SQL.renew)
+    .bind(id, acc, now, row.expires_at, major, sig.kid, iso(now), device, PERSONAL_DEVICES).run();
+  if (meta.changes !== 1) {
+    const cur = await env.DB.prepare("SELECT revoked_at, released_at FROM licenses WHERE license_id = ?1").bind(id).first();
+    if (cur?.revoked_at) return fail(403, "revoked", REVOKED_KEY);
+    if (cur?.released_at) return fail(403, "released", RELEASED_KEY);
+    return capRefusal(env, acc, device, now);
+  }
+  return json(200, await licenseDoc(sig, payloadOf(row, sig.kid)));
+}
 
 // A personal key, with the acceptance id from the box's receipt: what /api/token takes, and
-// as /api/token checks it (on record, not revoked, of the current license). A device that
-// already holds an unrevoked personal key under the same email address gets that key again
-// (same license_id, another year), so it never counts twice.
+// as /api/token checks it (on record, not revoked, of the current license). A new key, if the
+// device holds none under this person; else the one it holds, another year (same license_id,
+// counted once), unless that one is revoked, or its acceptance is: a revocation sticks, and
+// a new acceptance of the same address does not undo it. Only a released key (a slot freed
+// by hand, released_at) leaves the device free to get a new one.
 async function personalLicense(env, sig, id, device, now) {
   if (MAKER_ID.test(id)) return fail(400, "bad_request", "acceptance_id: a factory install record's id goes in maker_id");
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(id)) return fail(400, "bad_request", "acceptance_id: the id your acceptance was recorded under");
@@ -533,19 +563,22 @@ async function personalLicense(env, sig, id, device, now) {
   if (row.eula_version !== eula.version || row.eula_sha256 !== eula.sha256) {
     return fail(409, "eula_changed", `the license changed to version ${eula.version}: read and accept it`, {}, { eula_version: eula.version, eula_sha256: eula.sha256 });
   }
-  const held = await env.DB.prepare(
-    `SELECT l.license_id FROM licenses l JOIN acceptances a ON a.id = l.acceptance_id
-     WHERE l.device = ?2 AND l.tier = 'personal' AND l.revoked_at IS NULL
-       AND lower(trim(a.email)) = (SELECT lower(trim(email)) FROM acceptances WHERE id = ?1)
-     ORDER BY l.signed_at DESC LIMIT 1`,
-  ).bind(id, device).first();
-  return signPersonal(env, sig, { id: held?.license_id ?? null, acc: id, device, major: sig.major }, now);
+  const fresh = personalTerms(newLicenseId(), device, sig.major, now);
+  const { meta } = await env.DB.prepare(LICENSE_SQL.insert)
+    .bind(fresh.license_id, device, sig.kid, sig.major, now, fresh.expires_at, id, iso(now), PERSONAL_DEVICES).run();
+  if (meta.changes === 1) return json(200, await licenseDoc(sig, payloadOf(fresh, sig.kid)));
+  const held = await env.DB.prepare(LICENSE_SQL.held).bind(id, device).first();
+  if (!held) return capRefusal(env, id, device, now);
+  if (held.revoked_at) return fail(403, "revoked", REVOKED_KEY);
+  if (held.acceptance_revoked_at) return fail(403, "revoked", `the acceptance this device's key was issued under was revoked: contact ${CONTACT}`);
+  return renewPersonal(env, sig, { id: held.license_id, acc: id, device, major: sig.major }, now);
 }
 
 // The appliance key of a factory install (teaport#464), with the maker acceptance's id from
 // the box's receipt, while that gets tokens (makerState). One key per maker acceptance, held
 // by migrations/0004's unique index: asked again for the same device, the same key, signed
-// again; for another device, refused.
+// again; for another device, refused. So the key goes to the first device to ask with the id
+// (design §6): the factory box, whose receipt alone holds it, for at most MAKER_MAX_DAYS.
 async function applianceLicense(env, sig, id, device, now) {
   if (!MAKER_ID.test(id)) return fail(400, "bad_request", "maker_id: the factory install record's id, maker- and 24 characters");
   const maker = await env.DB.prepare("SELECT created_at, revoked_at FROM maker_acceptances WHERE id = ?1").bind(id).first();
@@ -574,9 +607,9 @@ async function applianceLicense(env, sig, id, device, now) {
 
 // A renewal, with the license id from the box's license.json and the device it is bound to.
 // Either is on the box's key file, which only works on that device anyway: what a renewal
-// returns is useful nowhere else. The key's record must still stand (not revoked; for a
-// personal key, its acceptance on record and not revoked; the cap again, which an unexpired
-// key passes, as its device is already counted). The license id stays: a revocation reaches
+// returns is useful nowhere else. The key's record must still stand (not revoked or
+// released; for a personal key, its acceptance on record and not revoked; the cap again,
+// which an unexpired key passes, as its device is already counted). The license id stays: a revocation reaches
 // every renewal of it.
 async function renewLicense(env, sig, id, device, now) {
   if (!LICENSE_ID.test(id)) return fail(400, "bad_request", "license_id: the license_id of this box's license.json");
@@ -584,12 +617,13 @@ async function renewLicense(env, sig, id, device, now) {
   if (!row) return fail(404, "unknown_license", "no license key is recorded under this id: run the installer again to get one");
   if (row.revoked_at) return fail(403, "revoked", REVOKED_KEY);
   if (row.device !== device) return fail(403, "device_mismatch", "this license key is bound to another device");
+  if (row.released_at) return fail(403, "released", RELEASED_KEY);
   if (row.tier === "personal") {
     const acc = await env.DB.prepare("SELECT revoked_at FROM acceptances WHERE id = ?1").bind(row.acceptance_id).first();
     if (!acc) return fail(404, "unknown_acceptance", "the acceptance this key was issued under is no longer on record: run the installer again to accept the license");
     if (acc.revoked_at) return fail(403, "revoked", `this acceptance was revoked: contact ${CONTACT}`);
     // The major version it was issued for: a renewal never moves a box to keys its engine refuses.
-    return signPersonal(env, sig, { id, acc: row.acceptance_id, device, major: row.engine_major }, now);
+    return renewPersonal(env, sig, { id, acc: row.acceptance_id, device, major: row.engine_major }, now);
   }
   if (row.tier === "appliance") {
     // Not the maker acceptance's MAKER_MAX_DAYS: an appliance key outlives its factory record.

@@ -6,7 +6,10 @@
 
 -- One row per license key (POST /api/license): its terms, the device it is bound to and
 -- the record it was issued under. A renewal re-signs the same row (same license_id), so
--- revoking one id stops it for good, however often it was renewed. No email and no name:
+-- revoking one id stops it for good, however often it was renewed. A device holds at most
+-- one personal key per email address that is not released (the Worker's insert checks it).
+-- Revoking an acceptance (acceptances.revoked_at) revokes the personal keys last issued
+-- under it the same way. No email and no name:
 -- the key file holds none, and this row reaches the person only through acceptance_id.
 -- No foreign keys: D1 enforces them, and the retention cron (the Worker before this one
 -- included) must go on deleting acceptances and maker acceptances a license names.
@@ -22,8 +25,11 @@ CREATE TABLE licenses (
   maker_id      TEXT,                       -- appliance: the maker acceptance it was issued under (one key each)
   created_at    TEXT NOT NULL,              -- ISO 8601, UTC: first issued
   signed_at     TEXT NOT NULL,              -- ISO 8601, UTC: last signed (an issue, a repeat or a renewal)
-  revoked_at    TEXT,                       -- set by hand: no renewal, and (W2) on the revocation list
-  revoke_reason TEXT
+  revoked_at    TEXT,                       -- set by hand: no renewal, and (W2) on the revocation list; it sticks:
+                                            -- the device gets no other personal key under that email address
+  revoke_reason TEXT,
+  released_at   TEXT                        -- set by hand: a personal key's slot freed (the owner asked, by email);
+                                            -- it no longer counts or renews, and the device may get a new key
 );
 -- One appliance key per maker acceptance, held by the database itself: two requests at once
 -- cannot both write one.

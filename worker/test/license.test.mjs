@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import worker, { PERSONAL_DAYS, PERSONAL_DEVICES, expire, resetCache } from "../src/index.js";
+import worker, { LICENSE_SQL, PERSONAL_DAYS, PERSONAL_DEVICES, expire, resetCache } from "../src/index.js";
 import { armor, jcs, parsePubkeyLine, parseSshsig, pubkeyBlob, signedData, sshsigBlob } from "../src/sshsig.js";
 import { MIGRATIONS, SHA, bucket, d1, manifest } from "./fakes.mjs";
 
@@ -245,7 +245,7 @@ test("the cap: 3 devices per email address; the 4th is refused with the licensin
   await issued({ acceptance_id: await accepted({ email: "grace@example.com" }), device: dev(4) });
 });
 
-test("expired and revoked personal keys and appliance keys do not count toward the cap", async () => {
+test("expired, revoked and released personal keys and appliance keys do not count toward the cap", async () => {
   const a = await accepted();
   for (let i = 1; i <= PERSONAL_DEVICES; i++) await issued({ acceptance_id: a, device: dev(i) });
   await err(await ask({ acceptance_id: a, device: dev(4) }), 403, "device_cap");
@@ -253,16 +253,72 @@ test("expired and revoked personal keys and appliance keys do not count toward t
   env.DB.db.prepare("UPDATE licenses SET expires_at = ? WHERE license_id = ?").run(nowSecs() - 1, ids[0]);
   await issued({ acceptance_id: a, device: dev(4) });                       // an expired one frees its slot
   await err(await ask({ acceptance_id: a, device: dev(5) }), 403, "device_cap");
-  env.DB.db.prepare("UPDATE licenses SET revoked_at = 'now', revoke_reason = 'freed by email' WHERE license_id = ?").run(ids[1]);
-  await issued({ acceptance_id: a, device: dev(5) });                       // so does a revoked one
+  env.DB.db.prepare("UPDATE licenses SET released_at = 'now' WHERE license_id = ?").run(ids[1]);
+  await issued({ acceptance_id: a, device: dev(5) });                       // so does a released one
   await err(await ask({ acceptance_id: a, device: dev(6) }), 403, "device_cap");
+  env.DB.db.prepare("UPDATE licenses SET revoked_at = 'now', revoke_reason = 'abuse' WHERE license_id = ?").run(ids[2]);
+  await issued({ acceptance_id: a, device: dev(6) });                       // and a revoked one
+  await err(await ask({ acceptance_id: a, device: dev(7) }), 403, "device_cap");
   // An appliance key on a box of the same person's counts for nothing.
-  env.DB.db.prepare("UPDATE licenses SET acceptance_id = ? WHERE tier = 'personal' AND license_id = ?").run(a, ids[2]);
   env.DB.db.prepare(`INSERT INTO licenses (license_id, tier, device, kid, engine_major, issued_at, acceptance_id, created_at, signed_at)
                      VALUES ('TPL-APPLIANCE', 'appliance', ?, ?, 1, 0, ?, 'x', 'x')`).run(dev(9), KID, a);
-  await err(await ask({ acceptance_id: a, device: dev(6) }), 403, "device_cap");
-  env.DB.db.prepare("UPDATE licenses SET revoked_at = 'now' WHERE license_id = ?").run(ids[2]);
-  await issued({ acceptance_id: a, device: dev(6) });
+  await err(await ask({ acceptance_id: a, device: dev(7) }), 403, "device_cap");
+  assert.deepEqual(rows().filter((r) => r.tier === "personal").map((r) => r.device), [1, 2, 3, 4, 5, 6].map(dev));
+});
+
+test("a revoked key stays revoked: its device asking again with the acceptance, or renewing, gets 403", async () => {
+  const acceptance_id = await accepted();
+  const first = (await issued({ acceptance_id, device: dev(1) })).payload;
+  env.DB.db.prepare("UPDATE licenses SET revoked_at = 'now'").run();
+  await err(await ask({ acceptance_id, device: dev(1) }), 403, "revoked");
+  await err(await ask({ license_id: first.license_id, device: dev(1) }), 403, "revoked");
+  // Nor under a new acceptance of the same address, written another way.
+  await err(await ask({ acceptance_id: await accepted({ email: "ADA@example.com" }), device: dev(1) }), 403, "revoked");
+  assert.equal(count(), 1);
+  // Another person on that device is someone else's key; this one's other devices are not held up.
+  await issued({ acceptance_id: await accepted({ email: "grace@example.com" }), device: dev(1) });
+  await issued({ acceptance_id, device: dev(2) });
+});
+
+test("a revoked acceptance revokes its personal keys: no renewal, no cap slot, and accepting again does not bring them back", async () => {
+  const a = await accepted();
+  const p = (await issued({ acceptance_id: a, device: dev(1) })).payload;
+  for (let i = 2; i <= PERSONAL_DEVICES; i++) await issued({ acceptance_id: a, device: dev(i) });
+  env.DB.db.prepare("UPDATE acceptances SET revoked_at = 'now' WHERE id = ?").run(a);
+  await err(await ask({ license_id: p.license_id, device: dev(1) }), 403, "revoked");
+  const b = await accepted();   // the same address accepts again
+  const again = await err(await ask({ acceptance_id: b, device: dev(1) }), 403, "revoked");
+  assert.match(again.message, /stefano@teaspoon\.tech/);
+  await err(await ask({ license_id: p.license_id, device: dev(1) }), 403, "revoked");
+  // Its keys no longer count: the new acceptance gets 3 devices of its own.
+  for (let i = 4; i < 4 + PERSONAL_DEVICES; i++) await issued({ acceptance_id: b, device: dev(i) });
+  await err(await ask({ acceptance_id: b, device: dev(9) }), 403, "device_cap");
+  assert.deepEqual(rows().filter((r) => r.acceptance_id === a).map((r) => r.license_id).includes(p.license_id), true);
+});
+
+test("a released key frees its device: it renews no more, and the device may get a new key", async () => {
+  const acceptance_id = await accepted();
+  const first = (await issued({ acceptance_id, device: dev(1) })).payload;
+  env.DB.db.prepare("UPDATE licenses SET released_at = 'now'").run();
+  await err(await ask({ license_id: first.license_id, device: dev(1) }), 403, "released");
+  const next = (await issued({ acceptance_id, device: dev(1) })).payload;
+  assert.notEqual(next.license_id, first.license_id);
+  assert.equal((await issued({ acceptance_id, device: dev(1) })).payload.license_id, next.license_id);   // and keeps that one
+  assert.equal(count(), 2);
+});
+
+test("at the same moment, requests cannot pass the cap, nor give one device two keys", async () => {
+  const a = await accepted();
+  const res = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => ask({ acceptance_id: a, device: dev(i) })));
+  const bodies = await Promise.all(res.map((r) => r.json()));
+  assert.deepEqual(res.map((r) => r.status).sort(), [200, 200, 200, 403, 403, 403]);
+  assert.ok(bodies.filter((b) => b.error).every((b) => b.error === "device_cap"));
+  assert.equal(count(), PERSONAL_DEVICES);
+  for (const b of bodies.filter((x) => x.payload)) await assertSigned(b);
+  const g = await accepted({ email: "grace@example.com" });
+  const same = await Promise.all([1, 2, 3, 4].map(() => ask({ acceptance_id: g, device: dev(1) }).then((r) => r.json())));
+  assert.equal(new Set(same.map((d) => d.payload.license_id)).size, 1);
+  assert.equal(count(), PERSONAL_DEVICES + 1);
 });
 
 test("a licensed acceptance gets no key here: the refusal names the licensing contact", async () => {
@@ -439,10 +495,16 @@ test("without the signing key, its public line, or with ones that do not match: 
 
 test("the rate limit covers /api/license, before anything is read", async () => {
   env.ACCEPT_LIMIT = { async limit({ key }) { assert.equal(key, "203.0.113.7"); return { success: false }; } };
-  await err(await ask({ acceptance_id: "whatever0", device: dev(1) }), 429, "rate_limited");
+  const touched = [];
+  env.DB = { prepare(sql) { touched.push(sql); throw new Error("D1 read after the rate limit"); } };
+  env.PUBLIC = { async get(k) { touched.push(k); return null; }, async head(k) { touched.push(k); return null; } };
+  const request = new Request("https://get.teaspoon.tech/api/license", {
+    method: "POST", headers: { "cf-connecting-ip": "203.0.113.7" },
+    body: JSON.stringify({ acceptance_id: "whatever0", device: dev(1) }) });
+  await err(await worker.fetch(request, env, ctx), 429, "rate_limited");
+  assert.equal(request.bodyUsed, false, "the body is not read");
+  assert.deepEqual(touched, [], "neither D1 nor R2 is");
 });
-
-// --- the schema and the retention cron -------------------------------------------------------
 
 test("migration 0004 only adds: the tables before it keep their columns, and the Worker before it its statements", () => {
   const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort();
@@ -464,9 +526,32 @@ test("migration 0004 only adds: the tables before it keep their columns, and the
                                   VALUES ('TPL-B', 'appliance', 'tpdev2-y', 'k', 1, 0, 'm', 'x', 'x')`).run(), /UNIQUE/);
   assert.throws(() => db.prepare(`INSERT INTO licenses (license_id, tier, device, kid, engine_major, issued_at, created_at, signed_at)
                                   VALUES ('TPL-C', 'free', 'tpdev2-y', 'k', 1, 0, 'x', 'x')`).run(), /CHECK/);
-  // The cap's lookup uses the new index.
-  const plan = db.prepare("EXPLAIN QUERY PLAN SELECT id FROM acceptances WHERE lower(trim(email)) = 'ada@example.com'").all();
-  assert.match(JSON.stringify(plan), /acceptances_email_norm/);
+});
+
+test("the cap's statements, as the Worker runs them, start from the email index and never read every key", async () => {
+  // Many people's keys, and no ANALYZE (D1 has no planner statistics): the plan must not
+  // depend on them.
+  const db = env.DB.db;
+  const ins = db.prepare(`INSERT INTO acceptances (id, created_at, channel, eula_version, eula_sha256, name, email, use_type, method, installer)
+                          VALUES (?, 'x', 'stable', '1.0', 'x', '', ?, 'personal', 'tty', 'unknown')`);
+  const key = db.prepare(`INSERT INTO licenses (license_id, tier, device, kid, engine_major, issued_at, expires_at, acceptance_id, created_at, signed_at)
+                          VALUES (?, 'personal', ?, 'k', 1, 0, 9999999999, ?, 'x', 'x')`);
+  for (let i = 0; i < 500; i++) { ins.run(`acc${i}xxxxx`, `p${i}@example.com`); key.run(`TPL-${i}000`, dev(i % 250), `acc${i}xxxxx`); }
+  assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'sqlite_stat1'").get().n, 0);
+  const args = { counted: ["acc1xxxxx", 0, dev(1)], held: ["acc1xxxxx", dev(1)],
+                 insert: ["TPL-NEW0", dev(1), KID, 1, 0, 1, "acc1xxxxx", "x", 3],
+                 renew: ["TPL-1000", "acc1xxxxx", 0, 1, 1, KID, "x", dev(1), 3] };
+  assert.deepEqual(Object.keys(LICENSE_SQL).sort(), Object.keys(args).sort());
+  for (const [name, sql] of Object.entries(LICENSE_SQL)) {
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args[name]).map((r) => r.detail);
+    const text = plan.join("\n");
+    assert.ok(!plan.some((d) => /^SCAN (l|licenses)\b/.test(d)), `${name} reads every key:\n${text}`);
+    assert.ok(!plan.some((d) => /^SCAN a\b/.test(d)), `${name} reads every acceptance:\n${text}`);
+    assert.match(text, /SEARCH a USING INDEX acceptances_email_norm/, name);
+    assert.match(text, /SEARCH l USING INDEX licenses_acceptance/, name);
+    // licenses_expires would be every live personal key (a SEARCH, not a SCAN, but as many rows).
+    assert.doesNotMatch(text, /licenses_expires|licenses_device/, name);
+  }
 });
 
 test("the retention cron deletes a personal key's row once it has been expired RETENTION_DAYS, never an appliance key's", async () => {
