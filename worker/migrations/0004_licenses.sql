@@ -24,7 +24,9 @@ CREATE TABLE licenses (
   issued_at     INTEGER NOT NULL,           -- Unix seconds, as signed
   expires_at    INTEGER,                    -- Unix seconds, as signed; personal only
   acceptance_id TEXT,                       -- personal: the acceptance it was last issued under; appliance: its owner's, once linked (teaport#465)
-  maker_id      TEXT,                       -- appliance: the maker acceptance it was issued under (one key each)
+  maker_id      TEXT,                       -- appliance: the maker acceptance that holds it now (one key each)
+  first_maker_id TEXT,                      -- appliance: the maker acceptance it was first issued under; a move (a box
+                                            -- provisioned again) never changes it: what a leak's cleanup sorts keys by
   created_at    TEXT NOT NULL,              -- ISO 8601, UTC: first issued
   signed_at     TEXT NOT NULL,              -- ISO 8601, UTC: last signed (an issue, a repeat or a renewal)
   revoked_at    TEXT,                       -- set by hand: no renewal, and (W2) on the revocation list; it sticks:

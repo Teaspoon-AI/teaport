@@ -543,9 +543,10 @@ export const LICENSE_SQL = {
       AND NOT EXISTS (${revokedDevice("?8")}) AND (${counted("?2", "?3", "?8")}) < ?9`,
     // An appliance key ?1 for device ?2 under maker acceptance ?6: one per maker acceptance
   // (OR IGNORE: the unique index), none for a device that holds a revoked key or already a
-  // live appliance key (that one moves instead: applianceMove).
-  applianceInsert: `INSERT OR IGNORE INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, created_at, signed_at)
-    SELECT ?1, 'appliance', ?2, ?3, ?4, ?5, ?6, ?7, ?7 WHERE NOT EXISTS (${revokedDevice("?2")})
+  // live appliance key (that one moves instead: applianceMove). first_maker_id records ?6
+  // for good: a move changes maker_id only.
+  applianceInsert: `INSERT OR IGNORE INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, first_maker_id, created_at, signed_at)
+    SELECT ?1, 'appliance', ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?7 WHERE NOT EXISTS (${revokedDevice("?2")})
       AND NOT EXISTS (${liveAppliance("?2")})`,
   // A box provisioned again: its live appliance key, under an older maker acceptance for the
   // same box (the same device_id, its serial's hash), moves to maker acceptance ?1 (same

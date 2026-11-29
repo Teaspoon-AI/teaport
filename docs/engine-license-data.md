@@ -109,7 +109,8 @@ conversations, and no email address or name. The Worker answers with the key,
 | `engine_major` | The engine major version it is for | No |
 | `issued_at`, `expires_at` | When it was signed, and (personal keys) when it expires, a year later. As in the key file. | Yes, with the rest |
 | `acceptance_id` | A personal key: the acceptance it was last issued or renewed under. An appliance key: empty until its owner's acceptance is linked to it (teaport#465). | The link to the person |
-| `maker_id` | An appliance key: the maker acceptance it was issued under | As "The factory's rows" |
+| `maker_id` | An appliance key: the maker acceptance that holds it now (it moves when the box is provisioned again) | As "The factory's rows" |
+| `first_maker_id` | An appliance key: the maker acceptance it was first issued under. A move never changes it; a leak's cleanup sorts keys by it. | As "The factory's rows" |
 | `created_at`, `signed_at` | When it was first issued, and last signed (an issue, a repeat or a renewal) | Yes, with the rest |
 | `revoked_at`, `revoke_reason` | Empty. Set only by hand, to revoke the key (no renewal; and the revocation list, once it exists). | No |
 | `released_at` | Empty. Set only by hand, when the owner asks (by email) to free a personal key's device slot: the key no longer counts toward the cap or renews, and the device may get a new key. On a revoked row of any tier, it lifts the bar on the device. | No |

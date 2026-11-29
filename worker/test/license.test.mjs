@@ -451,7 +451,8 @@ test("an appliance key: with the maker id, no expiry, recorded against the maker
   assert.deepEqual(Object.keys(payload).sort(), PAYLOAD_KEYS.filter((k) => k !== "expires_at"));
   assert.deepEqual([payload.v, payload.tier, payload.device, payload.engine_major, payload.kid], [2, "appliance", dev(7), 1, KID]);
   const [row] = rows();
-  assert.deepEqual([row.license_id, row.maker_id, row.acceptance_id, row.expires_at], [payload.license_id, maker_id, null, null]);
+  assert.deepEqual([row.license_id, row.maker_id, row.first_maker_id, row.acceptance_id, row.expires_at],
+                   [payload.license_id, maker_id, maker_id, null, null]);
 });
 
 test("one appliance key per maker acceptance: the same device gets it again, another is refused", async () => {
@@ -582,7 +583,7 @@ test("a box provisioned again keeps its appliance key: it moves to the new maker
   const first = (await issued({ maker_id: m1, device: dev(7) })).payload;
   const moved = (await issued({ maker_id: m2, device: dev(7) })).payload;
   assert.deepEqual(moved, first, "the same key, signed again");
-  assert.deepEqual(rows().map((r) => [r.license_id, r.maker_id]), [[first.license_id, m2]]);
+  assert.deepEqual(rows().map((r) => [r.license_id, r.maker_id, r.first_maker_id]), [[first.license_id, m2, m1]]);   // first_maker_id stays
   // It never moves back to the older record, which gets no other key for the box.
   await err(await ask({ maker_id: m1, device: dev(7) }), 409, "maker_superseded");
   await issued({ maker_id: m2, device: dev(7) });
