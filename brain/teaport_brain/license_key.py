@@ -78,6 +78,7 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -94,8 +95,6 @@ LOCK_NAME = ".license-key.lock"
 ENGINE = "/opt/teaport/bin/voxtral"
 ENGINE_ENV = "/etc/teaport/engine.env"
 ENGINE_UNIT = "teaport-engine.service"
-SETPRIV = "/usr/bin/setpriv"
-ENV = "/usr/bin/env"
 MAX_LICENSE = 64 * 1024                 # the engine's own limit
 NET_SECS = 30
 TOOL_SECS = 60
@@ -217,22 +216,24 @@ def mode_problem(value: str | None) -> str | None:
 
 
 def run_tool(box: Box, argv: list[str]) -> tuple[int, str, str]:
-    """`argv` as the engine's user, with the engine's environment. The root side
-    (/usr/bin/setpriv, by its path) runs with TOOL_ENV alone; engine.env's values (which the
-    run user's config page writes) are given only after the switch, as arguments of
-    `/usr/bin/env -i`, so none of them (a PATH, a GLIBC_TUNABLES) is ever in a root process's
-    environment, and nothing of this process's own reaches the engine."""
-    inner = [ENV, "-i"] + [f"{k}={v}" for k, v in {**TOOL_ENV, **env_file(box.engine_env)}.items()] + list(argv)
-    cmd = inner
+    """`argv` as the engine's user, with the engine's environment (engine.env's values over
+    TOOL_ENV, nothing of this process's own). Python's own switch (subprocess's user, group
+    and extra_groups: the user's groups from the group database, as initgroups gives them,
+    video and render among them for the GPU) in the child, after the fork: engine.env (which
+    the run user's config page writes) reaches the engine through execve's environment
+    alone, never a root process's environment, and never an argv (/proc/<pid>/cmdline)."""
+    env = {**TOOL_ENV, **env_file(box.engine_env)}
+    switch = {}
     if box.root and box.run_user != "root":
         try:
             pw = pwd.getpwnam(box.run_user)
         except KeyError:
             return 127, "", f"the engine's user {box.run_user!r} does not exist"
-        cmd = [SETPRIV, f"--reuid={pw.pw_uid}", f"--regid={pw.pw_gid}", "--init-groups", "--"] + inner
+        switch = {"user": pw.pw_uid, "group": pw.pw_gid,
+                  "extra_groups": os.getgrouplist(box.run_user, pw.pw_gid)}
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=TOOL_SECS, env=dict(TOOL_ENV),
-                           stdin=subprocess.DEVNULL, cwd="/")
+        p = subprocess.run(list(argv), capture_output=True, text=True, timeout=TOOL_SECS, env=env,
+                           stdin=subprocess.DEVNULL, cwd="/", **switch)
     except (OSError, subprocess.SubprocessError) as e:
         return 127, "", type(e).__name__
     return p.returncode, p.stdout, p.stderr
@@ -384,10 +385,11 @@ def _write_new(path: str, data: bytes, mode: int, uid: int, gid: int, root: bool
 STAGED = ".license.json.check"
 
 
-def _staged(box: Box, data: bytes) -> str:
+def _staged(box: Box, data: bytes, directory: str | None = None) -> str:
     """`data` as a new file beside license.json (root:<engine group> 0640, so the engine's user
-    reads it as the engine will), for the engine to check before it goes in place."""
-    staged = os.path.join(os.path.dirname(box.license_path), STAGED)
+    reads it as the engine will), for the engine to check before it goes in place; in
+    `directory` instead for a check alone."""
+    staged = os.path.join(directory or os.path.dirname(box.license_path), STAGED)
     try:
         os.unlink(staged)
     except FileNotFoundError:
@@ -746,8 +748,16 @@ def _appliance(box: Box, maker_id: str, device: str, held: dict | None, held_ok:
     # could never link its owner, while a secret without the key is put right by asking
     # again (the binding says it is this record's). The secret goes in whatever the engine
     # says of the key: the server now knows only it.
-    _bind(box, maker_id, lid, secret)
-    write_secret(box, secret)
+    try:
+        _bind(box, maker_id, lid, secret)
+        write_secret(box, secret)
+    except OSError as e:
+        # The server has minted the secret (and keeps only its hash): this box cannot link
+        # its owner without it, and the record answers no other. A failed provisioning.
+        return {"state": FATAL, "why": "secret_not_written", "license_id": lid,
+                "message": f"the license server minted this box's link secret, but it could not be written "
+                           f"({type(e).__name__}: {e.strerror or 'error'}): this is a failed provisioning: "
+                           "provision the box again, and never seal it"}
     return _write(box, doc, held, held_ok, {"state": ISSUED, **_summary(doc), "message": "issued, with its link secret"},
                   "appliance key")
 
@@ -782,7 +792,16 @@ def install(box: Box, path: str, apply: bool = True) -> dict:
         raise CannotCheck(f"no engine at {box.engine} to check the license file with")
     os.makedirs(box.state, exist_ok=True)
     with _Locked(box):
-        staged = _staged(box, data)
+        # A check alone stages in a directory of its own in the state directory (root's,
+        # 0750 to the engine's group), never in /etc/teaport: on a fresh box a run checks
+        # before anything has made /etc/teaport, and an aborted run leaves it as it was.
+        scratch = None
+        if not apply:
+            scratch = tempfile.mkdtemp(prefix=".license-check.", dir=box.state)
+            os.chmod(scratch, 0o750)
+            if box.root:
+                os.chown(scratch, 0, box.gid())
+        staged = _staged(box, data, scratch)
         try:
             v, fields = verdict(box, staged)
             if v == "unknown":
@@ -796,6 +815,8 @@ def install(box: Box, path: str, apply: bool = True) -> dict:
                 _sync_dir(os.path.dirname(box.license_path))
         finally:
             _unstage(staged)
+            if scratch:
+                os.rmdir(scratch)
         what = f"{fields.get('License id', '?')} ({fields.get('Tier', '?')}), expires {fields.get('Expires', '?')}"
         if not apply:
             return {"state": VALID, "license_id": fields.get("License id"), "message": f"valid here: {what}"}

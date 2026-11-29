@@ -636,7 +636,9 @@ def test_the_timer_racing_install_sh(tmp_path):
 
 # ------------------------------------------------------------------ the root side of the engine's run
 
-def test_engine_env_never_reaches_a_root_process(tmp_path, monkeypatch):
+def test_engine_env_never_reaches_a_root_process_nor_an_argv(tmp_path, monkeypatch):
+    # Python's own switch to the engine's user: engine.env's values go only into the child's
+    # execve environment, never into an argv, and no setpriv or env runs as root.
     env_path = tmp_path / "engine.env"
     env_path.write_text("PATH=/tmp/evil\nGLIBC_TUNABLES=glibc.malloc.check=3\nCUDA_VISIBLE_DEVICES=0\n")
     seen = {}
@@ -645,25 +647,73 @@ def test_engine_env_never_reaches_a_root_process(tmp_path, monkeypatch):
         returncode, stdout, stderr = 0, "", ""
 
     def run(cmd, **kw):
-        seen["cmd"], seen["env"] = cmd, kw["env"]
+        seen["cmd"], seen["kw"] = cmd, kw
         return P()
     monkeypatch.setattr(lk.subprocess, "run", run)
+    import grp
     import pwd
-    me = pwd.getpwuid(os.getuid()).pw_name
-    box = lk.Box(engine_env=str(env_path), run_user="nobody" if me != "nobody" else "daemon", root=True,
-                 state=str(tmp_path))
+    user = "nobody" if pwd.getpwuid(os.getuid()).pw_name != "nobody" else "daemon"
+    pw = pwd.getpwnam(user)
+    box = lk.Box(engine_env=str(env_path), run_user=user, root=True, state=str(tmp_path))
     lk.run_tool(box, ["/opt/teaport/bin/voxtral", "--help"])
-    cmd, env = seen["cmd"], seen["env"]
-    assert cmd[0] == "/usr/bin/setpriv" and env == lk.TOOL_ENV, (cmd, env)
-    # engine.env only after the switch, as env -i's arguments
-    i = cmd.index("--")
-    assert cmd[i + 1:i + 3] == ["/usr/bin/env", "-i"], cmd
-    assert "GLIBC_TUNABLES=glibc.malloc.check=3" in cmd[i:] and "PATH=/tmp/evil" in cmd[i:]
-    assert not any("GLIBC" in c or "evil" in c for c in cmd[:i]), cmd
-    assert cmd[-2:] == ["/opt/teaport/bin/voxtral", "--help"]
+    assert seen["cmd"] == ["/opt/teaport/bin/voxtral", "--help"], seen["cmd"]
+    kw = seen["kw"]
+    assert kw["env"] == {"PATH": "/tmp/evil", "LC_ALL": "C", "GLIBC_TUNABLES": "glibc.malloc.check=3",
+                         "CUDA_VISIBLE_DEVICES": "0"}, kw["env"]
+    # the user's groups, as setpriv --init-groups (initgroups) gave them
+    want = sorted(os.getgrouplist(user, pw.pw_gid))
+    assert kw["user"] == pw.pw_uid and kw["group"] == pw.pw_gid and sorted(kw["extra_groups"]) == want
+    assert set(want) >= {g.gr_gid for g in grp.getgrall() if user in g.gr_mem}
+
+
+def test_no_engine_env_value_is_in_a_childs_argv(tmp_path):
+    # For real: the child sees engine.env in its environment and in nothing else.
+    import sys as _sys
+    env_path = tmp_path / "engine.env"
+    env_path.write_text("CUDA_VISIBLE_DEVICES=sekrit-value-42\n")
+    out = tmp_path / "seen.json"
+    probe = ("import json,os,sys; json.dump({'argv': open('/proc/self/cmdline','rb').read().decode(errors='replace'),"
+             " 'env': os.environ.get('CUDA_VISIBLE_DEVICES')}, open(sys.argv[1], 'w'))")
+    box = lk.Box(engine_env=str(env_path), run_user="root", root=False, state=str(tmp_path))
+    rc, _, err = lk.run_tool(box, [_sys.executable, "-c", probe, str(out)])
+    assert rc == 0, err
+    seen = json.loads(out.read_text())
+    assert seen["env"] == "sekrit-value-42" and "sekrit" not in seen["argv"], seen
+
+
+def test_a_secret_minted_but_not_written_is_fatal(tmp_path, monkeypatch):
+    # The server minted the secret (it keeps only the hash): a binding or a secret that cannot
+    # be written is a failed provisioning, said as one.
+    for what in ("_bind", "write_secret"):
+        box = _box(tmp_path / what, Server(DAY1), receipt=FACTORY)
+
+        def full(*a, **k):
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr(lk, what, full)
+        r = lk.fetch(box)
+        monkeypatch.undo()
+        assert r["state"] == lk.FATAL and r["why"] == "secret_not_written", r
+        assert "provision the box again" in r["message"] and not os.path.exists(box.license_path)
+        box2 = _box(tmp_path / (what + "2"), Server(DAY1), receipt=FACTORY)
+        monkeypatch.setattr(lk, what, full)
+        assert lk.main(["fetch"], box=box2) == lk.FATAL_EXIT
+        monkeypatch.undo()
 
 
 # ------------------------------------------------------------------ check, before a run changes anything
+
+def test_check_on_a_fresh_box_needs_no_etc_teaport(tmp_path):
+    # install.sh checks a --license-file right after the engine download, before anything has
+    # made /etc/teaport: the check stages in the state directory, and makes nothing there.
+    import shutil
+    box = _box(tmp_path)
+    shutil.rmtree(os.path.dirname(box.license_path))
+    f = tmp_path / "TS.json"
+    f.write_text(json.dumps(_doc("commercial", lid="TS-2026-0042")))
+    assert lk.main(["check", "--file", str(f)], box=box) == 0
+    assert not os.path.exists(os.path.dirname(box.license_path))
+    assert not [n for n in os.listdir(box.state) if n.startswith(".license-check")]
+
 
 def test_check_writes_nothing(tmp_path):
     box = _box(tmp_path)
