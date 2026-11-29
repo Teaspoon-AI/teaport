@@ -1020,3 +1020,15 @@ msgstr "Teaspoon AI ने यह स्वीकृति नहीं ली�
 
 msgid "Teaport couldn't record your acceptance. Try again."
 msgstr "Teaport आपकी स्वीकृति दर्ज नहीं कर सका। फिर से कोशिश करें।"
+
+msgid "The license is accepted as {email}."
+msgstr "लाइसेंस {email} के नाम से स्वीकार किया गया है।"
+
+msgid "Not you? Read the license and accept it again with your own email address."
+msgstr "आप नहीं हैं? लाइसेंस पढ़ें और अपने ईमेल पते से इसे फिर से स्वीकार करें।"
+
+msgid "Accept again"
+msgstr "फिर से स्वीकार करें"
+
+msgid "Accept the license first, then create your login."
+msgstr "पहले लाइसेंस स्वीकार करें, फिर अपना लॉगिन बनाएं।"

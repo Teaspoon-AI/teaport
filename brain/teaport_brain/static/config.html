@@ -901,14 +901,17 @@
   // ---- the owner's license (#465): offered while setup is unfinished and nobody has
   // accepted it here, in the reader's language. The whole text is shown; the email and the
   // text's SHA-256 go to POST /api/eula, which records the acceptance as root (or queues
-  // it offline). Setup finishes only once it is accepted; nothing else waits for it.
+  // it offline). Setup finishes only once it is accepted; the login card waits for it.
+  // Accepted while it may still be replaced: whose (the email masked), and "Not you?
+  // Accept again", which opens the same form with replace.
   const renderEula = async () => {
     const sec = $('#eula');
     let l;
     try { l = (await api('/api/eula')).body; } catch (e) { sec.hidden = true; return; }
-    if (!l.offered) { sec.hidden = true; return; }
+    const again = !!(l.accepted && l.accepted.replaceable);
+    if (!l.offered && !again) { sec.hidden = true; return; }
     const T = l.text || {};
-    const head = h('div', { class: 'group-head' }, h('h2', {}, T.title), h('p', { class: 'group-blurb' }, T.intro));
+    const head = h('div', { class: 'group-head' }, h('h2', {}, T.title), h('p', { class: 'group-blurb' }, again ? T.accepted_as : T.intro));
     if (!l.license) {
       sec.replaceChildren(head, h('div', { class: 'group-body' }, h('p', { class: 'acct-msg err' }, l.why_unavailable || '')));
       sec.hidden = false;
@@ -918,24 +921,30 @@
     const email = h('input', { type: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: 'false', 'aria-label': T.email, placeholder: T.email });
     const tick = h('input', { type: 'checkbox' });
     const out = h('p', { class: 'acct-msg', 'aria-live': 'polite' });
-    const btn = h('button', { class: 'btn-primary', type: 'submit' }, T.accept);
+    const btn = h('button', { class: 'btn-primary', type: 'submit' }, again ? T.again : T.accept);
     const form = h('form', { class: 'acct-form', onsubmit: async (e) => {
       e.preventDefault();
       if (!email.value.trim()) { email.focus(); return; }
       btn.disabled = true; out.className = 'acct-msg'; out.textContent = T.accepting;
       try {
-        const res = await api('/api/eula', { method: 'POST', body: JSON.stringify({ email: email.value, accept: tick.checked, eula_sha256: l.license.sha256 }) });
+        const res = await api('/api/eula', { method: 'POST', body: JSON.stringify({ email: email.value, accept: tick.checked, eula_sha256: l.license.sha256, replace: again }) });
         out.className = 'acct-msg ' + (res.body.ok ? 'ok' : 'err'); out.textContent = res.body.message || res.body.detail || '';
         // Done, or accepted elsewhere first: the form goes, the message stays. A license
         // that changed meanwhile: the card again, with the new text.
-        if (res.body.ok || res.body.why === 'accepted' || res.body.why === 'not_offered') { form.remove(); doc.remove(); }
+        if (res.body.ok || res.body.why === 'accepted' || res.body.why === 'not_offered') { form.remove(); doc.remove(); renderLogin(); }
         else if (res.body.why === 'changed' || res.body.why === 'dropped') { await renderEula(); $('#eula .group-body').append(out); }
       } catch (err) { out.className = 'acct-msg err'; out.textContent = err.message; }
       finally { btn.disabled = false; }
     } }, email, h('p', { class: 'note' }, T.email_note),
       h('label', { class: 'eula-tick' }, tick, h('span', {}, T.tick)),
       h('div', { class: 'acct-actions' }, btn));
-    sec.replaceChildren(head, h('div', { class: 'group-body' }, doc, form, out));
+    // "Not you?": the form stays folded until asked for; a pending step shows it at once.
+    if (again) {
+      const open = h('details', { class: 'eula-again' }, h('summary', {}, T.not_you), doc, form);
+      sec.replaceChildren(head, h('div', { class: 'group-body' }, open, out));
+    } else {
+      sec.replaceChildren(head, h('div', { class: 'group-body' }, doc, form, out));
+    }
     sec.hidden = false;
   };
   // Back from OpenRouter can bring this page back from the browser's cache, as it was

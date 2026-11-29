@@ -926,3 +926,15 @@ msgstr "لم تقبل Teaspoon AI هذه الموافقة. اقرأ الترخي
 
 msgid "Teaport couldn't record your acceptance. Try again."
 msgstr "تعذّر على Teaport تسجيل موافقتك. حاول مرة أخرى."
+
+msgid "The license is accepted as {email}."
+msgstr "تمت الموافقة على الترخيص باسم {email}."
+
+msgid "Not you? Read the license and accept it again with your own email address."
+msgstr "لست أنت؟ اقرأ الترخيص ووافق عليه مرة أخرى بعنوان بريدك الإلكتروني."
+
+msgid "Accept again"
+msgstr "الموافقة مرة أخرى"
+
+msgid "Accept the license first, then create your login."
+msgstr "وافق على الترخيص أولًا، ثم أنشئ حساب تسجيل الدخول."

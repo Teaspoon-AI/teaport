@@ -1024,3 +1024,15 @@ msgstr "Teaspoon AI가 이 동의를 받지 않았어요. 라이선스를 다시
 
 msgid "Teaport couldn't record your acceptance. Try again."
 msgstr "Teaport가 동의를 기록하지 못했어요. 다시 시도해 주세요."
+
+msgid "The license is accepted as {email}."
+msgstr "{email}(으)로 라이선스에 동의했어요."
+
+msgid "Not you? Read the license and accept it again with your own email address."
+msgstr "본인이 아닌가요? 라이선스를 읽고 본인 이메일 주소로 다시 동의해 주세요."
+
+msgid "Accept again"
+msgstr "다시 동의하기"
+
+msgid "Accept the license first, then create your login."
+msgstr "먼저 라이선스에 동의한 다음 로그인을 만드세요."

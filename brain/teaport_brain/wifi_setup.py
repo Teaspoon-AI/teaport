@@ -388,22 +388,27 @@ def render_login(t: i18n.T, required: bool = True) -> str:
             + f'<p class="hint">{say("rule")}</p></div>')
 
 
-def render_eula(t: i18n.T, doc: dict | None) -> str:
+def render_eula(t: i18n.T, doc: dict | None, accepted: dict | None = None) -> str:
     """The "Read the license" step (#465): the license's whole text (`doc`, {version,
     sha256, text}: as published, in English), the owner's email and the box to tick, all
     required, and the text's SHA-256, so the acceptance is of what was shown. With no `doc`
-    (no copy on the box, no internet), the line that it comes in Settings later."""
-    def say(key):
-        return html.escape(owner_license.say(t, owner_license.TEXT[key]))
+    (no copy on the box, no internet), the line that it comes in Settings later. With
+    `accepted` ({email: masked}: an acceptance on the box that may still be replaced), whose
+    it is and "Not you?": the same fields, none required, to accept again in its place."""
+    def say(key, **fill):
+        return html.escape(owner_license.say(t, owner_license.TEXT[key], **fill))
     if doc is None:
         return f'<div class="eula"><h2>{say("title")}</h2><p class="hint">{say("later")}</p></div>'
-    return (f'<div class="eula"><h2>{say("title")}</h2><p>{say("intro")}</p>'
+    need = "" if accepted else " required"
+    head = (f'<p>{say("accepted_as", email=accepted["email"])}</p><p class="hint">{say("not_you")}</p>'
+            if accepted else f'<p>{say("intro")}</p>')
+    return (f'<div class="eula"><h2>{say("title")}</h2>{head}'
             f'<pre lang="en" dir="ltr" tabindex="0">{html.escape(doc["text"])}</pre>'
             f'<label class="f" for="eula_email">{say("email")}</label>'
             '<input type="email" id="eula_email" name="eula_email" autocomplete="email" '
-            'autocapitalize="none" spellcheck="false" required maxlength="254">'
+            f'autocapitalize="none" spellcheck="false"{need} maxlength="254">'
             f'<p class="hint">{say("email_note")}</p>'
-            f'<label class="show"><input type="checkbox" name="eula_accept" value="yes" required> '
+            f'<label class="show"><input type="checkbox" name="eula_accept" value="yes"{need}> '
             f'<span>{say("tick")}</span></label>'
             f'<input type="hidden" name="eula_sha256" value="{html.escape(doc["sha256"], quote=True)}"></div>')
 
@@ -421,12 +426,12 @@ NO_EULA = object()
 
 def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
                 account: bool = False, login: bool = False, login_required: bool = True,
-                eula=NO_EULA) -> str:
+                eula=NO_EULA, eula_accepted: dict | None = None) -> str:
     """The page, in t's language. `error` is already in that language. `account`: the AI
     account step is offered (the box's endpoint is OpenRouter's: main). `login`: the
     "Create your login" step is (a login is pending here: Setup.login_offered). `eula`: the
     "Read the license" step's text (render_eula), None for its line that it comes later,
-    NO_EULA for no step."""
+    NO_EULA for no step; `eula_accepted`: the acceptance it may replace (render_eula)."""
     t = t or i18n.get(i18n.SOURCE_LANG)
     rows = []
     for i, n in enumerate(networks):
@@ -452,7 +457,7 @@ def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
         show=html.escape(t._("Show password")),
         connect=html.escape(t._("Connect")),
         login=render_login(t, login_required) if login else "",
-        eula="" if eula is NO_EULA else render_eula(t, eula),
+        eula="" if eula is NO_EULA else render_eula(t, eula, eula_accepted),
         account=render_account(t) if account else "")
 
 
@@ -658,6 +663,9 @@ class Setup:
         self.license = license
         self.license_offered = False
         self.license_doc: dict | None = None
+        # An acceptance on the box that may still be replaced ({email: masked, ...}), shown
+        # with "Not you?" (license_accept.py's module comment says why).
+        self.license_accepted: dict | None = None
         # Held by the post that is creating the login or asking for the join: a second
         # one (a second tap) meanwhile is answered as the first will be, never as an error.
         self.posting = threading.Lock()
@@ -806,10 +814,13 @@ class Setup:
                     return (lambda t: setup.page(said(t), t)), False
                 if error:
                     return page(lambda t: t._(error))
-                if setup.license_offered and setup.license_doc is not None:   # required
-                    why = setup.accept_license(*parse_eula(body))
-                    if why:
-                        return page(lambda t: owner_license.say(t, owner_license.WHY[why]))
+                if setup.license_doc is not None and (setup.license_offered or setup.license_accepted):
+                    email, ticked, sha = parse_eula(body)
+                    # Required while nothing is accepted; to replace one, only when typed.
+                    if setup.license_offered or email.strip():
+                        why = setup.accept_license(email, ticked, sha, replace=not setup.license_offered)
+                        if why:
+                            return page(lambda t: owner_license.say(t, owner_license.WHY[why]))
                 made = False
                 login_password, login_again = parse_login(body)
                 skipped = setup.login_skippable and not (login_password.reveal() or login_again.reveal())
@@ -838,16 +849,20 @@ class Setup:
         """The setup page as this run offers it, `error` (in t's language) on top."""
         return render_page(self.networks, error, t, account=self.account is not None,
                            login=self.login_offered, login_required=not self.login_skippable,
-                           eula=self.license_doc if self.license_offered else NO_EULA)
+                           eula=self.license_doc if self.license_offered or (
+                               self.license_accepted and self.license_doc is not None) else NO_EULA,
+                           eula_accepted=None if self.license_offered else self.license_accepted)
 
-    def accept_license(self, email: str, ticked: bool, sha256: str) -> str:
+    def accept_license(self, email: str, ticked: bool, sha256: str, replace: bool = False) -> str:
         """The owner's acceptance from the page's step: "" once it is on the box (queued
         until the box is online, or recorded), else the WHY code. One made elsewhere
         meanwhile, or a step no longer offered, takes the step off the page; a license that
         changed meanwhile shows the new text. Logged by outcome only: the email stays here."""
-        ok, why = self.license.accept(email, sha256, ticked)
+        ok, why = self.license.accept(email, sha256, ticked, replace)
         if ok or why in (license_accept.ACCEPTED, license_accept.NOT_OFFERED):
             self.license_offered = False
+            accepted = self.license.accepted()
+            self.license_accepted = accepted if accepted and accepted["replaceable"] else None
         elif why in (license_accept.CHANGED, license_accept.DROPPED):
             self.license_doc = self.license.text()
         log("the owner's license acceptance: " + (why if ok else f"not recorded ({why})"))
@@ -1013,7 +1028,9 @@ class Setup:
         self.status.set("scanning")
         self.login_offered = self.login is not None and self.login.pending()
         self.license_offered = self.license is not None and self.license.pending()
-        self.license_doc = self.license.text() if self.license_offered else None
+        accepted = self.license.accepted() if self.license is not None and not self.license_offered else None
+        self.license_accepted = accepted if accepted and accepted["replaceable"] else None
+        self.license_doc = self.license.text() if self.license_offered or self.license_accepted else None
         self.networks = [n for n in self.nm.scan(dev) if n["ssid"] != ssid]
         log(f"{len(self.networks)} networks in range; previous connection: "
             f"{self.previous['name'] if self.previous else 'none'}")

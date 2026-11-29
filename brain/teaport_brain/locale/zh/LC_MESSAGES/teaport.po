@@ -915,3 +915,15 @@ msgstr "Teaspoon AI 没有接收这次接受。请重新阅读许可协议并接
 
 msgid "Teaport couldn't record your acceptance. Try again."
 msgstr "Teaport 没能记录你的接受。请再试一次。"
+
+msgid "The license is accepted as {email}."
+msgstr "许可协议已由 {email} 接受。"
+
+msgid "Not you? Read the license and accept it again with your own email address."
+msgstr "不是你？请阅读许可协议，并用你自己的电子邮件地址重新接受。"
+
+msgid "Accept again"
+msgstr "重新接受"
+
+msgid "Accept the license first, then create your login."
+msgstr "请先接受许可协议，再创建登录账户。"

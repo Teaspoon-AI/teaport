@@ -915,3 +915,15 @@ msgstr "A Teaspoon AI não aceitou este registro. Leia a licença de novo e acei
 
 msgid "Teaport couldn't record your acceptance. Try again."
 msgstr "O Teaport não conseguiu registrar sua aceitação. Tente de novo."
+
+msgid "The license is accepted as {email}."
+msgstr "A licença foi aceita como {email}."
+
+msgid "Not you? Read the license and accept it again with your own email address."
+msgstr "Não é você? Leia a licença e aceite-a de novo com o seu próprio e-mail."
+
+msgid "Accept again"
+msgstr "Aceitar de novo"
+
+msgid "Accept the license first, then create your login."
+msgstr "Aceite a licença primeiro e depois crie seu login."

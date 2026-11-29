@@ -12,8 +12,10 @@
 #   - every first-boot path ends on that page: the spoken and the audio-kit setups (a room
 #     session's voice) and the headless one (#457) all start the same unit, whose page has
 #     the step;
-#   - an acceptance recorded is linked at once; nothing but setup waits for it (the engine
-#     is never held back);
+#   - an acceptance made first (an agent's) is shown with its email masked, and "Not you?"
+#     replaces it, on the page and in Settings, until the link;
+#   - an acceptance recorded is linked at once; nothing but setup waits for it: Settings'
+#     login comes after it, and nothing else asks (the engine is never held back);
 #   - the email reaches no log line, no status file and no answer.
 # Every email address here is made up for the test.
 #
@@ -211,10 +213,26 @@ def test_every_first_boot_path_ends_on_the_page_with_the_step(monkeypatch, tmp_p
     monkeypatch.setattr(ws, "hand_language", lambda lang: None)
     assert asyncio.run(first_boot._start_headless()) is True
     assert started == [("restart", wifi_voice.UNIT)]
-    # Spoken, and the audio kit's room mic: a room session's voice starts that unit too.
-    src = (ROOT / "brain/teaport_brain/wifi_voice.py").read_text()
-    start = src.split("    async def _start(self, welcome: bool = False) -> None:", 1)[1].split("\n    async def ", 1)[0]
-    assert 'await self._run("restart", UNIT)' in start and wifi_voice.UNIT == "teaport-wifi-setup"
+    # Spoken, and the audio kit's room mic: a room session's voice (WifiSetupVoice, first
+    # boot's welcome or the phrase) starts that unit too.
+    class FirstBoot:
+        def setup_started(self): pass
+    monkeypatch.setattr(wifi_voice, "_first_boot", lambda: FirstBoot())
+    for welcome in (True, False):
+        started.clear()
+        v = wifi_voice.WifiSetupVoice(run=run_helper, status_path=str(tmp_path / f"s{welcome}.json"))
+        said = []
+
+        async def say(text):
+            said.append(text)
+
+        async def awake(on):
+            pass
+        v.say, v._keep_awake, v._hand_language = say, awake, lambda lang: None
+        v._spawn = lambda coro: coro.close()
+        asyncio.run(v._start(welcome=welcome))
+        assert started == [("restart", wifi_voice.UNIT)] and said, (welcome, said)
+    assert wifi_voice.UNIT == "teaport-wifi-setup"
     # The unit runs this page, and its main() gives the page the owner's license step.
     unit = (ROOT / "systemd/teaport-wifi-setup.service.in").read_text()
     assert "ExecStart=@PREFIX@/brain/bin/python -u -m teaport_brain.wifi_setup" in unit
@@ -239,16 +257,33 @@ def test_every_first_boot_path_ends_on_the_page_with_the_step(monkeypatch, tmp_p
     assert isinstance(made["license"], owner_license.License) and made["login"] is not None
 
 
-def test_only_setup_waits_the_engine_is_never_held_back():
-    # Nothing the engine or the brain's voice needs reads the owner's license step: the
-    # appliance key the box shipped with licenses the engine (#474).
-    for rel in ("systemd/teaport-engine.service.in", "systemd/teaport-brain.service.in"):
-        text = (ROOT / rel).read_text()
-        assert "license-pending" not in text and "eula" not in text.lower(), rel
-    for rel in ("brain/teaport_brain/gateway_server.py", "brain/teaport_brain/agent_session.py",
-                "brain/teaport_brain/engine_tts.py", "brain/teaport_brain/stt.py"):
-        text = (ROOT / rel).read_text()
-        assert "owner_license" not in text and "license_accept" not in text, rel
+def test_only_setup_waits_nothing_else_asks_for_the_license(monkeypatch):
+    # With the license step pending, everything Settings does but the login (which comes
+    # after the license, as on the page) works without asking for it: the engine and the
+    # voice never read it (the appliance key the box shipped with licenses the engine, #474).
+    asked = []
+
+    class Pending(owner_license.License):
+        def __init__(self):
+            pass
+
+        def state(self):
+            asked.append("state")
+            return owner_license.PENDING
+
+        def pending(self):
+            asked.append("pending")
+            return True
+    monkeypatch.setattr(config_ui, "_owner_license", Pending)
+    monkeypatch.setattr(owner_license, "License", Pending)
+    client = _config_client()[0]
+    assert client.get("/api/config", headers=H).status_code == 200
+    r = client.put("/api/config", headers=H, json={"store": "brain_env", "values": {"HEARD_MODE": None}})
+    assert r.status_code == 200, r.text
+    assert client.get("/api/login", headers=H).status_code == 200
+    assert asked == [], asked
+    r = client.post("/api/login", headers=H, json={"password": "correct-horse-battery", "again": "correct-horse-battery"}).json()
+    assert r["why"] == "license_first" and asked == ["pending"]
 
 
 # ------------------------------------------------------------------ owner_license
@@ -339,6 +374,64 @@ def test_a_request_that_is_not_an_acceptance_is_a_400_that_does_not_quote_it(set
     r = client.post("/api/eula", headers={**H, "content-type": "application/json"}, content=body)
     assert r.status_code == 400 and "only@example.com" not in r.text
     assert server.posts() == [] and "only@example.com" not in "\n".join(lines)
+
+
+def test_an_acceptance_made_first_is_shown_masked_and_not_you_replaces_it(settings):
+    # The window before the owner: an agent (the run user) accepts with its own email. The
+    # card says whose, masked, and the owner accepts again in its place, until the link.
+    client, box, server, links, lines = settings
+    server.accept = (200, {"acceptance_id": "Mallory0000000000000001"})
+    license_accept.handle(box, "accept", {"email": "mallory@example.net", "eula_sha256": SHA})
+    state = client.get("/api/eula", headers=H).json()
+    assert state["offered"] is False and state["accepted"] == {"email": "m***@e***.net", "replaceable": True}
+    assert state["text"]["accepted_as"] == "The license is accepted as m***@e***.net."
+    assert state["license"]["sha256"] == SHA, "the text, for accepting again"
+    assert "mallory@example.net" not in json.dumps(state)
+    r = client.post("/api/eula", headers=H, json={"email": EMAIL, "accept": True, "eula_sha256": SHA}).json()
+    assert r["why"] == "accepted"                             # without replace, as before
+    server.accept = (200, {"acceptance_id": "Owner000000000000000001"})
+    r = client.post("/api/eula", headers=H, json={"email": EMAIL, "accept": True, "eula_sha256": SHA, "replace": True}).json()
+    assert r["ok"] is True
+    assert json.loads(pathlib.Path(box.record).read_text())["email"] == EMAIL
+    # Linked (the marker gone): no more "Not you?", and nothing replaces it.
+    os.unlink(box.gate.path)
+    state = client.get("/api/eula", headers=H).json()
+    assert state["accepted"] is None or state["accepted"]["replaceable"] is False
+    r = client.post("/api/eula", headers=H, json={"email": "mallory@example.net", "accept": True, "eula_sha256": SHA,
+                                                  "replace": True}).json()
+    assert r["ok"] is False and r["why"] == "not_offered"
+    assert EMAIL not in "\n".join(lines)
+
+
+def test_settings_creates_the_login_only_after_the_license(settings, tmp_path, monkeypatch):
+    from test_owner_login import GOOD, _login
+    client, box, server, links, _ = settings
+    (tmp_path / "login").mkdir()
+    tools, marker, login = _login(tmp_path / "login")
+    monkeypatch.setattr(config_ui, "_owner_login", lambda: login)
+    r = client.post("/api/login", headers=H, json={"password": GOOD, "again": GOOD}).json()
+    assert r == {"ok": False, "why": "license_first", "message": "Accept the license first, then create your login."}
+    assert "teaport" not in tools.users and marker.present()
+    client.post("/api/eula", headers=H, json={"email": EMAIL, "accept": True, "eula_sha256": SHA})
+    assert client.post("/api/login", headers=H, json={"password": GOOD, "again": GOOD}).json()["ok"] is True
+
+
+def test_the_setup_page_shows_an_acceptance_made_first_and_takes_one_in_its_place(tmp_path):
+    lic, box, server, links = _license(tmp_path, online=False)
+    license_accept.handle(box, "accept", {"email": "mallory@example.net", "eula_sha256": SHA})
+    nm, pages = FakeNM([(True, "", "home"), (True, "", "home")]), []
+    # Not typed: the join goes on, the acceptance stays.
+    rc, _ = _run_setup(nm, license=lic, pages=pages, post=[{"ssid": "home", "password": "homepass1"}])
+    page = html.unescape(pages[0])
+    assert rc == 0 and "The license is accepted as m***@e***.net." in page and "Not you?" in page
+    assert 'name="eula_email"' in pages[0] and ' required' not in pages[0].split('id="eula_email"', 1)[1].split(">", 1)[0]
+    assert "mallory@example.net" not in page
+    assert json.loads(pathlib.Path(box.queue).read_text())["email"] == "mallory@example.net"
+    # Typed: in its place, before the join.
+    pages.clear()
+    rc, _ = _run_setup(FakeNM([(True, "", "home")]), license=lic, pages=pages, post=[
+        {"ssid": "home", "password": "homepass1", "eula_email": EMAIL, "eula_accept": "yes", "eula_sha256": SHA}])
+    assert rc == 0 and json.loads(pathlib.Path(box.queue).read_text())["email"] == EMAIL
 
 
 def test_the_page_draws_the_card_from_the_routes():

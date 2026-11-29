@@ -923,3 +923,15 @@ msgstr "Teaspoon AI не приняла это согласие. Прочита�
 
 msgid "Teaport couldn't record your acceptance. Try again."
 msgstr "Teaport не удалось записать ваше согласие. Попробуйте ещё раз."
+
+msgid "The license is accepted as {email}."
+msgstr "Лицензия принята как {email}."
+
+msgid "Not you? Read the license and accept it again with your own email address."
+msgstr "Это не вы? Прочитайте лицензию и примите её ещё раз со своим адресом электронной почты."
+
+msgid "Accept again"
+msgstr "Принять ещё раз"
+
+msgid "Accept the license first, then create your login."
+msgstr "Сначала примите лицензию, затем создайте учётную запись."

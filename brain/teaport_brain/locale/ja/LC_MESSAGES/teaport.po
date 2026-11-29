@@ -1020,3 +1020,15 @@ msgstr "Teaspoon AI はこの同意を受け付けませんでした。ライセ
 
 msgid "Teaport couldn't record your acceptance. Try again."
 msgstr "Teaport は同意を記録できませんでした。もう一度お試しください。"
+
+msgid "The license is accepted as {email}."
+msgstr "ライセンスは {email} として同意済みです。"
+
+msgid "Not you? Read the license and accept it again with your own email address."
+msgstr "ご本人ではありませんか？ライセンスを読み、ご自分のメールアドレスでもう一度同意してください。"
+
+msgid "Accept again"
+msgstr "もう一度同意する"
+
+msgid "Accept the license first, then create your login."
+msgstr "先にライセンスに同意してから、ログインを作成してください。"

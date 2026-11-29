@@ -43,6 +43,13 @@ TEXT = {
     # The setup page, offline, on a box that has no copy of the license yet.
     "later": N_("You'll read and accept the Teaport Engine License in Settings once Teaport "
                 "is online."),
+    # The acceptance on the box, its email masked (license_accept.mask), while it may still be
+    # replaced: an agent could have accepted first (license_accept.py's module comment).
+    "accepted_as": N_("The license is accepted as {email}."),
+    "not_you": N_("Not you? Read the license and accept it again with your own email address."),
+    "again": N_("Accept again"),
+    # Settings' login card while the license waits (the login comes after it, as on the page).
+    "login_first": N_("Accept the license first, then create your login."),
 }
 WHY = {
     UNTICKED: N_("Tick the box to accept the license."),
@@ -59,9 +66,10 @@ WHY = {
 }
 
 
-def say(t, msgid: str) -> str:
-    """`msgid` (one of TEXT's or WHY's) in t's language."""
-    return t._(msgid)
+def say(t, msgid: str, **fill) -> str:
+    """`msgid` (one of TEXT's or WHY's) in t's language, its placeholders ({email}) filled in."""
+    text = t._(msgid)
+    return text.format(**fill) if fill else text
 
 
 def sudo_helper(helper: str, verb: str, req: dict) -> dict:
@@ -101,6 +109,14 @@ class License:
     def pending(self) -> bool:
         return self.state() == PENDING
 
+    def accepted(self) -> dict | None:
+        """{email: masked, replaceable} of the acceptance on the box, while setup is
+        unfinished (queued or recorded); None for none, or a helper that cannot answer."""
+        r = self._accept("status", {})
+        if r.get("state") not in (QUEUED, RECORDED) or not isinstance(r.get("email"), str):
+            return None
+        return {"email": r["email"], "replaceable": r.get("replaceable") is True}
+
     def text(self) -> dict | None:
         """{version, sha256, text} of the license to accept now, or None (no copy on the box
         and no way to fetch one, or nothing offered)."""
@@ -109,15 +125,16 @@ class License:
             return {"version": r.get("version"), "sha256": r["sha256"], "text": r["text"]}
         return None
 
-    def accept(self, email: str, sha256: str, ticked: bool) -> tuple[bool, str]:
+    def accept(self, email: str, sha256: str, ticked: bool, replace: bool = False) -> tuple[bool, str]:
         """(True, QUEUED or RECORDED) once the acceptance is on the box, else (False, a WHY
-        code). Recorded: linked to the box's key at once (link(); a link that fails is
-        retried by the timer, and never undoes the acceptance)."""
+        code). `replace`: in place of the one on the box ("Not you? Accept again", while the
+        helper says it may). Recorded: linked to the box's key at once (link(); a link that
+        fails is retried by the timer, and never undoes the acceptance)."""
         if not ticked:
             return False, UNTICKED
         if not isinstance(email, str) or not license_accept.EMAIL.match(email.strip()):
             return False, license_accept.EMAIL_BAD
-        r = self._accept("accept", {"email": email.strip(), "eula_sha256": sha256})
+        r = self._accept("accept", {"email": email.strip(), "eula_sha256": sha256, "replace": replace is True})
         if r.get("ok") is True and r.get("state") in (QUEUED, RECORDED):
             if r["state"] == RECORDED:
                 self.link()

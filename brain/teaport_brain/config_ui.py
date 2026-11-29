@@ -908,10 +908,17 @@ async def login_create(request: Request):
         password, again = _login_body(await request.json())
     except ValueError:
         raise HTTPException(status_code=400, detail="the request is not JSON") from None
+    t = _reader(request)
+    # Setup is unfinished until the license is accepted, as on the setup page, where it comes
+    # first (#465): while it waits, the login waits for it too.
+    from teaport_brain import owner_license
+    if await asyncio.to_thread(_owner_license().pending):
+        logger.info("config: the owner's login not created (the license first) from Settings")
+        return {"ok": False, "why": "license_first",
+                "message": owner_license.say(t, owner_license.TEXT["login_first"])}
     ok, why = await asyncio.to_thread(_owner_login().create, password, again)
     logger.info("config: the owner's login " + ("created" if ok else f"not created ({why})")
                 + " from Settings")
-    t = _reader(request)
     msgid = owner_login.TEXT["created"] if ok else owner_login.WHY[why]
     return {"ok": ok, "why": why or None, "message": owner_login.say(t, msgid)}
 
@@ -920,8 +927,10 @@ async def login_create(request: Request):
 # The "Read the license" card (#465), beside "Create your login": offered while setup is
 # unfinished on a box provisioning marked for it and nobody has accepted the license there
 # yet, for an owner whose box got online without the setup page (or whose setup page had no
-# copy of the license to show). Setup finishes only once it is accepted; nothing else on
-# the box waits for it (the engine runs under the box's appliance key). The recording is
+# copy of the license to show). Setup finishes only once it is accepted, and the login card
+# waits for it (login_create); nothing else on the box does (the engine runs under the box's
+# appliance key). An acceptance made, while it may still be replaced, shows its email masked,
+# with "Not you? Accept again". The recording is
 # owner_license's, through license_accept and license_link as root; the email goes there
 # and nowhere else (no log line, no answer).
 
@@ -941,18 +950,25 @@ async def eula_state(request: Request):
     t = _reader(request)
     lic = _owner_license()
     state = await asyncio.to_thread(lic.state)
-    doc = await asyncio.to_thread(lic.text) if state == owner_license.PENDING else None
-    return {"offered": state == owner_license.PENDING, "state": state,
-            "license": doc, "lang": t.lang.replace("_", "-"), "dir": t.dir,
-            "text": {k: owner_license.say(t, v) for k, v in owner_license.TEXT.items()},
+    # Accepted while setup is unfinished: whose email (masked), and whether it may still be
+    # replaced ("Not you? Accept again"; license_accept.py says why it is shown).
+    accepted = await asyncio.to_thread(lic.accepted) if state in (owner_license.QUEUED, owner_license.RECORDED) else None
+    wanted = state == owner_license.PENDING or bool(accepted and accepted["replaceable"])
+    doc = await asyncio.to_thread(lic.text) if wanted else None
+    words = {k: owner_license.say(t, v) for k, v in owner_license.TEXT.items() if k != "accepted_as"}
+    if accepted:
+        words["accepted_as"] = owner_license.say(t, owner_license.TEXT["accepted_as"], email=accepted["email"])
+    return {"offered": state == owner_license.PENDING, "state": state, "accepted": accepted,
+            "license": doc, "lang": t.lang.replace("_", "-"), "dir": t.dir, "text": words,
             "why_unavailable": (owner_license.say(t, owner_license.WHY["unavailable"])
-                                if state == owner_license.PENDING and doc is None else None)}
+                                if wanted and doc is None else None)}
 
 
 @router.post("/api/eula")
 async def eula_accept(request: Request):
-    """{email, accept: true, eula_sha256 (of the text shown)}: the owner's acceptance,
-    recorded (or queued) and linked. {ok, why, state, message}: a refusal is a 200 with ok
+    """{email, accept: true, eula_sha256 (of the text shown), replace}: the owner's
+    acceptance, recorded (or queued) and linked; with replace, in place of the one on the box
+    while it may still be replaced. {ok, why, state, message}: a refusal is a 200 with ok
     false, as the card shows it in place."""
     from teaport_brain import owner_license
     _authorize(request)
@@ -964,7 +980,7 @@ async def eula_accept(request: Request):
             or not isinstance(body.get("eula_sha256"), str):
         raise HTTPException(status_code=400, detail="email and eula_sha256 must be text")
     ok, why = await asyncio.to_thread(_owner_license().accept, body["email"], body["eula_sha256"],
-                                      body.get("accept") is True)
+                                      body.get("accept") is True, body.get("replace") is True)
     logger.info("config: the owner's license acceptance " + (why if ok else f"not recorded ({why})")
                 + " from Settings")
     t = _reader(request)
