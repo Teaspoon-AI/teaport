@@ -13,3 +13,9 @@
 -- the box's agent, cannot be. Empty: a key issued before this (or a personal or commercial
 -- key), which links only by hand.
 ALTER TABLE licenses ADD COLUMN link_secret_hash TEXT;
+
+-- A link rotates the secret (POST /api/license/link): the box gets a new one, and the one it
+-- presented stays valid here until the box shows the new one (its next link, sent at once),
+-- so a box that could not write the new one is not locked out. Empty when no handover is
+-- pending: then only link_secret_hash links, and a copy of an older secret links nothing.
+ALTER TABLE licenses ADD COLUMN link_secret_prev_hash TEXT;
