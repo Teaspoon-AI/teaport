@@ -955,6 +955,8 @@ test("the acceptance the box's setup sends (license_accept.py send(), the fixtur
   const a = { ...env.DB.db.prepare("SELECT method, installer, use_type, license_id, device_id, eula_version FROM acceptances WHERE id = ?").get(acceptance_id) };
   assert.deepEqual(a, { method: "tty", installer: body.installer, use_type: "personal", license_id: null,
                         device_id: body.device_id, eula_version: body.eula_version });
+  assert.equal(ownerUse(acceptance_id).owner_use, body.owner_use);
+  assert.ok(["personal", "business"].includes(body.owner_use));
   const box = await applianceBox();
   assert.equal((await linked({ acceptance_id, ...box })).changed, true);
 });
@@ -1093,4 +1095,71 @@ test("migration 0005 only adds licenses.link_secret_hash: the tables keep their 
               VALUES ('TPL-A', 'appliance', 'tpdev2-x', 'k', 1, 0, 'm', 'm', 'x', 'x')`).run();
   db.prepare("UPDATE licenses SET maker_id = 'n' WHERE license_id = 'TPL-A'").run();
   assert.equal(db.prepare("SELECT link_secret_hash FROM licenses").get().link_secret_hash, null);
+});
+
+// --- what a box's owner uses it for (migrations/0006, teaport#465) ---------------------------
+
+const ownerUse = (id) => env.DB.db.prepare("SELECT use_type, license_id, owner_use FROM acceptances WHERE id = ?").get(id);
+
+test("a setup's acceptance says personal or business, with personal use and no license id", async () => {
+  for (const choice of ["personal", "business"]) {
+    const id = await accepted({ installer: "setup:git:0123abcd", owner_use: choice });
+    assert.deepEqual({ ...ownerUse(id) }, { use_type: "personal", license_id: null, owner_use: choice });
+  }
+  // The installer's acceptances leave it empty.
+  assert.deepEqual({ ...ownerUse(await accepted()) }, { use_type: "personal", license_id: null, owner_use: null });
+  const before = env.DB.db.prepare("SELECT count(*) AS n FROM acceptances").get().n;
+  for (const bad of [{ owner_use: "commercial" }, { owner_use: "" }, { owner_use: 1 },
+                     { owner_use: "business", use: "licensed", license_id: "TS-2026-0042" },
+                     { owner_use: "business", license_id: "TPL-0123456789ABCDEFGHJK" },
+                     { owner_use: "business", installer: "git:0123456789ab" }]) {
+    const res = await call("POST", "/api/accept", { body: {
+      eula_version: "1.0", eula_sha256: SHA, email: "ada@example.com", use: "personal", method: "tty",
+      installer: "setup:git:0123abcd", ...bad } });
+    await err(res, 400, "bad_request");
+  }
+  assert.equal(env.DB.db.prepare("SELECT count(*) AS n FROM acceptances").get().n, before, "nothing recorded");
+});
+
+test("a business acceptance changes nothing about personal keys or the cap", async () => {
+  const a = await accepted({ installer: "setup:git:0123abcd", owner_use: "business" });
+  for (let i = 1; i <= PERSONAL_DEVICES; i++) await issued({ acceptance_id: a, device: dev(i) });
+  await err(await ask({ acceptance_id: a, device: dev(9) }), 403, "device_cap");
+  // And an appliance key links to it like to any other.
+  const box = await applianceBox();
+  assert.equal((await linked({ acceptance_id: a, ...box })).changed, true);
+});
+
+test("a link asked again after the license changed hears it is linked, not 409", async () => {
+  // The first link's answer was lost (a timeout); the box asks again once the license moved on.
+  const box = await applianceBox();
+  const acceptance_id = await accepted();
+  const other = await accepted({ email: "grace@example.com" });
+  await linked({ acceptance_id, ...box });
+  env.PUBLIC.objects.set("manifest/stable.json", manifest("2.0", "d".repeat(64)));
+  resetCache();
+  assert.deepEqual(await linked({ acceptance_id, ...box }), { license_id: box.license_id, linked: true, changed: false });
+  // Another acceptance of the old license is still refused, and moves nothing.
+  await err(await linkCall({ acceptance_id: other, ...box }), 409, "eula_changed");
+  assert.equal(row(box.license_id).acceptance_id, acceptance_id);
+});
+
+test("migration 0006 only adds acceptances.owner_use: the Worker before it still writes and reads its rows", () => {
+  const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort();
+  assert.equal(files[5], "0006_owner_use.sql");
+  const db = new DatabaseSync(":memory:");
+  for (const f of files.slice(0, 5)) db.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
+  const shape = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => ({ ...c }));
+  const tables = ["acceptances", "downloads", "maker_acceptances", "licenses", "license_makers"];
+  const old = Object.fromEntries(tables.map((t) => [t, shape(t)]));
+  db.exec(readFileSync(new URL(files[5], MIGRATIONS), "utf8"));
+  for (const t of tables.filter((x) => x !== "acceptances")) assert.deepEqual(shape(t), old[t], t);
+  const now = shape("acceptances");
+  assert.deepEqual(now.slice(0, -1), old.acceptances);
+  assert.deepEqual([now.at(-1).name, now.at(-1).notnull, now.at(-1).dflt_value], ["owner_use", 0, null]);
+  // The Worker before it: its insert, naming no owner_use.
+  db.prepare(`INSERT INTO acceptances (id, created_at, channel, eula_version, eula_sha256, name, email, use_type, method, installer)
+              VALUES ('a', 'x', 'stable', '1.0', 'x', '', 'ada@example.com', 'personal', 'tty', 'unknown')`).run();
+  assert.equal(db.prepare("SELECT owner_use FROM acceptances").get().owner_use, null);
+  assert.throws(() => db.prepare("UPDATE acceptances SET owner_use = 'commercial'").run(), /CHECK/);
 });

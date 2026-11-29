@@ -4,6 +4,7 @@
   "eula_sha256": "e5893fce0f404233b08fa156a33ae8c1947cc3f2a12a748d627f31a14b85cad4",
   "email": "owner@example.com",
   "use": "personal",
+  "owner_use": "business",
   "device_id": "2885e10276d45dd5bc62c2a8d39be7a1aaca9b3904011c17048d557e6d80b4a7",
   "method": "tty",
   "installer": "setup:git:0123abcd"

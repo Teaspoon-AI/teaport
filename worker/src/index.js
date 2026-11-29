@@ -10,7 +10,7 @@
 // brain package stay public in teaport-get.
 //
 //   POST /api/accept   {channel, eula_version, eula_sha256, email, use, license_id,
-//                       device_id, method, installer}
+//                       device_id, method, installer, owner_use}
 //                      -> {acceptance_id, token, expires_at}. The license version and
 //                      sha256 must be the current ones: the channel's manifest's
 //                      engine.eula, read from teaport-get. The acceptance is recorded with
@@ -341,15 +341,30 @@ async function accept(request, env, now) {
   if (typeof b.installer !== "string" || !INSTALLER.test(b.installer)) {
     return fail(400, "bad_request", "installer: the installer's revision, such as git:0123456789ab (an installer that sends none is out of date: update it)");
   }
+  // A box's setup (teaport#465) says what its owner uses the box for (migrations/0006):
+  // only with personal use and no license id, and only from a setup (installer setup:...).
+  let ownerUse = null;
+  if (b.owner_use !== undefined && b.owner_use !== null) {
+    if (b.owner_use !== "personal" && b.owner_use !== "business") {
+      return fail(400, "bad_request", "owner_use: personal or business");
+    }
+    if (b.use !== "personal" || (b.license_id !== undefined && b.license_id !== null)) {
+      return fail(400, "bad_request", "owner_use goes with use personal and no license_id: a box's owner accepts with no Teaspoon AI license id");
+    }
+    if (!b.installer.startsWith("setup:")) {
+      return fail(400, "bad_request", "owner_use: only a box's setup sends it");
+    }
+    ownerUse = b.owner_use;
+  }
 
   const id = randomId();
   const c = client(request);
   await env.DB.prepare(
     `INSERT INTO acceptances (id, created_at, channel, eula_version, eula_sha256, name, email, use_type,
-       license_id, device_id, method, installer, ip, country, user_agent, last_token_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?2)`,
+       license_id, device_id, method, installer, ip, country, user_agent, last_token_at, owner_use)
+     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?2, ?15)`,
   ).bind(id, new Date(now * 1000).toISOString(), channel, eula.version, eula.sha256, email, b.use,
-         license, device, b.method, b.installer, c.ip, c.country, c.ua).run();
+         license, device, b.method, b.installer, c.ip, c.country, c.ua, ownerUse).run();
   return json(200, { acceptance_id: id, ...(await issue(env, id, channel, eula, now)) });
 }
 
@@ -860,7 +875,8 @@ function sameHex(a, b) {
 // record, an appliance key, bound to <device>, its secret's hash (constant time), all one
 // answer (BAD_LINK); then the key neither revoked nor released; then the
 // acceptance, as /api/token checks it (on record, not revoked, of its channel's current
-// license). A link to the acceptance already linked changes nothing (changed: false); one to
+// license), unless it is the acceptance already linked: that changes nothing (changed: false,
+// whatever has happened to the license since); one to
 // another moves it (a resale: the new owner sets the box up). Written in one statement that
 // checks the key and the hash again, so a move meanwhile (a new secret) leaves it unlinked.
 // Nothing is logged, and the answer carries neither secret nor email.
@@ -889,13 +905,16 @@ async function link(request, env, now) {
     if (!row || row.tier !== "appliance" || row.device !== b.device || !row.link_secret_hash || !ok) return BAD_LINK();
     if (row.revoked_at) return fail(403, "revoked", REVOKED_KEY);
     if (row.released_at) return fail(403, "released", RELEASED_KEY);
+    // Linked to this acceptance already: nothing to check or write. Before the acceptance's
+    // own checks, so a link whose answer was lost, asked again after the license changed,
+    // hears that it is linked, not 409 (on which the box would drop the owner's record).
+    if (row.acceptance_id === b.acceptance_id) return json(200, { license_id: b.license_id, linked: true, changed: false });
     const acc = await env.DB.prepare(
       "SELECT channel, eula_version, eula_sha256, revoked_at FROM acceptances WHERE id = ?1").bind(b.acceptance_id).first();
     if (!acc) return fail(404, "unknown_acceptance", "no acceptance is recorded under this id: accept the license again");
     if (acc.revoked_at) return fail(403, "revoked", `this acceptance was revoked: contact ${CONTACT}`);
     const stale = await eulaRefusal(env, acc, now);
     if (stale) return stale;
-    if (row.acceptance_id === b.acceptance_id) return json(200, { license_id: b.license_id, linked: true, changed: false });
     const { meta } = await env.DB.prepare(LICENSE_SQL.link).bind(b.license_id, b.acceptance_id, b.device, row.link_secret_hash).run();
     if (meta.changes === 1) return json(200, { license_id: b.license_id, linked: true, changed: true });
     // Changed under it (revoked, released or moved meanwhile): look again.
