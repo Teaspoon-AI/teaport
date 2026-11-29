@@ -230,7 +230,7 @@ The installer does these tasks:
   its Wi-Fi address, the same name as its Wi-Fi setup network.
 - It starts the services and checks the installation.
 
-<!-- source: install.sh:148,927,2238,2974,2988,4448,4767,4773,3120,3692#50e075ca; manifest/stable.json:13-29#db7e6194 -->
+<!-- source: install.sh:148,927,2238,2974,2988,4448,4769,4775,3120,3692#50e075ca; manifest/stable.json:13-29#db7e6194 -->
 <!-- source: install.sh:3387-3398,3436-3486#8432a535; install.sh:3391-3402,3418-3421,3436-3490#160490d8 -->
 
 ## Optional components
@@ -247,7 +247,7 @@ teaport has three optional components. The installer sets up none of them by def
   and speaks without a phone. Turn it on with `TEAPORT_ENABLE_LOCAL_AUDIO=1`. See
   [Use a microphone on the device](/guides/local-audio/).
 
-<!-- source: install.sh:109,112,4421#2f2e05c5; cli/teaport:585#2b50b5c9; systemd/teaport-local-audio.service.in:10#c9bc2a05 -->
+<!-- source: install.sh:109,112,4421#2f2e05c5; cli/teaport:593#2b50b5c9; systemd/teaport-local-audio.service.in:10#c9bc2a05 -->
 
 ## Check the installation
 
@@ -259,7 +259,7 @@ teaport has three optional components. The installer sets up none of them by def
 
    All three services show `active`, with the engine and brain ports and the memory use.
 
-   <!-- source: cli/teaport:5,348,2050#678e2a72 -->
+   <!-- source: cli/teaport:5,356,2058#678e2a72 -->
 
 2. Run the health check:
 
@@ -271,7 +271,7 @@ teaport has three optional components. The installer sets up none of them by def
    configuration, the services, and the ports. Every check prints `ok`, or a warning that
    says what to fix.
 
-   <!-- source: cli/teaport:6,532-566#4ebc3a82 -->
+   <!-- source: cli/teaport:6,540-574#4ebc3a82 -->
 
 3. Optional: to confirm that speech recognition uses the fast path, read the engine's first
    messages:

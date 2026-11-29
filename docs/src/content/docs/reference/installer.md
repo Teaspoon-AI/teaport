@@ -221,7 +221,7 @@ After the engine download, a full run and `--only engine` ask the license server
 
 Before a new or renewed key goes in, the engine checks it on this device. A key that the engine refuses never replaces a key that it accepts: the device keeps its key, and `teaport status` and `teaport doctor` say so. When the device holds no key that the engine accepts, the new key goes in even if the engine can't verify it yet. When the device ID reads differently but the engine still accepts the key that the device holds, the device keeps that key and asks for nothing. A `license.json` that is a symbolic link is a key installed by hand, and the device never replaces it.
 
-<!-- source: brain/teaport_brain/license_key.py:20-29#c8fecb1c; brain/teaport_brain/license_key.py:406-422#5fc06822; brain/teaport_brain/license_key.py:603-634#95c19b6b -->
+<!-- source: brain/teaport_brain/license_key.py:20-29#c8fecb1c; brain/teaport_brain/license_key.py:408-424#5fc06822; brain/teaport_brain/license_key.py:605-636#95c19b6b -->
 
 <!-- source: brain/teaport_brain/license_key.py:1-60#4cdc672a; install.sh:801-842#39bf4ef5; install.sh:3720-3723#3c305b83; install.sh:4665-4667#3edf53f1 -->
 
@@ -233,7 +233,7 @@ A key that Teaspoon AI sends you by hand, such as a commercial license key, goes
 
 The installer copies the file next to `license.json`, has the engine check it as the user that runs the engine (`voxtral --license-status --license-file`), and moves it into place only if the engine says that it's valid on this device. Otherwise it stops with the engine's reason, and the key on the device doesn't change. A full run and `--only engine` check the file before they change anything: with the installed engine, or, on a device without an engine that can check it, with the engine that the run downloads, right after the download. The device never replaces a commercial key, and never sends it anywhere.
 
-<!-- source: brain/teaport_brain/license_key.py:774-806#e947cf42; brain/teaport_brain/license_key.py:613-618#2c462535 -->
+<!-- source: brain/teaport_brain/license_key.py:784-826#6d4bcaa3; brain/teaport_brain/license_key.py:615-620#2c462535 -->
 
 | File | Owner and mode | What it is |
 | --- | --- | --- |
@@ -242,11 +242,11 @@ The installer copies the file next to `license.json`, has the engine check it as
 | `/var/lib/teaport/license-key.json` | root, 600 | What the last request for the key got and, on a device that Teaspoon AI installs, which factory record's link secret the device wrote, with the secret's hash. |
 | `/var/lib/teaport/license-key-status.json` | root, 644 | The same without the factory record, for `teaport status` and `teaport doctor`. No secret and no personal data. |
 
-<!-- source: brain/teaport_brain/license_key.py:20-45#dbecb607; brain/teaport_brain/license_key.py:424-452#6068211b -->
+<!-- source: brain/teaport_brain/license_key.py:20-45#dbecb607; brain/teaport_brain/license_key.py:426-454#6068211b -->
 
 The installer writes each file whole: a new file next to it, created with its final mode, then renamed into place. The package never ships or owns them, so an update, a removal, or a purge of the package leaves them as they are. `teaport-license-renew.timer` renews the key every day, and so does every `teaport update`.
 
-<!-- source: brain/teaport_brain/license_key.py:355-382#420177e1; packaging/nfpm.yaml:168-195#f9b1b163; packaging/deb/postinst:93-97#0d4ef6d9 -->
+<!-- source: brain/teaport_brain/license_key.py:356-383#420177e1; packaging/nfpm.yaml:168-195#f9b1b163; packaging/deb/postinst:93-97#0d4ef6d9 -->
 
 `TEAPORT_LICENSE_MODE` sets how strictly the engine checks the key, as `VOX_LICENSE_MODE` in `engine.env`:
 
