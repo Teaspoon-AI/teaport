@@ -122,8 +122,9 @@ conversations, and no email address or name. The Worker answers with the key,
 | `created_at`, `signed_at` | When it was first issued, and last signed (an issue, a repeat or a renewal) | Yes, with the rest |
 | `revoked_at`, `revoke_reason` | Empty. Set only by hand, to revoke the key (no renewal; and the revocation list, once it exists). | No |
 | `link_secret_hash` | An appliance key: SHA-256 of its link secret (migrations/0005), the 32 random bytes the Worker answers once, with the key's first issue, its move to a newer maker acceptance, or a link (each replaces it: every link rotates the secret). Not the secret, which only the box keeps (`/etc/teaport/license-link.secret`). Empty for other keys, and for appliance keys issued before 0005 (those are linked by hand). | No |
-| `link_secret_prev_hash` | An appliance key: during a link's handover, the hash of the secret the box presented, still valid until the box shows the new one (its next request, sent at once); then empty. | No |
-| `link_recovery_expires` | An appliance key: when support set a one-time recovery code as its secret (packaging/RELEASING.md), the code's end (UTC). The code links once, before it; the link empties this. Empty otherwise. | No |
+| `link_secret_prev_hash` | An appliance key: during a link's handover, the hash of the secret the box presented, still valid until the box shows the new one (its next request, sent at once) or `link_secret_prev_expires`, whichever comes first; then empty. A recovery code is never kept here: it links once. | No |
+| `link_secret_prev_expires` | An appliance key: while a handover is pending, its end (UTC, an hour after the link): after it the previous secret links nothing. Empty once the box confirms. An empty or unreadable end counts as past. | No |
+| `link_recovery_expires` | An appliance key: when support set a one-time recovery code as its secret (packaging/RELEASING.md), the code's end (UTC, 24 hours on, by the database's own clock). The code links once, before it; the link empties this. Empty otherwise; an empty or unreadable end counts as past. | No |
 | `released_at` | Empty. Set only by hand, when the owner asks (by email) to free a personal key's device slot: the key no longer counts toward the cap or renews, and the device may get a new key. On a revoked row of any tier, it lifts the bar on the device. | No |
 
 A row holds no email address. The person behind a personal key is found through
@@ -202,6 +203,15 @@ dates, `engine_major`, `kid`, and the signature. No email address and no name, s
 file that leaks exposes no one; it traces back only through this table.
 
 ## The owner's acceptance at setup
+
+Decided by the product owner (2026-11-29, "keep as built"):
+- A Teaport appliance comes with a Commercial License (EULA v2 §3.2): its appliance key,
+  the `licenses` row of tier `appliance`.
+- The owner's acceptance at setup is `use_type` `personal` with no `license_id`, and
+  `owner_use` (`personal` or `business`), what the owner says the box is for.
+- Who owns an appliance is recorded only by the authenticated link: the key's
+  `acceptance_id`, set by `POST /api/license/link` with the box's own secret (or by
+  support's re-link, packaging/RELEASING.md).
 
 A box the factory installed ships with no one's acceptance of the license. Its owner accepts
 it at setup (teaport#465): on the box's setup page or in its Settings, they read the whole
@@ -296,7 +306,9 @@ A factory box's owner's acceptance at setup is kept in the same receipt,
 there for the setup page. While the box is offline, the email waits in
 `/var/lib/teaport/eula-queued.json` (root's, 0600) and is removed once sent. After the link,
 `/var/lib/teaport/license-link.json` (root's, 0600) holds the acceptance `id` and the
-`license_id` it linked, and no email.
+`license_id` it linked, and no email; `/var/lib/teaport/license-handover` (root's, 0600, ids
+only) marks a link whose handover the box has not yet confirmed, so its timer sends the
+confirm, after setup too.
 
 ## Who else sees it
 

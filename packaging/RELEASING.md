@@ -617,6 +617,9 @@ runs it is the review.
 - **Re-linking an appliance to its owner** (teaport#465, the owner's decision 2026-11-28):
   an appliance whose linked acceptance is not its owner's (someone accepted the license
   on it first, and it was linked, or only `sudo` can change it now) is fixed by hand.
+  A Teaport appliance comes with a Commercial License (EULA v2 §3.2), its appliance key;
+  the owner's acceptance is `personal` with no `license_id`, plus `owner_use`; who owns the
+  box is recorded only by the authenticated link (the product owner's decision, 2026-11-29).
   **Possession of the box outranks any record**, the sales record included: whoever holds
   the box and its admin login links it, and the license server checks the box's link
   secret, which only root on that box can read, and which every link rotates: a previous
@@ -682,6 +685,12 @@ runs it is the review.
       sha="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["engine"]["eula"]["sha256"])' manifest.json)" || return 1
       [[ "$ver" =~ ^[A-Za-z0-9._-]{1,32}$ && "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo 'bad manifest: stop' >&2; return 1; }
     }
+    relink_changed() {   # $1: a statement file: run it, and stop unless it changed exactly one row
+      local out n
+      out="$(wrangler d1 execute teaport-gate --remote --json --file "$1")" || return 1
+      n="$(printf '%s' "$out" | python3 -I -c 'import json,sys; print(sum(int(r.get("meta", {}).get("changes", 0)) for r in json.load(sys.stdin)))')" || return 1
+      [[ "$n" == 1 ]] || { echo "$1 changed $n rows, not 1: stop" >&2; return 1; }
+    }
     relink_maker() {   # the key is that serial's: its maker acceptance, or its first
       printf "(maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '%s') OR first_maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '%s'))" "$serial_hash" "$serial_hash"
     }
@@ -691,6 +700,7 @@ runs it is the review.
       wrangler d1 execute teaport-gate --remote --file key.sql
     }
     relink_find() {   # 2. the owner's acceptances, by a plain email only
+      relink_values || return 1
       read -r -p 'email: ' email || return 1
       [[ "$email" =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}$ ]] \
         || { echo 'not a plain address: find the acceptance by hand, then use its id' >&2; return 1; }
@@ -698,30 +708,35 @@ runs it is the review.
       wrangler d1 execute teaport-gate --remote --file acc.sql
     }
     relink_link() {   # 3. the fallback link: the acceptance on the key, checked in the statement itself
+      relink_values || return 1
       read -r -p 'acceptance id: ' aid || return 1
       [[ "$aid" =~ ^[A-Za-z0-9_-]{8,64}$ && ! "$aid" =~ ^maker- ]] || { echo 'not an acceptance id: stop' >&2; return 1; }
       printf "UPDATE licenses SET acceptance_id = '%s' WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s AND EXISTS (SELECT 1 FROM acceptances a WHERE a.id = '%s' AND a.revoked_at IS NULL AND a.eula_version = '%s' AND a.eula_sha256 = '%s');\n" "$aid" "$lid" "$(relink_maker)" "$aid" "$ver" "$sha" > link.sql
-      wrangler d1 execute teaport-gate --remote --file link.sql   # it must report one row changed
+      relink_changed link.sql
     }
     relink_unlink() {   # none of the owner's acceptances on record: unlink, and send the box through setup again
+      relink_values || return 1
       printf "UPDATE licenses SET acceptance_id = NULL WHERE license_id = '%s' AND tier = 'appliance' AND %s;\n" "$lid" "$(relink_maker)" > unlink.sql
-      wrangler d1 execute teaport-gate --remote --file unlink.sql
+      relink_changed unlink.sql
     }
     relink_recovery() {   # a one-time recovery code for the verified owner, for 24 hours
+      relink_values || return 1   # the box's values again, fresh: never what an earlier step left
+      local code code_hash
       python3 -I -c 'import base64,hashlib,secrets; r=secrets.token_bytes(32); print(base64.urlsafe_b64encode(r).decode().rstrip("=")); print(hashlib.sha256(r).hexdigest())' > code.txt || return 1
       { read -r code; read -r code_hash; } < code.txt
       shred -u code.txt 2>/dev/null || rm -f code.txt
       [[ "$code" =~ ^[A-Za-z0-9_-]{43}$ && "$code_hash" =~ ^[0-9a-f]{64}$ ]] || { echo 'no code: stop' >&2; return 1; }
-      expires="$(date -u -d '+24 hours' +%Y-%m-%dT%H:%M:%SZ)"
-      printf "UPDATE licenses SET link_secret_hash = '%s', link_secret_prev_hash = NULL, link_recovery_expires = '%s' WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s;\n" "$code_hash" "$expires" "$lid" "$(relink_maker)" > recovery.sql
-      wrangler d1 execute teaport-gate --remote --file recovery.sql || return 1   # it must report one row changed
+      # The end, by the database's own clock: no shell date, nothing to parse wrong.
+      printf "UPDATE licenses SET link_secret_hash = '%s', link_secret_prev_hash = NULL, link_secret_prev_expires = NULL, link_recovery_expires = strftime('%%Y-%%m-%%dT%%H:%%M:%%SZ', 'now', '+24 hours') WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s;\n" "$code_hash" "$lid" "$(relink_maker)" > recovery.sql
+      relink_changed recovery.sql || return 1
       echo "give the verified owner this code, by a channel of theirs, never in the request's thread: $code"
     }
     ```
     <!-- relink-runbook:end -->
 
     For the fallback link, `relink_key`, `relink_find` and `relink_link`; for a lost link,
-    `relink_key` then `relink_recovery`. A box whose maker acceptances are gone (retention)
+    `relink_key` then `relink_recovery` (each step reads the box's values again, fresh). Every write
+    stops unless wrangler reports exactly one row changed, and the code is shown only then. A box whose maker acceptances are gone (retention)
     has none of these: it is linked from the box, once it can reach the license server, or
     released and provisioned again.
 - **`LICENSE_SIGNING_KEY`** is the online license key, `prod-online-2026-12`

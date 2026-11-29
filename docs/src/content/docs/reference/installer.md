@@ -283,9 +283,9 @@ Where the installed `sudo` is classic `sudo`, the login helper's rule also says 
 
 <!-- source: packaging/deb/sudoers-sync:33#89c77aa8; packaging/deb/sudoers-sync:87-114#d74ff054 -->
 
-The package also installs `teaport-license-owner.timer`, enabled by the package itself on every device. Two minutes after start-up, then every 15 minutes, it runs `teaport-license-owner.service` as root, which sends an owner's acceptance that waited for the device to be online, then links it to the device's license key. The service runs only on a device whose setup is unfinished or that has an acceptance waiting; on any other device it does nothing.
+The package also installs `teaport-license-owner.timer`, enabled by the package itself on every device. Two minutes after start-up, then every 15 minutes, it runs `teaport-license-owner.service` as root, which sends an owner's acceptance that waited for the device to be online, then links it to the device's license key. The service runs only on a device whose setup is unfinished, that has an acceptance waiting to be sent, or whose last link hasn't been confirmed yet; on any other device it does nothing.
 
-<!-- source: packaging/nfpm.yaml:128-147#f63f23ff; packaging/deb/teaport-license-owner.service:7-20#cad7e87d; packaging/deb/teaport-license-owner.timer:11-14#1fe3ff0b -->
+<!-- source: packaging/nfpm.yaml:128-147#f63f23ff; packaging/deb/teaport-license-owner.service:5-23#f19a3b7c; packaging/deb/teaport-license-owner.timer:11-14#1fe3ff0b -->
 
 The package also installs the user documentation, these pages as Markdown, in `/usr/share/teaport/docs/`, and `docs-wiki-sync` in `/usr/lib/teaport/`. With OpenClaw on the device, the installer turns on OpenClaw's memory wiki and runs `docs-wiki-sync`, which writes one wiki page for each section of the documentation, so that the agent can look up how to set up or fix teaport. Each update of the package refreshes those pages, as the user that runs the brain. Your own wiki pages are not changed, and a plain memory search does not return the documentation.
 
