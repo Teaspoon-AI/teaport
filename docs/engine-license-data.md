@@ -112,12 +112,22 @@ conversations, and no email address or name. The Worker answers with the key,
 | `maker_id` | An appliance key: the maker acceptance it was issued under | As "The factory's rows" |
 | `created_at`, `signed_at` | When it was first issued, and last signed (an issue, a repeat or a renewal) | Yes, with the rest |
 | `revoked_at`, `revoke_reason` | Empty. Set only by hand, to revoke the key (no renewal; and the revocation list, once it exists). | No |
+| `released_at` | Empty. Set only by hand, when the owner asks (by email) to free a personal key's device slot: the key no longer counts toward the cap or renews, and the device may get a new key. | No |
 
 A row holds no email address. The person behind a personal key is found through
 `acceptance_id`, in `acceptances`; the 3-device cap compares the email addresses of those
 acceptances inside the database (trimmed, ASCII letters lowercased), and the Worker's code never
 reads them. A renewal signs the same row again: it keeps its `license_id`, and records
-the new dates and `kid`. Nothing else about the box is sent or recorded, and the request's
+the new dates and `kid`. A revocation sticks: a device whose personal key is revoked gets no
+other under the same email address, and revoking an acceptance (`acceptances.revoked_at`)
+revokes the personal keys last issued under it the same way, even after the person accepts
+again. Freeing a device's slot is `released_at`, not a revocation.
+
+An appliance key goes to the first device that asks with a live maker acceptance's id
+(design §6): the factory box, at its first boot. The id is on that box only, in its receipt,
+for at most `MAKER_MAX_DAYS` (the seal removes it); whoever else held it in that time could
+take the key for another device, and the factory box would then be refused
+(`maker_device`), which shows. Nothing else about the box is sent or recorded, and the request's
 IP address, country and user agent are not stored for it (Workers Logs may still keep
 them, below).
 
@@ -201,7 +211,10 @@ renewal.
 - **License keys:** a personal key's row, `RETENTION_DAYS` (7 years) after it expired:
   then the daily cron deletes it. While it is in force or renewing, it stays; a key whose
   acceptance is deleted (by this cron or on request) is no longer renewed, and its box asks
-  for acceptance again. Appliance and commercial keys never expire, so their rows are kept
+  for acceptance again. So a key's row can outlive its acceptance by up to 8 years (the
+  acceptance goes 7 years after it was made, the key's row 7 years after the key expired):
+  it then names an acceptance that is gone, and holds only the device id, the dates and
+  the ids. Access and erasure find those rows by device (below). Appliance and commercial keys never expire, so their rows are kept
   for as long as the key can be in use: a renewal needs the row, and a revoked key must
   stay on the revocation list. They hold personal data only once linked to an owner
   (teaport#465), or through the factory's rows.
@@ -229,9 +242,18 @@ renewal.
   by those rows' `id`. For a box bought from Teaspoon AI, also compute its factory
   `device_id` from its serial (SHA-256 of `teaport-appliance:` plus the serial), then find
   its `maker_acceptances` rows by that `device_id`, and their downloads by their `id`.
-  License keys: the `licenses` rows whose `acceptance_id` is one of the person's
-  acceptances (and, for a box from Teaspoon AI, whose `maker_id` is one of its maker
-  acceptances). Deleting a personal key's row stops its renewal: the key works until it
-  expires (plus the engine's grace period), then the engine refuses it. Deleting an acceptance before its retention period ends removes the
+  License keys, in two steps. (1) The `licenses` rows whose `acceptance_id` is one of the
+  person's acceptances (and, for a box from Teaspoon AI, whose `maker_id` is one of its
+  maker acceptances). (2) The rows that outlived their acceptance: the rows whose `device`
+  is a device from step 1, or one the person names (the `device` or `license_id` in their
+  box's `/etc/teaport/license.json`, or `voxtral --device-id`), and whose `acceptance_id`
+  is no longer in `acceptances` (or is empty). A row of that device whose acceptance is on
+  record and is someone else's (a box sold on) is that person's, not this one's.
+  On erasure, delete the license rows of both steps together with the acceptances, in the
+  same request: `DELETE FROM licenses WHERE license_id IN (…)`, then the acceptances.
+  Deleting a personal key's row stops its renewal: the key works until it expires (plus
+  the engine's grace period), then the engine refuses it. It also lifts a revocation of
+  it, as that lives in the row: where a key was revoked for a breach of the license,
+  deciding whether that row must be kept (for a legal claim, Art. 17(3)(e)) comes first. Deleting an acceptance before its retention period ends removes the
   proof of acceptance and stops the box's downloads. The license and privacy notice should
   say so.
