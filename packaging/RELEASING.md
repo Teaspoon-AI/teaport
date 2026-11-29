@@ -651,6 +651,16 @@ runs it is the review.
     in place of its secret: it links once, within 24 hours (a lost answer to that link can be
     asked again until the box confirms its new secret, for at most a day), and the rotation that follows
     gives the box a fresh secret, so the copy then links nothing.
+    - **A box that never linked** says `license link failed` instead. The box can't tell
+      why, so before anything else, support reads the key's row (`relink_key` below) and
+      checks:
+      - `has_secret` is 0: the key was issued before link secrets, or the
+        factory's first issue lost its answer. Provision the box again, because a move
+        mints a secret.
+      - `device` isn't the box's `tpdev2` (the owner's `voxtral --device-id`): the
+        factory set up the wrong box. Release the key and provision the box again.
+      - Both match: the box's secret file was written wrong, or a copy linked first.
+        This is the lost-link case above.
     - **Who the owner is (support's judgement, recorded with the request):** the sales
       record (serial to buyer) for a box sold by Teaspoon AI and not sold on; else a proof
       of purchase naming the serial; else the claimant's account of the box (when and from
@@ -707,7 +717,7 @@ runs it is the review.
     }
     relink_key() {   # 1. the box's key, a live appliance key of that serial (nothing prints for another box's)
       relink_values || return 1
-      printf "SELECT license_id, device, acceptance_id, link_recovery_expires FROM licenses WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s;\n" "$lid" "$(relink_maker)" > key.sql
+      printf "SELECT license_id, device, acceptance_id, link_recovery_expires, link_secret_hash IS NOT NULL AS has_secret FROM licenses WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s;\n" "$lid" "$(relink_maker)" > key.sql
       wrangler d1 execute teaport-gate --remote --command "$(cat key.sql)"
     }
     relink_find() {   # 2. the owner's acceptances, by a plain email only
