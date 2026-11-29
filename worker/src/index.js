@@ -67,7 +67,8 @@
 //                      shows the new one (its next link, which it sends at once: a confirm,
 //                      answered with no new secret), so a box that failed to write the new
 //                      one is not locked out (it asks again with the old one: another new
-//                      one). Whoever links first wins: a copy of the secret (someone who had
+//                      one), for at most PREV_SECS (link_secret_prev_expires): a handover
+//                      never confirmed lets the old one go then. Whoever links first wins: a copy of the secret (someone who had
 //                      root on the box) can take the link, and the real box then gets 403;
 //                      support gives its verified owner a one-time recovery code (set by
 //                      hand as the current hash, with link_recovery_expires), which links
@@ -651,7 +652,7 @@ export const LICENSE_SQL = {
   // which replaces the one the box had in its previous life (the secret goes with the record),
   // and the previous owner's link goes too: the box's next owner links it at their setup.
   applianceMove: `UPDATE OR IGNORE licenses SET maker_id = ?1, kid = ?2, signed_at = ?3, link_secret_hash = ?5,
-      link_secret_prev_hash = NULL, link_recovery_expires = NULL, acceptance_id = NULL
+      link_secret_prev_hash = NULL, link_secret_prev_expires = NULL, link_recovery_expires = NULL, acceptance_id = NULL
     WHERE license_id = (SELECT d.license_id FROM licenses d INDEXED BY licenses_device
         WHERE d.device = ?4 AND d.tier = 'appliance' AND d.revoked_at IS NULL AND d.released_at IS NULL
           AND (SELECT (m.created_at, m.id) < (n.created_at, n.id) AND (m.id IS NULL OR m.device_id = n.device_id)
@@ -677,7 +678,7 @@ export const LICENSE_SQL = {
   // released and the hashes are still ?4 and ?5, as read (a move or another link meanwhile
   // changed them). A recovery code's end goes with any link (it links once). By the primary key.
   link: `UPDATE licenses SET acceptance_id = ?2, link_secret_hash = ?6, link_secret_prev_hash = ?7,
-      link_recovery_expires = NULL
+      link_secret_prev_expires = ?8, link_recovery_expires = NULL
     WHERE license_id = ?1 AND tier = 'appliance' AND device = ?3 AND link_secret_hash = ?4
       AND link_secret_prev_hash IS ?5 AND revoked_at IS NULL AND released_at IS NULL`,
 };
@@ -906,6 +907,18 @@ async function license(request, env, now) {
 // and device).
 const BAD_LINK = () => fail(403, "bad_link_secret", `this box's link secret does not match its license key: contact ${CONTACT}`);
 
+// How long a handover's previous secret stays valid (link_secret_prev_expires): long enough
+// for the box's confirm, sent at once, and its retries (the box's timer, every 15 minutes).
+export const PREV_SECS = 3600;
+
+// An end time (ISO 8601, UTC, as the Worker and the runbook write it) that is past at <now>,
+// or that is not one: an empty or unparseable end never means "no end".
+function expired(end, now) {
+  if (typeof end !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(end)) return true;
+  const t = Date.parse(end);
+  return !(Number.isFinite(t) && t / 1000 > now);
+}
+
 // Constant-time comparison of two lowercase hex digests of the same length.
 function sameHex(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
@@ -945,17 +958,20 @@ async function link(request, env, now) {
   const given = raw && raw.length === LINK_SECRET_BYTES ? await linkHash(raw) : null;
   for (let i = 0; i < TRIES; i++) {
     const row = await env.DB.prepare(
-      "SELECT tier, device, acceptance_id, link_secret_hash, link_secret_prev_hash, link_recovery_expires, revoked_at, released_at FROM licenses WHERE license_id = ?1").bind(b.license_id).first();
+      "SELECT tier, device, acceptance_id, link_secret_hash, link_secret_prev_hash, link_secret_prev_expires, link_recovery_expires, revoked_at, released_at FROM licenses WHERE license_id = ?1").bind(b.license_id).first();
     // The secret is the current one, or the previous one while a handover is pending (the
     // box has not yet shown it holds the new one). One answer for every failure before the
     // secret is proven (BAD_LINK).
     const current = given !== null && sameHex(given, row?.link_secret_hash ?? "");
-    const previous = given !== null && !current && sameHex(given, row?.link_secret_prev_hash ?? "");
+    // The previous one only until its end: a handover never confirmed lets it go then.
+    const previous = given !== null && !current && sameHex(given, row?.link_secret_prev_hash ?? "")
+      && !expired(row.link_secret_prev_expires, now);
     if (!row || row.tier !== "appliance" || row.device !== b.device || !row.link_secret_hash || !(current || previous)) return BAD_LINK();
     if (row.revoked_at) return fail(403, "revoked", REVOKED_KEY);
     if (row.released_at) return fail(403, "released", RELEASED_KEY);
     // A recovery code (set by hand: packaging/RELEASING.md) links only until it runs out.
-    if (current && row.link_recovery_expires && !(Date.parse(row.link_recovery_expires) / 1000 > now)) {
+    const recovery = current && row.link_recovery_expires !== null && row.link_recovery_expires !== undefined;
+    if (recovery && expired(row.link_recovery_expires, now)) {
       return fail(403, "recovery_expired", `this box's recovery code has run out: ask ${CONTACT} for another`);
     }
     // Linked to this acceptance already: no acceptance checks. Before them, so a link whose
@@ -970,22 +986,24 @@ async function link(request, env, now) {
       const stale = await eulaRefusal(env, acc, now);
       if (stale) return stale;
     }
-    // The handover (the header): the current secret with none pending rotates it (a new
-    // secret, the presented one kept as the previous until the new one is shown); the
-    // current one with one pending confirms it (the previous one goes, nothing new); the
-    // previous one again (the box never wrote the new one) mints another, the previous kept.
-    let next = null, cur = row.link_secret_hash, prev = row.link_secret_prev_hash;
-    if (current && prev === null) {
+    // The handover (the header). A handover is pending while link_secret_prev_expires is set.
+    // The current secret with none pending rotates it: a new secret, the presented one kept
+    // as the previous for PREV_SECS (a recovery code is not kept: it links once). The
+    // current one with one pending confirms it: both go, nothing new. The previous one
+    // again (the box never wrote the new one) mints another, the previous and its end kept.
+    let next = null, cur = row.link_secret_hash, prev = row.link_secret_prev_hash, prevEnd = row.link_secret_prev_expires;
+    const pending = prevEnd !== null && prevEnd !== undefined;
+    if (current && !pending) {
       next = await newLinkSecret();
-      [cur, prev] = [next.hash, row.link_secret_hash];
+      [cur, prev, prevEnd] = [next.hash, recovery ? null : row.link_secret_hash, iso(now + PREV_SECS)];
     } else if (current) {
-      prev = null;
+      [prev, prevEnd] = [null, null];
     } else {
       next = await newLinkSecret();
       cur = next.hash;
     }
     const { meta } = await env.DB.prepare(LICENSE_SQL.link)
-      .bind(b.license_id, b.acceptance_id, b.device, row.link_secret_hash, row.link_secret_prev_hash, cur, prev).run();
+      .bind(b.license_id, b.acceptance_id, b.device, row.link_secret_hash, row.link_secret_prev_hash, cur, prev, prevEnd).run();
     if (meta.changes === 1) {
       return json(200, { license_id: b.license_id, linked: true, changed: !same, ...(next ? { link_secret: next.secret } : {}) });
     }

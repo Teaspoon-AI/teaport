@@ -26,3 +26,9 @@ ALTER TABLE licenses ADD COLUMN link_secret_prev_hash TEXT;
 -- current hash is that code's, and the Worker refuses it after this time; the link it makes
 -- rotates the secret and empties this. Empty otherwise.
 ALTER TABLE licenses ADD COLUMN link_recovery_expires TEXT;
+
+-- How long link_secret_prev_hash stays valid (ISO 8601, UTC; set by a link): a handover
+-- the box never confirms ends with it, so no older secret, a copy of one included, links
+-- on for ever. While it is set, a handover is pending: the box's next link with the
+-- current secret confirms it (both go empty). Empty otherwise.
+ALTER TABLE licenses ADD COLUMN link_secret_prev_expires TEXT;

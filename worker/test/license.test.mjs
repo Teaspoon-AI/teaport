@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import worker, { LICENSE_SQL, LINK_SECRET_BYTES, PERSONAL_DAYS, PERSONAL_DEVICES, expire, resetCache } from "../src/index.js";
+import worker, { LICENSE_SQL, LINK_SECRET_BYTES, PERSONAL_DAYS, PERSONAL_DEVICES, PREV_SECS, expire, resetCache } from "../src/index.js";
 import { armor, jcs, parsePubkeyLine, parseSshsig, pubkeyBlob, signedData, sshsigBlob } from "../src/sshsig.js";
 import { MIGRATIONS, SHA, bucket, d1, manifest } from "./fakes.mjs";
 
@@ -1092,10 +1092,10 @@ test("migration 0005 only adds licenses.link_secret_hash: the tables keep their 
   db.exec(readFileSync(new URL(files[4], MIGRATIONS), "utf8"));
   for (const t of tables.filter((x) => x !== "licenses")) assert.deepEqual(shape(t), old[t], t);
   const now = shape("licenses");
-  assert.deepEqual(now.slice(0, -3), old.licenses);
-  assert.deepEqual(now.slice(-3).map((c) => [c.name, c.type, c.notnull, c.dflt_value]),
+  assert.deepEqual(now.slice(0, -4), old.licenses);
+  assert.deepEqual(now.slice(-4).map((c) => [c.name, c.type, c.notnull, c.dflt_value]),
                    [["link_secret_hash", "TEXT", 0, null], ["link_secret_prev_hash", "TEXT", 0, null],
-                    ["link_recovery_expires", "TEXT", 0, null]]);
+                    ["link_recovery_expires", "TEXT", 0, null], ["link_secret_prev_expires", "TEXT", 0, null]]);
   // The Worker before it: an appliance key written without the column, and moved.
   db.prepare(`INSERT INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, first_maker_id, created_at, signed_at)
               VALUES ('TPL-A', 'appliance', 'tpdev2-x', 'k', 1, 0, 'm', 'm', 'x', 'x')`).run();
@@ -1246,6 +1246,8 @@ test("a link rotates the secret: the old one links until the new one is shown, t
   const first = await linked({ acceptance_id: ada, ...box });
   assert.equal(row(box.license_id).link_secret_hash, sha256hex(first.link_secret));
   assert.equal(row(box.license_id).link_secret_prev_hash, sha256hex(old), "the old one kept for the handover");
+  const end = Date.parse(row(box.license_id).link_secret_prev_expires);
+  assert.ok(Math.abs(end - (Date.now() + PREV_SECS * 1000)) < 5000, "for PREV_SECS");
   // The box shows the new one: confirmed, nothing new minted, the old one dropped.
   const confirm = await linked({ acceptance_id: ada, ...box, link_secret: first.link_secret });
   assert.deepEqual(confirm, { license_id: box.license_id, linked: true, changed: false });
@@ -1308,7 +1310,7 @@ test("an email the box would count or read otherwise is refused: NFKC, and 254 b
 // an end. (The SQL itself is the runbook's; worker/test/relink-runbook.test.mjs runs it.)
 const recoveryCode = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 function setRecovery(license_id, code, expires) {
-  env.DB.db.prepare("UPDATE licenses SET link_secret_hash = ?, link_secret_prev_hash = NULL, link_recovery_expires = ? WHERE license_id = ? AND tier = 'appliance'")
+  env.DB.db.prepare("UPDATE licenses SET link_secret_hash = ?, link_secret_prev_hash = NULL, link_secret_prev_expires = NULL, link_recovery_expires = ? WHERE license_id = ? AND tier = 'appliance'")
     .run(sha256hex(code), expires, license_id);
 }
 
@@ -1351,4 +1353,52 @@ test("migration 0005's link_secret_prev_hash and link_recovery_expires are empty
   await issued({ maker_id: m2, device: dev(7) });
   const r = row(first.payload.license_id);
   assert.deepEqual([r.link_secret_prev_hash, r.link_recovery_expires], [null, null]);
+});
+
+// --- a handover that is never confirmed ---------------------------------------------------------
+
+test("a handover never confirmed lets the previous secret go at its end", async () => {
+  const box = await applianceBox();
+  const ada = await accepted();
+  const old = box.link_secret;
+  const first = await linked({ acceptance_id: ada, ...box });   // the confirm is lost
+  assert.equal(PREV_SECS, 3600);
+  // Within the hour the old one still mints (the box never wrote the new one).
+  assert.ok((await linked({ acceptance_id: ada, ...box })).link_secret);
+  // After it, refused: no copy of an older secret links on for ever.
+  env.DB.db.prepare("UPDATE licenses SET link_secret_prev_expires = ? WHERE license_id = ?")
+    .run(new Date(Date.now() - 1000).toISOString(), box.license_id);
+  await err(await linkCall({ acceptance_id: ada, ...box, link_secret: old }), 403, "bad_link_secret");
+  // An end that is not one (empty, garbage) is past.
+  for (const end of ["", "tomorrow", "2026-13-45T99:99:99Z"]) {
+    env.DB.db.prepare("UPDATE licenses SET link_secret_prev_expires = ? WHERE license_id = ?").run(end, box.license_id);
+    await err(await linkCall({ acceptance_id: ada, ...box, link_secret: old }), 403, "bad_link_secret");
+  }
+  void first;
+});
+
+test("a recovery code is not kept after its link: a lost confirm leaves it dead, and the new secret confirms", async () => {
+  const box = await applianceBox();
+  const owner = await accepted();
+  const code = recoveryCode();
+  setRecovery(box.license_id, code, new Date(Date.now() + 86400e3).toISOString().replace(/\.\d+Z$/, "Z"));
+  const first = await linked({ acceptance_id: owner, ...box, link_secret: code });   // its confirm is lost
+  assert.ok(first.link_secret);
+  const r = row(box.license_id);
+  assert.deepEqual([r.link_secret_prev_hash, r.link_recovery_expires], [null, null]);
+  assert.ok(r.link_secret_prev_expires, "a handover pending all the same");
+  await err(await linkCall({ acceptance_id: owner, ...box, link_secret: code }), 403, "bad_link_secret");
+  // The box's new secret confirms it (the timer's next link).
+  const confirm = await linked({ acceptance_id: owner, ...box, link_secret: first.link_secret });
+  assert.ok(!("link_secret" in confirm));
+  assert.deepEqual([row(box.license_id).link_secret_prev_expires, row(box.license_id).link_secret_prev_hash], [null, null]);
+});
+
+test("a recovery code whose end is empty or not a time has run out", async () => {
+  for (const end of ["", "soon", "2026-11-30 12:00:00"]) {
+    const box = await applianceBox(dev(20 + end.length), "ab".repeat(31) + end.length.toString(16).padStart(2, "0"));
+    const code = recoveryCode();
+    setRecovery(box.license_id, code, end);
+    await err(await linkCall({ acceptance_id: await accepted(), ...box, link_secret: code }), 403, "recovery_expired");
+  }
 });
