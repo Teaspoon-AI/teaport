@@ -5,11 +5,16 @@
 #   - a request that names an acceptance id (or anything else a verb does not take) is
 #     refused, and the helper records only the id the license server returns to its own POST;
 #   - it refuses once setup is finished (no marker, or one the run user could have made),
-#     and once an acceptance is recorded or queued;
+#     and once an acceptance is recorded or queued, unless the request says replace: then
+#     only until the link is made ("Not you? Accept again", with the email masked);
+#   - it sends only to the license server it has built in: a manifest naming another one,
+#     or a text off its origin, is no license, and a queue's own field is never followed;
+#   - one send at a time: accept and the timer's flush at once POST once;
 #   - online, it sends the owner's email with the current license's version and SHA-256,
 #     method "tty" and installer "setup:<revision>" (the license server takes tty or flag),
 #     the box's device id (the appliance serial's hash on a factory box,
-#     the machine id's on any other), and the appliance key's license id for licensed use;
+#     the machine id's on any other), personal use and no license id (the box's key is linked
+#     by the link alone); the body is the fixture the Worker's tests send (worker/test/fixtures);
 #     the record is install.sh's receipt, root's 0600;
 #   - offline, it queues the email (root's 0600), and a later flush sends it and records the
 #     returned id; one the server refuses for good is dropped and the step offered again;
@@ -70,9 +75,9 @@ class Server:
         return [b for u, b in self.calls if u.endswith("/accept")]
 
 
-def _box(tmp_path, gate=True, factory=True, key=True, server=None, installed=None):
+def _box(tmp_path, gate=True, factory=True, server=None, installed=None):
     """A pretend box: /var/lib/teaport, provisioning's marker (root's here = this test's
-    uid), the installed manifest, its serial and machine id, and its appliance key."""
+    uid), the installed manifest, its serial and machine id."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     state = tmp_path / "state"
     state.mkdir()
@@ -85,15 +90,11 @@ def _box(tmp_path, gate=True, factory=True, key=True, server=None, installed=Non
     if factory:
         (tmp_path / "appliance-id").write_text(SERIAL + "\n")
     (tmp_path / "machine-id").write_text("0123456789abcdef0123456789abcdef\n")
-    if key:
-        (tmp_path / "license.json").write_text(json.dumps({"payload": {
-            "v": 2, "license_id": "TPL-0123456789ABCDEFGHJK", "tier": "appliance",
-            "device": "tpdev2-" + "ab" * 16, "issued_at": 1, "engine_major": 1, "kid": "k"}, "signature": "x"}))
     (tmp_path / "build.json").write_text(json.dumps({"revision": "0123abcd"}))
     server = server or Server()
     box = la.Box(str(state), la.Marker(str(owner / "license-pending"), owner=os.getuid()),
                  str(tmp_path / "manifest.json"), str(tmp_path / "appliance-id"), str(tmp_path / "machine-id"),
-                 str(tmp_path / "license.json"), str(tmp_path / "build.json"), net=server, now=lambda: 1764300000)
+                 str(tmp_path / "build.json"), net=server, now=lambda: 1764300000)
     return box, server
 
 
@@ -158,7 +159,7 @@ def test_once_setup_is_finished_it_refuses(tmp_path):
         with pytest.raises(la.Refused) as e:
             la.handle(box, verb, req)
         assert e.value.why == la.NOT_OFFERED
-    assert la.handle(box, "status", {}) == {"state": la.NOT_OFFERED}
+    assert la.handle(box, "status", {})["state"] == la.NOT_OFFERED
     assert server.posts() == [] and not os.path.exists(box.queue)
 
 
@@ -189,7 +190,7 @@ def test_a_marker_that_is_not_roots_is_no_marker(tmp_path):
         _accept(box)
 
 
-def test_it_works_once_an_acceptance_recorded_or_queued_is_never_replaced(tmp_path):
+def test_an_acceptance_recorded_or_queued_is_never_replaced_without_replace(tmp_path):
     box, server = _box(tmp_path)
     _accept(box)
     for email in (EMAIL, "stranger@example.org"):
@@ -208,18 +209,101 @@ def test_it_works_once_an_acceptance_recorded_or_queued_is_never_replaced(tmp_pa
     assert json.loads(pathlib.Path(box2.queue).read_text())["email"] == EMAIL
 
 
+def _linked(box, aid=AID):
+    """license_link.py's record of a link made (and the marker it removes)."""
+    pathlib.Path(box.linked).write_text(json.dumps({"acceptance_id": aid, "license_id": "TPL-X", "linked": True}))
+
+
+def test_not_you_replaces_the_acceptance_until_the_link_is_made(tmp_path):
+    # The window: an agent accepted first, with its own email; the page shows it masked, and
+    # the owner accepts again in its place, while setup is unfinished and nothing is linked.
+    box, server = _box(tmp_path, server=Server(accept=(200, {"acceptance_id": "Mallory0000000000000001"})))
+    _accept(box, "mallory@example.net")
+    assert la.handle(box, "status", {}) == {"state": la.RECORDED, "email": "m***@e***.net", "replaceable": True}
+    server.accept = (200, {"acceptance_id": AID})
+    with pytest.raises(la.Refused) as e:
+        _accept(box)                                   # without replace: refused, as before
+    assert e.value.why == la.ACCEPTED
+    assert la.handle(box, "accept", {"email": EMAIL, "eula_sha256": SHA, "replace": True}) == {"ok": True, "state": la.RECORDED}
+    rec = json.loads(pathlib.Path(box.record).read_text())
+    assert (rec["acceptance_id"], rec["email"]) == (AID, EMAIL)
+    # Once linked, nothing replaces it outside a new setup: the link removes the marker, and
+    # a record of the link alone (a cut before the marker went) is enough.
+    _linked(box)
+    assert la.handle(box, "status", {})["replaceable"] is False
+    with pytest.raises(la.Refused) as e:
+        la.handle(box, "accept", {"email": "mallory@example.net", "eula_sha256": SHA, "replace": True})
+    assert e.value.why == la.ACCEPTED
+    os.unlink(box.gate.path)
+    with pytest.raises(la.Refused) as e:
+        la.handle(box, "accept", {"email": "mallory@example.net", "eula_sha256": SHA, "replace": True})
+    assert e.value.why == la.NOT_OFFERED
+    assert json.loads(pathlib.Path(box.record).read_text())["email"] == EMAIL
+
+
+def test_not_you_replaces_a_queued_acceptance_too(tmp_path):
+    box, server = _box(tmp_path)
+    _offline(box, server)
+    _accept(box, "mallory@example.net")
+    assert la.handle(box, "status", {}) == {"state": la.QUEUED, "email": "m***@e***.net", "replaceable": True}
+    la.handle(box, "accept", {"email": EMAIL, "eula_sha256": SHA, "replace": True})
+    assert json.loads(pathlib.Path(box.queue).read_text())["email"] == EMAIL
+    server.online = True
+    la.handle(box, "flush", {})
+    assert [b["email"] for b in server.posts()][-1] == EMAIL
+    with pytest.raises(la.Refused):
+        la.handle(box, "accept", {"email": EMAIL, "eula_sha256": SHA, "replace": "yes"})
+
+
+@pytest.mark.parametrize("email, masked", [("owner@example.com", "o***@e***.com"), ("a@b.co.uk", "a***@b***.uk"),
+                                           ("x@localhost", "x***@l***"), ("nope", None), (None, None)])
+def test_the_email_is_shown_masked(email, masked):
+    assert la.mask(email) == masked
+
+
+def test_one_send_at_a_time_accept_and_the_timers_flush_post_once(tmp_path):
+    import threading
+    import time as _time
+    box, server = _box(tmp_path)
+    la.handle(box, "text", {})
+    real = server.__call__
+    posts = []
+
+    def slow(url, body=None, limit=la.MAX_MANIFEST):
+        if url == f"{API}/accept":
+            posts.append(body["email"])
+            _time.sleep(0.4)   # the license server's round trip
+        return real(url, body, limit)
+    box.net = slow
+    other = la.Box(box.state_dir, box.gate, box.installed_manifest, box.appliance_id, box.machine_id,
+                   box.build_record, net=slow)   # the timer's own process
+    out = {}
+    t1 = threading.Thread(target=lambda: out.setdefault("accept", _accept(box)))
+    t1.start()
+    _time.sleep(0.1)
+    t2 = threading.Thread(target=lambda: out.setdefault("flush", la.handle(other, "flush", {})))
+    t2.start()
+    t1.join(5)
+    t2.join(5)
+    assert posts == [EMAIL], posts
+    assert out["accept"] == {"ok": True, "state": la.RECORDED}
+    assert out["flush"] == {"ok": True, "state": la.RECORDED, "sent": False}
+    assert json.loads(pathlib.Path(box.record).read_text())["acceptance_id"] == AID
+
+
 def test_an_installers_acceptance_on_the_box_is_one_and_a_factory_receipt_is_none(tmp_path):
     box, server = _box(tmp_path)
     pathlib.Path(box.record).write_text(json.dumps({"method": "factory", "acceptance_id": "maker-" + "x" * 24}))
-    assert la.handle(box, "status", {}) == {"state": la.PENDING}
+    assert la.handle(box, "status", {})["state"] == la.PENDING
     assert _accept(box)["state"] == la.RECORDED   # the owner's replaces the maker's
     assert json.loads(pathlib.Path(box.record).read_text())["method"] == "setup"
     box2, _ = _box(tmp_path / "i")
     pathlib.Path(box2.record).write_text(json.dumps({"version": "2.0", "method": "tty", "acceptance_id": AID}))
-    assert la.handle(box2, "status", {}) == {"state": la.RECORDED}
-    with pytest.raises(la.Refused) as e:
-        _accept(box2)
-    assert e.value.why == la.ACCEPTED
+    assert la.handle(box2, "status", {})["state"] == la.RECORDED
+    for replace in (False, True):   # an installer's acceptance is not the setup's to replace
+        with pytest.raises(la.Refused) as e:
+            la.handle(box2, "accept", {"email": EMAIL, "eula_sha256": SHA, "replace": replace})
+        assert e.value.why == la.ACCEPTED
 
 
 # ------------------------------------------------------------------ what it sends and keeps
@@ -227,25 +311,37 @@ def test_an_installers_acceptance_on_the_box_is_one_and_a_factory_receipt_is_non
 
 def test_online_it_records_the_owners_acceptance_with_teaspoon_ai(tmp_path):
     box, server = _box(tmp_path)
-    assert la.handle(box, "status", {}) == {"state": la.PENDING}
+    assert la.handle(box, "status", {}) == {"state": la.PENDING, "email": None, "replaceable": False}
     assert _accept(box, "  " + EMAIL + " ") == {"ok": True, "state": la.RECORDED}
     [body] = server.posts()
     assert body == {"channel": "stable", "eula_version": "2.0", "eula_sha256": SHA, "email": EMAIL,
-                    "use": "licensed", "license_id": "TPL-0123456789ABCDEFGHJK",
-                    "device_id": hashlib.sha256(f"teaport-appliance:{SERIAL}".encode()).hexdigest(),
+                    "use": "personal", "device_id": hashlib.sha256(f"teaport-appliance:{SERIAL}".encode()).hexdigest(),
                     "method": "tty", "installer": "setup:git:0123abcd"}
-    assert "acceptance_id" not in body
+    assert "acceptance_id" not in body and "license_id" not in body
     rec = json.loads(pathlib.Path(box.record).read_text())
     assert rec == {"version": "2.0", "sha256": SHA, "date": rec["date"], "method": "setup", "acceptance_id": AID,
-                   "recorded_with": API, "email": EMAIL, "use": "licensed", "channel": "stable",
-                   "license_id": "TPL-0123456789ABCDEFGHJK"}
+                   "recorded_with": API, "email": EMAIL, "use": "personal", "channel": "stable"}
     assert _mode(box.record) == 0o600 and not os.path.exists(box.queue)
     assert pathlib.Path(box.text_path("2.0")).read_text() == TEXT and _mode(box.text_path("2.0")) == 0o644
-    assert la.handle(box, "status", {}) == {"state": la.RECORDED}
+    assert la.handle(box, "status", {}) == {"state": la.RECORDED, "email": "o***@e***.com", "replaceable": True}
+
+
+FIXTURE = ROOT / "worker/test/fixtures/setup-accept.json"
+
+
+def test_the_body_it_sends_is_the_fixture_the_workers_tests_send():
+    # worker/test/license.test.mjs POSTs this fixture to the Worker's own /api/accept and links
+    # the acceptance it returns; this holds send()'s body to it, byte for byte as JSON.
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        box, server = _box(pathlib.Path(d) / "box")
+        _accept(box)
+        [body] = server.posts()
+    assert body == json.loads(FIXTURE.read_text()), "regenerate the fixture from send()'s body"
 
 
 def test_a_box_that_is_not_a_factory_one_sends_what_install_sh_sends(tmp_path):
-    box, server = _box(tmp_path, factory=False, key=False)
+    box, server = _box(tmp_path, factory=False)
     _accept(box)
     [body] = server.posts()
     assert body["device_id"] == hashlib.sha256(b"teaport-device:0123456789abcdef0123456789abcdef").hexdigest()
@@ -299,14 +395,54 @@ def test_offline_without_a_copy_there_is_nothing_to_show_or_accept(tmp_path):
     assert not os.path.exists(box.queue)
 
 
-def test_a_manifest_naming_a_server_that_is_not_https_is_no_license(tmp_path):
+@pytest.mark.parametrize("api", ["http://get.teaspoon.tech/api", "https://attacker.example/api",
+                                 "https://get.teaspoon.tech.attacker.example/api", "https://get.teaspoon.tech/api/x"])
+def test_a_manifest_naming_another_license_server_is_no_license_and_gets_nothing(tmp_path, api):
+    # The installed manifest (offline) and the fetched one alike: the email goes to API only.
     bad = manifest()
-    bad["access"]["api"] = "http://get.teaspoon.tech/api"
+    bad["access"]["api"] = api
     box, server = _box(tmp_path, installed=bad)
     server.manifest = bad
     with pytest.raises(la.Refused) as e:
         la.handle(box, "text", {})
     assert e.value.why == la.UNAVAILABLE
+    with pytest.raises(la.Refused):
+        _accept(box)
+    assert all(u.startswith(la.ORIGIN + "/") for u, _ in server.calls) and server.posts() == []
+    assert not os.path.exists(box.queue)
+
+
+def test_a_license_text_off_the_origin_is_no_license(tmp_path):
+    bad = manifest()
+    bad["engine"]["eula"]["url"] = "https://attacker.example/eula/l.txt"
+    box, server = _box(tmp_path, installed=bad)
+    server.manifest = bad
+    with pytest.raises(la.Refused):
+        la.handle(box, "text", {})
+    assert not any("attacker" in u for u, _ in server.calls)
+
+
+def test_a_tainted_queue_never_takes_the_email_elsewhere(tmp_path):
+    # A queue written by an older helper, or by hand, naming its own server: sent to API all the same.
+    box, server = _box(tmp_path)
+    _offline(box, server)
+    _accept(box)
+    q = json.loads(pathlib.Path(box.queue).read_text())
+    q["api"] = "https://attacker.example/api"
+    pathlib.Path(box.queue).write_text(json.dumps(q))
+    server.online = True
+    la.handle(box, "flush", {})
+    assert [u for u, b in server.calls if b is not None] == [f"{API}/accept"] * 2
+    assert json.loads(pathlib.Path(box.record).read_text())["recorded_with"] == la.API == API
+
+
+def test_the_built_in_server_is_install_shs():
+    # install.sh's default manifest, and the published manifests' access.api.
+    sh = (ROOT / "install.sh").read_text()
+    assert 'MANIFEST_URL="${TEAPORT_MANIFEST_URL:-https://get.teaspoon.tech/manifest/stable.json}"' in sh
+    assert la.MANIFEST_BASE + "/stable.json" == "https://get.teaspoon.tech/manifest/stable.json"
+    for ch in ("stable", "beta"):
+        assert json.loads((ROOT / f"manifest/{ch}.json").read_text())["access"]["api"] == la.API
 
 
 @pytest.mark.parametrize("email", ["", "  ", "not-an-email", "a@b", "two@at@example.com",
@@ -328,7 +464,7 @@ def test_offline_it_queues_the_email_and_a_flush_once_online_sends_and_records_i
     assert _accept(box) == {"ok": True, "state": la.QUEUED}
     q = json.loads(pathlib.Path(box.queue).read_text())
     assert q["email"] == EMAIL and q["sha256"] == SHA and _mode(box.queue) == 0o600
-    assert la.handle(box, "status", {}) == {"state": la.QUEUED}
+    assert la.handle(box, "status", {})["state"] == la.QUEUED
     assert not os.path.exists(box.record)
     # Still offline: it waits.
     assert la.handle(box, "flush", {}) == {"ok": True, "state": la.QUEUED, "sent": True}
@@ -357,7 +493,7 @@ def test_one_refused_for_good_is_dropped_and_the_step_offered_again(tmp_path, an
     _accept(box)
     server.online, server.accept = True, answer
     assert la.handle(box, "flush", {}) == {"ok": False, "state": la.DROPPED, "sent": True, "why": la.DROPPED}
-    assert not os.path.exists(box.queue) and la.handle(box, "status", {}) == {"state": la.PENDING}
+    assert not os.path.exists(box.queue) and la.handle(box, "status", {})["state"] == la.PENDING
     server.accept = (200, {"acceptance_id": AID})
     assert _accept(box)["state"] == la.RECORDED
 
@@ -423,7 +559,7 @@ def test_the_package_ships_the_helper_on_the_system_python_with_its_sudoers_line
     from teaport_brain import owner_license
     assert owner_license.ACCEPT_HELPER == "/usr/lib/teaport/license_accept.py"
     imports = set(re.findall(r"^(?:import|from) ([\w.]+)", (ROOT / "brain/teaport_brain/license_accept.py").read_text(), re.M))
-    assert imports <= {"hashlib", "json", "os", "re", "stat", "sys", "tempfile", "time",
+    assert imports <= {"fcntl", "hashlib", "json", "os", "re", "stat", "sys", "tempfile", "time",
                        "urllib.error", "urllib.request"}, imports
     sync = (ROOT / "packaging/deb/sudoers-sync").read_text()
     assert "accept=/usr/lib/teaport/license_accept.py" in sync
@@ -449,15 +585,6 @@ def test_the_timer_sends_a_queue_and_links_as_root_only_where_there_is_something
             "    dst: /usr/lib/systemd/system/timers.target.wants/teaport-license-owner.timer\n"
             "    type: symlink\n") in nfpm
     assert "systemctl start teaport-license-owner.timer" in (ROOT / "packaging/deb/postinst").read_text()
-
-
-def test_what_it_sends_is_what_the_license_server_takes():
-    # worker/src/index.js accept(): method tty or flag (migrations/0001's CHECK), installer
-    # [A-Za-z0-9._:+-]{1,64}.
-    src = (ROOT / "worker/src/index.js").read_text()
-    assert 'if (b.method !== "tty" && b.method !== "flag")' in src
-    assert "const INSTALLER = /^[A-Za-z0-9._:+-]{1,64}$/;" in src
-    assert re.fullmatch(r"[A-Za-z0-9._:+-]{1,64}", "setup:git:" + "f" * 40 + "-dirty")
 
 
 def test_the_record_is_the_receipt_install_sh_reads():

@@ -9,13 +9,17 @@
 # else. The run user is the agent's (#416, #418): it may ask, never decide. So:
 #   - it takes the owner's email and nothing else that says who accepted: never an
 #     acceptance id (a request that names one, or anything not listed below, is refused).
-#     It makes POST <api>/accept itself and records the id the license server returns, so
+#     It makes POST <API>/accept itself and records the id the license server returns, so
 #     the record can only ever name an acceptance made here, with the email the owner typed;
 #   - it works only while setup is unfinished: while provisioning's marker (GATE_PATH, in
-#     the same root-only directory as the login's, login_apply.py) is there, and only once:
-#     an acceptance recorded (RECORD_PATH) or queued (QUEUE_PATH) is never replaced through
-#     it. After setup the acceptance changes only through a new setup (a resale: the box is
-#     reset, its record removed and the marker written again), or through support;
+#     the same root-only directory as the login's, login_apply.py) is there. An acceptance
+#     recorded (RECORD_PATH) or queued (QUEUE_PATH) is replaced only by a request that says
+#     so (replace: the page's "Not you? Accept again", shown with the recorded email masked,
+#     status), and only until the link is made (license_link.py removes the marker then).
+#     That is the window an agent could accept first in, with any email: the page shows the
+#     owner whose email is recorded, so they can take it back (docs: security.md). After the
+#     link, the acceptance changes only through a new setup (a resale: the box is reset, its
+#     record removed and the marker written again), or through support;
 #   - the text the owner accepts is the one the page showed: the page names its SHA-256
 #     (eula_sha256), and the helper refuses it unless it is the current license's, read
 #     from the channel's manifest and checked against it (text).
@@ -37,29 +41,39 @@
 # server refuses for good (the license changed meanwhile: 409 eula_changed; or a request it
 # does not take) is dropped, and the setup step is offered again; anything else stays queued.
 #
+# Where: the license server is API, built in, never the manifest's access.api nor a record's:
+# the installed manifest and an older installer's receipt may be files the run user could
+# write, and the email (and, through the link, the box's secret) would go wherever they said.
+# A manifest naming any other server, or a text off its origin, is no license here.
+#
 # Which device: a factory box (/etc/appliance-id, the serial the station assigned) sends
 # SHA-256 of "teaport-appliance:" and its serial, as the station's maker record does
 # (docs/engine-license-data.md), so the owner's acceptance and the maker's match; any other
-# box, SHA-256 of "teaport-device:" and its machine id, as install.sh sends. Which use: a box
-# with an appliance key (/etc/teaport/license.json, tier "appliance") is used under that key's
-# license, so "licensed" with its license_id; any other, "personal". Method: "tty", as an
+# box, SHA-256 of "teaport-device:" and its machine id, as install.sh sends. Which use:
+# "personal", the one POST /api/accept takes without a license_id. Not "licensed" with the
+# box's key's id: the license server cannot check that id, so it would be a link from an
+# email to a key that anyone could claim; the box's key is linked to its owner only by the
+# link, with the box's secret (licenses.acceptance_id). Method: "tty", as an
 # acceptance read and made at the installer's prompt (the license server's acceptances.method
 # takes tty or flag only, a CHECK that only a table rebuild could widen), and the installer
 # field says where: "setup:" and the brain's revision. The box's own record says "setup".
 #
 # Verbs (the only argument; the request is a JSON object on stdin, the reply one on stdout;
 # a request this does not do gets {"refused": why, "why": code} and exit 2):
-#   status  {state}: PENDING (setup unfinished, nothing accepted), QUEUED, RECORDED (an
-#           acceptance is on the box, the installer's included), NOT_OFFERED (no marker:
-#           a box no provisioning marked, or a setup that finished);
+#   status  {state, email, replaceable}: PENDING (setup unfinished, nothing accepted),
+#           QUEUED, RECORDED (an acceptance is on the box, the installer's included),
+#           NOT_OFFERED (no marker: a box no provisioning marked, or a setup that finished);
+#           the accepted email masked (mask(): o***@e***.com), and whether accept with
+#           replace may still replace it;
 #   text    {version, sha256, text}: the license to accept now, only while the marker is
 #           there: from the channel's manifest (the installed one when offline) and the text
 #           kept on the box, or downloaded and checked against the manifest's SHA-256;
-#   accept  {email, eula_sha256} -> {ok, state}: RECORDED, or QUEUED (offline);
+#   accept  {email, eula_sha256, replace} -> {ok, state}: RECORDED, or QUEUED (offline);
 #   flush   {} -> {ok, state}: a queued acceptance sent, if there is one (while the marker
 #           is there).
-# The email reaches the license server, the queue and the record, and nothing else: no
-# reply, no log line, no error carries it. Nothing here writes, renames or removes
+# One send at a time (LOCK_NAME, an flock in the state directory): accept and the timer's
+# flush at once would each POST the queue. The email reaches the license server, the queue
+# and the record, and nothing else: no reply carries it but masked, no log line or error. Nothing here writes, renames or removes
 # PROTECTED (the engine's license files, teaport#474 F1).
 #
 # Run as the sudoers line (packaging/deb/sudoers-sync) names it:
@@ -68,6 +82,7 @@
 # venv's (like login_apply.py). Standard library only. Tests run it in-process (handle())
 # against a pretend license server and a temporary tree (Box).
 #
+import fcntl
 import hashlib
 import json
 import os
@@ -88,10 +103,15 @@ QUEUE_PATH = STATE_DIR + "/eula-queued.json"
 # writes it.
 GATE_PATH = "/var/lib/teaport-owner/license-pending"
 INSTALLED_MANIFEST = "/opt/teaport/manifest.json"
-MANIFEST_BASE = "https://get.teaspoon.tech/manifest"
+# The license server and the files it publishes: install.sh's own (its default manifest,
+# https://get.teaspoon.tech/manifest/stable.json, whose access.api this is).
+ORIGIN = "https://get.teaspoon.tech"
+API = ORIGIN + "/api"
+MANIFEST_BASE = ORIGIN + "/manifest"
+LINKED_PATH = STATE_DIR + "/license-link.json"   # license_link.LINKED_PATH
+LOCK_NAME = ".eula-accept.lock"
 APPLIANCE_ID = "/etc/appliance-id"
 MACHINE_ID = "/etc/machine-id"
-LICENSE_PATH = "/etc/teaport/license.json"
 BUILD_RECORD = "/opt/teaport/brain/teaport-build.json"
 # The engine's license files (teaport#474 F1): no root helper the run user reaches writes,
 # renames or removes them. The same tuple in every one of them (tests hold them equal).
@@ -107,14 +127,13 @@ NET_SECS = 20
 EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 ACCEPTANCE_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
-LICENSE_ID = re.compile(r"[A-Za-z0-9._:-]{1,100}")
 # status's answers.
 PENDING, QUEUED, RECORDED, NOT_OFFERED = "pending", "queued", "recorded", "not_offered"
 # Why a request was refused, as codes; owner_license.py turns them into the words people see.
 REFUSED, ACCEPTED, EMAIL_BAD, CHANGED, UNAVAILABLE, DROPPED, FAILED = (
     "refused", "accepted", "email", "changed", "unavailable", "dropped", "failed")
 # What each verb takes: nothing else, an acceptance id least of all.
-FIELDS = {"status": set(), "text": set(), "accept": {"email", "eula_sha256"}, "flush": set()}
+FIELDS = {"status": set(), "text": set(), "accept": {"email", "eula_sha256", "replace"}, "flush": set()}
 
 
 class Refused(Exception):
@@ -186,13 +205,15 @@ class Box:
 
     def __init__(self, state_dir: str = STATE_DIR, gate: Marker | None = None,
                  installed_manifest: str = INSTALLED_MANIFEST, appliance_id: str = APPLIANCE_ID,
-                 machine_id: str = MACHINE_ID, license_path: str = LICENSE_PATH,
-                 build_record: str = BUILD_RECORD, net=fetch, now=time.time):
+                 machine_id: str = MACHINE_ID, build_record: str = BUILD_RECORD,
+                 net=fetch, now=time.time):
         self.state_dir, self.gate = state_dir, gate or Marker()
         self.record = os.path.join(state_dir, os.path.basename(RECORD_PATH))
         self.queue = os.path.join(state_dir, os.path.basename(QUEUE_PATH))
         self.installed_manifest, self.appliance_id = installed_manifest, appliance_id
-        self.machine_id, self.license_path, self.build_record = machine_id, license_path, build_record
+        self.machine_id, self.build_record = machine_id, build_record
+        self.linked = os.path.join(state_dir, os.path.basename(LINKED_PATH))
+        self.lock = os.path.join(state_dir, LOCK_NAME)
         self.net, self.now = net, now
 
     def text_path(self, version: str) -> str:
@@ -276,17 +297,6 @@ def device_id(box: Box) -> str:
     return hashlib.sha256(f"teaport-device:{machine}".encode()).hexdigest() if machine else ""
 
 
-def use_of(box: Box) -> tuple[str, str | None]:
-    """("licensed", the appliance key's license_id) for a box with an appliance key, else
-    ("personal", None). Only the key's id and tier are read: it is never written here."""
-    doc = _read_json(box.license_path, limit=64 * 1024) or {}
-    payload = doc.get("payload") if isinstance(doc.get("payload"), dict) else {}
-    lid = payload.get("license_id")
-    if payload.get("tier") == "appliance" and isinstance(lid, str) and LICENSE_ID.fullmatch(lid):
-        return "licensed", lid
-    return "personal", None
-
-
 def installer(box: Box) -> str:
     """Where the acceptance was made, for its `installer` (the license server's rule: at
     most 64 of [A-Za-z0-9._:+-]): the setup page, and the brain's revision."""
@@ -297,19 +307,19 @@ def installer(box: Box) -> str:
 
 
 def _eula_of(manifest: dict) -> dict | None:
-    """{channel, version, url, sha256, api} of a manifest's license and license server; None
-    when it has no released license, or names a server or text that is not https."""
+    """{channel, version, url, sha256} of a manifest's license; None when it has no released
+    license, or names a license server other than API or a text off ORIGIN."""
     e = (manifest.get("engine") or {}).get("eula") if isinstance(manifest.get("engine"), dict) else None
     api = (manifest.get("access") or {}).get("api") if isinstance(manifest.get("access"), dict) else None
-    if not isinstance(e, dict) or not isinstance(api, str) or not api.startswith("https://"):
-        return None
+    if not isinstance(e, dict) or not isinstance(api, str) or api.rstrip("/") != API:
+        return None   # another license server, whoever wrote the manifest: no license here
     version, url, sha = e.get("version"), e.get("url"), e.get("sha256")
     if not (isinstance(version, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,32}", version)
-            and isinstance(url, str) and url.startswith("https://") and "TODO" not in url
+            and isinstance(url, str) and url.startswith(ORIGIN + "/") and "TODO" not in url
             and isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)):
         return None
     channel = manifest.get("channel") if manifest.get("channel") in CHANNELS else "stable"
-    return {"channel": channel, "version": version, "url": url, "sha256": sha, "api": api.rstrip("/")}
+    return {"channel": channel, "version": version, "url": url, "sha256": sha}
 
 
 def current(box: Box) -> dict | None:
@@ -360,6 +370,23 @@ def recorded(box: Box) -> dict | None:
     return r if isinstance(aid, str) and ACCEPTANCE_ID.fullmatch(aid) and not aid.startswith("maker-") else None
 
 
+def mask(email) -> str | None:
+    """An email as the page shows it, to tell the owner whose it is without saying it whole:
+    its first letter, then the first letter of its domain, and the domain's last label
+    (owner@example.com: o***@e***.com)."""
+    if not isinstance(email, str) or "@" not in email:
+        return None
+    local, _, domain = email.strip().rpartition("@")
+    last = domain.rsplit(".", 1)[-1] if "." in domain else ""
+    return f"{local[:1]}***@{domain[:1]}***" + (f".{last}" if last else "")
+
+
+def linked(box: Box, aid: str) -> bool:
+    """`aid` is on the box's key already (license_link.py's record of the link)."""
+    done = _read_json(box.linked) or {}
+    return done.get("linked") is True and done.get("acceptance_id") == aid
+
+
 def state(box: Box) -> str:
     if recorded(box):
         return RECORDED
@@ -368,19 +395,52 @@ def state(box: Box) -> str:
     return QUEUED if _read_json(box.queue) else PENDING
 
 
+def replaceable(box: Box) -> bool:
+    """The acceptance on the box may still be replaced (accept with replace): this helper's,
+    recorded or queued, while setup is unfinished and before its link is made."""
+    if not box.gate.present():
+        return False
+    rec = recorded(box)
+    if rec:
+        return rec.get("method") == "setup" and not linked(box, rec["acceptance_id"])
+    return _read_json(box.queue) is not None
+
+
+def status(box: Box) -> dict:
+    got = state(box)
+    who = (recorded(box) or {}).get("email") if got == RECORDED else (_read_json(box.queue) or {}).get("email")
+    return {"state": got, "email": mask(who) if got in (QUEUED, RECORDED) else None,
+            "replaceable": got in (QUEUED, RECORDED) and replaceable(box)}
+
+
+class _Locked:
+    """One send at a time (the module comment): an flock on root's own file in the state
+    directory, held until the block ends. A second one waits for the first."""
+
+    def __init__(self, box: Box):
+        self.path, self.fd = guard(box.lock), None
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(self.path), mode=0o755, exist_ok=True)
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fcntl.flock(self.fd, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        os.close(self.fd)   # the lock goes with it
+
+
 def send(box: Box) -> str:
-    """The queued acceptance, sent: RECORDED (the record written, the queue gone), QUEUED
-    (no answer, or one that may change: it waits), or DROPPED (refused for good: the queue
-    goes, and the step is offered again)."""
+    """The queued acceptance, sent to API: RECORDED (the record written, the queue gone),
+    QUEUED (no answer, or one that may change: it waits), or DROPPED (refused for good: the
+    queue goes, and the step is offered again). The caller holds _Locked."""
     q = _read_json(box.queue)
     if not q:
         return RECORDED if recorded(box) else PENDING
     body = {"channel": q.get("channel"), "eula_version": q.get("version"), "eula_sha256": q.get("sha256"),
-            "email": q.get("email"), "use": q.get("use"), "device_id": q.get("device_id") or None,
+            "email": q.get("email"), "use": "personal", "device_id": q.get("device_id") or None,
             "method": "tty", "installer": q.get("installer")}
-    if q.get("use") == "licensed":
-        body["license_id"] = q.get("license_id")
-    status, data = box.net(f"{q.get('api')}/accept", body)
+    status, data = box.net(f"{API}/accept", body)
     try:
         answer = json.loads(data) if status else {}
     except ValueError:
@@ -389,10 +449,8 @@ def send(box: Box) -> str:
     if status == 200 and isinstance(aid, str) and ACCEPTANCE_ID.fullmatch(aid) and not aid.startswith("maker-"):
         rec = {"version": q["version"], "sha256": q["sha256"],
                "date": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(box.now())),
-               "method": "setup", "acceptance_id": aid, "recorded_with": q["api"],
-               "email": q["email"], "use": q["use"], "channel": q["channel"]}
-        if q.get("use") == "licensed":
-            rec["license_id"] = q["license_id"]
+               "method": "setup", "acceptance_id": aid, "recorded_with": API,
+               "email": q["email"], "use": "personal", "channel": q["channel"]}
         # The record first, then the queue: a cut between the two leaves both, and the next
         # flush finds the record and drops the queue (recorded() wins in state()).
         write_file(box.record, (json.dumps(rec) + "\n").encode(), 0o600)
@@ -415,27 +473,35 @@ def text(box: Box) -> dict:
 
 
 def accept(box: Box, req: dict) -> dict:
-    if not box.gate.present():
-        raise Refused("setup is finished on this box: the license is accepted through it no more", NOT_OFFERED)
-    if recorded(box) or _read_json(box.queue):
-        raise Refused("the license is already accepted on this box", ACCEPTED)
-    email = req.get("email")
-    if not isinstance(email, str) or len(email.strip()) > 254 or CONTROL.search(email) \
-            or not EMAIL.match(email.strip()):
-        raise Refused("that is not an email address", EMAIL_BAD)
-    eula = current(box)
-    if not eula or license_text(box, eula) is None:
-        raise Refused("the license text is not on this box, and it cannot be fetched now", UNAVAILABLE)
-    if req.get("eula_sha256") != eula["sha256"]:
-        raise Refused("the license shown is not the current one: read it again", CHANGED)
-    use, lid = use_of(box)
-    q = {"email": email.strip(), "channel": eula["channel"], "version": eula["version"],
-         "sha256": eula["sha256"], "api": eula["api"], "device_id": device_id(box), "use": use,
-         "installer": installer(box), "queued_at": int(box.now())}
-    if lid:
-        q["license_id"] = lid
-    write_file(box.queue, (json.dumps(q) + "\n").encode(), 0o600)
-    got = send(box)
+    with _Locked(box):
+        if not box.gate.present():
+            raise Refused("setup is finished on this box: the license is accepted through it no more", NOT_OFFERED)
+        replace = req.get("replace", False)
+        if replace not in (True, False):
+            raise Refused("replace is true or false")
+        if recorded(box) or _read_json(box.queue):
+            if not replace:
+                raise Refused("the license is already accepted on this box", ACCEPTED)
+            if not replaceable(box):
+                raise Refused("the license's acceptance on this box is linked to its key already", ACCEPTED)
+        email = req.get("email")
+        if not isinstance(email, str) or len(email.strip()) > 254 or CONTROL.search(email) \
+                or not EMAIL.match(email.strip()):
+            raise Refused("that is not an email address", EMAIL_BAD)
+        eula = current(box)
+        if not eula or license_text(box, eula) is None:
+            raise Refused("the license text is not on this box, and it cannot be fetched now", UNAVAILABLE)
+        if req.get("eula_sha256") != eula["sha256"]:
+            raise Refused("the license shown is not the current one: read it again", CHANGED)
+        q = {"email": email.strip(), "channel": eula["channel"], "version": eula["version"],
+             "sha256": eula["sha256"], "device_id": device_id(box), "installer": installer(box),
+             "queued_at": int(box.now())}
+        # Replaced (checked above: this helper's own, and not linked): the queue takes its
+        # place, and the record goes once the new one is sent (send() writes it over).
+        write_file(box.queue, (json.dumps(q) + "\n").encode(), 0o600)
+        if replace and recorded(box):
+            _remove(box.record)
+        got = send(box)
     if got == DROPPED:
         return {"ok": False, "why": DROPPED}
     return {"ok": True, "state": got}
@@ -445,10 +511,11 @@ def flush(box: Box) -> dict:
     """The queued acceptance, sent; only while setup is unfinished, as a queue is written only
     then (and the marker goes only once its acceptance is recorded and linked): a queue found
     without it was not this helper's."""
-    if not box.gate.present():
-        return {"ok": True, "state": RECORDED if recorded(box) else NOT_OFFERED, "sent": False}
-    queued = _read_json(box.queue) is not None
-    got = send(box)
+    with _Locked(box):
+        if not box.gate.present():
+            return {"ok": True, "state": RECORDED if recorded(box) else NOT_OFFERED, "sent": False}
+        queued = _read_json(box.queue) is not None
+        got = send(box)
     return {"ok": got != DROPPED, "state": got, "sent": queued,
             **({"why": DROPPED} if got == DROPPED else {})}
 
@@ -465,7 +532,7 @@ def handle(box: Box, verb: str, req) -> dict:
         # returns, never one it is given.
         raise Refused(f"{verb} takes no {', '.join(sorted(extra))}")
     if verb == "status":
-        return {"state": state(box)}
+        return status(box)
     if verb == "text":
         return text(box)
     if verb == "accept":

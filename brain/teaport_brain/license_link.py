@@ -1,13 +1,14 @@
 #
 # teaport — the owner's acceptance put on the box's appliance key (#465): POST
-# <api>/license/link, as root, behind sudo, and from teaport-license-owner.timer.
+# <API>/license/link, as root, behind sudo, and from teaport-license-owner.timer.
 #
 # The box's engine license key (/etc/teaport/license.json, #474) holds no personal data:
 # the license server links it to its owner's acceptance instead, which the owner made at
 # setup (license_accept.py). The link needs proof that the box itself asks, since the box's
 # agent can read license.json: the link secret the license server returned with the key at
-# the factory, which install.sh keeps in /etc/teaport/license-link.secret, root's 0600 (the
-# run user, the agent included, cannot read it). This helper sends it, with ids only:
+# the factory, which install.sh is to keep (teaport#475, I1) in
+# /etc/teaport/license-link.secret, root's 0600 (the run user, the agent included, cannot
+# read it). This helper sends it, with ids only:
 #   - it takes no acceptance id, nor anything else (a request that names anything is
 #     refused). It links the acceptance on the box's record (/var/lib/teaport/eula-accepted.json,
 #     which only root writes: license_accept.py's, or install.sh's), the key in license.json
@@ -24,11 +25,25 @@
 #     own record, the owner's, again: a link to the acceptance already linked changes
 #     nothing (no request at all: LINKED_PATH says so), and the license server's answer for
 #     one sent anyway is the same.
-# A box without the secret file (installed before install.sh wrote it, teaport#475) is
-# logged and left as it is: nothing is sent, and Teaspoon AI links it by hand. A box with
-# no appliance key, or no recorded acceptance, has nothing to link. A refusal from the
-# license server is remembered for that acceptance, key and secret (LINKED_PATH): root's
-# own call does not ask again until one of them changes; the run user or the owner may.
+#
+# Where: API, built in (license_accept.API), never the record's recorded_with: an older
+# installer's receipt may be a file the run user could write, and the secret would go wherever
+# it said. A record naming another server is not linked at all.
+#
+# A box without the secret file (installed before install.sh writes it, teaport#475) is
+# logged and left as it is: nothing is sent, no refusal remembered, the record and the marker
+# kept, so the timer links it once the secret is there. A box with no appliance key, or no
+# recorded acceptance, has nothing to link. The license server's answers:
+#   - linked: the link is recorded (LINKED_PATH) and the marker goes: setup is finished;
+#   - the acceptance is no longer one it links (409 eula_changed: the license changed before
+#     the link was made; 404 unknown_acceptance): the setup's record goes (the marker stays),
+#     so the setup step is offered again and the owner accepts the current license;
+#   - busy (409 conflict, 429, 5xx) or no answer: asked again, by the timer;
+#   - any other refusal (the secret, the key): remembered for that acceptance, key and secret
+#     (LINKED_PATH): root's own call does not ask again until one of them changes; the run
+#     user or the owner may.
+# One at a time with license_accept.py's sends (its lock): a replaced acceptance is never
+# linked as the old one.
 #
 # Verbs (the only argument; the request is a JSON object on stdin, the reply one on stdout;
 # a request this does not do gets {"refused": why, "why": code} and exit 2):
@@ -43,6 +58,7 @@
 # venv's. Standard library only. Tests run it in-process (handle()) against a pretend
 # license server and a temporary tree (Box).
 #
+import fcntl
 import hashlib
 import json
 import os
@@ -56,6 +72,8 @@ import time
 import urllib.error
 import urllib.request
 
+ORIGIN = "https://get.teaspoon.tech"   # license_accept.ORIGIN
+API = ORIGIN + "/api"                  # license_accept.API
 RECORD_PATH = "/var/lib/teaport/eula-accepted.json"
 LINKED_PATH = "/var/lib/teaport/license-link.json"
 GATE_PATH = "/var/lib/teaport-owner/license-pending"   # license_accept.GATE_PATH
@@ -76,7 +94,12 @@ LICENSE_ID = re.compile(r"[A-Z0-9][A-Z0-9-]{3,39}")
 TPDEV2 = re.compile(r"tpdev2-[0-9a-f]{32}")
 SERVER_CODE = re.compile(r"[a-z_]{1,40}")
 LINKED, UNLINKED, NO_SECRET, NO_KEY, NO_ACCEPTANCE = "linked", "unlinked", "no_secret", "no_key", "no_acceptance"
-REFUSED, SETUP_DONE, UNREACHABLE, FAILED = "refused", "setup_done", "unreachable", "failed"
+REFUSED, SETUP_DONE, UNREACHABLE, FAILED, OTHER_SERVER, ACCEPT_AGAIN = (
+    "refused", "setup_done", "unreachable", "failed", "other_server", "accept_again")
+# The license server's answers that mean the acceptance is no longer one it links: the setup
+# step is offered again (the module comment).
+STALE = {(409, "eula_changed"), (404, "unknown_acceptance")}
+LOCK_NAME = ".eula-accept.lock"   # license_accept.LOCK_NAME
 TOOL_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 
 
@@ -203,6 +226,14 @@ def _read_json(path: str, limit: int = 65536) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _remove(path: str) -> None:
+    guard(path)
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+
+
 def write_file(path: str, data: bytes, mode: int) -> None:
     """Whole or not at all, as license_accept.write_file."""
     guard(path)
@@ -227,16 +258,15 @@ def write_file(path: str, data: bytes, mode: int) -> None:
 
 def acceptance(box: Box) -> tuple[str, str] | None:
     """(acceptance id, the license server it was recorded with) from the box's record: an
-    acceptance's, not the factory's maker record; None when there is none."""
+    acceptance's, not the factory's maker record; None when there is none. The server is
+    whatever the record says: link() sends nothing unless it is API."""
     r = _read_json(box.record)
     if not r or r.get("method") == "factory":
         return None
     aid, api = r.get("acceptance_id"), r.get("recorded_with")
     if not (isinstance(aid, str) and ACCEPTANCE_ID.fullmatch(aid) and not aid.startswith("maker-")):
         return None
-    if not (isinstance(api, str) and api.startswith("https://")):
-        return None
-    return aid, api.rstrip("/")
+    return aid, api.rstrip("/") if isinstance(api, str) else ""
 
 
 def appliance_key(box: Box) -> tuple[str, str] | None:
@@ -302,8 +332,30 @@ def _allowed(box: Box) -> None:
                       SETUP_DONE)
 
 
+class _Locked:
+    """license_accept's lock (the module comment): an flock on root's file beside the record."""
+
+    def __init__(self, box: Box):
+        self.path, self.fd = guard(os.path.join(os.path.dirname(box.record), LOCK_NAME)), None
+
+    def __enter__(self):
+        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fcntl.flock(self.fd, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        os.close(self.fd)
+
+
 def link(box: Box, log=lambda line: sys.stderr.write(f"license_link: {line}\n")) -> dict:
     _allowed(box)
+    if not os.path.isdir(os.path.dirname(box.record)):
+        return {"ok": True, "linked": False, "why": NO_ACCEPTANCE}
+    with _Locked(box):
+        return _link(box, log)
+
+
+def _link(box: Box, log) -> dict:
     acc, key = acceptance(box), appliance_key(box)
     if not key:
         return {"ok": True, "linked": False, "why": NO_KEY}
@@ -315,6 +367,9 @@ def link(box: Box, log=lambda line: sys.stderr.write(f"license_link: {line}\n"))
             "nothing is linked; Teaspoon AI links the owner by hand")
         return {"ok": True, "linked": False, "why": NO_SECRET}
     (aid, api), (lid, device) = acc, key
+    if api != API:
+        log("the box's record names another license server than this helper's: nothing is sent")
+        return {"ok": False, "why": OTHER_SERVER}
     done = _read_json(box.linked) or {}
     if done.get("acceptance_id") == aid and done.get("license_id") == lid and done.get("linked") is True:
         box.gate.remove()   # linked already: setup is finished, if a cut left the marker
@@ -322,7 +377,7 @@ def link(box: Box, log=lambda line: sys.stderr.write(f"license_link: {line}\n"))
     mark = _fingerprint(aid, lid, secret)
     if box.caller is None and done.get("refused_for") == mark:
         return {"ok": False, "why": done.get("why") or REFUSED}
-    status_code, data = box.net(f"{api}/license/link",
+    status_code, data = box.net(f"{API}/license/link",
                                 {"acceptance_id": aid, "license_id": lid, "device": device, "link_secret": secret})
     try:
         answer = json.loads(data) if status_code else {}
@@ -337,7 +392,17 @@ def link(box: Box, log=lambda line: sys.stderr.write(f"license_link: {line}\n"))
             + ("" if answer.get("changed") is not False else " (it was already)"))
         return {"ok": True, "linked": True, "changed": answer.get("changed") is not False}
     code = answer.get("error") if isinstance(answer.get("error"), str) and SERVER_CODE.fullmatch(answer["error"]) else None
-    if status_code in (400, 403, 404, 409):
+    if (status_code, code) in STALE:
+        # Accepted again from the setup step: the setup's record goes, the marker stays. An
+        # installer's receipt is the installer's to ask again for.
+        rec = _read_json(box.record) or {}
+        if rec.get("method") == "setup" and rec.get("acceptance_id") == aid:
+            _remove(box.record)
+        _remove(box.linked)
+        log(f"the license server no longer links this acceptance (HTTP {status_code}, {code}): "
+            "the owner accepts the license again at setup")
+        return {"ok": False, "why": ACCEPT_AGAIN}
+    if status_code in (400, 403, 404, 409) and code != "conflict":
         write_file(box.linked, (json.dumps({"refused_for": mark, "why": code or REFUSED, "status": status_code,
                                             "at": int(box.now())}) + "\n").encode(), 0o600)
         log(f"the license server refused the link (HTTP {status_code}{', ' + code if code else ''})")

@@ -12,8 +12,13 @@
 #   - a link made removes provisioning's marker: setup is finished;
 #   - without the secret file it logs that and does nothing; a secret file anyone else can
 #     read or write is refused; the secret reaches no reply and no log line;
+#   - the secret goes only to the license server built in: a record naming another gets
+#     nothing sent;
 #   - a refusal from the license server is not asked again by the timer for the same
-#     acceptance, key and secret, but is by an explicit call.
+#     acceptance, key and secret, but is by an explicit call; a busy one (409 conflict) is;
+#     one that says the acceptance is no longer one it links (409 eula_changed, 404
+#     unknown_acceptance) clears the setup's record and keeps the marker, so the setup step
+#     is offered again; no secret yet keeps both, and links once the secret is there.
 # Every id and secret here is made up for the test.
 #
 # Run: python test_license_link.py   (or via pytest test_suite.py)
@@ -265,6 +270,69 @@ def test_a_server_code_that_is_not_one_is_not_passed_on(tmp_path):
     assert _link(box) == {"ok": False, "why": ll.REFUSED}
 
 
+@pytest.mark.parametrize("api", ["https://attacker.example/api", "http://get.teaspoon.tech/api", "",
+                                 "https://get.teaspoon.tech.attacker.example/api"])
+def test_a_record_naming_another_server_never_gets_the_secret(tmp_path, api):
+    box, server = _box(tmp_path)
+    rec = json.loads(pathlib.Path(box.record).read_text())
+    rec["recorded_with"] = api
+    pathlib.Path(box.record).write_text(json.dumps(rec))
+    lines = []
+    assert _link(box, lines) == {"ok": False, "why": ll.OTHER_SERVER}
+    assert server.calls == [] and SECRET not in "\n".join(lines)
+    assert os.path.exists(box.gate.path)
+
+
+def test_the_secret_goes_to_the_built_in_server_only(tmp_path):
+    box, server = _box(tmp_path)
+    _link(box)
+    assert [u for u, _ in server.calls] == [f"{ll.API}/license/link"] and ll.API == "https://get.teaspoon.tech/api"
+    from teaport_brain import license_accept
+    assert (ll.API, ll.ORIGIN, ll.LOCK_NAME) == (license_accept.API, license_accept.ORIGIN, license_accept.LOCK_NAME)
+
+
+@pytest.mark.parametrize("answer", [(409, {"error": "eula_changed", "eula_version": "3.0"}), (404, {"error": "unknown_acceptance"})])
+def test_an_acceptance_the_server_no_longer_links_is_accepted_again_at_setup(tmp_path, answer):
+    from teaport_brain import license_accept
+    from test_license_accept import _box as _accept_box
+    abox, _ = _accept_box(tmp_path / "a")
+    box, server = _box(tmp_path / "l", server=Server(answer))
+    # One box: the link helper's paths are the accept helper's.
+    box.record, box.linked, box.gate = abox.record, abox.linked, abox.gate
+    pathlib.Path(box.record).write_text(json.dumps({"version": "2.0", "method": "setup", "acceptance_id": AID,
+                                                    "recorded_with": API, "email": "owner@example.com"}))
+    assert license_accept.handle(abox, "status", {})["state"] == license_accept.RECORDED
+    assert _link(box) == {"ok": False, "why": ll.ACCEPT_AGAIN}
+    assert not os.path.exists(box.record) and os.path.exists(box.gate.path)
+    assert license_accept.handle(abox, "status", {})["state"] == license_accept.PENDING   # offered again
+    # The timer then has nothing to link, and asks nothing.
+    assert _link(box)["why"] == ll.NO_ACCEPTANCE and len(server.calls) == 1
+
+
+def test_an_installers_receipt_is_not_cleared_by_a_stale_answer(tmp_path):
+    box, server = _box(tmp_path, method="tty", server=Server((409, {"error": "eula_changed"})))
+    assert _link(box)["why"] == ll.ACCEPT_AGAIN
+    assert os.path.exists(box.record)
+
+
+def test_a_busy_server_conflict_is_asked_again_by_the_timer(tmp_path):
+    box, server = _box(tmp_path, server=Server((409, {"error": "conflict"})))
+    assert _link(box) == {"ok": False, "why": ll.UNREACHABLE}
+    server.answer = (200, {"license_id": LID, "linked": True, "changed": True})
+    assert _link(box)["linked"] is True and len(server.calls) == 2
+
+
+def test_no_secret_yet_keeps_the_record_and_the_marker_and_links_once_it_is_there(tmp_path):
+    box, server = _box(tmp_path, secret=False)
+    for _ in range(2):
+        assert _link(box)["why"] == ll.NO_SECRET
+    assert server.calls == [] and os.path.exists(box.record) and os.path.exists(box.gate.path)
+    assert not os.path.exists(box.linked), "no refusal remembered"
+    pathlib.Path(box.secret).write_text(SECRET + "\n")   # install.sh (I1) writes it
+    os.chmod(box.secret, 0o600)
+    assert _link(box)["linked"] is True and not os.path.exists(box.gate.path)
+
+
 # ------------------------------------------------------------------ main
 
 
@@ -291,7 +359,7 @@ def test_the_package_ships_the_helper_on_the_system_python_with_its_sudoers_line
     from teaport_brain import owner_license
     assert owner_license.LINK_HELPER == "/usr/lib/teaport/license_link.py"
     imports = set(re.findall(r"^(?:import|from) ([\w.]+)", (ROOT / "brain/teaport_brain/license_link.py").read_text(), re.M))
-    assert imports <= {"hashlib", "json", "os", "pwd", "re", "stat", "subprocess", "sys", "tempfile", "time",
+    assert imports <= {"fcntl", "hashlib", "json", "os", "pwd", "re", "stat", "subprocess", "sys", "tempfile", "time",
                        "urllib.error", "urllib.request"}, imports
     sync = (ROOT / "packaging/deb/sudoers-sync").read_text()
     assert "link=/usr/lib/teaport/license_link.py" in sync

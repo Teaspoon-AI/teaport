@@ -174,12 +174,43 @@ def test_license_link_never_writes_or_removes_a_license_file(etc, tmp_path):
     _untouched(files)
 
 
-def test_license_link_reads_the_secret_and_the_key_and_writes_neither(tmp_path):
-    # Its writes are the link record and the marker's removal: neither is a license file.
-    src = (ROOT / "brain/teaport_brain/license_link.py").read_text()
-    assert "write_file(box.linked" in src and "write_file(box.secret" not in src and "write_file(box.license_path" not in src
-    src = (ROOT / "brain/teaport_brain/license_accept.py").read_text()
-    assert "write_file(box.license_path" not in src
+def _tree(root):
+    """Every file under `root`: {path: (bytes, mode)}."""
+    out = {}
+    for d, _, names in os.walk(root):
+        for n in names:
+            p = os.path.join(d, n)
+            out[p] = (pathlib.Path(p).read_bytes(), os.stat(p).st_mode)
+    return out
+
+
+def test_a_whole_setup_leaves_the_key_and_the_secret_as_they_were(tmp_path):
+    # The accept helper and the link helper, end to end against pretend servers: they read
+    # license.json and the secret, and write only the record, the link's record and the
+    # marker's removal.
+    from test_license_accept import _accept, _box as accept_box
+    from test_license_link import Server, _box as link_box
+    abox, _ = accept_box(tmp_path / "a")
+    lbox, server = link_box(tmp_path / "l", record=False)
+    lbox.record, lbox.linked = abox.record, abox.linked
+    lbox.gate = license_link.Marker(abox.gate.path, owner=os.getuid())
+    etc = os.path.dirname(lbox.license_path)
+    revocations = pathlib.Path(etc, "license-revocations.json")
+    revocations.write_text('{"payload": {}, "signature": "x"}\n')
+    before = _tree(etc)
+    _accept(abox)
+    assert license_link.link(lbox, log=lambda line: None)["linked"] is True
+    assert _tree(etc) == before
+    assert sorted(os.listdir(abox.state_dir)) == [".eula-accept.lock", "EULA-v2.0.txt", "eula-accepted.json",
+                                                  "license-link.json"]
+    assert not os.path.exists(abox.gate.path)
+    # A refusal, a stale answer, no secret: still nothing there changes.
+    for answer in ((403, {"error": "bad_link_secret"}), (409, {"error": "eula_changed"})):
+        if os.path.exists(lbox.linked):
+            pathlib.Path(lbox.linked).unlink()
+        server.answer = answer
+        license_link.link(lbox, log=lambda line: None)
+        assert _tree(etc) == before
 
 
 # ------------------------------------------------------------------ update_apply

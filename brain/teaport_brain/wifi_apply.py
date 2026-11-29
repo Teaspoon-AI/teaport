@@ -485,10 +485,10 @@ class _Busy(Exception):
 
 
 def _lock(path: str = LOCK_PATH, wait: float = LOCK_WAIT_SECS) -> int:
-    if protected(path):
-        raise Refused(f"{path} is the engine's license, which this helper never writes")
     """An exclusive lock on root's own file, held until the process exits; _Busy when the
     change before this one holds it longer than `wait`."""
+    if protected(path):
+        raise Refused(f"{path} is the engine's license, which this helper never writes")
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     deadline = time.monotonic() + wait
