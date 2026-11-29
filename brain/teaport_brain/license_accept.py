@@ -77,7 +77,9 @@
 #   flush   {} -> {ok, state}: a queued acceptance sent, if there is one (while the marker
 #           is there).
 # One send at a time (LOCK_NAME, an flock in the state directory): accept and the timer's
-# flush at once would each POST the queue. A request waits for it at most LOCK_SECS, well
+# flush at once would each POST the queue; and each queued acceptance carries a request_id
+# of its own (random), sent with every try, so one sent again after its answer was lost (a
+# caller killed mid-POST) is one row at the license server, not two (migrations/0006). A request waits for it at most LOCK_SECS, well
 # within the caller's own limit (owner_license.HELPER_SECS), then is refused as BUSY. The email reaches the license server, the queue
 # and the record, and nothing else: no reply carries it but masked, no log line or error. Nothing here writes, renames or removes
 # PROTECTED (the engine's license files, teaport#474 F1).
@@ -94,11 +96,13 @@ import json
 import os
 import pwd
 import re
+import secrets
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 
@@ -222,13 +226,14 @@ class Box:
                  installed_manifest: str = INSTALLED_MANIFEST, appliance_id: str = APPLIANCE_ID,
                  machine_id: str = MACHINE_ID, build_record: str = BUILD_RECORD,
                  net=fetch, now=time.time, login: Marker | None = None,
-                 caller: int | None = None, run_uid=None):
+                 caller: int | None = None, run_uid=None, token=lambda: secrets.token_urlsafe(18)):
         """`login`: the login's pending marker; `caller`: SUDO_UID as sudo set it (None:
         root's own call); `run_uid`: the brain's user's uid, or a function giving it (None:
         it cannot be told). The defaults are a test's: root's own call."""
         self.state_dir, self.gate = state_dir, gate or Marker()
         self.login = login or Marker(LOGIN_PENDING_PATH)
         self.caller, self._run_uid = caller, run_uid
+        self.token = token   # a queued acceptance's own request_id (send())
         self.record = os.path.join(state_dir, os.path.basename(RECORD_PATH))
         self.queue = os.path.join(state_dir, os.path.basename(QUEUE_PATH))
         self.installed_manifest, self.appliance_id = installed_manifest, appliance_id
@@ -417,14 +422,29 @@ def recorded(box: Box) -> dict | None:
     return r if isinstance(aid, str) and ACCEPTANCE_ID.fullmatch(aid) and not aid.startswith("maker-") else None
 
 
+def valid_email(email) -> bool:
+    """An address the license server takes (its own rule, worker/src/index.js accept()), and
+    with no control or format character anywhere (Unicode Cc, Cf: a zero-width space, a
+    right-to-left override), which would make one address look like another."""
+    return (isinstance(email, str) and len(email.strip()) <= 254 and bool(EMAIL.match(email.strip()))
+            and not any(unicodedata.category(c) in ("Cc", "Cf") for c in email))
+
+
 def mask(email) -> str | None:
     """An email as the page shows it, to tell the owner whose it is without saying it whole
-    to the run user: the whole domain, and of the part before it the first and last
+    to the run user: the whole domain, in its ASCII form (IDNA, punycode: a lookalike letter
+    from another script shows as xn--), and of the part before it the first and last
     character, with one * for each in between, so its length shows (owner@example.com:
-    o***r@example.com). A lookalike (ox@ex.com: o*@ex.com) does not look like it."""
+    o***r@example.com; ox@ex.com: o*@ex.com). A hint, not a proof: another address with the
+    same first and last character, length and domain looks the same, and support re-links
+    a box whose acceptance is not its owner's (docs: security.md)."""
     if not isinstance(email, str) or "@" not in email:
         return None
     local, _, domain = email.strip().rpartition("@")
+    try:
+        domain = domain.encode("idna").decode("ascii")
+    except UnicodeError:
+        domain = "".join(c if c.isascii() else "?" for c in domain)
     if len(local) == 1:
         return f"*@{domain}"   # its one character would be all of it
     if len(local) == 2:
@@ -503,6 +523,10 @@ def send(box: Box) -> str:
     body = {"channel": q.get("channel"), "eula_version": q.get("version"), "eula_sha256": q.get("sha256"),
             "email": q.get("email"), "use": "personal", "owner_use": q.get("owner_use"),
             "device_id": q.get("device_id") or None, "method": "tty", "installer": q.get("installer")}
+    # The queue's own id, the same at every send of it: a send whose answer was lost (the
+    # caller killed mid-POST, the network) and is sent again records no second row.
+    if isinstance(q.get("request_id"), str):
+        body["request_id"] = q["request_id"]
     status, data = box.net(f"{API}/accept", body)
     try:
         answer = json.loads(data) if status else {}
@@ -550,8 +574,7 @@ def accept(box: Box, req: dict) -> dict:
                 raise Refused("the license's acceptance on this box is no longer replaced from here: "
                               "it is linked to the box's key, or the owner's login is made", ACCEPTED)
         email = req.get("email")
-        if not isinstance(email, str) or len(email.strip()) > 254 or CONTROL.search(email) \
-                or not EMAIL.match(email.strip()):
+        if not valid_email(email):
             raise Refused("that is not an email address", EMAIL_BAD)
         if req.get("owner_use") not in OWNER_USES:
             raise Refused("owner_use: personal or business", USE)
@@ -562,7 +585,7 @@ def accept(box: Box, req: dict) -> dict:
             raise Refused("the license shown is not the current one: read it again", CHANGED)
         q = {"email": email.strip(), "channel": eula["channel"], "version": eula["version"],
              "sha256": eula["sha256"], "owner_use": req["owner_use"], "device_id": device_id(box),
-             "installer": installer(box),
+             "installer": installer(box), "request_id": box.token(),
              "queued_at": int(box.now())}
         # Replaced (checked above: this helper's own, and not linked): the queue takes its
         # place, and the record goes once the new one is sent (send() writes it over).

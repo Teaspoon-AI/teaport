@@ -35,6 +35,7 @@ import re
 import pytest
 
 from teaport_brain import license_accept as la
+from teaport_brain import owner_license   # imported first: its HELPER_SECS reads la's limits
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TEXT = "Teaport Engine License 2.0\nThe terms.\n"
@@ -43,6 +44,7 @@ API = "https://get.teaspoon.tech/api"
 EMAIL = "owner@example.com"
 SERIAL = "TP-20261128-0042"
 AID = "Acc0123456789abcdefABCDEF"
+REQUEST_ID = "Req_0123456789abcdefghijk"   # the queue's own id (send())
 
 
 def manifest(version="2.0", sha=SHA, channel="stable"):
@@ -94,7 +96,7 @@ def _box(tmp_path, gate=True, factory=True, server=None, installed=None):
     server = server or Server()
     box = la.Box(str(state), la.Marker(str(owner / "license-pending"), owner=os.getuid()),
                  str(tmp_path / "manifest.json"), str(tmp_path / "appliance-id"), str(tmp_path / "machine-id"),
-                 str(tmp_path / "build.json"), net=server, now=lambda: 1764300000)
+                 str(tmp_path / "build.json"), net=server, now=lambda: 1764300000, token=lambda: REQUEST_ID)
     return box, server
 
 
@@ -325,6 +327,32 @@ def test_a_request_waits_for_a_send_at_most_lock_secs_then_hears_busy(tmp_path, 
     assert la.BUSY in owner_license.WHY
 
 
+def test_a_queued_acceptance_keeps_its_request_id_through_every_send(tmp_path):
+    # Sent again after a lost answer (a caller killed mid-POST, the network), the license
+    # server sees the same request_id, and records no second row (migrations/0006).
+    ids = iter(["Req_first0000000000000000", "Req_second000000000000000"])
+    box, server = _box(tmp_path)
+    box.token = lambda: next(ids)
+    _offline(box, server)
+    _accept(box)
+    server.online = True
+    server.accept = (500, {})
+    la.handle(box, "flush", {})
+    server.accept = (200, {"acceptance_id": AID})
+    la.handle(box, "flush", {})
+    assert [b["request_id"] for b in server.posts()] == ["Req_first0000000000000000"] * 3
+    # A new acceptance in its place (Not you?) is a request of its own.
+    la.handle(box, "accept", {"email": "owner2@example.com", "eula_sha256": SHA, "owner_use": "personal", "replace": True})
+    assert server.posts()[-1]["request_id"] == "Req_second000000000000000"
+
+
+def test_the_callers_limit_outlasts_the_lock_wait_and_the_requests():
+    # The page's helper timeout: the lock wait, then the manifest, the text and the POST.
+    from teaport_brain import owner_license
+    assert owner_license.HELPER_SECS > la.LOCK_SECS + 3 * la.NET_SECS
+    assert len(la.Box().token()) >= 22
+
+
 @pytest.mark.parametrize("use", [None, "", "commercial", "licensed", 1])
 def test_personal_or_business_is_required_and_nothing_else(tmp_path, use):
     box, server = _box(tmp_path)
@@ -363,10 +391,34 @@ def test_the_email_is_shown_masked(email, masked):
     assert la.mask(email) == masked
 
 
+@pytest.mark.parametrize("email", ["ow\u200bner@example.com", "owner@\u202emoc.elpmaxe", "owner@example.com\u200b",
+                                   "own\u2060er@example.com", "own\ufeffer@example.com", "own\u0085er@example.com",
+                                   "own\x07er@example.com", "\u202downer@example.com"])
+def test_an_email_with_a_control_or_format_character_is_refused(tmp_path, email):
+    box, server = _box(tmp_path)
+    with pytest.raises(la.Refused) as e:
+        _accept(box, email)
+    assert e.value.why == la.EMAIL_BAD and server.posts() == []
+
+
+def test_an_international_domain_is_masked_in_its_ascii_form():
+    # A lookalike letter from another script (a Cyrillic a) shows as punycode, not as an a.
+    assert la.mask("owner@bücher.example") == "o***r@xn--bcher-kva.example"
+    assert la.mask("owner@ex\u0430mple.com") == "o***r@xn--exmple-4nf.com"
+    assert la.mask("owner@ex\u0430mple.com") != la.mask("owner@example.com")
+    assert la.valid_email("owner@bücher.example")
+
+
+def test_the_mask_is_a_hint_not_a_proof():
+    # Same first and last character, length and domain: the same mask (support is the remedy).
+    assert la.mask("owner@example.com") == la.mask("oxxxr@example.com")
+
+
 def test_a_lookalike_does_not_look_like_the_owners_address():
     # The first mask (o***@e***.com) showed ox@ex.com and owner@example.com alike.
     owner = la.mask("owner@example.com")
-    for lookalike in ("ox@ex.com", "oxxxr@ex.com", "oxxxr@example.co", "o1234r@example.com", "oxxr@example.com"):
+    for lookalike in ("ox@ex.com", "oxxxr@ex.com", "oxxxr@example.co", "o1234r@example.com", "oxxr@example.com",
+                      "owner@exаmple.com"):
         assert la.mask(lookalike) != owner, lookalike
     assert "wne" not in owner, "the whole address is never shown to the run user"
 
@@ -427,7 +479,7 @@ def test_online_it_records_the_owners_acceptance_with_teaspoon_ai(tmp_path):
     assert body == {"channel": "stable", "eula_version": "2.0", "eula_sha256": SHA, "email": EMAIL,
                     "use": "personal", "owner_use": "personal",
                     "device_id": hashlib.sha256(f"teaport-appliance:{SERIAL}".encode()).hexdigest(),
-                    "method": "tty", "installer": "setup:git:0123abcd"}
+                    "method": "tty", "installer": "setup:git:0123abcd", "request_id": REQUEST_ID}
     assert "acceptance_id" not in body and "license_id" not in body
     rec = json.loads(pathlib.Path(box.record).read_text())
     assert rec == {"version": "2.0", "sha256": SHA, "date": rec["date"], "method": "setup", "acceptance_id": AID,
@@ -671,7 +723,7 @@ def test_the_package_ships_the_helper_on_the_system_python_with_its_sudoers_line
     from teaport_brain import owner_license
     assert owner_license.ACCEPT_HELPER == "/usr/lib/teaport/license_accept.py"
     imports = set(re.findall(r"^(?:import|from) ([\w.]+)", (ROOT / "brain/teaport_brain/license_accept.py").read_text(), re.M))
-    assert imports <= {"fcntl", "hashlib", "json", "os", "pwd", "re", "stat", "subprocess", "sys", "tempfile", "time",
+    assert imports <= {"fcntl", "hashlib", "json", "os", "pwd", "re", "secrets", "stat", "subprocess", "sys", "tempfile", "time", "unicodedata",
                        "urllib.error", "urllib.request"}, imports
     sync = (ROOT / "packaging/deb/sudoers-sync").read_text()
     assert "accept=/usr/lib/teaport/license_accept.py" in sync

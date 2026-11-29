@@ -19,9 +19,10 @@ from teaport_brain.i18n import N_
 # The root-owned copies the sudoers lines name (packaging/deb/sudoers-sync).
 ACCEPT_HELPER = "/usr/lib/teaport/license_accept.py"
 LINK_HELPER = "/usr/lib/teaport/license_link.py"
-# Each helper's longest path: a manifest, the text and the POST, each to its own limit,
-# and a margin for python's start.
-HELPER_SECS = 3 * license_accept.NET_SECS + 15
+# Each helper's longest path: the wait for the send lock, then a manifest, the text and the
+# POST, each to its own limit, and a margin for python's start: a caller that gave up first
+# would kill the helper mid-POST.
+HELPER_SECS = license_accept.LOCK_SECS + 3 * license_accept.NET_SECS + 15
 HELPER_STOP_SECS = 10
 PENDING, QUEUED, RECORDED, NOT_OFFERED = (license_accept.PENDING, license_accept.QUEUED,
                                           license_accept.RECORDED, license_accept.NOT_OFFERED)
@@ -141,7 +142,7 @@ class License:
         fails is retried by the timer, and never undoes the acceptance)."""
         if not ticked:
             return False, UNTICKED
-        if not isinstance(email, str) or not license_accept.EMAIL.match(email.strip()):
+        if not license_accept.valid_email(email):
             return False, license_accept.EMAIL_BAD
         if owner_use not in license_accept.OWNER_USES:
             return False, license_accept.USE
