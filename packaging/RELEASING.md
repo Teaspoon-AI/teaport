@@ -459,6 +459,56 @@ runs it is the review.
     `install.sh` takes as its own (`version`, `acceptance_id`), or every engine update
     asks again. The maker record itself stays in `maker_acceptances`, with its age past
     `MAKER_MAX_DAYS` soon after; nothing needs to revoke it.
+- **`LICENSE_SIGNING_KEY`** is the online license key, `prod-online-2026-12`
+  (teaport#474): `POST /api/license` signs the engine's personal and appliance license
+  keys with it (an SSH signature, namespace `teaport-license`). Commercial keys are never
+  signed with it: the offline key on the signing laptop signs those. It has to be in
+  Cloudflare, so the product owner makes it in their own terminal on the desktop, not on
+  the laptop, and keeps the only other copy in Bitwarden. Never in git, R2, a GitHub
+  secret or variable, or a box; the Worker's tests make throwaway keys of their own.
+  - **Making it**, and its OpenSSH public line (`ssh-keygen -y` cannot read openssl's
+    PKCS#8 file, so the line is built from the raw key: the `printf` is the key blob's
+    header, the string `ssh-ed25519` and the length 32, and the raw key is the last 32
+    bytes of the DER public key; bash and zsh both):
+
+    ```bash
+    umask 077
+    openssl genpkey -algorithm ed25519 -out license-online.pem
+    { printf '\000\000\000\013ssh-ed25519\000\000\000\040'
+      openssl pkey -in license-online.pem -pubout -outform DER | tail -c 32
+    } | base64 -w0 | sed 's/^/ssh-ed25519 /; s/$/ prod-online-2026-12\n/' > license-online.pub
+    ssh-keygen -l -f license-online.pub     # 256 SHA256:… prod-online-2026-12 (ED25519)
+    ```
+
+    Save `license-online.pem` (a secure note: the whole file) and the line in
+    `license-online.pub` in Bitwarden.
+  - **Putting it on the Worker:** `wrangler secret put LICENSE_SIGNING_KEY <
+    license-online.pem`. The public line goes, by pull request, into `LICENSE_PUBKEY` in
+    `worker/wrangler.toml` (deployed by `worker-deploy`; its label must equal
+    `LICENSE_KID`) and into the engine's `engine/license_keys/prod.pub` with the
+    capabilities `personal, appliance, revocations`. Until the secret and `LICENSE_PUBKEY`
+    are both there and are one key pair, `/api/license` answers 503
+    `license_unavailable` and records nothing, so either may come first. Then, once the
+    Bitwarden copy opens: `shred -u license-online.pem`. The `.pub` file is public.
+  - **What a leak exposes:** whoever holds it can sign personal and appliance keys for any
+    device, for every engine release that trusts `prod-online-2026-12`; not commercial
+    ones (the engine's key list gives it no such capability). Every key the Worker signed
+    is a `licenses` row, so a key with no row was not. The key never travels in a request,
+    so Workers Logs never hold it.
+  - **Rotating it** (on a leak, or by plan): make the next key the same way under a new
+    label (`prod-online-<year>-<month>`); ship an engine release that trusts both; then, in
+    one go, `wrangler secret put LICENSE_SIGNING_KEY` with the new key and a deploy of
+    `LICENSE_KID` and `LICENSE_PUBKEY` set to it (`/api/license` answers 503 between the
+    two). Every key is signed again under the new one at its next renewal, appliance keys
+    included (the daily timer, teaport#474 I2). Drop the old public key from engine
+    releases 13 months later, when every personal key has renewed. After a leak, revoking
+    what it signed is by dropping the old key from releases; the revocation list
+    (`/api/revocations`, W2) only lists keys by id.
+  - **Rollbacks:** a Worker version carries the secrets it was deployed with, as with
+    `FACTORY_TOKEN` above: a rollback past a rotation signs with the old key again (under
+    the old `LICENSE_KID`, which the vars of that version carry too). A rollback to a
+    Worker from before `/api/license` answers it 404 `not_found`, and the `licenses` table
+    stays (migration 0004 only adds).
 
 ## Release candidates
 

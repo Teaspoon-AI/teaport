@@ -3,12 +3,12 @@
 Internal note (not published on the docs site). It exists so that the Teaport Engine
 License and a privacy notice can describe this processing accurately. If the code changes,
 change this note in the same PR. The code is `worker/src/index.js` (`accept()`, `token()`,
-`factory()`, `download()`, `expire()`), `worker/migrations/`, and `install.sh` (`eula_gate`,
-`eula_record`).
+`factory()`, `license()` and the functions it calls, `download()`, `expire()`),
+`worker/migrations/`, and `install.sh` (`eula_gate`, `eula_record`).
 
 ## Where
 
-Three tables in the Cloudflare D1 database `teaport-gate`, in Teaspoon AI's Cloudflare
+Four tables in the Cloudflare D1 database `teaport-gate`, in Teaspoon AI's Cloudflare
 account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/api/*`,
 `/dl/engine/*` and `/dl/models/*`, writes them:
 
@@ -19,6 +19,8 @@ account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/a
   file that does not exist, writes none). A resumed download is several rows.
 - `maker_acceptances`: one row each time the factory station provisions a box
   (`POST /api/factory`). See "The factory's rows".
+- `licenses`: one row per engine license key the Worker signs (`POST /api/license`,
+  teaport#474). See "License keys".
 
 ## What an acceptance row holds
 
@@ -89,6 +91,40 @@ boxes it never built: packaging/RELEASING.md, "Worker secrets"). Lawful basis, i
 applies once they are linkable: the legitimate interest in those purposes (Art. 6(1)(f));
 there is no contract with the owner behind them.
 
+## License keys
+
+After the engine is downloaded, the box asks for its engine license key (`POST
+/api/license`), and later renews it. The request carries ids only: the acceptance's `id`
+(personal use) or the maker acceptance's (a box at the factory), or the key's
+`license_id` (a renewal), and the box's `tpdev2` device id. Never audio, transcripts or
+conversations, and no email address or name. The Worker answers with the key,
+`license.json`, and records it:
+
+| Column of `licenses` | Content | Personal data? |
+| --- | --- | --- |
+| `license_id` | `TPL-` and 20 random characters. It is in the key file. | Pseudonymous identifier |
+| `tier` | `personal` or `appliance` (`commercial`: recorded by hand) | No |
+| `device` | The box's `tpdev2` id, from `voxtral --device-id`: a hash of its GPU's UUID and its Jetson module's serial. It is in the key file, which works on that device only. | Pseudonymous device identifier |
+| `kid` | Which signing key signed it last, such as `prod-online-2026-12` | No |
+| `engine_major` | The engine major version it is for | No |
+| `issued_at`, `expires_at` | When it was signed, and (personal keys) when it expires, a year later. As in the key file. | Yes, with the rest |
+| `acceptance_id` | A personal key: the acceptance it was last issued or renewed under. An appliance key: empty until its owner's acceptance is linked to it (teaport#465). | The link to the person |
+| `maker_id` | An appliance key: the maker acceptance it was issued under | As "The factory's rows" |
+| `created_at`, `signed_at` | When it was first issued, and last signed (an issue, a repeat or a renewal) | Yes, with the rest |
+| `revoked_at`, `revoke_reason` | Empty. Set only by hand, to revoke the key (no renewal; and the revocation list, once it exists). | No |
+
+A row holds no email address. The person behind a personal key is found through
+`acceptance_id`, in `acceptances`; the 3-device cap compares the email addresses of those
+acceptances inside the database (trimmed, ASCII letters lowercased), and the Worker's code never
+reads them. A renewal signs the same row again: it keeps its `license_id`, and records
+the new dates and `kid`. Nothing else about the box is sent or recorded, and the request's
+IP address, country and user agent are not stored for it (Workers Logs may still keep
+them, below).
+
+The key file, `license.json`, holds the same terms: `license_id`, `tier`, `device`, the
+dates, `engine_major`, `kid`, and the signature. No email address and no name, so a key
+file that leaks exposes no one; it traces back only through this table.
+
 ## What is not stored
 
 No name, from the Worker deployed with migration `0002_drop_acceptance_name.sql`. Earlier
@@ -109,7 +145,8 @@ an unverified typed name adds nothing to the email, the use and the accepted tex
   below); that copy is the owner's and never leaves the box.
 
 Also not stored: the box's hostname or local user, the manifest, the request bodies of downloads, and the
-token itself (it is signed, not stored). A new token for an existing acceptance
+token itself (it is signed, not stored); for a license key, the IP address, country and user
+agent of the request. A new token for an existing acceptance
 (`POST /api/token`) writes no row; it only updates `last_token_at`.
 
 ## On the box
@@ -122,6 +159,10 @@ Neither file leaves the box, apart from the `id`, which the box sends to get a n
 A box being installed at the factory has, instead, the receipt its factory agent wrote (the seal
 removes it before the box ships): `"method": "factory"` and the maker acceptance's `id`,
 nothing else: no license version, name or email, and no license text.
+The engine license key is `/etc/teaport/license.json` (written by `install.sh`,
+teaport#474): the key's terms and signature, as in "License keys", and no personal data
+beyond its `license_id` and `device`. It leaves the box only as those two ids, in a
+renewal.
 
 ## Who else sees it
 
@@ -139,7 +180,8 @@ nothing else: no license version, name or email, and no license text.
   it say whether the request body is recorded. The Worker itself writes nothing to the
   logs (it has no `console.log`); the email (and, from an older `install.sh`, a name the
   Worker discards) travel only in the body of
-  `POST /api/accept`. Setting `invocation_logs = false` under `[observability.logs]` turns
+  `POST /api/accept`. The bodies of `POST /api/token` and `POST /api/license` carry an
+  acceptance's `id`, which gets download tokens, if the logs keep bodies. Setting `invocation_logs = false` under `[observability.logs]` turns
   the invocation logs off.
 
 ## How long
@@ -152,11 +194,17 @@ nothing else: no license version, name or email, and no license text.
   Seven years outlasts the usual limitation periods for a contract claim. After an
   acceptance is deleted, the box's next token request gets "unknown acceptance", and the
   installer asks for acceptance again.
-  **This period is a proposal to confirm with counsel. It is an open item of the engine
-  license work.** If the period changes, change `RETENTION_DAYS` and this note together.
+  If the period changes, change `RETENTION_DAYS` and this note together.
   The factory's rows follow the same period today. They prove no contract, so counsel may
   want a shorter one for them (a box's warranty, say); that would need a retention
   setting of their own.
+- **License keys:** a personal key's row, `RETENTION_DAYS` (7 years) after it expired:
+  then the daily cron deletes it. While it is in force or renewing, it stays; a key whose
+  acceptance is deleted (by this cron or on request) is no longer renewed, and its box asks
+  for acceptance again. Appliance and commercial keys never expire, so their rows are kept
+  for as long as the key can be in use: a renewal needs the row, and a revoked key must
+  stay on the revocation list. They hold personal data only once linked to an owner
+  (teaport#465), or through the factory's rows.
 - **Workers Logs:** Cloudflare's retention for the plan: 3 days on Workers Free, 7 days
   on Workers Paid (the same page).
 - **The box's copy:** until the box is wiped. It is the owner's own record.
@@ -166,6 +214,9 @@ nothing else: no license version, name or email, and no license text.
 - **Purpose:** proof that this person accepted this exact license text, when, and for which
   use, and which files were downloaded under that acceptance. The record also lets Teaspoon
   AI enforce the license, including organizational use without a commercial license. The
+  license key rows record which keys were issued, to which device, under which acceptance:
+  they enforce the 3-device limit on personal use, let a key renew or be revoked, and
+  trace a key file back to its acceptance. The
   engine downloads only after acceptance, except the factory's install of Teaspoon AI's own
   boxes ("The factory's rows").
 - **Lawful basis (if GDPR applies):** entering into and performing the license contract
@@ -177,6 +228,10 @@ nothing else: no license version, name or email, and no license text.
 - **Access and erasure requests:** find the person's rows by `email`, and their downloads
   by those rows' `id`. For a box bought from Teaspoon AI, also compute its factory
   `device_id` from its serial (SHA-256 of `teaport-appliance:` plus the serial), then find
-  its `maker_acceptances` rows by that `device_id`, and their downloads by their `id`. Deleting an acceptance before its retention period ends removes the
+  its `maker_acceptances` rows by that `device_id`, and their downloads by their `id`.
+  License keys: the `licenses` rows whose `acceptance_id` is one of the person's
+  acceptances (and, for a box from Teaspoon AI, whose `maker_id` is one of its maker
+  acceptances). Deleting a personal key's row stops its renewal: the key works until it
+  expires (plus the engine's grace period), then the engine refuses it. Deleting an acceptance before its retention period ends removes the
   proof of acceptance and stops the box's downloads. The license and privacy notice should
   say so.
