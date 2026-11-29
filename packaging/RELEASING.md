@@ -485,8 +485,10 @@ runs it is the review.
   - **Putting it on the Worker:** `wrangler secret put LICENSE_SIGNING_KEY <
     license-online.pem`. The public line goes, by pull request, into `LICENSE_PUBKEY` in
     `worker/wrangler.toml` (deployed by `worker-deploy`; its label must equal
-    `LICENSE_KID`) and into the engine's `engine/license_keys/prod.pub` with the
-    capabilities `personal, appliance, revocations`. Until the secret and `LICENSE_PUBKEY`
+    `LICENSE_KID`) and into the engine's `engine/license_keys/prod.pub` as that line
+    followed by its capabilities, comma-separated with no spaces
+    (`ssh-ed25519 AAAA… prod-online-2026-12 personal,appliance,revocations`; the engine's
+    `docs/LICENSE_KEYS.md`, "Trusted keys"). Until the secret and `LICENSE_PUBKEY`
     are both there and are one key pair, `/api/license` answers 503
     `license_unavailable` and records nothing, so either may come first. Then, once the
     Bitwarden copy opens: `shred -u license-online.pem`. The `.pub` file is public.
