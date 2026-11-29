@@ -268,7 +268,7 @@ renewal.
   setting of their own.
 - **License keys:** a personal key's row, `RETENTION_DAYS` (7 years) after it expired:
   then the daily cron deletes it. While it is in force or renewing, it stays; a key whose
-  acceptance is deleted (by this cron or on request) is no longer renewed, and its box asks
+  acceptance is deleted (by this cron; an erasure request keeps it, below) is no longer renewed, and its box asks
   for acceptance again. So a key's row can outlive its acceptance by up to 8 years (the
   acceptance goes 7 years after it was made, the key's row 7 years after the key expired):
   it then names an acceptance that is gone, and holds only the device id, the dates and
@@ -299,22 +299,41 @@ renewal.
 - **Not used for:** marketing or analytics. The email address is not added to any mailing
   list. Using it for anything other than the license would need its own notice and, for
   marketing, consent.
-- **Access and erasure requests:** find the person's rows by `email`, and their downloads
-  by those rows' `id`. For a box bought from Teaspoon AI, also compute its factory
-  `device_id` from its serial (SHA-256 of `teaport-appliance:` plus the serial), then find
-  its `maker_acceptances` rows by that `device_id`, and their downloads by their `id`.
+- **Access requests:** find the person's rows by `email`, and their downloads by those
+  rows' `id`. For a box bought from Teaspoon AI, also compute its factory `device_id` from
+  its serial (SHA-256 of `teaport-appliance:` plus the serial), then find its
+  `maker_acceptances` rows by that `device_id`, and their downloads by their `id`.
   License keys, in two steps. (1) The `licenses` rows whose `acceptance_id` is one of the
   person's acceptances (and, for a box from Teaspoon AI, whose `maker_id` is one of its
   maker acceptances). (2) The rows that outlived their acceptance: the rows whose `device`
   is a device from step 1, or one the person names (the `device` or `license_id` in their
   box's `/etc/teaport/license.json`, or `voxtral --device-id`), and whose `acceptance_id`
   is no longer in `acceptances` (or is empty). A row of that device whose acceptance is on
-  record and is someone else's (a box sold on) is that person's, not this one's.
-  On erasure, delete the license rows of both steps together with the acceptances, in the
-  same request: `DELETE FROM licenses WHERE license_id IN (…)`, then the acceptances.
-  Deleting a personal key's row stops its renewal: the key works until it expires (plus
-  the engine's grace period), then the engine refuses it. It also lifts a revocation of
-  it, as that lives in the row: where a key was revoked for a breach of the license,
-  deciding whether that row must be kept (for a legal claim, Art. 17(3)(e)) comes first. Deleting an acceptance before its retention period ends removes the
-  proof of acceptance and stops the box's downloads. The license and privacy notice should
-  say so.
+  record and is someone else's (a box sold on) is that person's, not this one's. Send the
+  person a copy of their rows.
+- **Erasure requests:** the acceptance, download and license key rows found as above are
+  **kept, and used only for the license**. They are not deleted early.
+  - **While the license is in force** (a personal key unexpired or renewing, an appliance
+    or commercial key, which never expires, or downloads under the acceptance), the rows
+    are needed to perform it (Art. 6(1)(b)), so erasure under Art. 17(1) does not reach
+    them.
+  - **After that,** they are kept to establish or defend legal claims (Art. 17(3)(e)),
+    until their own retention above deletes them. A revoked key's row is kept while it
+    must stay on the revocation list.
+  - **Restricted:** they are used for nothing but the license, read only to answer a
+    license question or a legal claim. Note the request, with the rows' ids, in the
+    record of privacy requests kept outside this repository, so later reads know.
+  - The request changes nothing about the license: the keys keep working and renewing.
+  - Everything else the request covers is still deleted: support mail, any copy outside
+    D1.
+  - `license_makers` (ids and a time) and `link_secret_hash` (a hash) are not personal
+    data.
+- **Ending the license** is a separate request from erasure:
+  - **Downloads:** set `revoked_at` on the person's acceptances. That stops further
+    downloads and, for their personal keys, renewal.
+  - **Personal keys:** release them (`released_at`). They renew no more, each works until
+    it expires plus the engine's grace period, and its device slot is freed.
+  - **An appliance:** unlink the owner (`acceptance_id = NULL` on its key). The key stays
+    with the box, which it belongs to.
+  - The rows themselves stay, kept as above, until their retention ends. The privacy
+    notice says this (§7).
