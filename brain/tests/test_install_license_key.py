@@ -147,6 +147,78 @@ def test_the_runs_check_a_license_file_before_they_change_anything():
     assert only.index("phase_engine") < only.index('license_file_check "$next" --now') < only.index("env_add_missing")
 
 
+def test_a_new_engine_checks_the_license_file_again():
+    # The old engine accepted it before the run; the downloaded one must too, before anything
+    # is configured.
+    main = _fn("main")
+    i = main.index("  phase_engine\n")
+    after = main[i:main.index("phase_brain")]
+    assert 'if contains " bin/voxtral " "$ENGINE_CHANGED "; then LICENSE_FILE_CHECKED=0; fi' in after
+    assert after.index("LICENSE_FILE_CHECKED=0") < after.index('license_file_check "$PREFIX/bin/voxtral" --now')
+    only = _fn("main_engine_only")
+    assert 'next="$ENGINE_STAGE/bin/voxtral"; LICENSE_FILE_CHECKED=0; fi' in only
+    # and the function does check again once reset: run twice, the helper asked twice
+    tmp = pathlib.Path(tempdir("teaport-license-recheck-"))
+    (tmp / "helper.py").write_text(FAKE_HELPER)
+    body = (STUBS + f'LICENSE_KEY_PY="{tmp}/helper.py"\nLICENSE_FILE_CHECKED=0\nENGINE_CHANGED=" bin/voxtral"\n'
+            + _fn("license_file_check") + _fn("license_field") + _fn_line("contains")
+            + 'license_file_check "$T/old" || true\nlicense_file_check "$T/old" || true\n'
+            + 'if contains " bin/voxtral " "$ENGINE_CHANGED "; then LICENSE_FILE_CHECKED=0; fi\n'
+            + 'license_file_check "$T/new" --now\n')
+    p = subprocess.run(["bash", "-c", body], capture_output=True, text=True,
+                       env={**os.environ, "T": str(tmp), "LICENSE_FILE": "/srv/k.json",
+                            "FAKE_REPLY": json.dumps({"state": "valid", "message": "valid here"}), "FAKE_RC": "0"})
+    assert p.returncode == 0, p.stdout + p.stderr
+    engines = [c[c.index("--engine") + 1] for c in map(json.loads, (tmp / "helper.log").read_text().splitlines())]
+    assert engines == [f"{tmp}/old", f"{tmp}/new"], engines
+
+
+def _fn_line(name: str) -> str:
+    return next(ln for ln in INSTALL.read_text().splitlines() if ln.startswith(f"{name}() ")) + "\n"
+
+
+FAKE_ENGINE = r'''#!/bin/sh
+# --help lists the license flags; --license-status says VALID for a file holding TS-2026-0042.
+case "$1" in
+  --help) printf '  --license-status    Print the license\\n  --device-id         Print this id\\n' ;;
+  --license-status) grep -q TS-2026-0042 "$3" && { echo "License id:     TS-2026-0042"; echo "Tier:           commercial";
+                    echo "Expires:        never"; echo "Result:         VALID"; exit 0; }
+                    echo "Result:         INVALID: wrong device"; exit 1 ;;
+esac
+'''
+
+
+def test_a_fresh_install_checks_its_license_file_with_no_etc_teaport():
+    # The real chain on a box with nothing installed: install.sh's license_file_check, the real
+    # license_key.py check as root (here a user namespace's), a stand-in engine, and no
+    # /etc/teaport (phase_services makes it later). It passes, and makes nothing in /etc.
+    import shutil
+    if not shutil.which("unshare") or subprocess.run(["unshare", "-r", "true"], capture_output=True).returncode:
+        import pytest
+        pytest.skip("no user namespaces here")
+    tmp = pathlib.Path(tempdir("teaport-fresh-license-"))
+    (tmp / "state").mkdir()
+    (tmp / "opt/bin").mkdir(parents=True)
+    (tmp / "opt/bin/voxtral").write_text(FAKE_ENGINE)
+    (tmp / "opt/bin/voxtral").chmod(0o755)
+    (tmp / "TS.json").write_text(json.dumps({"payload": {"license_id": "TS-2026-0042"}, "signature": "x"}))
+    helper = REPO / "brain/teaport_brain/license_key.py"
+    for name, want in (("TS.json", 0), ("bad.json", 1)):
+        if name == "bad.json":
+            (tmp / name).write_text(json.dumps({"payload": {"license_id": "TS-2026-9999"}, "signature": "x"}))
+        body = (STUBS.replace("RUN_USER=nobody", "RUN_USER=root") + f'LICENSE_KEY_PY="{helper}"\nLICENSE_FILE_CHECKED=0\n'
+                + _fn("license_file_check") + _fn("license_field") + 'license_file_check "$T/opt/bin/voxtral" --now\n')
+        p = subprocess.run(["unshare", "-r", "bash", "-c", body], capture_output=True, text=True,
+                           env={**os.environ, "T": str(tmp), "LICENSE_FILE": str(tmp / name)})
+        assert p.returncode == want, (name, p.stdout + p.stderr)
+        assert not (tmp / "etc").exists()
+        assert not [n for n in os.listdir(tmp / "state") if n.startswith(".license-check")]
+    assert "valid here: TS-2026-0042" in subprocess.run(
+        ["unshare", "-r", "bash", "-c", STUBS.replace("RUN_USER=nobody", "RUN_USER=root") + f'LICENSE_KEY_PY="{helper}"\nLICENSE_FILE_CHECKED=0\n'
+         + _fn("license_file_check") + _fn("license_field") + 'license_file_check "$T/opt/bin/voxtral" --now\n'],
+        capture_output=True, text=True, env={**os.environ, "T": str(tmp), "LICENSE_FILE": str(tmp / "TS.json")}).stdout
+
+
 def test_a_dry_run_asks_nothing():
     rc, out, calls, _ = _run({"state": "issued"}, DRY_RUN="1")
     assert rc == 0 and calls == [] and "[dry-run] ask the license server" in out, out

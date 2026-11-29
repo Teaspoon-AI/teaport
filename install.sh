@@ -4650,7 +4650,7 @@ main_engine_only() {
   phase_engine
   # The binary that will run: the staged one when it is new (its license checks below too).
   local next="$PREFIX/bin/voxtral"
-  if contains " bin/voxtral " "$ENGINE_CHANGED "; then next="$ENGINE_STAGE/bin/voxtral"; fi
+  if contains " bin/voxtral " "$ENGINE_CHANGED "; then next="$ENGINE_STAGE/bin/voxtral"; LICENSE_FILE_CHECKED=0; fi
   license_file_check "$next" --now
   # engine.env before the swap: a key added now changes nothing for the engine that is
   # running (it read its environment when it started), and a file that cannot be read stops
@@ -4756,6 +4756,8 @@ main() {
   elif [ -n "$TLS_CERT" ]; then warn "TEAPORT_TLS_CERT is ignored: a voice-only install has no front door"; fi
   phase_sysdeps
   phase_engine
+  # A new engine checks the license file again, whatever the old one said of it.
+  if contains " bin/voxtral " "$ENGINE_CHANGED "; then LICENSE_FILE_CHECKED=0; fi
   license_file_check "$PREFIX/bin/voxtral" --now
   phase_brain
   install_busy_lamp
