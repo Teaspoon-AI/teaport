@@ -94,11 +94,11 @@ To accept the license in the settings, follow these steps:
 2. In the **Read the license** card, read the license, type your email address, choose **Personal use** or **A business**, and select the checkbox that says you have read the engine license and accept it.
 3. Tap **I accept**. The card says that your acceptance is recorded.
 
-<!-- source: brain/teaport_brain/owner_license.py:32-58#8773e5ae; brain/teaport_brain/license_accept.py:10-27#90710de2 -->
+<!-- source: brain/teaport_brain/owner_license.py:33-59#8773e5ae; brain/teaport_brain/license_accept.py:10-27#90710de2 -->
 
 Until setup finishes, the card shows whose acceptance is recorded, with part of the email address hidden. If it isn't yours and the device has no login yet, open **Not you?**, and accept the license with your own email address: tap **Accept again**. After the login exists, only the login can replace it, through `sudo`, until the link. See [If the license is accepted with someone else's email address](/guides/wifi-setup/#if-the-license-is-accepted-with-someone-elses-email-address).
 
-<!-- source: brain/teaport_brain/static/config.html:903-954#69d188eb; brain/teaport_brain/license_accept.py:449-469#a38fc42e -->
+<!-- source: brain/teaport_brain/static/config.html:903-954#69d188eb; brain/teaport_brain/license_accept.py:469-489#a38fc42e -->
 
 ## Connect your OpenRouter account
 

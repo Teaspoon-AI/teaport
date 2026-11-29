@@ -50,6 +50,7 @@ account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/a
 | `last_token_at` | When the box last got a download token for this acceptance | Yes, with the rest |
 | `revoked_at` | Empty. Set only by hand, to revoke an acceptance. | No |
 | `owner_use` | Only for an acceptance from a box's setup (migrations/0006): `personal` or `business`, what the owner said the box is for. Empty otherwise. It needs and takes no `license_id`, licenses nothing, and counts toward nothing (the 3-device cap counts personal keys). | Yes, with the rest |
+| `request_id` | Only for an acceptance whose sender set one (a box's setup, migrations/0006): a random id the box made for that request, so the same request sent again (its answer lost) records no second row. Unique. | No |
 
 ## What a download row holds
 

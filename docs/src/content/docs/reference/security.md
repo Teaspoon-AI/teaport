@@ -156,25 +156,38 @@ Only that link records who owns the device: Teaspoon AI takes an acceptance from
 
 Until the device links an acceptance to its key, software that runs as the run user, such as a compromised agent, can accept the license first, with any email address. While the owner's login doesn't exist yet, it can also put its own acceptance in place of the owner's, as the owner can put theirs in place of it: the window is the login's (see [The known window](#the-known-window)). After the login exists, only an administrator who signs in and runs the helper with `sudo`, giving their password, can replace an acceptance, and only until the link. After the link, nothing on the device replaces it.
 
-The setup page and the settings show whose acceptance is recorded until setup finishes, with the part before the `@` hidden except for its first and last character, one `*` for each character in between, and the whole domain: `owner@example.com` shows as `o***r@example.com`, and a look-alike such as `ox@ex.com` shows as `o*@ex.com`. The run user never sees the whole address there.
+The setup page and the settings show whose acceptance is recorded until setup finishes, with the part before the `@` hidden except for its first and last character, one `*` for each character in between, and the whole domain: `owner@example.com` shows as `o***r@example.com`, and a look-alike such as `ox@ex.com` shows as `o*@ex.com`. A domain with letters from another script shows in its ASCII form (`xn--...`), and an address with an invisible or control character is refused. The run user never sees the whole address there. The masked address is a hint, not a proof: another address with the same first and last character, the same length, and the same domain looks the same. When in doubt, the remedy is support.
 
-<!-- source: brain/teaport_brain/license_accept.py:14-24#2226f63f; brain/teaport_brain/license_accept.py:420-461#4c034264 -->
+<!-- source: brain/teaport_brain/license_accept.py:14-24#2226f63f; brain/teaport_brain/license_accept.py:425-481#8bf99495 -->
 
 The link needs the license key file and its link secret on the device. While a device doesn't hold both, nothing links and the setup marker stays: an acceptance recorded before the owner's login exists can be replaced until then, and after that only with `sudo`.
 
 <!-- source: brain/teaport_brain/license_link.py:33-35#d6d5b1b6 -->
 
-The owner's decision is to accept this window. A device whose acceptance is someone else's, after the link or after only `sudo` can change it, is fixed by Teaspoon AI support by hand. The owner sees the other acceptance in the setup page or the settings, with its email address partly hidden, and contacts support. Teaspoon AI support re-links the device by hand. To ask for it, send support the email address that you want on record, and the device's license ID, the `license_id` in its key file, which you can read with your login: `sudo cat /etc/teaport/license.json`. Support checks that the device is yours, finds your acceptance by that email address and the device's serial number, and records it as the device's owner, in place of the other one. If you have no acceptance on record, support unlinks the device and sends it back through setup, where you accept the license yourself. The link is one statement on Teaspoon AI's license database, which Teaspoon AI staff run, never the device:
+The owner's decision is to accept this window. A device whose acceptance is someone else's, after the link or after only `sudo` can change it, is fixed by Teaspoon AI support by hand. The owner sees the other acceptance in the setup page or the settings, with its email address partly hidden, and contacts support, with the email address they want on record, the device's serial number, and its license ID (`sudo cat /etc/teaport/license.json`).
+
+A license ID alone proves nothing, because the run user can read the key file. Support ties the key to the owner's device in one of two ways: through Teaspoon AI's records of installing that device at the factory, or, when those records are gone, through the device's link secret, which only root can read. For the second, the owner signs in with their login and runs this command, which asks their password and prints a hash of the secret, not the secret:
+
+```bash
+sudo python3 -c 'import base64,hashlib; s=open("/etc/teaport/license-link.secret").read().strip(); print(hashlib.sha256(base64.urlsafe_b64decode(s+"="*(-len(s)%4))).hexdigest())'
+```
+
+Support compares it with the hash that Teaspoon AI keeps for the key. Support then finds the owner's acceptance by their email address and the device's serial number, checks that it is of the current license, and links it, in place of the other one. If the owner has no acceptance on record, support unlinks the device and sends it back through setup, where the owner accepts the license. Teaspoon AI staff run these statements on Teaspoon AI's license database, never the device; the link is:
 
 ```sql
 UPDATE licenses SET acceptance_id = '<the owner's acceptance ID>'
 WHERE license_id = '<the device's license ID>' AND tier = 'appliance'
-  AND revoked_at IS NULL AND released_at IS NULL;
+  AND revoked_at IS NULL AND released_at IS NULL
+  AND (maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '<serial hash>')
+       OR first_maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '<serial hash>'))
+  AND EXISTS (SELECT 1 FROM acceptances a WHERE a.id = '<the owner's acceptance ID>'
+              AND a.revoked_at IS NULL AND a.eula_version = '<current version>'
+              AND a.eula_sha256 = '<current SHA-256>');
 ```
 
-`packaging/RELEASING.md` in the teaport repository has the full procedure, with the queries that find the acceptance and check the device's key first.
+With the second proof, `AND link_secret_hash = '<the hash the owner sent>'` takes the place of the `maker_id` condition. `packaging/RELEASING.md` in the teaport repository has the full procedure.
 
-<!-- source: worker/src/index.js:631-636#682b54cb -->
+<!-- source: worker/src/index.js:659-664#682b54cb -->
 
 ## The known window
 

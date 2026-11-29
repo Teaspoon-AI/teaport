@@ -618,30 +618,49 @@ runs it is the review.
   an appliance whose linked acceptance is not its owner's (someone accepted the license
   on it first, and it was linked, or only `sudo` can change it now) is fixed by hand.
   The owner sees the other acceptance on the setup page or in Settings, its email partly
-  hidden, and writes to support with the email they want on record and the box's
-  `license_id` (`sudo cat /etc/teaport/license.json`, as their login). Run by the product
-  owner, never by an agent:
+  hidden, and writes to support with the email they want on record, the box's serial and
+  its `license_id` (`sudo cat /etc/teaport/license.json`, as their login). A `license_id`
+  alone is never proof: it is in a file the box's agent can read. The box is tied to the
+  key by one of two proofs. Run by the product owner, never by an agent:
   1. Check that the box is theirs (the sales record: serial to buyer), and compute its
      serial's hash: `printf 'teaport-appliance:%s' '<serial>' | sha256sum`.
-  2. The box's key, which must be a live appliance key:
+  2. The box's key, which must be a live appliance key of that box. Proof A, the factory's
+     records: its maker acceptance is that serial's (this prints nothing for a key of
+     another box):
 
      ```bash
-     wrangler d1 execute teaport-gate --remote --command "SELECT license_id, tier, device, acceptance_id, revoked_at, released_at FROM licenses WHERE license_id = '<TPL-...>'"
+     wrangler d1 execute teaport-gate --remote --command "SELECT license_id, device, acceptance_id, link_secret_hash FROM licenses WHERE license_id = '<TPL-...>' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND (maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '<serial hash>') OR first_maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '<serial hash>'))"
+     ```
+
+     Proof B, possession, for a box whose maker acceptances are gone (retention): the owner,
+     signed in as their login, runs this on the box (`sudo` asks their password; the secret
+     is root's alone) and sends what it prints, the SHA-256 of the box's link secret, which
+     must equal the key's `link_secret_hash` (the same query without the maker condition):
+
+     ```bash
+     sudo python3 -c 'import base64,hashlib; s=open("/etc/teaport/license-link.secret").read().strip(); print(hashlib.sha256(base64.urlsafe_b64decode(s+"="*(-len(s)%4))).hexdigest())'
      ```
   3. The owner's acceptance: one from the box's setup, by that email and the serial's hash,
-     not revoked, of the current license (the link checks this too):
+     not revoked, of the current license (the version and SHA-256 in the stable manifest's
+     `engine.eula`):
 
      ```bash
-     wrangler d1 execute teaport-gate --remote --command "SELECT id, created_at, eula_version, owner_use FROM acceptances WHERE lower(trim(email)) = lower(trim('<email>')) AND device_id = '<serial hash>' AND revoked_at IS NULL ORDER BY created_at DESC"
+     wrangler d1 execute teaport-gate --remote --command "SELECT id, created_at, eula_version, owner_use FROM acceptances WHERE lower(trim(email)) = lower(trim('<email>')) AND device_id = '<serial hash>' AND revoked_at IS NULL AND eula_version = '<current version>' AND eula_sha256 = '<current sha256>' ORDER BY created_at DESC"
      ```
-  4. Link it:
+  4. Link it, with the same proof and the same checks in the statement itself (it bypasses
+     `POST /api/license/link`, which would check them). Proof A:
 
      ```bash
-     wrangler d1 execute teaport-gate --remote --command "UPDATE licenses SET acceptance_id = '<acceptance id>' WHERE license_id = '<TPL-...>' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL"
+     wrangler d1 execute teaport-gate --remote --command "UPDATE licenses SET acceptance_id = '<acceptance id>' WHERE license_id = '<TPL-...>' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND (maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '<serial hash>') OR first_maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '<serial hash>')) AND EXISTS (SELECT 1 FROM acceptances a WHERE a.id = '<acceptance id>' AND a.revoked_at IS NULL AND a.eula_version = '<current version>' AND a.eula_sha256 = '<current sha256>')"
      ```
-  If none is on record (theirs was replaced before it was sent), unlink the box
-  (`UPDATE licenses SET acceptance_id = NULL WHERE license_id = '<TPL-...>'`) and send it
-  back through setup (provisioning writes the setup marker again), where the owner accepts.
+
+     Proof B: the same, with `AND link_secret_hash = '<the hash the owner sent>'` in place
+     of the maker condition. It must print one row changed; none means a check failed:
+     look again from step 2.
+  If none is on record (theirs was replaced before it was sent), unlink the box, with
+  proof A or B as in step 4 (`UPDATE licenses SET acceptance_id = NULL WHERE license_id =
+  '<TPL-...>' AND tier = 'appliance' AND ...`), and send it back through setup
+  (provisioning writes the setup marker again), where the owner accepts.
 - **`LICENSE_SIGNING_KEY`** is the online license key, `prod-online-2026-12`
   (teaport#474): `POST /api/license` signs the engine's personal and appliance license
   keys with it (an SSH signature, namespace `teaport-license`). Commercial keys are never
