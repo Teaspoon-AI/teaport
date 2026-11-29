@@ -152,8 +152,7 @@ nothing else: no license version, name or email, and no license text.
   Seven years outlasts the usual limitation periods for a contract claim. After an
   acceptance is deleted, the box's next token request gets "unknown acceptance", and the
   installer asks for acceptance again.
-  **This period is a proposal to confirm with counsel. It is an open item of the engine
-  license work.** If the period changes, change `RETENTION_DAYS` and this note together.
+  If the period changes, change `RETENTION_DAYS` and this note together.
   The factory's rows follow the same period today. They prove no contract, so counsel may
   want a shorter one for them (a box's warranty, say); that would need a retention
   setting of their own.
@@ -174,9 +173,23 @@ nothing else: no license version, name or email, and no license text.
 - **Not used for:** marketing or analytics. The email address is not added to any mailing
   list. Using it for anything other than the license would need its own notice and, for
   marketing, consent.
-- **Access and erasure requests:** find the person's rows by `email`, and their downloads
-  by those rows' `id`. For a box bought from Teaspoon AI, also compute its factory
-  `device_id` from its serial (SHA-256 of `teaport-appliance:` plus the serial), then find
-  its `maker_acceptances` rows by that `device_id`, and their downloads by their `id`. Deleting an acceptance before its retention period ends removes the
-  proof of acceptance and stops the box's downloads. The license and privacy notice should
-  say so.
+- **Access requests:** find the person's rows by `email`, and their downloads by those
+  rows' `id`. For a box bought from Teaspoon AI, also compute its factory `device_id` from
+  its serial (SHA-256 of `teaport-appliance:` plus the serial), then find its
+  `maker_acceptances` rows by that `device_id`, and their downloads by their `id`. Send the
+  person a copy of their rows.
+- **Erasure requests:** the acceptance and download rows are **kept, and used only for the
+  license**. They are not deleted early.
+  - **While the license is in force** (the person's box still installs, updates or
+    downloads under that acceptance), the rows are needed to perform it (Art. 6(1)(b)), so
+    erasure under Art. 17(1) does not reach them.
+  - **After that,** they are kept to establish or defend legal claims (Art. 17(3)(e)),
+    until the 7-year retention above deletes them.
+  - **Restricted:** they are used for nothing but the license, read only to answer a
+    license question or a legal claim. Note the request, with the rows' `id`s, in the
+    record of privacy requests kept outside this repository, so later reads know.
+  - Everything else the request covers is still deleted: support mail, any copy outside
+    D1.
+- **Ending the license** is a separate request from erasure. It stops further downloads
+  under the acceptance (set `revoked_at` on the person's acceptances). The rows themselves
+  stay, kept as above, until their retention ends. The privacy notice says this (§7).
