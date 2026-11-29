@@ -439,7 +439,7 @@ def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
     "Read the license" step's text (render_eula), None for its line that it comes later,
     NO_EULA for no step; `eula_accepted`: the acceptance it may replace (render_eula);
     `eula_lost`: the box's license link was lost (license_link.LOST): the owner_license.TEXT
-    key saying why ("link_lost" or "handover_lost"), with whom to ask."""
+    key saying why ("link_lost" or "link_failed"), with whom to ask."""
     t = t or i18n.get(i18n.SOURCE_LANG)
     rows = []
     for i, n in enumerate(networks):

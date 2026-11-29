@@ -527,17 +527,27 @@ def test_a_refusal_for_good_settles_the_handover(tmp_path):
     assert not os.path.exists(os.path.join(os.path.dirname(box.record), ll.HANDOVER_NAME))
 
 
-def test_a_handover_that_never_reached_the_box_is_a_lost_link_not_a_refusal(tmp_path):
-    # A first link whose answer was lost (the marker stays), and later the secret refused
-    # (its day ran out): said as lost, so the owner knows to ask support.
-    server = Rotating(drop={1})
-    box, _ = _box(tmp_path, server=server)
-    assert _link(box)["why"] == ll.UNREACHABLE
-    server.previous = None                      # its day is over: the box's secret is refused
+@pytest.mark.parametrize("cause", ["answer_lost", "timeout"])
+def test_a_secret_that_never_linked_refused_after_a_timeout_is_a_failed_link_cause_unknown(tmp_path, cause):
+    # A first try that never settled (the marker stays), then the secret refused: the box
+    # never linked, so it cannot tell why (an answer lost and its day gone, a key with no
+    # secret hash, a secret the factory wrote wrong). Said in neutral words, to ask support;
+    # never as a handover lost.
+    if cause == "answer_lost":
+        server = Rotating(drop={1})
+        box, _ = _box(tmp_path, server=server)
+        assert _link(box)["why"] == ll.UNREACHABLE
+        server.previous = None                  # its day is over: the box's secret is refused
+    else:
+        # A timeout, then the refusal (a key with no secret hash, a secret the factory wrote
+        # wrong: the box sees the same).
+        box, server = _box(tmp_path, server=Server((0, {})))
+        assert _link(box)["why"] == ll.UNREACHABLE
+        server.answer = (403, {"error": "bad_link_secret"})
     lines = []
-    assert _link(box, lines) == {"ok": False, "why": ll.HANDOVER_LOST}
-    assert ll.handle(box, "status", {}) == {"state": ll.LOST, "why": ll.HANDOVER_LOST}
-    assert "never reached the box in time" in lines[-1]
+    assert _link(box, lines) == {"ok": False, "why": ll.CAUSE_UNKNOWN}
+    assert ll.handle(box, "status", {}) == {"state": ll.LOST, "why": ll.CAUSE_UNKNOWN}
+    assert "license link failed" in lines[-1] and "cause unknown" in lines[-1] and "handover" not in lines[-1]
     assert not os.path.exists(os.path.join(os.path.dirname(box.record), ll.HANDOVER_NAME))
 
 

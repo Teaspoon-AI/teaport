@@ -1051,5 +1051,5 @@ msgstr "Teaport अभी एक स्वीकृति दर्ज कर �
 msgid "This Teaport's license link was lost: its license key was linked with a copy of the Teaport's secret. Contact Teaspoon AI support to get it back."
 msgstr "इस Teaport का लाइसेंस लिंक खो गया है: इसकी लाइसेंस कुंजी Teaport के सीक्रेट की एक कॉपी से लिंक कर दी गई। इसे वापस पाने के लिए Teaspoon AI सपोर्ट से संपर्क करें।"
 
-msgid "This Teaport's license link was lost: its license key gave the Teaport a new secret that never reached it in time. Contact Teaspoon AI support to get it back."
-msgstr "इस Teaport का लाइसेंस लिंक खो गया है: इसकी लाइसेंस कुंजी ने Teaport को एक नया सीक्रेट दिया जो समय पर उस तक नहीं पहुँचा। इसे वापस पाने के लिए Teaspoon AI सपोर्ट से संपर्क करें।"
+msgid "This Teaport's license link failed. Contact Teaspoon AI support."
+msgstr "इस Teaport का लाइसेंस लिंक विफल रहा। Teaspoon AI सपोर्ट से संपर्क करें।"

@@ -454,14 +454,15 @@ def test_a_lost_license_link_is_said_on_the_card_and_the_page(settings, monkeypa
     assert "copy of the Teaport's secret" in state["text"]["link_lost"]
     page = html.unescape(ws.render_page([], "", EN, eula_lost="link_lost"))
     assert "license link was lost" in page and "Contact Teaspoon AI support" in page
-    # A handover that never reached the box: lost too, said as such.
-    handover = owner_license.License(accept_helper=lambda verb, req: {"state": "not_offered"},
-                                     link_helper=lambda verb, req: {"state": "lost", "why": "handover_lost"} if verb == "status" else {})
-    assert handover.link_lost() == "handover_lost" and lost.link_lost() == "link_lost"
-    monkeypatch.setattr(config_ui, "_owner_license", lambda: handover)
+    # A secret that never linked, refused, cause unknown: neutral words, ask support.
+    failed = owner_license.License(accept_helper=lambda verb, req: {"state": "not_offered"},
+                                   link_helper=lambda verb, req: {"state": "lost", "why": "cause_unknown"} if verb == "status" else {})
+    assert failed.link_lost() == "link_failed" and lost.link_lost() == "link_lost"
+    monkeypatch.setattr(config_ui, "_owner_license", lambda: failed)
     state = client.get("/api/eula", headers=H).json()
-    assert state["link_lost"] is True and "never reached it in time" in state["text"]["link_lost"]
-    assert "never reached it in time" in html.unescape(ws.render_page([], "", EN, eula_lost="handover_lost"))
+    assert state["link_lost"] is True and state["text"]["link_lost"] == "This Teaport's license link failed. Contact Teaspoon AI support."
+    page = html.unescape(ws.render_page([], "", EN, eula_lost="link_failed"))
+    assert "license link failed" in page and "copy" not in page.split("license link failed", 1)[1][:80]
     assert "license link was lost" not in html.unescape(ws.render_page([], "", EN))
     cfg = (ROOT / "brain/teaport_brain/static/config.html").read_text()
     assert "l.link_lost" in cfg and "T.link_lost" in cfg

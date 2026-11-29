@@ -101,7 +101,7 @@ While the device has no login yet, you can put your own acceptance in its place:
 
 If the acceptance on a linked device isn't yours, contact Teaspoon AI. Support sends you the commands that you run on the device with your login, to accept the license in place of the other acceptance and link yours to the device's key, as [Security model](/reference/security/#the-window-before-the-link) shows. The device's link secret proves that you hold the device: holding the device outranks any record.
 
-If the setup page or the settings say that the device's license link was lost, someone linked its license key with a copy of the device's secret, or a new secret that the key gave the device never reached it within a day (the page says which). Contact Teaspoon AI support: after checking that the device is yours, support gives you a recovery code, which you type on the device with your login, as [Security model](/reference/security/#the-window-before-the-link) shows.
+If the setup page or the settings say that the device's license link was lost, someone linked its license key with a copy of the device's secret. If they say that the link failed, the device's secret never linked, for a reason that only support can see. Either way, contact Teaspoon AI support: after checking that the device is yours, support gives you a recovery code, which you type on the device with your login, as [Security model](/reference/security/#the-window-before-the-link) shows.
 
 To change the email address after the link, contact Teaspoon AI the same way. When the device changes owners, the new owner accepts the license during their own setup.
 

@@ -946,5 +946,5 @@ msgstr "Teaport speichert gerade eine Zustimmung. Versuch es gleich noch einmal.
 msgid "This Teaport's license link was lost: its license key was linked with a copy of the Teaport's secret. Contact Teaspoon AI support to get it back."
 msgstr "Die Lizenzverknüpfung dieses Teaport ging verloren: Sein Lizenzschlüssel wurde mit einer Kopie des Geheimnisses dieses Teaport verknüpft. Wende dich an den Support von Teaspoon AI, um sie zurückzubekommen."
 
-msgid "This Teaport's license link was lost: its license key gave the Teaport a new secret that never reached it in time. Contact Teaspoon AI support to get it back."
-msgstr "Die Lizenzverknüpfung dieses Teaport ging verloren: Sein Lizenzschlüssel hat dem Teaport ein neues Geheimnis gegeben, das ihn nicht rechtzeitig erreicht hat. Wende dich an den Support von Teaspoon AI, um sie zurückzubekommen."
+msgid "This Teaport's license link failed. Contact Teaspoon AI support."
+msgstr "Die Lizenzverknüpfung dieses Teaport ist fehlgeschlagen. Wende dich an den Support von Teaspoon AI."

@@ -1055,5 +1055,5 @@ msgstr "Teaport가 동의를 기록하는 중이에요. 잠시 후 다시 시도
 msgid "This Teaport's license link was lost: its license key was linked with a copy of the Teaport's secret. Contact Teaspoon AI support to get it back."
 msgstr "이 Teaport의 라이선스 연결이 끊겼어요. Teaport 비밀 정보의 복사본으로 라이선스 키가 연결됐어요. 되찾으려면 Teaspoon AI 지원팀에 문의해 주세요."
 
-msgid "This Teaport's license link was lost: its license key gave the Teaport a new secret that never reached it in time. Contact Teaspoon AI support to get it back."
-msgstr "이 Teaport의 라이선스 연결이 끊겼어요. 라이선스 키가 Teaport에 새 비밀 정보를 줬지만 제때 도착하지 않았어요. 되찾으려면 Teaspoon AI 지원팀에 문의해 주세요."
+msgid "This Teaport's license link failed. Contact Teaspoon AI support."
+msgstr "이 Teaport의 라이선스 연결에 실패했어요. Teaspoon AI 지원팀에 문의해 주세요."
