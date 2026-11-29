@@ -607,7 +607,8 @@ def test_the_package_ships_the_helper_on_the_system_python_with_its_sudoers_line
     sync = (ROOT / "packaging/deb/sudoers-sync").read_text()
     assert "link=/usr/lib/teaport/license_link.py" in sync
     assert '"$user ALL=(root) NOPASSWD: /usr/bin/python3 $link *"' in sync
-    assert "/usr/lib/teaport/license_link.py" in (ROOT / ".github/workflows/ci.yml").read_text()
+    # brain-deb-check's composite action (ci.yml's brain-deb-check job and release-deb.yml use it)
+    assert "/usr/lib/teaport/license_link.py" in (ROOT / ".github/actions/brain-deb-check/action.yml").read_text()
     assert ll.SECRET_PATH == "/etc/teaport/license-link.secret" and ll.GATE_PATH == "/var/lib/teaport-owner/license-pending"
 
 

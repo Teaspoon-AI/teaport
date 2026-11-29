@@ -787,7 +787,8 @@ def test_the_package_ships_the_helper_on_the_system_python_with_its_sudoers_line
     assert "accept=/usr/lib/teaport/license_accept.py" in sync
     assert '"$user ALL=(root) NOPASSWD:$login_tags /usr/bin/python3 $accept *"' in sync   # NOLOG_INPUT: the email
     assert 'for h in "$helper" "$wifi" "$login" "$accept" "$link"; do' in sync
-    assert "/usr/lib/teaport/license_accept.py" in (ROOT / ".github/workflows/ci.yml").read_text()
+    # brain-deb-check's composite action (ci.yml's brain-deb-check job and release-deb.yml use it)
+    assert "/usr/lib/teaport/license_accept.py" in (ROOT / ".github/actions/brain-deb-check/action.yml").read_text()
 
 
 def test_the_timer_sends_a_queue_and_links_as_root_only_where_there_is_something_to_do():

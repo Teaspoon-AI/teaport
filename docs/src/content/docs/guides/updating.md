@@ -51,11 +51,11 @@ On a device that an older installer set up, the first run of this version's inst
 
 If the engine's license is newer than the one you accepted, the engine update stops and asks for a terminal. Run `install.sh --only engine` from the one-line install in a terminal, accept the license, and then run `teaport update` again. The same happens on a device with no acceptance on record with Teaspoon AI, whatever license version it accepted: the installer asks at the terminal, and `teaport update` stops at the engine step.
 
-<!-- source: packaging/deb/update_apply.py:3-8,14-46,88#0146b45c; install.sh:1541-1547#90143c15; packaging/deb/update_apply.py:462-465#032843e1; install.sh:1975-1990#530a8394; packaging/deb/update_apply.py:285-365,531#52468ac8; brain/teaport_brain/updates.py:271-279#76305232 -->
+<!-- source: packaging/deb/update_apply.py:3-8,14-46,88#0146b45c; install.sh:1541-1547#90143c15; packaging/deb/update_apply.py:464-467#032843e1; install.sh:1975-1990#530a8394; packaging/deb/update_apply.py:287-367,533#52468ac8; brain/teaport_brain/updates.py:271-279#76305232 -->
 
 After a run that ends `done`, a run with nothing to install included, `teaport update` also starts `teaport-license-renew.service`, which renews the engine license key, and doesn't wait for it. The same service runs every day. A personal key gets another year, and the device keeps its key when the renewal is refused, so the engine goes on with the key it has until that key expires. When the engine license changed after you accepted it, the license server renews a personal key only for an acceptance of the new license: `teaport status` then says to run the installer again. Run `install.sh --only engine` from the one-line install in a terminal, accept the license, and the installer renews the key with your new acceptance. See [The engine license key](/reference/installer/#the-engine-license-key).
 
-<!-- source: packaging/deb/update_apply.py:42-44,523,543#e539033e; packaging/deb/teaport-license-renew.timer:1-16#5da2eac8; brain/teaport_brain/license_key.py:538-563#06a217c9 -->
+<!-- source: packaging/deb/update_apply.py:42-44,525,545#e539033e; packaging/deb/teaport-license-renew.timer:1-16#5da2eac8; brain/teaport_brain/license_key.py:538-563#06a217c9 -->
 
 The device updates from its own channel, `TEAPORT_UPDATE_CHANNEL` in `/etc/teaport/brain.env`. A change to the plugin or to the OpenClaw version needs a full installer run, described in [Update everything](#update-everything).
 
@@ -241,11 +241,11 @@ When the signature is missing or doesn't verify, nothing is installed:
 - `teaport update` ends as `failed`, and `teaport update --status` prints the reason.
 - `teaport update --check` exits with `cannot read the release manifest:` and the reason, and the daily check doesn't offer the release.
 
-<!-- source: install.sh:391-393#ca94faed; packaging/deb/update_apply.py:239-257#5d09851d; brain/teaport_brain/updates.py:568-572#5898d5d7 -->
+<!-- source: install.sh:391-393#ca94faed; packaging/deb/update_apply.py:243-261#5d09851d; brain/teaport_brain/updates.py:568-572#5898d5d7 -->
 
 A copy of a manifest on a local disk or on a mirror is checked the same way. Copy the `.sig` file with the manifest, and set `TEAPORT_MANIFEST_URL` to the copy's absolute path or URL. To install from a local manifest that has no signature, such as one you wrote for a development device, set `TEAPORT_MANIFEST_UNSIGNED=1` for that run of the installer. The variable doesn't apply to a URL, and `teaport update` never sets it. The brain's daily check sees it, as it sees `TEAPORT_MANIFEST_URL`, only when it is in `/etc/teaport/brain.env`.
 
-<!-- source: install.sh:371-419#44445033; packaging/deb/update_apply.py:452-465#e8ec9da2; brain/teaport_brain/updates.py:130-143#d522a480 -->
+<!-- source: install.sh:371-419#44445033; packaging/deb/update_apply.py:454-467#e8ec9da2; brain/teaport_brain/updates.py:130-143#d522a480 -->
 
 ## Retained releases
 

@@ -236,6 +236,10 @@ def read_manifest(channel: str, dest: str, fetch=None) -> dict:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 -- a fixed https URL
             return r.read(4 << 20)
+    # Before anything is fetched or checked: neither copy may land on an engine license file.
+    for path in (dest, dest + ".sig"):
+        if protected(path):
+            raise RuntimeError(f"{path} is the engine's license, which the update's own steps never write")
     sig_check = signature_check()
     url = manifest_url(channel)
     try:
@@ -256,8 +260,6 @@ def read_manifest(channel: str, dest: str, fetch=None) -> dict:
     except ValueError as e:   # signed, but not a JSON object
         raise RuntimeError(f"cannot read the release manifest: {e}") from None
     for path, data in ((dest, body), (dest + ".sig", sig)):
-        if protected(path):
-            raise RuntimeError(f"{path} is the engine's license, which the update's own steps never write")
         with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
             f.write(data)
     return manifest

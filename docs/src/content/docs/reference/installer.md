@@ -302,7 +302,7 @@ The secrets directory, created with mode 700. The installer seeds `persona.md` w
 
 Download space: release archives and the brain package the manifest names. It also holds `engine.release`, the engine release the installer last put live, which `teaport update` reads so that it never installs an older engine. The installer creates it, owned by root. The first run on a device that an older installer set up keeps only the record and text of the engine license you accepted, and the notes on the journal and network settings; downloads are fetched again.
 
-<!-- source: install.sh:148,1964#40b78c24; install.sh:1345#b03a764b; packaging/deb/update_apply.py:303#dd7d014b; packaging/install/root_layout.py:30-31,70-71#78e4ef3b -->
+<!-- source: install.sh:148,1964#40b78c24; install.sh:1345#b03a764b; packaging/deb/update_apply.py:305#dd7d014b; packaging/install/root_layout.py:30-31,70-71#78e4ef3b -->
 
 The lock that keeps a second run of the installer from starting while one is running is `/run/teaport-install.lock`.
 
