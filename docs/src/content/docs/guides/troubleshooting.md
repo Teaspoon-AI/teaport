@@ -599,7 +599,7 @@ reads any value other than `off`, `warn`, or `on` as `on`.
    sudo systemctl restart teaport-engine
    ```
 
-<!-- source: install.sh:4679-4689#f16ef6c7; brain/teaport_brain/license_key.py:784-826#6d4bcaa3 -->
+<!-- source: install.sh:4679-4689#f16ef6c7; brain/teaport_brain/license_key.py:798-845#9b57e143 -->
 
 ## The installer can't get a license key
 
@@ -637,7 +637,7 @@ secret to link the key to its owner later. When the key comes without it, the
 installer stops: the device could never be linked to its owner, and it isn't
 ready to ship. Nothing is written.
 
-<!-- source: brain/teaport_brain/license_key.py:728-742#8e39c30b; install.sh:834#84c3beeb -->
+<!-- source: brain/teaport_brain/license_key.py:742-756#8e39c30b; install.sh:834#84c3beeb -->
 
 **Fix** Provision the device again with a new factory record. Don't ship it.
 

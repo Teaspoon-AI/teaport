@@ -55,7 +55,7 @@ If the engine's license is newer than the one you accepted, the engine update st
 
 After a run that ends `done`, a run with nothing to install included, `teaport update` also starts `teaport-license-renew.service`, which renews the engine license key, and doesn't wait for it. The same service runs every day. A personal key gets another year, and the device keeps its key when the renewal is refused, so the engine goes on with the key it has until that key expires. When the engine license changed after you accepted it, the license server renews a personal key only for an acceptance of the new license: `teaport status` then says to run the installer again. Run `install.sh --only engine` from the one-line install in a terminal, accept the license, and the installer renews the key with your new acceptance. See [The engine license key](/reference/installer/#the-engine-license-key).
 
-<!-- source: packaging/deb/update_apply.py:42-44,525,545#e539033e; packaging/deb/teaport-license-renew.timer:1-16#5da2eac8; brain/teaport_brain/license_key.py:656-680#3c06ec88 -->
+<!-- source: packaging/deb/update_apply.py:42-44,525,545#e539033e; packaging/deb/teaport-license-renew.timer:1-16#5da2eac8; brain/teaport_brain/license_key.py:670-694#3c06ec88 -->
 
 The device updates from its own channel, `TEAPORT_UPDATE_CHANNEL` in `/etc/teaport/brain.env`. A change to the plugin or to the OpenClaw version needs a full installer run, described in [Update everything](#update-everything).
 
