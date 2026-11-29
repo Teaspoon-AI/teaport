@@ -341,17 +341,20 @@ class Rotating:
 
     def __init__(self, current=SECRET, drop=()):
         self.current, self.previous, self.calls, self.drop, self.n = current, None, [], set(drop), 0
+        self.pending = False    # link_secret_prev_expires set: a handover to confirm
+        self.recovery = False   # the current secret is a recovery code: not kept after its link
 
     def __call__(self, url, body):
         self.n += 1
         self.calls.append(body["link_secret"])
         given = body["link_secret"]
-        if given == self.current and self.previous is None:
+        if given == self.current and not self.pending:
             new = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
-            self.previous, self.current = self.current, new
+            self.previous, self.current = (None if self.recovery else self.current), new
+            self.pending, self.recovery = True, False
             answer = {"license_id": LID, "linked": True, "changed": True, "link_secret": new}
         elif given == self.current:
-            self.previous = None
+            self.previous, self.pending = None, False
             answer = {"license_id": LID, "linked": True, "changed": False}
         elif given == self.previous:
             new = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
@@ -443,7 +446,7 @@ def test_a_copy_that_took_the_link_makes_it_lost_and_said_and_a_recovery_code_ta
     assert _link(box) == {"ok": False, "why": ll.LOST} and len(server.calls) == n
     # Support sets a recovery code; the owner types it, as their login (sudo, password).
     code = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
-    server.current, server.previous = code, None
+    server.current, server.previous, server.pending, server.recovery = code, None, False, True
     box.caller = RUN_UID
     with pytest.raises(ll.Refused):                       # never the run user's
         ll.link(box, log=lambda line: None, recovery=code)
@@ -473,7 +476,7 @@ def test_main_takes_the_recovery_code_at_its_prompt_never_its_arguments(monkeypa
     server = Rotating()
     box, _ = _box(tmp_path, server=server, caller=OWNER_UID)
     code = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
-    server.current = code
+    server.current, server.recovery = code, True
     box.recovery_prompt = lambda: code + "\n"
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     assert ll.main(["link", "--recovery-code"], box=box) == 0
@@ -486,6 +489,40 @@ def test_a_waiting_acceptance_is_never_linked_as_the_one_it_replaces(tmp_path):
     box, server = _box(tmp_path)
     pathlib.Path(os.path.dirname(box.record), "eula-queued.json").write_text("{}")
     assert _link(box) == {"ok": True, "linked": False, "why": ll.QUEUED} and server.calls == []
+
+
+def test_a_confirm_lost_after_setup_is_sent_by_the_timer(tmp_path):
+    # An administrator's re-link after setup (no setup marker), whose confirm is lost: the
+    # handover marker keeps the timer running, and its next link confirms.
+    server = Rotating(drop={2})
+    box, _ = _box(tmp_path, server=server, caller=OWNER_UID)
+    os.unlink(box.gate.path)
+    handover = os.path.join(os.path.dirname(box.record), ll.HANDOVER_NAME)
+    assert _link(box) == {"ok": False, "why": ll.UNREACHABLE}
+    assert os.path.exists(handover) and os.stat(handover).st_mode & 0o777 == 0o600
+    unit = (ROOT / "packaging/deb/teaport-license-owner.service").read_text()
+    assert f"ConditionPathExists=|{ll.HANDOVER_PATH}" in unit.splitlines()
+    box.caller = None                                   # the timer: root's own
+    assert _link(box)["linked"] is True and not server.pending
+    assert not os.path.exists(handover), "settled: the timer stops"
+
+
+def test_a_recovery_code_cannot_be_used_again_after_a_lost_confirm(tmp_path):
+    server = Rotating(drop={2})
+    box, _ = _box(tmp_path, server=server, caller=OWNER_UID)
+    code = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+    server.current, server.recovery = code, True
+    assert ll.link(box, log=lambda line: None, recovery=code) == {"ok": False, "why": ll.UNREACHABLE}
+    assert server.previous is None, "the code is not kept"
+    assert ll.link(box, log=lambda line: None, recovery=code)["ok"] is False   # the code: 403
+    box.caller = None
+    assert _link(box)["linked"] is True and _secret(box) == server.current
+
+
+def test_a_refusal_for_good_settles_the_handover(tmp_path):
+    box, server = _box(tmp_path, server=Server((403, {"error": "revoked"})))
+    _link(box)
+    assert not os.path.exists(os.path.join(os.path.dirname(box.record), ll.HANDOVER_NAME))
 
 
 # ------------------------------------------------------------------ main

@@ -117,6 +117,10 @@ SERVER_CODE = re.compile(r"[a-z_]{1,40}")
 LINKED, UNLINKED, NO_SECRET, NO_KEY, NO_ACCEPTANCE, LOST, QUEUED = (
     "linked", "unlinked", "no_secret", "no_key", "no_acceptance", "lost", "queued")
 QUEUE_NAME = "eula-queued.json"   # license_accept.QUEUE_PATH's
+# A link's handover not yet settled: root's, written before the link, gone once it is
+# confirmed or refused for good; teaport-license-owner.service runs while it is there.
+HANDOVER_NAME = "license-handover"
+HANDOVER_PATH = "/var/lib/teaport/" + HANDOVER_NAME
 REFUSED, SETUP_DONE, UNREACHABLE, FAILED, OTHER_SERVER, ACCEPT_AGAIN = (
     "refused", "setup_done", "unreachable", "failed", "other_server", "accept_again")
 # The license server's answers that mean the acceptance is no longer one it links: the setup
@@ -260,6 +264,11 @@ def _read_json(path: str, limit: int = 65536) -> dict | None:
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def _handover(box: Box) -> str:
+    """The marker of a handover not yet settled (HANDOVER_NAME, beside the record)."""
+    return os.path.join(os.path.dirname(box.record), HANDOVER_NAME)
 
 
 def write_secret(box: Box, secret: str) -> None:
@@ -479,6 +488,11 @@ def _link(box: Box, log, recovery: str | None = None) -> dict:
     if box.caller is None and recovery is None and mark in (done.get("refused_for"), done.get("lost_for")):
         return {"ok": False, "why": LOST if done.get("lost_for") == mark else (done.get("why") or REFUSED)}
     changed = False
+    # Until the handover settles (confirmed, or refused for good), the timer runs whatever
+    # setup's state (teaport-license-owner.service's conditions): a confirm lost after setup,
+    # or after an administrator's re-link, is sent again, before the license server lets the
+    # previous secret go (link_secret_prev_expires).
+    write_file(_handover(box), (json.dumps({"license_id": lid, "at": int(box.now())}) + "\n").encode(), 0o600)
     for _ in range(HANDOVERS):
         status_code, data = box.net(f"{API}/license/link",
                                     {"acceptance_id": aid, "license_id": lid, "device": device, "link_secret": secret})
@@ -498,6 +512,7 @@ def _link(box: Box, log, recovery: str | None = None) -> dict:
             write_file(box.linked, (json.dumps({"acceptance_id": aid, "license_id": lid, "linked": True,
                                                 "worked": True, "at": int(box.now())}) + "\n").encode(), 0o600)
             box.gate.remove()
+            _remove(_handover(box))
             log("the owner's acceptance is linked to this box's license key"
                 + ("" if changed else " (it was already)"))
             return {"ok": True, "linked": True, "changed": changed}
@@ -524,6 +539,7 @@ def _link(box: Box, log, recovery: str | None = None) -> dict:
             _remove(box.record)
         write_file(box.linked, (json.dumps({"license_id": lid, "worked": worked,
                                             "at": int(box.now())}) + "\n").encode(), 0o600)
+        _remove(_handover(box))
         log(f"the license server no longer links this acceptance (HTTP {status_code}, {code}): "
             "the owner accepts the license again at setup")
         return {"ok": False, "why": ACCEPT_AGAIN}
@@ -532,6 +548,7 @@ def _link(box: Box, log, recovery: str | None = None) -> dict:
         # and rotated it away from the box: only support can give it back (a recovery code).
         write_file(box.linked, (json.dumps({"license_id": lid, "worked": True, "lost": True, "lost_for": mark,
                                             "at": int(box.now())}) + "\n").encode(), 0o600)
+        _remove(_handover(box))
         log("license link lost: this box's secret no longer links its license key (someone linked it "
             "with a copy of the secret): contact Teaspoon AI support")
         return {"ok": False, "why": LOST}
@@ -539,6 +556,7 @@ def _link(box: Box, log, recovery: str | None = None) -> dict:
         write_file(box.linked, (json.dumps({"license_id": lid, "worked": worked, "refused_for": mark,
                                             "why": code or REFUSED, "status": status_code,
                                             "at": int(box.now())}) + "\n").encode(), 0o600)
+        _remove(_handover(box))
         log(f"the license server refused the link (HTTP {status_code}{', ' + code if code else ''})")
         return {"ok": False, "why": code or REFUSED}
     log(f"the license server could not be asked now (HTTP {status_code or 'none'}): the timer asks again")
