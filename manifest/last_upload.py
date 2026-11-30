@@ -77,9 +77,11 @@ class NoUpload(LookupFailed):
 
 def checked_token(token):
     """<token> stripped, or "" (anonymous: this public repository's runs can be read without
-    one, rate-limited). Raises LookupFailed, without the token, when it is not one."""
+    one, rate-limited). Raises LookupFailed, without the token, when it is not one. No
+    fixed length: GitHub's installation tokens (GITHUB_TOKEN too) are stateless since
+    2026, ghs_ and a JWT of about 520 characters that varies with what it carries."""
     token = (token or "").strip()
-    if token and not re.fullmatch(r"[A-Za-z0-9_.\-]{10,255}", token):
+    if token and not re.fullmatch(r"[A-Za-z0-9_.\-]{10,8192}", token):
         raise LookupFailed("GITHUB_TOKEN is not a token (unexpected characters or length)")
     return token
 
