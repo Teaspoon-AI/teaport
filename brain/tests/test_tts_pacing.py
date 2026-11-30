@@ -621,7 +621,7 @@ def test_doctor_runs_every_check_on_any_box():
         f.write("LLM_BASE_URL=http://llm:8080/v1\nGATEWAY_TOKEN=\n")
     rc, checks = _doctor_run(health, etc=etc)
     assert {"OK KOKORO_RESERVE_FPT=6", "OK LLM_BASE_URL set",
-            "WARN GATEWAY_TOKEN unset — /talk is unauthenticated",
+            f"FAIL GATEWAY_TOKEN unset in {etc}/brain.env — the brain will not start without it (#477): run install.sh again, which writes it for the brain and every client of it",
             "OK TTS pacing: greedy"} <= set(checks), checks
     if os.geteuid() != 0:  # root reads a mode-000 file
         import grp
