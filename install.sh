@@ -11,6 +11,7 @@
 #   ./install.sh --rollback brain  put the previous brain package back
 #   ./install.sh --only engine     update just the engine from the manifest (see below)
 #   ./install.sh --rollback engine put the previous engine back
+#   ./install.sh --install-agent   also install the agent (OpenClaw) when the box has none (see below)
 #   ./install.sh --dry-run         print what would happen; touch nothing
 #   ./install.sh --accept-eula=<version> --email <email> [--license-id <id>]
 #                                  accept the engine license without a terminal (see below)
@@ -87,6 +88,15 @@
 # signed by hand instead, once the engine has checked it on this box (--license-status), and
 # no server is asked. The key files are never the package's: upgrades and removal keep them.
 #
+# The agent: a box with OpenClaw (or a NemoClaw sandbox) set up gets Talk, the phone apps,
+# the front door (Caddy, HTTPS, a .local name) and pairing; without one it is voice-only.
+# The installer finds an agent, it does not install one -- unless --install-agent (or
+# TEAPORT_INSTALL_AGENT=openclaw) says to: then a box with none gets Node.js (the manifest's
+# openclaw.node, from NodeSource), the OpenClaw release the manifest pins (npm install -g),
+# and OpenClaw's own unattended onboarding as the run user (no model key: the owner's is
+# shared with it once saved), before the rest of the run. A box that has an agent keeps it.
+# Needs the internet (NodeSource, npm), as the rest of a full run does.
+#
 # Env overrides (mainly for dev/testing):
 #   TEAPORT_MANIFEST_URL   manifest URL or local path (default get.teaspoon.tech/manifest/stable.json);
 #                          its signature, <url>.sig or <path>.sig, must verify (see fetch_manifest)
@@ -105,6 +115,7 @@
 #                          by a full run (unset: engine.env keeps what it has, the build default
 #                          when nothing); --only engine adds it only when engine.env has none
 #                          (env_add_missing), --only license never writes it
+#   TEAPORT_INSTALL_AGENT=openclaw  as --install-agent
 #   TEAPORT_ALLOW_NON_JETSON=1   skip the Jetson/L4T gate (dev only; no real install)
 #   TEAPORT_ENABLE_BRIDGE=1      install + enable the opt-in Discord voice bridge
 #   TEAPORT_BRIDGE_GUILD_ID / TEAPORT_BRIDGE_FOLLOW_USER_ID   bridge guild + followed user
@@ -165,6 +176,7 @@ BRIDGE_SRC="${TEAPORT_BRIDGE_SRC:-}"
 ALLOW_STALE_SOURCE="${TEAPORT_ALLOW_STALE_SOURCE:-0}"
 LICENSE_FILE="${TEAPORT_LICENSE_FILE:-}"   # a license key file to install (--license-file)
 LICENSE_MODE="${TEAPORT_LICENSE_MODE:-}"   # VOX_LICENSE_MODE to write: off, warn or on, or nothing
+INSTALL_AGENT="${TEAPORT_INSTALL_AGENT:-}"   # openclaw: install the agent when there is none (install_agent)
 DRY_RUN=0
 ONLY=""       # --only <component>: "" = the whole appliance
 ROLLBACK=""   # --rollback <component>
@@ -176,6 +188,7 @@ usage_err() { printf '%s (see --help)\n' "$*" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
+    --install-agent) INSTALL_AGENT=openclaw ;;
     --accept-eula) usage_err "--accept-eula needs the license's version: --accept-eula=<version>, the version its title names" ;;
     --accept-eula=*) ACCEPT_EULA="${1#*=}"; [ -n "$ACCEPT_EULA" ] || usage_err "--accept-eula needs the license's version: --accept-eula=<version>" ;;
     --email|--license-id|--license-file)
@@ -213,6 +226,8 @@ if [ -n "$LICENSE_FILE" ]; then
   [ -f "$LICENSE_FILE" ] || usage_err "--license-file: no such file: $LICENSE_FILE"
   LICENSE_FILE="$(CDPATH='' cd -- "$(dirname -- "$LICENSE_FILE")" && pwd -P)/$(basename -- "$LICENSE_FILE")"
 fi
+case "$INSTALL_AGENT" in ''|openclaw) ;; *) usage_err "TEAPORT_INSTALL_AGENT: unknown agent '$INSTALL_AGENT' (supported: openclaw)" ;; esac
+[ -z "$INSTALL_AGENT" ] || [ -z "$ONLY$ROLLBACK" ] || usage_err "--install-agent is part of a full run, not --only or --rollback"
 # The run user's name goes into units, sudoers and polkit rules: a plain login name only.
 case "$RUN_USER" in ''|-*|*[!A-Za-z0-9._-]*) usage_err "TEAPORT_USER: not a plain user name: '$RUN_USER'" ;; esac
 
@@ -2429,6 +2444,154 @@ openclaw_spec() {
   local v; v="$(mget openclaw.version 2>/dev/null || true)"
   if [ -n "$v" ]; then printf 'openclaw@%s\n' "$v"; else printf 'openclaw\n'; fi
 }
+
+# --- installing the agent (--install-agent, teaport#479) ---------------------
+# Without it the installer only finds an agent (detect_agent); a box with none is
+# voice-only. With it, a box with no agent gets the host OpenClaw this release is tested
+# with, set up the way its own unattended onboarding sets it up, before detect_agent looks:
+# from there on the run is the same as on a box where someone installed OpenClaw by hand,
+# and phase_agent wires it (plugin, Talk, gateway unit, linger) and phase_frontdoor puts
+# Caddy and the .local name in front of it. A box that already has an agent is left as it
+# is, so a re-run is still a repair.
+
+# Node.js from NodeSource's apt repo: OpenClaw needs a newer Node than Ubuntu ships
+# (openclaw.node in the manifest, OpenClaw's own engines field). Key and list root's and 0644,
+# as for Caddy (install_caddy_apt): apt reads both as its _apt user.
+NODESOURCE_KEYRING=/usr/share/keyrings/nodesource.gpg
+NODESOURCE_APT_LIST=/etc/apt/sources.list.d/nodesource.list
+# The key's fingerprint, as NodeSource publishes it: a key served with any other is not
+# theirs, and is refused before apt ever trusts it.
+NODESOURCE_KEY_FPR=6F71F525282841EEDAF851B42F59B5F99B1BE0B4
+# OpenClaw's engines.node for openclaw.version (2026.10.5: >=24.16.0 <25 || >=26.1.0), as
+# "low-high" pairs, high exclusive and empty for none: its own start-up check refuses any
+# other Node (onboard exits 1). Look again when openclaw.version moves, as for
+# OPENCLAW_ALLOW_SCRIPTS.
+OPENCLAW_NODE_RANGES="24.16.0-25 26.1.0-"
+# ver_lt <a> <b> — version a sorts before b (sort -V). No head in a pipe: see contains.
+ver_lt() {
+  local first; first="$(printf '%s\n%s\n' "$1" "$2" | sort -V)"
+  [ "$1" != "$2" ] && [ "${first%%$'\n'*}" = "$1" ]
+}
+# node_version — the node on PATH, without its v; empty when there is none.
+node_version() { local v; v="$(node --version 2>/dev/null || true)"; printf '%s' "${v#v}"; }
+# node_fits [version] — the node on PATH (or <version>) is one OpenClaw runs on.
+node_fits() {
+  local v="${1-$(node_version)}" r lo hi
+  case "$v" in ''|*[!0-9.]*) return 1 ;; esac
+  for r in $OPENCLAW_NODE_RANGES; do
+    lo="${r%-*}"; hi="${r#*-}"
+    ver_lt "$v" "$lo" && continue
+    [ -z "$hi" ] || ver_lt "$v" "$hi" || continue
+    return 0
+  done
+  return 1
+}
+# fetch_nodesource_key <out> — NodeSource's repo key, dearmored into <out>, only when it is
+# the one key with NODESOURCE_KEY_FPR. gpg reads it in a throwaway home: nothing is imported.
+fetch_nodesource_key() {
+  local out="$1" gh asc colons line pubs=0 fpr="" want_fpr=""
+  gh="$(mktemp -d)"; asc="$gh/key.asc"
+  if ! curl -q -1sLf 'https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key' -o "$asc"; then
+    rm -rf "$gh"; rm -f "$out"; die "cannot fetch the NodeSource repo key"
+  fi
+  colons="$(GNUPGHOME="$gh" gpg --batch --show-keys --with-colons "$asc" 2>/dev/null || true)"
+  # The primary key's fingerprint is the fpr line right after its pub line (a subkey's
+  # follows its sub line); one pub only, so no second key rides in with it.
+  while IFS= read -r line; do
+    case "$line" in
+      pub:*) pubs=$((pubs + 1)); want_fpr=1 ;;
+      sub:*) want_fpr="" ;;
+      fpr:*) if [ -n "$want_fpr" ]; then fpr="$(printf '%s' "$line" | cut -d: -f10)"; want_fpr=""; fi ;;
+    esac
+  done <<< "$colons"
+  if [ "$pubs" != 1 ] || [ "$fpr" != "$NODESOURCE_KEY_FPR" ]; then
+    rm -rf "$gh"; rm -f "$out"
+    die "the NodeSource repo key is not the expected one (fingerprint ${fpr:-none}, $pubs key(s); expected $NODESOURCE_KEY_FPR): not trusting it"
+  fi
+  GNUPGHOME="$gh" gpg --batch --dearmor < "$asc" > "$out" || { rm -rf "$gh"; rm -f "$out"; die "cannot read the NodeSource repo key"; }
+  rm -rf "$gh"
+}
+install_node_apt() {
+  local want tmp got
+  want="$(mget openclaw.node 2>/dev/null || true)"; want="${want:-24}"
+  case "$want" in ''|*[!0-9]*) die "the manifest's openclaw.node is not a Node.js major version: $(printf '%q' "$want")" ;; esac
+  got="$(node_version)"
+  if node_fits "$got" && have npm; then
+    log "Node.js v$got is here (OpenClaw runs on it: $OPENCLAW_NODE_RANGES)"; return 0
+  fi
+  if [ "$DRY_RUN" = 1 ]; then printf '  [dry-run] add the NodeSource apt repo for Node.js %s.x (key %s, key and list root:root 0644) + apt-get install -y nodejs\n' "$want" "$NODESOURCE_KEY_FPR"; return; fi
+  log "Node.js $want.x from NodeSource (OpenClaw needs it; this box has $(if [ -n "$got" ]; then printf 'Node v%s' "$got"; else printf 'no Node.js'; fi))"
+  # Before phase_sysdeps' update: a fresh box may have no package lists yet.
+  SUDO apt-get update -qq
+  SUDO apt-get install -y ca-certificates curl gnupg
+  if [ ! -f "$NODESOURCE_KEYRING" ]; then
+    tmp="$(mktemp)"
+    fetch_nodesource_key "$tmp"
+    SUDO install -D -m 0644 -o root -g root "$tmp" "$NODESOURCE_KEYRING" || { rm -f "$tmp"; die "cannot install the NodeSource repo key"; }
+    rm -f "$tmp"
+  fi
+  # Written every run: a box moving to a newer openclaw.node needs the list to say so.
+  write_root "$NODESOURCE_APT_LIST" "deb [signed-by=$NODESOURCE_KEYRING] https://deb.nodesource.com/node_$want.x nodistro main" \
+    || die "cannot write the NodeSource repo list"
+  { SUDO chown root:root "$NODESOURCE_KEYRING" "$NODESOURCE_APT_LIST" && SUDO chmod 0644 "$NODESOURCE_KEYRING" "$NODESOURCE_APT_LIST"; } \
+    || die "cannot set $NODESOURCE_KEYRING and $NODESOURCE_APT_LIST to root:root 0644"
+  SUDO apt-get update -qq
+  SUDO apt-get install -y nodejs
+  hash -r
+  got="$(node_version)"
+  if ! node_fits "$got" || ! have npm; then
+    die "Node.js $want.x did not install as OpenClaw needs it (node on PATH: ${got:+v$got}${got:-none}$(have node && printf ' at %s' "$(command -v node)"); OpenClaw runs on $OPENCLAW_NODE_RANGES)"
+  fi
+}
+
+# npm 11 (Node 24's) runs no package's install scripts unless they are allowed, and says so
+# only in a warning: without these OpenClaw installs without its postinstall (its bundled
+# plugins). The packages of openclaw.version that have them, as npm's warning lists them, so
+# none is left to a check that is not there: koffi's (a build from source only where its
+# prebuilt package has no binary; linux arm64 has one) and esbuild's (a check of its binary)
+# are allowed with it. Look again when openclaw.version moves.
+OPENCLAW_ALLOW_SCRIPTS=openclaw,@google/genai,esbuild,koffi,protobufjs
+# install_agent — run before detect_agent when the agent is asked for.
+install_agent() {
+  detect_agent
+  if [ -n "$AGENT_MODE" ]; then
+    log "agent: $AGENT_MODE is already set up here — left as it is"; return 0
+  fi
+  log "agent: installing OpenClaw ($(openclaw_spec)) — --install-agent"
+  install_node_apt
+  # Global, as root: the same `npm install -g` the voice-only hint names, so a box set up
+  # either way looks the same. Kept if already there (detect_openclaw also wants a config).
+  if have openclaw; then
+    log "  openclaw is installed ($(command -v openclaw)); setting it up"
+  else
+    SUDO npm install -g "$(openclaw_spec)" "--allow-scripts=$OPENCLAW_ALLOW_SCRIPTS"
+    if [ "$DRY_RUN" != 1 ]; then have openclaw || die "npm installed $(openclaw_spec), but no openclaw command is on PATH"; fi
+  fi
+  # OpenClaw's own unattended onboarding writes the config, as the run user and into their
+  # home (as_user keeps the caller's HOME, so it is set): the shape `config patch` later
+  # merges into is the one OpenClaw made, never one written here. What each flag is for:
+  #   --auth-choice skip   no model key yet: the owner's key, saved at setup, is shared with
+  #                        OpenClaw by the brain (TEAPORT_AGENT_SHARES_KEY)
+  #   --gateway-bind loopback, --gateway-port   Caddy (phase_frontdoor) is its way in from the LAN
+  #   --secret-input-mode plaintext   gateway.auth.token in openclaw.json, where agent_openclaw
+  #                        reads it for the brain (openclaw_token)
+  #   --skip-daemon        agent_openclaw installs the gateway unit itself, once it is wired
+  #                        (installing it here would start a gateway it then restarts mid
+  #                        startup: see agent_openclaw)
+  #   --skip-health        no gateway yet, so nothing to wait for
+  #   --skip-channels/-skills/-search/-ui/-hooks   the owner's choices, made later
+  [ -f "$RUN_HOME/.openclaw/openclaw.json" ] && { log "  $RUN_HOME/.openclaw/openclaw.json is there; not onboarding again"; return 0; }
+  run env HOME="$RUN_HOME" openclaw onboard --non-interactive --accept-risk --mode local \
+    --auth-choice skip --gateway-bind loopback --gateway-port "$GATEWAY_PORT" \
+    --secret-input-mode plaintext --skip-daemon --skip-health \
+    --skip-channels --skip-skills --skip-search --skip-ui --skip-hooks \
+    || die "openclaw onboard failed (re-run to retry; or set it up by hand: openclaw onboard)"
+  if [ "$DRY_RUN" = 1 ]; then
+    log "  (dry run: nothing was installed, so the rest of this plan is for a voice-only box)"
+  else
+    [ -f "$RUN_HOME/.openclaw/openclaw.json" ] || die "openclaw onboard wrote no $RUN_HOME/.openclaw/openclaw.json"
+  fi
+}
 # check_openclaw_version — the box's OpenClaw (on the host, or in the NemoClaw sandbox)
 # against the release this one is tested with. teaport leans on OpenClaw's own behaviour
 # (the Talk relay's response ownership, the realtime brain, pairing and setup codes), read
@@ -2775,8 +2938,8 @@ phase_agent() {
     openclaw) agent_openclaw ;;
     *)
       log "no agent detected — voice-only install"
-      warn "to add the agent later: install OpenClaw on the host (sudo npm install -g $(openclaw_spec))"
-      warn "or NemoClaw (bash <(curl -fsSL https://www.nvidia.com/nemoclaw.sh)), then re-run this installer"
+      warn "to add the agent later: re-run this installer with --install-agent (it installs OpenClaw: $(openclaw_spec))"
+      warn "or install NemoClaw (bash <(curl -fsSL https://www.nvidia.com/nemoclaw.sh)), then re-run this installer"
       ;;
   esac
 }
@@ -2833,9 +2996,41 @@ plugin_consent_flag() {
   case "$help" in *--accept-capabilities*) printf -- '--accept-capabilities\n' ;; esac
 }
 
+# user_manager — the run user's systemd manager, which the gateway (a user unit) and every
+# systemctl --user below need. Linger first: without it the user manager runs only while
+# the user is logged in, so a headless box would reboot into no gateway and no front door,
+# and enabling it starts the manager now. Then XDG_RUNTIME_DIR, which is how systemctl --user
+# (and `openclaw gateway install`, which calls it) finds that manager: a run with no login
+# session has none -- factory-firstboot is a system unit with User= and no PAM session --
+# and there they fail ("systemctl --user unavailable"), stopping the run before the
+# gateway is installed (#479). A run as root for another user (TEAPORT_USER) talks to
+# root's own manager, as before.
+USER_MANAGER_WAIT_SECS=30
+user_manager() {
+  if ! contains '=yes' "$(loginctl show-user "$RUN_USER" --property=Linger 2>/dev/null || true)"; then
+    log "enabling systemd linger for $RUN_USER (user gateway must survive reboot)"
+    SUDO loginctl enable-linger "$RUN_USER"
+  fi
+  [ "$DRY_RUN" != 1 ] || return 0
+  local uid dir i=0; uid="$(id -u "$RUN_USER")"
+  [ "$(id -u)" = "$uid" ] || return 0
+  dir="/run/user/$uid"
+  # The manager's own socket: up a moment after linger starts user@$uid.service.
+  while [ ! -S "$dir/systemd/private" ] && [ "$i" -lt $((USER_MANAGER_WAIT_SECS * 2)) ]; do
+    sleep 0.5; i=$((i + 1))
+  done
+  [ -S "$dir/systemd/private" ] \
+    || die "no systemd user manager for $RUN_USER after ${USER_MANAGER_WAIT_SECS} s ($dir/systemd/private): the OpenClaw gateway is a user unit (check: systemctl status user@$uid.service)"
+  if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    export XDG_RUNTIME_DIR="$dir"
+    log "  no login session: using $RUN_USER's user manager at $dir"
+  fi
+}
+
 agent_openclaw() {
   resolve_gateway_token
   log "host OpenClaw — installing the plugin + wiring talk.realtime"
+  user_manager
   # Loopback, not the docker bridge: OpenClaw runs on the host, beside the brain.
   local brain_ws="ws://127.0.0.1:${BRAIN_PORT}/talk"
 
@@ -2956,13 +3151,6 @@ JSON
     else
       warn "no gateway.auth.token in openclaw.json — memory recall and OpenClaw tools will be skipped"
     fi
-  fi
-
-  # The gateway is a systemd *user* service, so without linger it does not start until the
-  # user logs in — a headless appliance would reboot into no gateway and no front door.
-  if ! contains '=yes' "$(loginctl show-user "$RUN_USER" --property=Linger 2>/dev/null || true)"; then
-    log "enabling systemd linger for $RUN_USER (user gateway must survive reboot)"
-    SUDO loginctl enable-linger "$RUN_USER"
   fi
 
   log "host OpenClaw wired — verify with: openclaw gateway status"
@@ -4543,7 +4731,7 @@ usage_footer() {
   else
     # Voice-only has no gateway, so no dashboard and no front door to point at.
     printf '  next:    voice-only install — the brain listens on ws://127.0.0.1:%s/talk and nothing fronts it.\n' "$BRAIN_PORT"
-    printf '           install OpenClaw (sudo npm install -g %s) or NemoClaw, then re-run to add Talk.\n' "$(openclaw_spec)"
+    printf '           to add Talk: re-run with --install-agent (installs OpenClaw %s), or install NemoClaw and re-run.\n' "$(openclaw_spec)"
   fi
   cat <<EOF
   ops:     teaport status | teaport doctor | teaport logs [engine|brain]
@@ -4746,7 +4934,8 @@ main() {
   fetch_manifest
   eula_gate
   phase_preflight
-  # Which agent is here (none of the phases before phase_agent installs one), then the
+  if [ "$INSTALL_AGENT" = openclaw ]; then install_agent; fi
+  # Which agent is here (no phase after this installs one: install_agent did, if asked), then the
   # front door's names, and the operator's certificate checked, before anything is
   # installed: phase_agent gives the name to OpenClaw, phase_services writes brain.env.
   # Only an install with an agent has a front door (phase_frontdoor).

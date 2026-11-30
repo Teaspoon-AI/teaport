@@ -70,7 +70,7 @@ You do not need to be root. As a regular user, the installer runs each privilege
 
 ## Command-line flags
 
-The parser exits with status 2 on an unknown argument, a missing value, `--only` together with `--rollback`, a `TEAPORT_LICENSE_MODE` other than `off`, `warn` or `on`, and a `--license-file` that isn't there or that comes with `--only brain` or a rollback. The two component flags also take an equals form, for example `--only=brain`. The component of `--only` must be `brain`, `engine` or `license`, and the component of `--rollback` must be `brain` or `engine`.
+The parser exits with status 2 on an unknown argument, a missing value, `--only` together with `--rollback`, `--install-agent` together with either, a `TEAPORT_LICENSE_MODE` other than `off`, `warn` or `on`, and a `--license-file` that isn't there or that comes with `--only brain` or a rollback. The two component flags also take an equals form, for example `--only=brain`. The component of `--only` must be `brain`, `engine` or `license`, and the component of `--rollback` must be `brain` or `engine`.
 
 <!-- source: install.sh:176-215#9c2a8914 -->
 
@@ -82,6 +82,7 @@ The parser exits with status 2 on an unknown argument, a missing value, `--only`
 | `--only` | `license` | Asks for or renews the engine license key of the installed engine, or installs the one that `--license-file` names. No manifest, no download, no restart: the engine reads a new key at its next connection. See [The engine license key](#the-engine-license-key). |
 | `--rollback` | `brain` | Installs the newest other brain package kept in `/var/cache/teaport`, with the `teaport` command and root helpers that come in it, and keeps the package it replaces. |
 | `--rollback` | `engine` | Puts the newest kept engine back, with the unit it ran under, and keeps the engine it replaces. |
+| `--install-agent` | None | On a device with no agent, installs Node.js 24 from NodeSource and the OpenClaw release the manifest names, and sets up OpenClaw with its own unattended setup before the rest of a full install. A device that already has an agent keeps it. Not with `--only` or `--rollback`. See [Install an agent](/getting-started/installation/#install-an-agent). |
 | `--dry-run` | None | Prints every action, privileged ones included, instead of running it. |
 | `--accept-eula` | The license version | Accepts the engine license without the prompt. The version must be the one the license's title names; a bare `--accept-eula` or another version stops the installer. See [The engine's license](/reference/licenses/#the-engines-license). |
 | `--email` | Your email address | Who accepts the engine license. Without a terminal, `--accept-eula` needs it; on a terminal, the installer asks for it if you leave it out. `--name` is still accepted from older scripts and ignored. |
@@ -109,6 +110,7 @@ The installer honors the overrides in this table; the default applies when the v
 | `TEAPORT_ETC` | `/etc/teaport` | The directory for the non-secret env files. |
 | `TEAPORT_BRAIN_DEB` | None | Install the brain from this `teaport-brain` package file instead of the one the manifest names. |
 | `TEAPORT_PLUGIN_SRC` | None | Install the plugin from this local directory instead of npm. |
+| `TEAPORT_INSTALL_AGENT` | None | `openclaw` does what `--install-agent` does. Any other value stops the installer. |
 | `TEAPORT_ACCEPT_EULA` | None | The engine license version to accept without the prompt, as `--accept-eula`. |
 | `TEAPORT_EMAIL`, `TEAPORT_LICENSE_ID` | None | Who accepts the engine license, as `--email` and `--license-id`. |
 | `TEAPORT_LICENSE_FILE` | None | An engine license key file to install, as `--license-file`. |

@@ -38,14 +38,36 @@ Choose **one** of the two agents. If both are present, the installer uses NemoCl
 
 ### Option A — OpenClaw on the device
 
-OpenClaw runs on Node.js. JetPack 7.2 does not include Node.js. Install Node.js 24 and
-the OpenClaw release this teaport release is tested with, 2026.10.5:
+The installer can install OpenClaw for you. Add `--install-agent` when you
+[install teaport](#install-teaport):
+
+```bash
+./install.sh --install-agent
+```
+
+On a device with no agent, the installer then installs Node.js 24 from NodeSource and the
+OpenClaw release this teaport release is tested with, 2026.10.5. A Node.js that OpenClaw
+runs on stays: 24.16 or later in 24, or 26.1 or later. It sets up OpenClaw for
+your user with OpenClaw's own unattended setup, and continues as if you had installed
+OpenClaw yourself. OpenClaw gets no model key at this step: the key you save during setup
+is shared with it. A device that already has an agent keeps it. The setting
+`TEAPORT_INSTALL_AGENT=openclaw` does the same as the option.
+
+<!-- source: install.sh:153,165,2229-2236#4fd8625e; install.sh:2334#a6f97eca; install.sh:2250#56ffc0a3 -->
+
+To install OpenClaw yourself instead, read the rest of this section. OpenClaw runs on
+Node.js. JetPack 7.2 does not include Node.js. Install Node.js 24.16 or later and the OpenClaw release
+this teaport release is tested with, 2026.10.5:
 
 ```bash
 curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
 sudo apt-get install -y nodejs
-sudo npm install -g openclaw@2026.10.5
+sudo npm install -g openclaw@2026.10.5 --allow-scripts=openclaw,@google/genai,esbuild,koffi,protobufjs
 ```
+
+The npm that comes with Node.js 24 runs a package's install scripts only when
+`--allow-scripts` names the package. Without the option, OpenClaw installs without its
+bundled plugins.
 
 The installer warns when the OpenClaw on the device is another release.
 
@@ -93,7 +115,7 @@ Run NemoClaw as your own user. Do not use `sudo`. The installer looks for `~/.ne
 
 <!-- source: install.sh:2396-2403#ef800633 -->
 
-You can skip both. The installer then finishes in voice-only mode. To add an agent later, install OpenClaw or NemoClaw and run the installer again.
+You can skip both. The installer then finishes in voice-only mode. To add an agent later, run the installer again with `--install-agent`, or install NemoClaw and run the installer again.
 
 <!-- source: install.sh:2772-2780#8627897c -->
 
