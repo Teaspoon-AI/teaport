@@ -194,8 +194,9 @@ def test_a_fresh_install_checks_its_license_file_with_no_etc_teaport():
     # /etc/teaport (phase_services makes it later). It passes, and makes nothing in /etc.
     import shutil
     if not shutil.which("unshare") or subprocess.run(["unshare", "-r", "true"], capture_output=True).returncode:
-        import pytest
-        pytest.skip("no user namespaces here")
+        # This script runs under appliance.run_tests, not pytest: a pytest skip would end it
+        # as a failure. Unavailable is the harness's own skip, the other cases still run.
+        raise appliance.Unavailable("no user namespaces here (unshare -r)")
     tmp = pathlib.Path(tempdir("teaport-fresh-license-"))
     (tmp / "state").mkdir()
     (tmp / "opt/bin").mkdir(parents=True)
