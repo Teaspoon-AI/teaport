@@ -866,3 +866,90 @@ msgstr "Teaport n'a pas pu créer votre identifiant. Réessayez."
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport n'a pas pu créer votre identifiant. Vous pouvez vous connecter maintenant et le créer plus tard dans les Réglages."
 
+# The owner's license (#465): the setup page's step and the Settings card (owner_license.py).
+msgid "Read the license"
+msgstr "Lisez la licence"
+
+msgid "Teaport's speech engine comes with the Teaport Engine License. Read it, then accept it to finish setting up Teaport."
+msgstr "Le moteur vocal de Teaport est fourni avec la Teaport Engine License. Lisez-la, puis acceptez-la pour terminer la configuration de Teaport."
+
+msgid "Your email address"
+msgstr "Votre adresse e-mail"
+
+msgid "Teaspoon AI records who accepted the license, with this address."
+msgstr "Teaspoon AI enregistre, avec cette adresse, qui a accepté la licence."
+
+msgid "I have read the Teaport Engine License and I accept it."
+msgstr "J'ai lu la Teaport Engine License et je l'accepte."
+
+msgid "I accept"
+msgstr "J'accepte"
+
+msgid "Recording your acceptance…"
+msgstr "Enregistrement de votre acceptation…"
+
+msgid "Thank you. Your acceptance of the license is recorded."
+msgstr "Merci. Votre acceptation de la licence est enregistrée."
+
+msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
+msgstr "Merci. Teaport enregistre votre acceptation auprès de Teaspoon AI dès qu'il est en ligne."
+
+msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "Vous lirez et accepterez la Teaport Engine License dans les Réglages une fois Teaport en ligne."
+
+msgid "Tick the box to accept the license."
+msgstr "Cochez la case pour accepter la licence."
+
+msgid "Enter your email address."
+msgstr "Saisissez votre adresse e-mail."
+
+msgid "The license is already accepted on this Teaport."
+msgstr "La licence est déjà acceptée sur ce Teaport."
+
+msgid "Accepting the license isn't available on this Teaport."
+msgstr "L'acceptation de la licence n'est pas disponible sur ce Teaport."
+
+msgid "The license changed while you were reading it. Read it again."
+msgstr "La licence a changé pendant que vous la lisiez. Relisez-la."
+
+msgid "Teaport can't show the license right now. Try again once it's online."
+msgstr "Teaport ne peut pas afficher la licence pour le moment. Réessayez une fois qu'il sera en ligne."
+
+msgid "Teaspoon AI didn't take this acceptance. Read the license again and accept it."
+msgstr "Teaspoon AI n'a pas pris en compte cette acceptation. Relisez la licence et acceptez-la."
+
+msgid "Teaport couldn't record your acceptance. Try again."
+msgstr "Teaport n'a pas pu enregistrer votre acceptation. Réessayez."
+
+msgid "The license is accepted as {email}."
+msgstr "La licence est acceptée au nom de {email}."
+
+msgid "Not you? Read the license and accept it again with your own email address."
+msgstr "Ce n'est pas vous ? Lisez la licence et acceptez-la à nouveau avec votre propre adresse e-mail."
+
+msgid "Accept again"
+msgstr "Accepter à nouveau"
+
+msgid "Accept the license first, then create your login."
+msgstr "Acceptez d'abord la licence, puis créez votre identifiant."
+
+msgid "What will you use Teaport for?"
+msgstr "À quoi servira Teaport ?"
+
+msgid "Personal use"
+msgstr "Usage personnel"
+
+msgid "A business"
+msgstr "Une entreprise"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "Choisissez si Teaport est pour un usage personnel ou pour une entreprise."
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "Teaport enregistre déjà une acceptation. Réessayez dans un instant."
+
+msgid "This Teaport's license link was lost: its license key was linked with a copy of the Teaport's secret. Contact Teaspoon AI support to get it back."
+msgstr "Le lien de licence de ce Teaport a été perdu : sa clé de licence a été liée avec une copie du secret du Teaport. Contactez le support de Teaspoon AI pour le récupérer."
+
+msgid "This Teaport's license link failed. Contact Teaspoon AI support."
+msgstr "Le lien de licence de ce Teaport a échoué. Contactez le support de Teaspoon AI."

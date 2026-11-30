@@ -586,9 +586,198 @@ runs it is the review.
       the key, gets none again (403 `maker_spent`), whatever happens to the key. A box whose key, or any key on it, was revoked gets none until staff
       release that row (`released_at`) before provisioning it again.
   - **After the factory:** the owner's acceptance (teaport#465) writes a receipt
-    `install.sh` takes as its own (`version`, `acceptance_id`), or every engine update
-    asks again. The maker record itself stays in `maker_acceptances`, with its age past
-    `MAKER_MAX_DAYS` soon after; nothing needs to revoke it.
+    `install.sh` takes as its own (`version`, `acceptance_id`, `"method": "setup"`:
+    `brain/teaport_brain/license_accept.py`), or every engine update would ask again. The
+    factory install keeps the license's text in `/var/lib/teaport` (`eula_keep_text`) for
+    the setup page, which has no internet. The maker record itself stays in
+    `maker_acceptances`, with its age past `MAKER_MAX_DAYS` soon after; nothing needs to
+    revoke it.
+    - **What teaport-factory's seal is to do (F1, not built yet):** write
+      `/var/lib/teaport-owner/license-pending` (root's, 0600, in that 0700 directory, beside
+      the login's `pending`): setup is unfinished until it goes. Only while it is there do
+      the license helpers act for the run user; the link helper removes it once the owner's
+      acceptance is linked to the box's key. A box sealed without it never offers the
+      license step. Keep `/etc/teaport/license-link.secret` (root's, 0600) with
+      `license.json`.
+    - **What install.sh is to write (teaport#474 I1, #475, not built yet; today nothing on
+      the box writes either file, and the link helper links nothing until both are there,
+      the marker staying):** the answer to the factory's `POST /api/license {maker_id,
+      device}` is `{payload, signature, link_secret}`. `{payload, signature}` alone is to go
+      to `/etc/teaport/license.json` (the engine's strict parser refuses any other field);
+      `link_secret` (43 base64url characters), with a trailing newline at most, to
+      `/etc/teaport/license-link.secret`, created root:root 0600 before a byte is written
+      (the link helper refuses a file anyone else can read). Only a first issue, or a move
+      to a new maker record, answers a secret: a factory first boot whose answer has none
+      (someone asked with the maker id first, or the key was issued before
+      migrations/0005) is a failed provisioning, to be provisioned again (the move mints a
+      new secret, and unlinks the previous owner), never sealed. A renewal answers none, and
+      leaves the secret file as it is (every link rotates it, and the link helper writes the new one: I1 must never write it but at the first issue or a move). After writing both on a box that already holds an
+      owner's acceptance, I1 is to run `/usr/lib/teaport/license_link.py link` as root (the
+      timer does too, every 15 minutes while the marker is there).
+- **Re-linking an appliance to its owner** (teaport#465, the owner's decision 2026-11-28):
+  an appliance whose linked acceptance is not its owner's (someone accepted the license
+  on it first, and it was linked, or only `sudo` can change it now) is fixed by hand.
+  A Teaport appliance comes with a Commercial License (EULA v2 §3.2), its appliance key;
+  the owner's acceptance is `personal` with no `license_id`, plus `owner_use`; who owns the
+  box is recorded only by the authenticated link (the product owner's decision, 2026-11-29).
+  **Possession of the box outranks any record**, the sales record included: whoever holds
+  the box and its admin login links it, and the license server checks the box's link
+  secret, which only root on that box can read, and which every link rotates: a previous
+  owner's copy links nothing after the real box's next link. Before it, a copy can link
+  first (a contest: "A lost link", below), which the box shows and support recovers.
+  - **The primary path, from the box, with no SQL.** The owner signs in with their login
+    and runs, on the box (`sudo` asks their password):
+
+    ```bash
+    # Read the license, and note its sha256.
+    sudo python3 /usr/lib/teaport/license_accept.py text </dev/null \
+      | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["text"]); print("sha256:", d["sha256"])' | less
+    # Accept it, in place of the acceptance on the box (their own email; personal or business).
+    sudo python3 /usr/lib/teaport/license_accept.py accept <<'EOF'
+    {"email": "owner@example.com", "owner_use": "personal", "eula_sha256": "<the sha256 above>", "replace": true}
+    EOF
+    # Link it: the box's secret is the proof.
+    sudo python3 /usr/lib/teaport/license_link.py link </dev/null
+    ```
+
+    Support needs nothing but to check afterwards, if asked, that the key's
+    `acceptance_id` changed (proof A's first query).
+  - **A lost link, and the recovery code.** Whoever links first wins: a copy of the box's
+    secret, made by someone who had root on it (a previous owner, before a private sale),
+    can link it, and rotates the secret away from the box, whose next link gets 403. The
+    box says so (`license link lost` on its setup page, in Settings and in `teaport
+    status`, and in the journal). Nothing can tell the real box from such a copy, so staff
+    decide who the owner is, and give them a one-time recovery code, which the box presents
+    in place of its secret: it links once, within 24 hours (a lost answer to that link can be
+    asked again until the box confirms its new secret, for at most a day), and the rotation that follows
+    gives the box a fresh secret, so the copy then links nothing.
+    - **A box that never linked** says `license link failed` instead. The box can't tell
+      why, so before anything else, support reads the key's row (`relink_key` below) and
+      checks:
+      - `has_secret` is 0: the key was issued before link secrets, or the
+        factory's first issue lost its answer. Provision the box again, because a move
+        mints a secret.
+      - `device` isn't the box's `tpdev2` (the owner's `voxtral --device-id`): the
+        factory set up the wrong box. Release the key and provision the box again.
+      - Both match: the box's secret file was written wrong, or a copy linked first.
+        This is the lost-link case above.
+    - **Who the owner is (support's judgement, recorded with the request):** the sales
+      record (serial to buyer) for a box sold by Teaspoon AI and not sold on; else a proof
+      of purchase naming the serial; else the claimant's account of the box (when and from
+      whom they bought it, the serial on its label, what its setup showed), weighed against
+      any other claimant's. The holder of a copy can claim all of this too: with two
+      claimants, a documented purchase wins, and the decision and why go into the request's
+      record. When in doubt, release the key instead (`released_at`, "License keys") and
+      provision the box again.
+    - **On the box,** the verified owner, signed in as their login, runs
+      `sudo python3 /usr/lib/teaport/license_link.py link --recovery-code` and types the
+      code at its prompt (never on the command line). Then their acceptance, as above.
+  - **The statements, run by the product owner, never by an agent:** the recovery code, and
+    the fallback link (proof A: the factory's records), only when the box cannot reach the
+    license server. The requester's values are untrusted: each is typed at a `read` prompt
+    (never on a command line) and checked against a strict pattern, and a value that fails
+    ends the step before anything is built; anything that does not fit is done by hand. No
+    free-form text reaches SQL: an acceptance is found by email only when the address is a
+    plain ASCII one with no quote, else by hand, and then by its id. The statements go to a
+    file written by `printf` with the values as arguments (a fixed format): a write runs
+    with `--file`, a SELECT with `--command` given that file's text as one argument. Paste these functions into a bash shell (nothing runs until one is called),
+    then call them in order (worker/test/relink-runbook.test.mjs runs them as written, against
+    a stub of wrangler that answers as wrangler 4.166 does: the query API's rows for a
+    `--command`, the import API's summary for a `--file`):
+
+    <!-- relink-runbook:begin -->
+    ```bash
+    relink_values() {   # the box: its license id and serial, and the current license
+      read -r -p 'license id: ' lid || return 1
+      [[ "$lid" =~ ^[A-Z0-9][A-Z0-9-]{3,39}$ ]] || { echo 'not a license id: stop' >&2; return 1; }
+      read -r -p 'serial: ' serial || return 1
+      [[ "$serial" =~ ^[A-Za-z0-9-]{1,64}$ ]] || { echo 'not a serial: stop' >&2; return 1; }
+      serial_hash="$(printf 'teaport-appliance:%s' "$serial" | sha256sum | cut -d' ' -f1)"
+      curl -fsS https://get.teaspoon.tech/manifest/stable.json > manifest.json || return 1
+      ver="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["engine"]["eula"]["version"])' manifest.json)" || return 1
+      sha="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["engine"]["eula"]["sha256"])' manifest.json)" || return 1
+      [[ "$ver" =~ ^[A-Za-z0-9._-]{1,32}$ && "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo 'bad manifest: stop' >&2; return 1; }
+    }
+    relink_rows() {   # $1: a SELECT's file, through D1's query API (--command): how many rows it finds
+      local out
+      out="$(wrangler d1 execute teaport-gate --remote --json --command "$(cat "$1")")" || return 1
+      printf '%s' "$out" | python3 -I -c 'import json,sys; print(sum(len(r.get("results") or []) for r in json.load(sys.stdin) if isinstance(r, dict)))'
+    }
+    relink_one() {   # $1: a SELECT's file: stop unless it finds exactly one row
+      local n
+      n="$(relink_rows "$1")" || return 1
+      [[ "$n" == 1 ]] || { echo "$1 found $n rows, not 1: stop" >&2; return 1; }
+    }
+    relink_write() {   # $1: a statement's file, through D1's import API (--file), whose answer is
+      # a summary, not the rows it changed: the SELECTs before and after it say what it did
+      wrangler d1 execute teaport-gate --remote --json --file "$1" > /dev/null
+    }
+    relink_maker() {   # the key is that serial's: its maker acceptance, or its first
+      printf "(maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '%s') OR first_maker_id IN (SELECT id FROM maker_acceptances WHERE device_id = '%s'))" "$serial_hash" "$serial_hash"
+    }
+    relink_key() {   # 1. the box's key, a live appliance key of that serial (nothing prints for another box's)
+      relink_values || return 1
+      printf "SELECT license_id, device, acceptance_id, link_recovery_expires, link_secret_hash IS NOT NULL AS has_secret FROM licenses WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s;\n" "$lid" "$(relink_maker)" > key.sql
+      wrangler d1 execute teaport-gate --remote --command "$(cat key.sql)"
+    }
+    relink_find() {   # 2. the owner's acceptances, by a plain email only
+      relink_values || return 1
+      read -r -p 'email: ' email || return 1
+      [[ "$email" =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}$ ]] \
+        || { echo 'not a plain address: find the acceptance by hand, then use its id' >&2; return 1; }
+      printf "SELECT id, created_at, eula_version, owner_use FROM acceptances WHERE lower(email) = lower('%s') AND device_id = '%s' AND revoked_at IS NULL AND eula_version = '%s' AND eula_sha256 = '%s' ORDER BY created_at DESC;\n" "$email" "$serial_hash" "$ver" "$sha" > acc.sql
+      wrangler d1 execute teaport-gate --remote --command "$(cat acc.sql)"
+    }
+    relink_link() {   # 3. the fallback link: the acceptance on the key, checked in the statement itself
+      relink_values || return 1
+      read -r -p 'acceptance id: ' aid || return 1
+      [[ "$aid" =~ ^[A-Za-z0-9_-]{8,64}$ && ! "$aid" =~ ^maker- ]] || { echo 'not an acceptance id: stop' >&2; return 1; }
+      local where
+      where="$(printf "license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s AND EXISTS (SELECT 1 FROM acceptances a WHERE a.id = '%s' AND a.revoked_at IS NULL AND a.eula_version = '%s' AND a.eula_sha256 = '%s')" "$lid" "$(relink_maker)" "$aid" "$ver" "$sha")"
+      printf 'SELECT license_id FROM licenses WHERE %s;\n' "$where" > link-before.sql
+      relink_one link-before.sql || return 1
+      printf "UPDATE licenses SET acceptance_id = '%s' WHERE %s;\n" "$aid" "$where" > link.sql
+      relink_write link.sql || return 1
+      printf "SELECT license_id FROM licenses WHERE license_id = '%s' AND acceptance_id = '%s';\n" "$lid" "$aid" > link-after.sql
+      relink_one link-after.sql
+    }
+    relink_unlink() {   # none of the owner's acceptances on record: unlink, and send the box through setup again
+      relink_values || return 1
+      printf "SELECT license_id FROM licenses WHERE license_id = '%s' AND tier = 'appliance' AND %s;\n" "$lid" "$(relink_maker)" > unlink-before.sql
+      relink_one unlink-before.sql || return 1
+      printf "UPDATE licenses SET acceptance_id = NULL WHERE license_id = '%s' AND tier = 'appliance' AND %s;\n" "$lid" "$(relink_maker)" > unlink.sql
+      relink_write unlink.sql || return 1
+      printf "SELECT license_id FROM licenses WHERE license_id = '%s' AND acceptance_id IS NULL;\n" "$lid" > unlink-after.sql
+      relink_one unlink-after.sql
+    }
+    relink_recovery() {   # a one-time recovery code for the verified owner, for 24 hours
+      relink_values || return 1   # the box's values again, fresh: never what an earlier step left
+      local code code_hash
+      python3 -I -c 'import base64,hashlib,secrets; r=secrets.token_bytes(32); print(base64.urlsafe_b64encode(r).decode().rstrip("=")); print(hashlib.sha256(r).hexdigest())' > code.txt || return 1
+      { read -r code; read -r code_hash; } < code.txt
+      shred -u code.txt 2>/dev/null || rm -f code.txt
+      [[ "$code" =~ ^[A-Za-z0-9_-]{43}$ && "$code_hash" =~ ^[0-9a-f]{64}$ ]] || { echo 'no code: stop' >&2; return 1; }
+      printf "SELECT license_id FROM licenses WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s;\n" "$lid" "$(relink_maker)" > recovery-before.sql
+      relink_one recovery-before.sql || return 1
+      # The end, by the database's own clock: no shell date, nothing to parse wrong.
+      printf "UPDATE licenses SET link_secret_hash = '%s', link_secret_prev_hash = NULL, link_secret_prev_expires = NULL, link_recovery_expires = strftime('%%Y-%%m-%%dT%%H:%%M:%%SZ', 'now', '+24 hours') WHERE license_id = '%s' AND tier = 'appliance' AND revoked_at IS NULL AND released_at IS NULL AND %s;\n" "$code_hash" "$lid" "$(relink_maker)" > recovery.sql
+      relink_write recovery.sql || return 1
+      # The code only once the key holds it: its hash, an end, and no handover left.
+      printf "SELECT license_id FROM licenses WHERE license_id = '%s' AND link_secret_hash = '%s' AND link_recovery_expires IS NOT NULL AND link_secret_prev_hash IS NULL AND link_secret_prev_expires IS NULL;\n" "$lid" "$code_hash" > recovery-after.sql
+      relink_one recovery-after.sql || return 1
+      echo "give the verified owner this code, by a channel of theirs, never in the request's thread: $code"
+    }
+    ```
+    <!-- relink-runbook:end -->
+
+    For the fallback link, `relink_key`, `relink_find` and `relink_link`; for a lost link,
+    `relink_key` then `relink_recovery` (each step reads the box's values again, fresh). Every write
+    is checked by SELECTs through D1's query API: one before it must find exactly the row
+    it is for, one after it must find that row holding what it wrote (wrangler's answer to a
+    `--file` run is the import API's summary, with no rows changed in it), and the code is
+    shown only then. A box whose maker acceptances are gone (retention)
+    has none of these: it is linked from the box, once it can reach the license server, or
+    released and provisioned again.
 - **`LICENSE_SIGNING_KEY`** is the online license key, `prod-online-2026-12`
   (teaport#474): `POST /api/license` signs the engine's personal and appliance license
   keys with it (an SSH signature, namespace `teaport-license`). Commercial keys are never

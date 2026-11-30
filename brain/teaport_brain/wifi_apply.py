@@ -67,6 +67,18 @@ WIFI_TYPE = "802-11-wireless"
 # profile of these takes a new password, and gets its old one back if that fails.
 PSK_KINDS = ("wpa-psk", "sae")
 SETUP_UNIT = "teaport-wifi-setup.service"
+# The engine's license files (teaport#474 F1): nothing here writes, renames or removes them,
+# whatever a path above comes to name. The same tuple in every root helper the run user
+# reaches (license_link.PROTECTED is the one list; tests hold the copies to it).
+PROTECTED = ("/etc/teaport/license.json", "/etc/teaport/license-revocations.json",
+             "/etc/teaport/license-link.secret")
+
+
+def protected(path: str) -> bool:
+    """`path` is one of PROTECTED, by name or through a link."""
+    return os.path.abspath(path) in PROTECTED or os.path.realpath(path) in PROTECTED
+
+
 CREATED_PATH = "/run/teaport-wifi-apply/created"
 LOCK_PATH = "/run/teaport-wifi-apply/lock"
 # How long a change waits for the one before it. Setup and the config page never change
@@ -353,6 +365,8 @@ class Created:
         if self.path is None:
             self._mem = uuids
             return
+        if protected(self.path) or protected(self.path + ".tmp"):
+            raise Refused(f"{self.path} is the engine's license, which this helper never writes")
         os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
         tmp = self.path + ".tmp"
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w") as f:
@@ -473,6 +487,8 @@ class _Busy(Exception):
 def _lock(path: str = LOCK_PATH, wait: float = LOCK_WAIT_SECS) -> int:
     """An exclusive lock on root's own file, held until the process exits; _Busy when the
     change before this one holds it longer than `wait`."""
+    if protected(path):
+        raise Refused(f"{path} is the engine's license, which this helper never writes")
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     deadline = time.monotonic() + wait

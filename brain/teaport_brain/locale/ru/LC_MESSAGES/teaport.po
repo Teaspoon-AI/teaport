@@ -869,3 +869,90 @@ msgstr "Teaport не удалось создать учётную запись. 
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport не удалось создать учётную запись. Можно подключиться сейчас и создать её позже в Настройках."
 
+# The owner's license (#465): the setup page's step and the Settings card (owner_license.py).
+msgid "Read the license"
+msgstr "Прочитайте лицензию"
+
+msgid "Teaport's speech engine comes with the Teaport Engine License. Read it, then accept it to finish setting up Teaport."
+msgstr "Речевой движок Teaport поставляется с лицензией Teaport Engine License. Прочитайте её и примите, чтобы завершить настройку Teaport."
+
+msgid "Your email address"
+msgstr "Ваш адрес электронной почты"
+
+msgid "Teaspoon AI records who accepted the license, with this address."
+msgstr "Teaspoon AI записывает, кто принял лицензию, вместе с этим адресом."
+
+msgid "I have read the Teaport Engine License and I accept it."
+msgstr "Лицензия Teaport Engine License прочитана, и я её принимаю."
+
+msgid "I accept"
+msgstr "Я принимаю"
+
+msgid "Recording your acceptance…"
+msgstr "Записываем ваше согласие…"
+
+msgid "Thank you. Your acceptance of the license is recorded."
+msgstr "Спасибо. Ваше согласие с лицензией записано."
+
+msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
+msgstr "Спасибо. Teaport передаст ваше согласие в Teaspoon AI, как только будет в сети."
+
+msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "Вы прочитаете и примете Teaport Engine License в Настройках, когда Teaport будет в сети."
+
+msgid "Tick the box to accept the license."
+msgstr "Отметьте флажок, чтобы принять лицензию."
+
+msgid "Enter your email address."
+msgstr "Введите адрес электронной почты."
+
+msgid "The license is already accepted on this Teaport."
+msgstr "Лицензия на этом Teaport уже принята."
+
+msgid "Accepting the license isn't available on this Teaport."
+msgstr "Принять лицензию на этом Teaport нельзя."
+
+msgid "The license changed while you were reading it. Read it again."
+msgstr "Лицензия изменилась, пока вы её читали. Прочитайте её ещё раз."
+
+msgid "Teaport can't show the license right now. Try again once it's online."
+msgstr "Teaport сейчас не может показать лицензию. Попробуйте ещё раз, когда он будет в сети."
+
+msgid "Teaspoon AI didn't take this acceptance. Read the license again and accept it."
+msgstr "Teaspoon AI не приняла это согласие. Прочитайте лицензию ещё раз и примите её."
+
+msgid "Teaport couldn't record your acceptance. Try again."
+msgstr "Teaport не удалось записать ваше согласие. Попробуйте ещё раз."
+
+msgid "The license is accepted as {email}."
+msgstr "Лицензия принята как {email}."
+
+msgid "Not you? Read the license and accept it again with your own email address."
+msgstr "Это не вы? Прочитайте лицензию и примите её ещё раз со своим адресом электронной почты."
+
+msgid "Accept again"
+msgstr "Принять ещё раз"
+
+msgid "Accept the license first, then create your login."
+msgstr "Сначала примите лицензию, затем создайте учётную запись."
+
+msgid "What will you use Teaport for?"
+msgstr "Для чего вы будете использовать Teaport?"
+
+msgid "Personal use"
+msgstr "Личное использование"
+
+msgid "A business"
+msgstr "Компания"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "Выберите, для личного использования Teaport или для компании."
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "Teaport уже записывает согласие. Попробуйте ещё раз через минуту."
+
+msgid "This Teaport's license link was lost: its license key was linked with a copy of the Teaport's secret. Contact Teaspoon AI support to get it back."
+msgstr "Привязка лицензии этого Teaport потеряна: его лицензионный ключ привязали с копией секрета Teaport. Обратитесь в поддержку Teaspoon AI, чтобы вернуть её."
+
+msgid "This Teaport's license link failed. Contact Teaspoon AI support."
+msgstr "Не удалось привязать лицензию этого Teaport. Обратитесь в поддержку Teaspoon AI."

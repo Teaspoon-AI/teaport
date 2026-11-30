@@ -1,0 +1,17 @@
+# teaport-license-owner.timer -- runs teaport-license-owner.service a couple of minutes after
+# boot, then every 15 minutes (#465): the retry of an acceptance queued offline, or of a link
+# that failed (the license server busy, a network with no internet). A timer, not a hook on
+# NetworkManager's events: a request can fail for a while after the box is online, and a
+# timer is the retry whatever brought it online (license_accept.py says more). Enabled by
+# the package itself (its link in timers.target.wants), on every box: the service's
+# conditions keep it from running where there is nothing to do.
+[Unit]
+Description=teaport: retry the owner's license acceptance and its link (#465)
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=15min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

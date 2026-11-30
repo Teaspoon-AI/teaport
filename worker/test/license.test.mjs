@@ -10,7 +10,8 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import worker, { LICENSE_SQL, PERSONAL_DAYS, PERSONAL_DEVICES, expire, resetCache } from "../src/index.js";
+import { createHash } from "node:crypto";
+import worker, { LICENSE_SQL, LINK_SECRET_BYTES, PERSONAL_DAYS, PERSONAL_DEVICES, PREV_SECS, expire, resetCache } from "../src/index.js";
 import { armor, jcs, parsePubkeyLine, parseSshsig, pubkeyBlob, signedData, sshsigBlob } from "../src/sshsig.js";
 import { MIGRATIONS, SHA, bucket, d1, manifest } from "./fakes.mjs";
 
@@ -74,12 +75,16 @@ async function maker(serial = "cd".repeat(32)) {   // serial: the record's devic
   return (await res.json()).acceptance_id;
 }
 
-// A 200 license.json, its signature checked: {payload, signature, blob}.
+// A 200 license.json, its signature checked: {payload, signature}, and link_secret beside
+// them when the answer has one (an appliance key's first issue, or a move).
 async function issued(body, key = KEY) {
   const res = await ask(body);
   assert.equal(res.status, 200, await res.clone().text());
   const doc = await res.json();
-  assert.deepEqual(Object.keys(doc).sort(), ["payload", "signature"]);
+  const keys = Object.keys(doc).sort();
+  assert.ok(JSON.stringify(keys) === '["payload","signature"]' || JSON.stringify(keys) === '["link_secret","payload","signature"]',
+            JSON.stringify(keys));
+  if ("link_secret" in doc) assert.match(doc.link_secret, /^[A-Za-z0-9_-]{43}$/);
   await assertSigned(doc, key);
   return doc;
 }
@@ -457,9 +462,10 @@ test("an appliance key: with the maker id, no expiry, recorded against the maker
 
 test("one appliance key per maker acceptance: the same device gets it again, another is refused", async () => {
   const maker_id = await maker();
-  const first = await issued({ maker_id, device: dev(7) });
+  const { link_secret, ...first } = await issued({ maker_id, device: dev(7) });
+  assert.ok(link_secret, "the first issue answers a link secret");
   const again = await issued({ maker_id, device: dev(7) });
-  assert.deepEqual(again, first, "the same terms, signed again (Ed25519 is deterministic)");
+  assert.deepEqual(again, first, "the same terms, signed again (Ed25519 is deterministic), and no link secret");
   const b = await err(await ask({ maker_id, device: dev(8) }), 403, "maker_device");
   assert.match(b.message, /stefano@teaspoon\.tech/);
   // Asked at once, still one: the unique index holds it.
@@ -761,7 +767,8 @@ test("the rate limit covers /api/license, before anything is read", async () => 
 
 test("migration 0004 only adds: the tables before it keep their columns, and the Worker before it its statements", () => {
   const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort();
-  assert.deepEqual(files.slice(0, 4), ["0001_acceptances.sql", "0002_drop_acceptance_name.sql", "0003_factory.sql", "0004_licenses.sql"]);
+  assert.deepEqual(files.slice(0, 5), ["0001_acceptances.sql", "0002_drop_acceptance_name.sql", "0003_factory.sql", "0004_licenses.sql",
+                                       "0005_license_link.sql"]);
   const db = new DatabaseSync(":memory:");
   for (const f of files.slice(0, 3)) db.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
   const shape = () => ["acceptances", "downloads", "maker_acceptances"].map((t) => db.prepare(`PRAGMA table_info(${t})`).all());
@@ -792,9 +799,9 @@ test("the cap's statements, as the Worker runs them, start from the email index 
   for (let i = 0; i < 500; i++) { ins.run(`acc${i}xxxxx`, `p${i}@example.com`); key.run(`TPL-${i}000`, dev(i % 250), `acc${i}xxxxx`); }
   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'sqlite_stat1'").get().n, 0);
   const args = { counted: ["acc1xxxxx", 0, dev(1)], held: ["acc1xxxxx", dev(1)], revoked: [dev(1)],
-                 applianceInsert: ["TPL-NEWA", dev(1), KID, 1, 0, "maker-x", "x"], resign: ["TPL-1000", KID, "x", dev(1)],
-                 applianceMove: ["maker-x", KID, "x", dev(1)], applianceHeld: ["maker-x", dev(1)],
-                 spent: ["maker-x"],
+                 applianceInsert: ["TPL-NEWA", dev(1), KID, 1, 0, "maker-x", "x", "h"], resign: ["TPL-1000", KID, "x", dev(1)],
+                 applianceMove: ["maker-x", KID, "x", dev(1), "h"], applianceHeld: ["maker-x", dev(1)],
+                 spent: ["maker-x"], link: ["TPL-1000", "acc1xxxxx", dev(1), "h"],
                  insert: ["TPL-NEW0", dev(1), KID, 1, 0, 1, "acc1xxxxx", "x", 3],
                  renew: ["TPL-1000", "acc1xxxxx", 0, 1, 1, KID, "x", dev(1), 3] };
   assert.deepEqual(Object.keys(LICENSE_SQL).sort(), Object.keys(args).sort());
@@ -804,7 +811,7 @@ test("the cap's statements, as the Worker runs them, start from the email index 
     assert.ok(!plan.some((d) => /^SCAN (l|licenses)\b/.test(d)), `${name} reads every key:\n${text}`);
     assert.ok(!plan.some((d) => /^SCAN a\b/.test(d)), `${name} reads every acceptance:\n${text}`);
     assert.ok(!plan.some((d) => /^SCAN d\b/.test(d)), `${name} reads every key:\n${text}`);
-    if (!["revoked", "applianceInsert", "resign", "applianceMove", "applianceHeld", "spent"].includes(name)) {
+    if (!["revoked", "applianceInsert", "resign", "applianceMove", "applianceHeld", "spent", "link"].includes(name)) {
       assert.match(text, /SEARCH a USING INDEX acceptances_email_norm/, name);
       assert.match(text, /SEARCH l USING INDEX licenses_acceptance/, name);
     }
@@ -833,4 +840,579 @@ test("the retention cron deletes a personal key's row once it has been expired R
   assert.deepEqual(rows().map((r) => r.tier), ["appliance"]);
   await expire(env, now + 100 * 365 * 86400);
   assert.deepEqual(rows().map((r) => r.tier), ["appliance"]);
+});
+
+// --- the link secret and POST /api/license/link (teaport#465) --------------------------------
+
+const sha256hex = (b64u) => createHash("sha256").update(Buffer.from(b64u, "base64url")).digest("hex");
+const linkCall = (body) => call("POST", "/api/license/link", { body });
+const otherSecret = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+const row = (license_id) => ({ ...env.DB.db.prepare("SELECT * FROM licenses WHERE license_id = ?").get(license_id) });
+
+// A factory box: its maker acceptance and appliance key, {license_id, device, link_secret}.
+async function applianceBox(device = dev(7), serial = "cd".repeat(32)) {
+  const doc = await issued({ maker_id: await maker(serial), device });
+  return { license_id: doc.payload.license_id, device, link_secret: doc.link_secret };
+}
+
+async function linked(body) {
+  const res = await linkCall(body);
+  assert.equal(res.status, 200, await res.clone().text());
+  return res.json();
+}
+
+test("an appliance key's first issue answers a link secret, kept only as its SHA-256; asked again or renewed, none", async () => {
+  const maker_id = await maker();
+  const first = await issued({ maker_id, device: dev(7) });
+  assert.equal(Buffer.from(first.link_secret, "base64url").length, LINK_SECRET_BYTES);
+  assert.equal(LINK_SECRET_BYTES, 32);
+  const r = row(first.payload.license_id);
+  assert.equal(r.link_secret_hash, sha256hex(first.link_secret));
+  assert.ok(!Object.values(r).includes(first.link_secret), "the secret itself is in no column");
+  assert.ok(!JSON.stringify(env.DB.db.prepare("SELECT * FROM license_makers").all()).includes(first.link_secret));
+  // The same record again, and a renewal: the key, no secret, and the hash unchanged.
+  assert.ok(!("link_secret" in await issued({ maker_id, device: dev(7) })));
+  assert.ok(!("link_secret" in await issued({ license_id: first.payload.license_id, device: dev(7) })));
+  assert.equal(row(first.payload.license_id).link_secret_hash, r.link_secret_hash);
+  // Personal keys have none.
+  const p = await issued({ acceptance_id: await accepted(), device: dev(1) });
+  assert.ok(!("link_secret" in p));
+  assert.equal(row(p.payload.license_id).link_secret_hash, null);
+  // Two boxes, two secrets.
+  const other = await applianceBox(dev(8), "ee".repeat(32));
+  assert.notEqual(other.link_secret, first.link_secret);
+});
+
+test("a link records the owner's acceptance against the appliance key; the same one again changes nothing; another moves it", async () => {
+  const box = await applianceBox();
+  const ada = await accepted();
+  const { link_secret: next, ...first } = await linked({ acceptance_id: ada, ...box });
+  assert.deepEqual(first, { license_id: box.license_id, linked: true, changed: true });
+  assert.match(next, /^[A-Za-z0-9_-]{43}$/, "a new secret: every link rotates it");
+  assert.equal(row(box.license_id).acceptance_id, ada);
+  // The same acceptance again (here with the old secret: its handover is still pending)
+  // changes no link.
+  const { link_secret: _again, ...second } = await linked({ acceptance_id: ada, ...box });
+  assert.deepEqual(second, { license_id: box.license_id, linked: true, changed: false });
+  assert.equal(row(box.license_id).acceptance_id, ada);
+  // A resale: the new owner's acceptance replaces the old link.
+  const grace = await accepted({ email: "grace@example.com" });
+  assert.equal((await linked({ acceptance_id: grace, ...box })).changed, true);
+  assert.equal(row(box.license_id).acceptance_id, grace);
+  // The key's terms and its other records are untouched, and it still renews.
+  const r = row(box.license_id);
+  assert.deepEqual([r.tier, r.device, r.revoked_at, r.released_at, r.expires_at], ["appliance", box.device, null, null, null]);
+  await issued({ license_id: box.license_id, device: box.device });
+});
+
+test("a link with only the public values, or a wrong secret, gets 403 and writes nothing", async () => {
+  const box = await applianceBox();
+  const other = await applianceBox(dev(8), "ee".repeat(32));
+  const acceptance_id = await accepted({ email: "mallory@example.com" });
+  const before = JSON.stringify(rows());
+  const { link_secret, ...pub } = box;
+  for (const secret of [undefined, null, "", 12345, otherSecret(), other.link_secret, link_secret.slice(0, 42),
+                        `${link_secret}A`, link_secret.replace(/^./, (c) => (c === "A" ? "B" : "A")), "!".repeat(43),
+                        Buffer.from(link_secret, "base64url").toString("hex"), sha256hex(link_secret)]) {
+    const body = { acceptance_id, ...pub, ...(secret === undefined ? {} : { link_secret: secret }) };
+    const b = await err(await linkCall(body), 403, "bad_link_secret");
+    assert.match(b.message, /stefano@teaspoon\.tech/);
+  }
+  // The secret is checked before the acceptance: a request without it learns nothing of it.
+  await err(await linkCall({ ...pub, acceptance_id: "nosuchacceptance" }), 403, "bad_link_secret");
+  assert.equal(JSON.stringify(rows()), before);
+  await linked({ acceptance_id, ...box });   // the box itself can
+});
+
+test("a box provisioned again gets a new link secret: the old one gets 403 after the move, the new one links", async () => {
+  const [m1, m2] = await makers(3600, 60);
+  const first = await issued({ maker_id: m1, device: dev(7) });
+  const ada = await accepted();
+  const box = { license_id: first.payload.license_id, device: dev(7) };
+  await linked({ acceptance_id: ada, ...box, link_secret: first.link_secret });
+  const moved = await issued({ maker_id: m2, device: dev(7) });
+  assert.equal(moved.payload.license_id, box.license_id, "the same key");
+  assert.notEqual(moved.link_secret, first.link_secret);
+  assert.equal(row(box.license_id).link_secret_hash, sha256hex(moved.link_secret));
+  // The box's previous life's secret links nothing now, not even to its old owner.
+  const grace = await accepted({ email: "grace@example.com" });
+  await err(await linkCall({ acceptance_id: grace, ...box, link_secret: first.link_secret }), 403, "bad_link_secret");
+  await err(await linkCall({ acceptance_id: ada, ...box, link_secret: first.link_secret }), 403, "bad_link_secret");
+  assert.equal(row(box.license_id).acceptance_id, null, "the move unlinked the previous owner");
+  assert.equal((await linked({ acceptance_id: grace, ...box, link_secret: moved.link_secret })).changed, true);
+  assert.equal(row(box.license_id).acceptance_id, grace);
+  // The older record asking again gets no secret (it gets no key at all).
+  await err(await ask({ maker_id: m1, device: dev(7) }), 409, "maker_superseded");
+});
+
+test("the acceptance the box's setup sends (license_accept.py send(), the fixture) is taken, and links", async () => {
+  // The exact body send() builds, which brain/tests/test_license_accept.py holds to the same
+  // fixture: method tty (acceptances.method's CHECK takes tty or flag), installer "setup:" and
+  // the brain's revision, the appliance serial's hash as device_id, personal use and no
+  // license_id (the box's key is linked by the link alone, never by a field anyone can send).
+  const body = JSON.parse(readFileSync(new URL("./fixtures/setup-accept.json", import.meta.url), "utf8"));
+  env.PUBLIC.objects.set("manifest/stable.json", manifest(body.eula_version, body.eula_sha256));
+  resetCache();
+  const res = await call("POST", "/api/accept", { body });
+  assert.equal(res.status, 200, await res.clone().text());
+  const { acceptance_id } = await res.json();
+  const a = { ...env.DB.db.prepare("SELECT method, installer, use_type, license_id, device_id, eula_version FROM acceptances WHERE id = ?").get(acceptance_id) };
+  assert.deepEqual(a, { method: "tty", installer: body.installer, use_type: "personal", license_id: null,
+                        device_id: body.device_id, eula_version: body.eula_version });
+  assert.equal(ownerUse(acceptance_id).owner_use, body.owner_use);
+  assert.ok(["personal", "business"].includes(body.owner_use));
+  const box = await applianceBox();
+  assert.equal((await linked({ acceptance_id, ...box })).changed, true);
+});
+
+test("a move to a newer maker record unlinks the previous owner; the next owner links", async () => {
+  const [m1, m2] = await makers(3600, 60);
+  const first = await issued({ maker_id: m1, device: dev(7) });
+  const box = { license_id: first.payload.license_id, device: dev(7) };
+  const ada = await accepted();
+  await linked({ acceptance_id: ada, ...box, link_secret: first.link_secret });
+  assert.equal(row(box.license_id).acceptance_id, ada);
+  const moved = await issued({ maker_id: m2, device: dev(7) });
+  assert.equal(row(box.license_id).acceptance_id, null);
+  // A repeat of the same record (no move) leaves a link alone.
+  const grace = await accepted({ email: "grace@example.com" });
+  await linked({ acceptance_id: grace, ...box, link_secret: moved.link_secret });
+  await issued({ maker_id: m2, device: dev(7) });
+  await issued({ license_id: box.license_id, device: dev(7) });
+  assert.equal(row(box.license_id).acceptance_id, grace);
+});
+
+test("the acceptance must be on record, not revoked, and of the current license", async () => {
+  const box = await applianceBox();
+  const acceptance_id = await accepted();
+  const before = JSON.stringify(rows());
+  await err(await linkCall({ ...box, acceptance_id: "nosuchacceptance0" }), 404, "unknown_acceptance");
+  await err(await linkCall({ ...box, acceptance_id: `maker-${"x".repeat(24)}` }), 400, "bad_request");
+  env.PUBLIC.objects.set("manifest/stable.json", manifest("2.0", "d".repeat(64)));
+  resetCache();
+  const b = await err(await linkCall({ ...box, acceptance_id }), 409, "eula_changed");
+  assert.deepEqual([b.eula_version, b.eula_sha256], ["2.0", "d".repeat(64)]);
+  env.PUBLIC.objects.set("manifest/stable.json", manifest());
+  resetCache();
+  env.DB.db.prepare("UPDATE acceptances SET revoked_at = 'now'").run();
+  await err(await linkCall({ ...box, acceptance_id }), 403, "revoked");
+  assert.equal(JSON.stringify(rows()), before);
+  // A licensed acceptance (the appliance's own license id) links like any other.
+  const licensed = await accepted({ use: "licensed", license_id: box.license_id });
+  assert.equal((await linked({ ...box, acceptance_id: licensed })).changed, true);
+});
+
+test("the key must be an unrevoked, unreleased appliance key, on that device, with a secret", async () => {
+  const box = await applianceBox();
+  const acceptance_id = await accepted();
+  // Before the secret is proven, every failure is the same answer: no oracle for the key's
+  // records (an unknown key, another tier, another device), with the right secret or without.
+  const personal = (await issued({ acceptance_id, device: dev(1) })).payload;
+  const { link_secret, ...pub } = box;
+  const same = [];
+  for (const body of [{ acceptance_id, ...box, device: dev(8) }, { acceptance_id, ...pub, device: dev(8) },
+                      { acceptance_id, ...box, license_id: "TPL-NOSUCHLICENSE0000" }, { acceptance_id, ...pub, license_id: "TPL-NOSUCHLICENSE0000" },
+                      { acceptance_id, license_id: personal.license_id, device: dev(1), link_secret },
+                      { acceptance_id, license_id: personal.license_id, device: dev(1) }, { acceptance_id, ...pub }]) {
+    const res = await linkCall(body);
+    same.push([res.status, await res.text()]);
+  }
+  assert.equal(new Set(same.map((x) => JSON.stringify(x))).size, 1, JSON.stringify(same));
+  assert.equal(same[0][0], 403);
+  assert.equal(JSON.parse(same[0][1]).error, "bad_link_secret");
+  env.DB.db.prepare("UPDATE licenses SET revoked_at = 'now' WHERE license_id = ?").run(box.license_id);
+  await err(await linkCall({ acceptance_id, ...box }), 403, "revoked");
+  env.DB.db.prepare("UPDATE licenses SET revoked_at = NULL, released_at = 'now' WHERE license_id = ?").run(box.license_id);
+  await err(await linkCall({ acceptance_id, ...box }), 403, "released");
+  // A key issued before migration 0005 has no secret: it links only by hand.
+  env.DB.db.prepare("UPDATE licenses SET released_at = NULL, link_secret_hash = NULL WHERE license_id = ?").run(box.license_id);
+  await err(await linkCall({ acceptance_id, ...box }), 403, "bad_link_secret");
+  assert.equal(row(box.license_id).acceptance_id, null);
+  for (const bad of [{}, { ...box }, { acceptance_id, ...box, license_id: "tpl-lower" }, { acceptance_id, ...box, device: "ab".repeat(16) },
+                     { acceptance_id: 12345678, license_id: box.license_id, device: box.device, link_secret: box.link_secret },
+                     { acceptance_id: "short", ...box }]) {
+    await err(await linkCall(bad), 400, "bad_request");
+  }
+  assert.equal((await call("GET", "/api/license/link")).status, 405);
+});
+
+test("a move between the check and the write leaves the key unlinked: its secret is no longer the box's", async () => {
+  const [m1, m2] = await makers(3600, 60);
+  const first = await issued({ maker_id: m1, device: dev(7) });
+  const box = { license_id: first.payload.license_id, device: dev(7), link_secret: first.link_secret };
+  const acceptance_id = await accepted();
+  const real = env.DB;
+  let moved = null;
+  env.DB = { db: real.db, prepare(sql) {
+    // The box provisioned again while the link is under way: just before its write.
+    if (sql === LICENSE_SQL.link && !moved) {
+      moved = "pending";
+      return { bind(...a) { this.a = a; return this; },
+               async run() { env.DB = real; moved = await issued({ maker_id: m2, device: dev(7) }); env.DB = wrapper; return real.prepare(sql).bind(...this.a).run(); } };
+    }
+    return real.prepare(sql);
+  } };
+  const wrapper = env.DB;
+  await err(await linkCall({ acceptance_id, ...box }), 403, "bad_link_secret");
+  env.DB = real;
+  assert.equal(row(box.license_id).acceptance_id, null);
+  assert.equal((await linked({ acceptance_id, ...box, link_secret: moved.link_secret })).changed, true);
+});
+
+test("the rate limit covers /api/license/link, before anything is read; the Worker logs nothing", async () => {
+  const box = await applianceBox();
+  const acceptance_id = await accepted();
+  const logged = [];
+  const saved = {};
+  for (const k of ["log", "info", "warn", "error", "debug"]) { saved[k] = console[k]; console[k] = (...a) => logged.push(a); }
+  try {
+    await linked({ acceptance_id, ...box });
+    await err(await linkCall({ acceptance_id, ...box, link_secret: otherSecret() }), 403, "bad_link_secret");
+  } finally {
+    Object.assign(console, saved);
+  }
+  assert.deepEqual(logged, []);
+  env.ACCEPT_LIMIT = { async limit() { return { success: false }; } };
+  const touched = [];
+  env.DB = { prepare(sql) { touched.push(sql); throw new Error("D1 read after the rate limit"); } };
+  const request = new Request("https://get.teaspoon.tech/api/license/link", {
+    method: "POST", headers: { "cf-connecting-ip": "203.0.113.7" }, body: JSON.stringify({ acceptance_id, ...box }) });
+  await err(await worker.fetch(request, env, ctx), 429, "rate_limited");
+  assert.equal(request.bodyUsed, false);
+  assert.deepEqual(touched, []);
+});
+
+test("migration 0005 only adds licenses.link_secret_hash: the tables keep their columns, and the Worker before it its statements", () => {
+  const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort();
+  const db = new DatabaseSync(":memory:");
+  for (const f of files.slice(0, 4)) db.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
+  const shape = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => ({ ...c }));
+  const tables = ["acceptances", "downloads", "maker_acceptances", "licenses", "license_makers"];
+  const old = Object.fromEntries(tables.map((t) => [t, shape(t)]));
+  db.exec(readFileSync(new URL(files[4], MIGRATIONS), "utf8"));
+  for (const t of tables.filter((x) => x !== "licenses")) assert.deepEqual(shape(t), old[t], t);
+  const now = shape("licenses");
+  assert.deepEqual(now.slice(0, -4), old.licenses);
+  assert.deepEqual(now.slice(-4).map((c) => [c.name, c.type, c.notnull, c.dflt_value]),
+                   [["link_secret_hash", "TEXT", 0, null], ["link_secret_prev_hash", "TEXT", 0, null],
+                    ["link_recovery_expires", "TEXT", 0, null], ["link_secret_prev_expires", "TEXT", 0, null]]);
+  // The Worker before it: an appliance key written without the column, and moved.
+  db.prepare(`INSERT INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, first_maker_id, created_at, signed_at)
+              VALUES ('TPL-A', 'appliance', 'tpdev2-x', 'k', 1, 0, 'm', 'm', 'x', 'x')`).run();
+  db.prepare("UPDATE licenses SET maker_id = 'n' WHERE license_id = 'TPL-A'").run();
+  assert.equal(db.prepare("SELECT link_secret_hash FROM licenses").get().link_secret_hash, null);
+});
+
+// --- what a box's owner uses it for (migrations/0006, teaport#465) ---------------------------
+
+const ownerUse = (id) => env.DB.db.prepare("SELECT use_type, license_id, owner_use FROM acceptances WHERE id = ?").get(id);
+
+test("a setup's acceptance says personal or business, with personal use and no license id", async () => {
+  for (const choice of ["personal", "business"]) {
+    const id = await accepted({ installer: "setup:git:0123abcd", owner_use: choice });
+    assert.deepEqual({ ...ownerUse(id) }, { use_type: "personal", license_id: null, owner_use: choice });
+  }
+  // The installer's acceptances leave it empty.
+  assert.deepEqual({ ...ownerUse(await accepted()) }, { use_type: "personal", license_id: null, owner_use: null });
+  const before = env.DB.db.prepare("SELECT count(*) AS n FROM acceptances").get().n;
+  for (const bad of [{ owner_use: "commercial" }, { owner_use: "" }, { owner_use: 1 },
+                     { owner_use: "business", use: "licensed", license_id: "TS-2026-0042" },
+                     { owner_use: "business", license_id: "TPL-0123456789ABCDEFGHJK" },
+                     { owner_use: "business", installer: "git:0123456789ab" }]) {
+    const res = await call("POST", "/api/accept", { body: {
+      eula_version: "1.0", eula_sha256: SHA, email: "ada@example.com", use: "personal", method: "tty",
+      installer: "setup:git:0123abcd", ...bad } });
+    await err(res, 400, "bad_request");
+  }
+  assert.equal(env.DB.db.prepare("SELECT count(*) AS n FROM acceptances").get().n, before, "nothing recorded");
+});
+
+test("a business acceptance changes nothing about personal keys or the cap", async () => {
+  const a = await accepted({ installer: "setup:git:0123abcd", owner_use: "business" });
+  for (let i = 1; i <= PERSONAL_DEVICES; i++) await issued({ acceptance_id: a, device: dev(i) });
+  await err(await ask({ acceptance_id: a, device: dev(9) }), 403, "device_cap");
+  // And an appliance key links to it like to any other.
+  const box = await applianceBox();
+  assert.equal((await linked({ acceptance_id: a, ...box })).changed, true);
+});
+
+test("a link asked again after the license changed hears it is linked, not 409", async () => {
+  // The first link's answer was lost (a timeout); the box asks again once the license moved on.
+  const box = await applianceBox();
+  const acceptance_id = await accepted();
+  const other = await accepted({ email: "grace@example.com" });
+  await linked({ acceptance_id, ...box });
+  env.PUBLIC.objects.set("manifest/stable.json", manifest("2.0", "d".repeat(64)));
+  resetCache();
+  const { link_secret: _n, ...again } = await linked({ acceptance_id, ...box });
+  assert.deepEqual(again, { license_id: box.license_id, linked: true, changed: false });
+  // Another acceptance of the old license is still refused, and moves nothing.
+  await err(await linkCall({ acceptance_id: other, ...box }), 409, "eula_changed");
+  assert.equal(row(box.license_id).acceptance_id, acceptance_id);
+});
+
+test("migration 0006 only adds acceptances.owner_use and request_id: the Worker before it still writes and reads its rows", () => {
+  const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort();
+  assert.equal(files[5], "0006_owner_use.sql");
+  const db = new DatabaseSync(":memory:");
+  for (const f of files.slice(0, 5)) db.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
+  const shape = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => ({ ...c }));
+  const tables = ["acceptances", "downloads", "maker_acceptances", "licenses", "license_makers"];
+  const old = Object.fromEntries(tables.map((t) => [t, shape(t)]));
+  db.exec(readFileSync(new URL(files[5], MIGRATIONS), "utf8"));
+  for (const t of tables.filter((x) => x !== "acceptances")) assert.deepEqual(shape(t), old[t], t);
+  const now = shape("acceptances");
+  assert.deepEqual(now.slice(0, -2), old.acceptances);
+  assert.deepEqual(now.slice(-2).map((c) => [c.name, c.notnull, c.dflt_value]), [["owner_use", 0, null], ["request_id", 0, null]]);
+  // The Worker before it: its insert, naming no owner_use.
+  db.prepare(`INSERT INTO acceptances (id, created_at, channel, eula_version, eula_sha256, name, email, use_type, method, installer)
+              VALUES ('a', 'x', 'stable', '1.0', 'x', '', 'ada@example.com', 'personal', 'tty', 'unknown')`).run();
+  assert.equal(db.prepare("SELECT owner_use FROM acceptances").get().owner_use, null);
+  assert.throws(() => db.prepare("UPDATE acceptances SET owner_use = 'commercial'").run(), /CHECK/);
+});
+
+// --- a request sent again, emails that look like others, and a schema without 0006 ----------
+
+const acceptBody = (extra = {}) => ({ eula_version: "1.0", eula_sha256: SHA, email: "ada@example.com", use: "personal",
+  method: "tty", installer: "setup:git:0123abcd", owner_use: "personal", ...extra });
+
+test("a request sent again with its request_id records one acceptance and answers its id again", async () => {
+  const request_id = "Req_0123456789abcdefghijk";
+  const first = await call("POST", "/api/accept", { body: acceptBody({ request_id }) });
+  assert.equal(first.status, 200, await first.clone().text());
+  const a = await first.json();
+  const again = await (await call("POST", "/api/accept", { body: acceptBody({ request_id }) })).json();
+  assert.equal(again.acceptance_id, a.acceptance_id);
+  assert.ok(again.token, "a token again, for the same acceptance");
+  assert.equal(env.DB.db.prepare("SELECT count(*) AS n FROM acceptances WHERE request_id = ?").get(request_id).n, 1);
+  // At once, still one row.
+  const ids = await Promise.all([1, 2, 3].map(() => call("POST", "/api/accept", { body: acceptBody({ request_id: "Req_zzzzzzzzzzzzzzzzzzzzz" }) })
+    .then((r) => r.json()).then((j) => j.acceptance_id)));
+  assert.equal(new Set(ids).size, 1);
+  // The same id with another email, license or use: someone else's.
+  for (const other of [{ email: "mallory@example.net" }, { owner_use: "business" }]) {
+    await err(await call("POST", "/api/accept", { body: acceptBody({ request_id, ...other }) }), 409, "request_id_reused");
+  }
+  for (const bad of ["short", "x".repeat(65), "has space 0123456789abcd", 12]) {
+    await err(await call("POST", "/api/accept", { body: acceptBody({ request_id: bad }) }), 400, "bad_request");
+  }
+  // Without a request_id, each request is its own row, as before.
+  await accepted();
+  await accepted();
+  assert.equal(env.DB.db.prepare("SELECT count(*) AS n FROM acceptances WHERE request_id IS NULL").get().n, 2);
+});
+
+test("an email with a control or format character is refused", async () => {
+  for (const email of ["ow\u200bner@example.com", "owner@\u202emoc.elpmaxe", "owner@example.com\u200b",
+                       "own\u2060er@example.com", "own\ufeffer@example.com", "own\u0085er@example.com"]) {
+    await err(await call("POST", "/api/accept", { body: acceptBody({ email }) }), 400, "bad_request");
+  }
+  // An international domain as such is an address.
+  assert.ok(await accepted({ email: "owner@bücher.example" }));
+});
+
+test("without migration 0006, an installer's acceptance is recorded as before", async () => {
+  const db = new DatabaseSync(":memory:");
+  for (const f of readdirSync(MIGRATIONS).filter((n) => n.endsWith(".sql")).sort().slice(0, 5)) {
+    db.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
+  }
+  env.DB = { db, prepare(sql) {
+    let args = [];
+    const st = { bind(...a) { args = a; return st; },
+                 async run() { const r = db.prepare(sql).run(...args); return { success: true, meta: { changes: Number(r.changes) } }; },
+                 async first() { return db.prepare(sql).get(...args) ?? null; } };
+    return st;
+  } };
+  const id = await accepted();
+  assert.equal(db.prepare("SELECT count(*) AS n FROM acceptances WHERE id = ?").get(id).n, 1);
+});
+
+// --- every link rotates the secret (the handover) --------------------------------------------
+
+// The box's side of a link (license_link.py): link, write the new secret, confirm with it.
+async function handover(acceptance_id, box) {
+  const first = await linked({ acceptance_id, ...box });
+  assert.ok(first.link_secret, "a new secret");
+  box.link_secret = first.link_secret;
+  const confirm = await linked({ acceptance_id, ...box });
+  assert.ok(!("link_secret" in confirm), "a confirm mints nothing");
+  return first;
+}
+
+test("a link rotates the secret: the old one links until the new one is shown, then never again", async () => {
+  const box = await applianceBox();
+  const old = box.link_secret;
+  const ada = await accepted();
+  const first = await linked({ acceptance_id: ada, ...box });
+  assert.equal(row(box.license_id).link_secret_hash, sha256hex(first.link_secret));
+  assert.equal(row(box.license_id).link_secret_prev_hash, sha256hex(old), "the old one kept for the handover");
+  const end = Date.parse(row(box.license_id).link_secret_prev_expires);
+  assert.ok(Math.abs(end - (Date.now() + PREV_SECS * 1000)) < 5000, "for PREV_SECS");
+  // The box shows the new one: confirmed, nothing new minted, the old one dropped.
+  const confirm = await linked({ acceptance_id: ada, ...box, link_secret: first.link_secret });
+  assert.deepEqual(confirm, { license_id: box.license_id, linked: true, changed: false });
+  assert.equal(row(box.license_id).link_secret_prev_hash, null);
+  await err(await linkCall({ acceptance_id: ada, ...box, link_secret: old }), 403, "bad_link_secret");
+});
+
+test("a box that never wrote the new secret is not locked out: the old one mints another", async () => {
+  const box = await applianceBox();
+  const ada = await accepted();
+  const lost = (await linked({ acceptance_id: ada, ...box })).link_secret;   // the write failed
+  const again = await linked({ acceptance_id: ada, ...box });                // the old one again
+  assert.ok(again.link_secret && again.link_secret !== lost);
+  await err(await linkCall({ acceptance_id: ada, ...box, link_secret: lost }), 403, "bad_link_secret");
+  box.link_secret = again.link_secret;
+  assert.ok(!("link_secret" in await linked({ acceptance_id: ada, ...box })));
+  assert.equal(row(box.license_id).link_secret_prev_hash, null);
+});
+
+test("after a resale's link, a previous owner's copied secret links nothing", async () => {
+  const box = await applianceBox();
+  const ada = await accepted();
+  await handover(ada, box);
+  const copied = box.link_secret;   // the previous owner had root on the box
+  const grace = await accepted({ email: "grace@example.com" });
+  await handover(grace, box);       // the new owner's setup
+  assert.equal(row(box.license_id).acceptance_id, grace);
+  for (const acceptance_id of [ada, grace]) {
+    await err(await linkCall({ acceptance_id, ...box, link_secret: copied }), 403, "bad_link_secret");
+  }
+  assert.equal(row(box.license_id).acceptance_id, grace);
+});
+
+test("a move clears a pending handover with the rest", async () => {
+  const [m1, m2] = await makers(3600, 60);
+  const first = await issued({ maker_id: m1, device: dev(7) });
+  const box = { license_id: first.payload.license_id, device: dev(7), link_secret: first.link_secret };
+  await linked({ acceptance_id: await accepted(), ...box });
+  assert.ok(row(box.license_id).link_secret_prev_hash);
+  const moved = await issued({ maker_id: m2, device: dev(7) });
+  assert.deepEqual([row(box.license_id).link_secret_prev_hash, row(box.license_id).link_secret_hash],
+                   [null, sha256hex(moved.link_secret)]);
+  await err(await linkCall({ acceptance_id: await accepted(), ...box }), 403, "bad_link_secret");
+});
+
+test("an email the box would count or read otherwise is refused: NFKC, and 254 bytes of UTF-8", async () => {
+  for (const email of ["owner@ex\uff41mple.com", "\u212aelvin@example.com", "owner\u2161@example.com", "\ufb01le@example.com"]) {
+    await err(await call("POST", "/api/accept", { body: acceptBody({ email }) }), 400, "bad_request");
+  }
+  // 254 bytes: a 4-byte emoji counts 4, as on the box.
+  const at = (n) => `${"\u{1F600}".repeat(n)}${"a".repeat(254 - 4 * n - "@example.com".length)}@example.com`;
+  assert.equal(new TextEncoder().encode(at(10)).length, 254);
+  assert.ok(await accepted({ email: at(10) }));
+  await err(await call("POST", "/api/accept", { body: acceptBody({ email: `${at(10).slice(0, -12)}a@example.com` }) }), 400, "bad_request");
+});
+
+// --- a copy that wins the link, and support's recovery code ---------------------------------
+
+// What packaging/RELEASING.md has staff run: the code's hash as the current one, no previous,
+// an end. (The SQL itself is the runbook's; worker/test/relink-runbook.test.mjs runs it.)
+const recoveryCode = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+function setRecovery(license_id, code, expires) {
+  env.DB.db.prepare("UPDATE licenses SET link_secret_hash = ?, link_secret_prev_hash = NULL, link_secret_prev_expires = NULL, link_recovery_expires = ? WHERE license_id = ? AND tier = 'appliance'")
+    .run(sha256hex(code), expires, license_id);
+}
+
+test("a copy that wins the link locks the real box out; support's recovery code gives it back, and the copy then links nothing", async () => {
+  const box = await applianceBox();
+  const alice = await accepted({ email: "alice@example.com" });
+  await handover(alice, box);                       // Alice's setup; she had root, and copies the secret
+  const copy = { ...box };
+  const bob = await accepted({ email: "bob@example.com" });
+  // A private resale: before Bob's box links, Alice links her own acceptance with her copy.
+  await handover(alice, copy);
+  // Bob's box (holding the secret it had) is locked out.
+  await err(await linkCall({ acceptance_id: bob, ...box }), 403, "bad_link_secret");
+  // Support verifies Bob, and sets a recovery code; Bob types it on the box.
+  const code = recoveryCode();
+  setRecovery(box.license_id, code, new Date(Date.now() + 86400e3).toISOString());
+  await err(await linkCall({ acceptance_id: alice, ...copy }), 403, "bad_link_secret");   // the copy's secret: gone
+  box.link_secret = code;
+  await handover(bob, box);
+  assert.equal(row(box.license_id).acceptance_id, bob);
+  assert.equal(row(box.license_id).link_recovery_expires, null, "it links once");
+  // The code links nothing again, nor the copy.
+  await err(await linkCall({ acceptance_id: alice, ...box, link_secret: code }), 403, "bad_link_secret");
+  await err(await linkCall({ acceptance_id: alice, ...copy }), 403, "bad_link_secret");
+});
+
+test("a recovery code that has run out links nothing", async () => {
+  const box = await applianceBox();
+  const code = recoveryCode();
+  setRecovery(box.license_id, code, new Date(Date.now() - 1000).toISOString());
+  const b = await err(await linkCall({ acceptance_id: await accepted(), ...box, link_secret: code }), 403, "recovery_expired");
+  assert.match(b.message, /stefano@teaspoon\.tech/);
+  assert.equal(row(box.license_id).acceptance_id, null);
+});
+
+test("migration 0005's link_secret_prev_hash and link_recovery_expires are empty on a key issued, and a move empties them", async () => {
+  const [m1, m2] = await makers(3600, 60);
+  const first = await issued({ maker_id: m1, device: dev(7) });
+  setRecovery(first.payload.license_id, recoveryCode(), new Date(Date.now() + 86400e3).toISOString());
+  await issued({ maker_id: m2, device: dev(7) });
+  const r = row(first.payload.license_id);
+  assert.deepEqual([r.link_secret_prev_hash, r.link_recovery_expires], [null, null]);
+});
+
+// --- a handover that is never confirmed ---------------------------------------------------------
+
+test("a handover never confirmed lets the previous secret go at its end", async () => {
+  const box = await applianceBox();
+  const ada = await accepted();
+  const old = box.link_secret;
+  const first = await linked({ acceptance_id: ada, ...box });   // the confirm is lost
+  assert.equal(PREV_SECS, 24 * 3600, "a day: a box unplugged mid-handover");
+  const setEnd = (ms) => env.DB.db.prepare("UPDATE licenses SET link_secret_prev_expires = ? WHERE license_id = ?")
+    .run(new Date(Date.now() + ms).toISOString(), box.license_id);
+  // Within the day the old one still mints (the box never wrote the new one): up to its end.
+  setEnd(5000);
+  assert.ok((await linked({ acceptance_id: ada, ...box })).link_secret);
+  // After it, refused: no copy of an older secret links on for ever.
+  setEnd(-1000);
+  await err(await linkCall({ acceptance_id: ada, ...box, link_secret: old }), 403, "bad_link_secret");
+  // An end that is not one (empty, garbage) is past.
+  for (const end of ["", "tomorrow", "2026-13-45T99:99:99Z"]) {
+    env.DB.db.prepare("UPDATE licenses SET link_secret_prev_expires = ? WHERE license_id = ?").run(end, box.license_id);
+    await err(await linkCall({ acceptance_id: ada, ...box, link_secret: old }), 403, "bad_link_secret");
+  }
+  void first;
+});
+
+test("a recovery code ends with its link's confirm, or a day after it: a lost answer can be asked again meanwhile", async () => {
+  const box = await applianceBox();
+  const owner = await accepted();
+  const code = recoveryCode();
+  setRecovery(box.license_id, code, new Date(Date.now() + 86400e3).toISOString().replace(/\.\d+Z$/, "Z"));
+  const first = await linked({ acceptance_id: owner, ...box, link_secret: code });   // its answer is lost
+  assert.ok(first.link_secret);
+  let r = row(box.license_id);
+  assert.deepEqual([r.link_secret_prev_hash, r.link_recovery_expires], [sha256hex(code), null], "kept as the previous, its own end gone");
+  assert.ok(Date.parse(r.link_secret_prev_expires) - Date.now() > 86000e3, "for the handover's day");
+  // The box asks again with the code (it never got the new secret): another, the code kept.
+  const again = await linked({ acceptance_id: owner, ...box, link_secret: code });
+  assert.ok(again.link_secret && again.link_secret !== first.link_secret);
+  await err(await linkCall({ acceptance_id: owner, ...box, link_secret: first.link_secret }), 403, "bad_link_secret");
+  // The confirm: the code is dead.
+  assert.ok(!("link_secret" in await linked({ acceptance_id: owner, ...box, link_secret: again.link_secret })));
+  await err(await linkCall({ acceptance_id: owner, ...box, link_secret: code }), 403, "bad_link_secret");
+  // Or the day's end, if no confirm ever comes.
+  const box2 = await applianceBox(dev(30), "ef".repeat(32));
+  const code2 = recoveryCode();
+  setRecovery(box2.license_id, code2, new Date(Date.now() + 86400e3).toISOString());
+  await linked({ acceptance_id: owner, ...box2, link_secret: code2 });
+  env.DB.db.prepare("UPDATE licenses SET link_secret_prev_expires = ? WHERE license_id = ?")
+    .run(new Date(Date.now() - 1000).toISOString(), box2.license_id);
+  await err(await linkCall({ acceptance_id: owner, ...box2, link_secret: code2 }), 403, "bad_link_secret");
+  r = row(box2.license_id);
+  assert.equal(r.link_recovery_expires, null);
+});
+
+test("a recovery code whose end is empty or not a time has run out", async () => {
+  for (const end of ["", "soon", "2026-11-30 12:00:00"]) {
+    const box = await applianceBox(dev(20 + end.length), "ab".repeat(31) + end.length.toString(16).padStart(2, "0"));
+    const code = recoveryCode();
+    setRecovery(box.license_id, code, end);
+    await err(await linkCall({ acceptance_id: await accepted(), ...box, link_secret: code }), 403, "recovery_expired");
+  }
 });

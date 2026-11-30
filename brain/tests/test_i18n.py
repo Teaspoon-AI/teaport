@@ -105,6 +105,9 @@ DYNAMIC = {
     "owner_login.py": {
         "t._(msgid)",                        # say(): TEXT's and WHY's values, N_() there (#421)
     },
+    "owner_license.py": {
+        "t._(msgid)",                        # say(): TEXT's and WHY's values, N_() there (#465)
+    },
     "agent_session.py": {
         "t._(self._BUSY_MESSAGE)",           # the class constants: N_() wraps them
         "t._(self._UNAVAILABLE_MESSAGE)",    # the same, at both push sites
