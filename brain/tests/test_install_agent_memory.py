@@ -266,7 +266,7 @@ def _agent(state, fail="", start_then_fail=False):
     oc.chmod(0o755)
     stubs = "".join(f'{fn}() {{ echo "{fn}" >> "{calls}"; }}\n' for fn in (
         "resolve_gateway_token", "write_talk_patch", "add_docs_to_openclaw_wiki",
-        "openclaw_memory_embeddings"))
+        "openclaw_memory_embeddings", "user_manager"))
     stubs += ('plugin_tgz() { :; }\nplugin_consent_flag() { echo --accept-capabilities; }\n'
               'cap_openclaw_heap() { return 1; }\nas_user() { "$@"; }\ncontains() { case "$2" in *"$1"*) return 0;; esac; return 1; }\n')
     script = ("set -euo pipefail\nDRY_RUN=0\n" + _helpers()
@@ -324,6 +324,58 @@ def test_a_run_that_stops_on_the_way_starts_the_gateway_again():
     assert rc != 0, log
     assert calls.index("systemctl --user stop openclaw-gateway.service") < \
         calls.index("systemctl --user start openclaw-gateway.service"), calls   # the EXIT trap
+
+
+def test_the_user_manager_comes_before_anything_that_needs_it():
+    # A run with no login session (factory-firstboot: a system unit with User=, no PAM
+    # session) has no XDG_RUNTIME_DIR, and systemctl --user and `openclaw gateway install`
+    # fail without it; linger came after the gateway step, so every retry stopped there
+    # (#479). user_manager (linger, the manager, XDG_RUNTIME_DIR) is the first thing done.
+    for state in ("active", "inactive"):
+        rc, log, calls = _agent(state)
+        assert rc == 0, log
+        first = next(n for n, c in enumerate(calls) if c.startswith("systemctl --user") or c.startswith("openclaw "))
+        assert calls.count("user_manager") == 1 and calls.index("user_manager") < first, (state, calls)
+    body = _fn("agent_openclaw")
+    assert "enable-linger" not in body, "linger is user_manager's, ahead of the gateway step"
+
+
+def _user_manager(run_user, env=None):
+    """user_manager with loginctl answering Linger=no and SUDO recorded: (rc, log, sudo calls)."""
+    t = pathlib.Path(tempdir())
+    bin_ = t / "bin"
+    bin_.mkdir()
+    (bin_ / "loginctl").write_text("#!/bin/bash\necho Linger=no\n")
+    (bin_ / "loginctl").chmod(0o755)
+    sudo = t / "sudo"
+    script = ("set -euo pipefail\nDRY_RUN=0\n" + _helpers()
+              + "".join(ln + "\n" for ln in INSTALL.read_text().splitlines() if ln.startswith("die()  "))
+              + 'contains() { case "$2" in *"$1"*) return 0;; esac; return 1; }\n'
+              + f'SUDO() {{ echo "$*" >> "{sudo}"; }}\n'
+              + _fn("user_manager")
+              + f'USER_MANAGER_WAIT_SECS=0 RUN_USER={run_user}\n'
+              + 'user_manager\necho "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-<unset>}"\n')
+    e = {k: v for k, v in os.environ.items() if k != "XDG_RUNTIME_DIR"}
+    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                       env={**e, **(env or {}), "PATH": f"{bin_}:{os.environ['PATH']}"})
+    return p.returncode, p.stdout + p.stderr, sudo.read_text().splitlines() if sudo.exists() else []
+
+
+def test_user_manager_enables_linger_and_finds_the_manager():
+    import pwd
+    me = pwd.getpwuid(os.getuid()).pw_name
+    rc, log, sudo = _user_manager(me)
+    assert sudo == [f"loginctl enable-linger {me}"], (sudo, log)
+    sock = pathlib.Path(f"/run/user/{os.getuid()}/systemd/private")
+    if sock.is_socket():   # a manager is up here: it is used when the run has no session
+        assert rc == 0 and f"XDG_RUNTIME_DIR=/run/user/{os.getuid()}" in log, log
+    else:                  # none: the run stops, naming the unit to look at
+        assert rc != 0 and f"user@{os.getuid()}.service" in log, log
+    # Somebody else's (a run as root for TEAPORT_USER): linger for them, and the run keeps the
+    # manager it has; nothing is waited for.
+    other = "root" if os.getuid() != 0 else "nobody"
+    rc, log, sudo = _user_manager(other)
+    assert rc == 0 and sudo == [f"loginctl enable-linger {other}"] and "XDG_RUNTIME_DIR=<unset>" in log, (sudo, log)
 
 
 if __name__ == "__main__":
