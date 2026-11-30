@@ -287,6 +287,16 @@ def test_a_token_is_checked_and_never_said():
         else:
             raise AssertionError(repr(bad))
     assert LU.checked_token("  ghs_" + "a" * 36 + "\n") == "ghs_" + "a" * 36
+    # The stateless format: ghs_, then a JWT (base64url parts joined by '.'), ~520 characters.
+    stateless = "ghs_" + ".".join(("eyJhbGciOiJSUzI1NiJ9", "eyJ" + "Qk-_x9" * 70, "Zm9v_-" * 15))
+    assert len(stateless) > 255 and LU.checked_token(stateless) == stateless
+    for bad in ("ghs_" + "a" * 8189, "ghs_abc.def ghi" + "a" * 500):
+        try:
+            LU.checked_token(bad)
+        except LU.LookupFailed:
+            pass
+        else:
+            raise AssertionError(len(bad))
     assert LU.checked_token("") == ""   # anonymous: a public repository's runs read without one
 
 
