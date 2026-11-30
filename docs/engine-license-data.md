@@ -3,12 +3,12 @@
 Internal note (not published on the docs site). It exists so that the Teaport Engine
 License and a privacy notice can describe this processing accurately. If the code changes,
 change this note in the same PR. The code is `worker/src/index.js` (`accept()`, `token()`,
-`factory()`, `download()`, `expire()`), `worker/migrations/`, and `install.sh` (`eula_gate`,
-`eula_record`).
+`factory()`, `license()` and the functions it calls, `download()`, `expire()`),
+`worker/migrations/`, and `install.sh` (`eula_gate`, `eula_record`).
 
 ## Where
 
-Three tables in the Cloudflare D1 database `teaport-gate`, in Teaspoon AI's Cloudflare
+Five tables in the Cloudflare D1 database `teaport-gate`, in Teaspoon AI's Cloudflare
 account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/api/*`,
 `/dl/engine/*` and `/dl/models/*`, writes them:
 
@@ -19,6 +19,11 @@ account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/a
   file that does not exist, writes none). A resumed download is several rows.
 - `maker_acceptances`: one row each time the factory station provisions a box
   (`POST /api/factory`). See "The factory's rows".
+- `licenses`: one row per engine license key the Worker signs (`POST /api/license`,
+  teaport#474). See "License keys".
+- `license_makers`: one row per maker acceptance that ever held an appliance key (issued
+  under it, or moved to it): its id, the key's `license_id` and when. Written by a trigger
+  with the key's own write, and never changed.
 
 ## What an acceptance row holds
 
@@ -89,6 +94,105 @@ boxes it never built: packaging/RELEASING.md, "Worker secrets"). Lawful basis, i
 applies once they are linkable: the legitimate interest in those purposes (Art. 6(1)(f));
 there is no contract with the owner behind them.
 
+## License keys
+
+After the engine is downloaded, the box asks for its engine license key (`POST
+/api/license`), and later renews it. The request carries ids only: the acceptance's `id`
+(personal use) or the maker acceptance's (a box at the factory), or the key's
+`license_id` (a renewal), and the box's `tpdev2` device id. Never audio, transcripts or
+conversations, and no email address or name. The Worker answers with the key,
+`license.json`, and records it:
+
+| Column of `licenses` | Content | Personal data? |
+| --- | --- | --- |
+| `license_id` | `TPL-` and 20 random characters. It is in the key file. | Pseudonymous identifier |
+| `tier` | `personal` or `appliance` (`commercial`: recorded by hand) | No |
+| `device` | The box's `tpdev2` id, from `voxtral --device-id`: a hash of its GPU's UUID and its Jetson module's serial. It is in the key file, which works on that device only. | Pseudonymous device identifier |
+| `kid` | Which signing key signed it last, such as `prod-online-2026-12` | No |
+| `engine_major` | The engine major version it is for | No |
+| `issued_at`, `expires_at` | When it was signed, and (personal keys) when it expires, a year later. As in the key file. | Yes, with the rest |
+| `acceptance_id` | A personal key: the acceptance it was last issued or renewed under. An appliance key: empty until its owner's acceptance is linked to it (teaport#465). | The link to the person |
+| `maker_id` | An appliance key: the maker acceptance that holds it now (it moves when the box is provisioned again) | As "The factory's rows" |
+| `first_maker_id` | An appliance key: the maker acceptance it was first issued under. A move never changes it; a leak's cleanup sorts keys by it. | As "The factory's rows" |
+| `created_at`, `signed_at` | When it was first issued, and last signed (an issue, a repeat or a renewal) | Yes, with the rest |
+| `revoked_at`, `revoke_reason` | Empty. Set only by hand, to revoke the key (no renewal; and the revocation list, once it exists). | No |
+| `released_at` | Empty. Set only by hand, when the owner asks (by email) to free a personal key's device slot: the key no longer counts toward the cap or renews, and the device may get a new key. On a revoked row of any tier, it lifts the bar on the device. | No |
+
+A row holds no email address. The person behind a personal key is found through
+`acceptance_id`, in `acceptances`; the 3-device cap compares the email addresses of those
+acceptances inside the database (trimmed, ASCII letters lowercased), and the Worker's code never
+reads them. A renewal signs the same row again: it keeps its `license_id`, and records
+the new dates and `kid`.
+
+A personal key renews only while its acceptance is of the current license version, as a
+new key is issued only then. After a license change, a renewal gets 409 `eula_changed`
+(the same answer as the acceptance's own request), and nothing is written. The box keeps
+the key it has, which runs until it expires and then for the engine's 30-day grace
+(teaport#474 E2), while teaport asks for the new license to be accepted (I2). That new
+acceptance gets the same key again (same `license_id`, another year), and renewals go on
+from it. Appliance keys come with the box and renew whatever the license version (no
+personal acceptance stands behind them; the owner's link, teaport#465, carries no version
+yet).
+
+Revocations stick, as far as an email address that is not verified allows:
+- **Revoking a key bars the device**, whatever the key's tier (`personal`, `appliance` or
+  `commercial`) and whatever the email address. While the device holds a revoked row that
+  is not released, it gets no new key and no renewal of any tier: no personal key under
+  whatever address anyone asks next (the same one written another way, a `+` variant, an
+  unrelated one), no renewal of another person's key on it, and no appliance key, new,
+  asked for again or renewed. So a box whose appliance key was revoked (a stolen
+  appliance, say) cannot switch to a personal key, nor a device whose personal key was
+  revoked to an appliance one. Releasing that row (`released_at`) lifts the bar; a box
+  that comes back to the factory after a revocation is released by staff before it is
+  provisioned again.
+- **Revoking an acceptance** (`acceptances.revoked_at`) blocks the person: the personal keys
+  last issued under it no longer renew, and their devices get no key under that address,
+  even after the person accepts again. (Under another address they can, as for any new
+  person: the email address is not verified.)
+- **Revoked keys still count** toward the address's 3-device cap until they expire, the
+  keys of a revoked acceptance too. Revoking for abuse leaves the person, under that
+  address, with what they already held, until it expires; accepting again starts no new
+  cap.
+- **Freeing a device's slot** is `released_at`, not a revocation: the key no longer counts
+  or renews, and the device may get a new key.
+
+An appliance key goes to the first device that asks with a live maker acceptance's id
+(design §6): the factory box, at its first boot. The id is on that box only, in its receipt,
+for at most `MAKER_MAX_DAYS` (the seal removes it); whoever else held it in that time could
+take the key for another device, and the factory box would then be refused
+(`maker_device`), which shows.
+
+A box provisioned again gets a new maker acceptance, but keeps its key: when the new record
+asks for a key from a device that holds a live appliance key (not revoked, not released)
+under an older maker acceptance of the same box (the same `device_id`, its serial's hash),
+that key moves to the new record, with the same `license_id`, its `maker_id` updated and
+signed again. An older record already deleted by retention counts as the same box's. A
+record for another serial never takes it (403 `maker_serial`, nothing written): otherwise a
+leaked `FACTORY_TOKEN` and a box's `tpdev2` could move its key onto a made-up record, and
+revoking that record would then stop the real box's renewals. A leaked `FACTORY_TOKEN`
+still mints appliance keys for made-up boxes, and a made-up record for a box's own serial
+(serials are guessable, "The factory's rows") can take its key. After a leak, the secret
+is rotated and the suspect maker acceptances revoked first (no mint, move or renewal goes
+on under a revoked one); then their keys are sorted, the made-up ones revoked and the real
+ones given back to their boxes' own records (packaging/RELEASING.md, "Worker secrets",
+`FACTORY_TOKEN`, "Cleaning up after a leak"). A box whose module or serial
+was swapped needs staff: they release its old key (`released_at`), and the new record gets
+a new one. It moves in one statement, so of
+records asking at once the newest ends up with it, and it never moves back to an older one
+(which gets 409 `maker_superseded`). A device with no live appliance key gets a new one.
+A maker acceptance that ever held a key (`license_makers`) never issues or receives
+another (403 `maker_spent`): a box provisioned again leaves its old record holding
+nothing, and that record's id is still in the box's old receipt, which the box's agent can
+read, so without this rule anyone with it could mint a second, perpetual key for other
+hardware. A box whose key was released gets its next key under its next record.
+The device bar above still holds: a key on a device with a revoked row moves nowhere. Nothing else about the box is sent or recorded, and the request's
+IP address, country and user agent are not stored for it (Workers Logs may still keep
+them, below).
+
+The key file, `license.json`, holds the same terms: `license_id`, `tier`, `device`, the
+dates, `engine_major`, `kid`, and the signature. No email address and no name, so a key
+file that leaks exposes no one; it traces back only through this table.
+
 ## What is not stored
 
 No name, from the Worker deployed with migration `0002_drop_acceptance_name.sql`. Earlier
@@ -109,7 +213,8 @@ an unverified typed name adds nothing to the email, the use and the accepted tex
   below); that copy is the owner's and never leaves the box.
 
 Also not stored: the box's hostname or local user, the manifest, the request bodies of downloads, and the
-token itself (it is signed, not stored). A new token for an existing acceptance
+token itself (it is signed, not stored); for a license key, the IP address, country and user
+agent of the request. A new token for an existing acceptance
 (`POST /api/token`) writes no row; it only updates `last_token_at`.
 
 ## On the box
@@ -122,6 +227,10 @@ Neither file leaves the box, apart from the `id`, which the box sends to get a n
 A box being installed at the factory has, instead, the receipt its factory agent wrote (the seal
 removes it before the box ships): `"method": "factory"` and the maker acceptance's `id`,
 nothing else: no license version, name or email, and no license text.
+The engine license key is `/etc/teaport/license.json` (written by `install.sh`,
+teaport#474): the key's terms and signature, as in "License keys", and no personal data
+beyond its `license_id` and `device`. It leaves the box only as those two ids, in a
+renewal.
 
 ## Who else sees it
 
@@ -139,7 +248,8 @@ nothing else: no license version, name or email, and no license text.
   it say whether the request body is recorded. The Worker itself writes nothing to the
   logs (it has no `console.log`); the email (and, from an older `install.sh`, a name the
   Worker discards) travel only in the body of
-  `POST /api/accept`. Setting `invocation_logs = false` under `[observability.logs]` turns
+  `POST /api/accept`. The bodies of `POST /api/token` and `POST /api/license` carry an
+  acceptance's `id`, which gets download tokens, if the logs keep bodies. Setting `invocation_logs = false` under `[observability.logs]` turns
   the invocation logs off.
 
 ## How long
@@ -156,6 +266,19 @@ nothing else: no license version, name or email, and no license text.
   The factory's rows follow the same period today. They prove no contract, so counsel may
   want a shorter one for them (a box's warranty, say); that would need a retention
   setting of their own.
+- **License keys:** a personal key's row, `RETENTION_DAYS` (7 years) after it expired:
+  then the daily cron deletes it. While it is in force or renewing, it stays; a key whose
+  acceptance is deleted (by this cron; an erasure request keeps it, below) is no longer renewed, and its box asks
+  for acceptance again. So a key's row can outlive its acceptance by up to 8 years (the
+  acceptance goes 7 years after it was made, the key's row 7 years after the key expired):
+  it then names an acceptance that is gone, and holds only the device id, the dates and
+  the ids. Access and erasure find those rows by device (below). Appliance and commercial keys never expire, so their rows are kept
+  for as long as the key can be in use: a renewal needs the row, and a revoked key must
+  stay on the revocation list. They hold personal data only once linked to an owner
+  (teaport#465), or through the factory's rows.
+- **`license_makers`:** kept for good. Its rows hold only ids and a time, and must
+  outlive the maker acceptances they name (deleted by retention), so a record's id can
+  never get a key again.
 - **Workers Logs:** Cloudflare's retention for the plan: 3 days on Workers Free, 7 days
   on Workers Paid (the same page).
 - **The box's copy:** until the box is wiped. It is the owner's own record.
@@ -165,6 +288,9 @@ nothing else: no license version, name or email, and no license text.
 - **Purpose:** proof that this person accepted this exact license text, when, and for which
   use, and which files were downloaded under that acceptance. The record also lets Teaspoon
   AI enforce the license, including organizational use without a commercial license. The
+  license key rows record which keys were issued, to which device, under which acceptance:
+  they enforce the 3-device limit on personal use, let a key renew or be revoked, and
+  trace a key file back to its acceptance. The
   engine downloads only after acceptance, except the factory's install of Teaspoon AI's own
   boxes ("The factory's rows").
 - **Lawful basis (if GDPR applies):** entering into and performing the license contract
@@ -176,20 +302,38 @@ nothing else: no license version, name or email, and no license text.
 - **Access requests:** find the person's rows by `email`, and their downloads by those
   rows' `id`. For a box bought from Teaspoon AI, also compute its factory `device_id` from
   its serial (SHA-256 of `teaport-appliance:` plus the serial), then find its
-  `maker_acceptances` rows by that `device_id`, and their downloads by their `id`. Send the
+  `maker_acceptances` rows by that `device_id`, and their downloads by their `id`.
+  License keys, in two steps. (1) The `licenses` rows whose `acceptance_id` is one of the
+  person's acceptances (and, for a box from Teaspoon AI, whose `maker_id` is one of its
+  maker acceptances). (2) The rows that outlived their acceptance: the rows whose `device`
+  is a device from step 1, or one the person names (the `device` or `license_id` in their
+  box's `/etc/teaport/license.json`, or `voxtral --device-id`), and whose `acceptance_id`
+  is no longer in `acceptances` (or is empty). A row of that device whose acceptance is on
+  record and is someone else's (a box sold on) is that person's, not this one's. Send the
   person a copy of their rows.
-- **Erasure requests:** the acceptance and download rows are **kept, and used only for the
-  license**. They are not deleted early.
-  - **While the license is in force** (the person's box still installs, updates or
-    downloads under that acceptance), the rows are needed to perform it (Art. 6(1)(b)), so
-    erasure under Art. 17(1) does not reach them.
+- **Erasure requests:** the acceptance, download and license key rows found as above are
+  **kept, and used only for the license**. They are not deleted early.
+  - **While the license is in force** (a personal key unexpired or renewing, an appliance
+    or commercial key, which never expires, or downloads under the acceptance), the rows
+    are needed to perform it (Art. 6(1)(b)), so erasure under Art. 17(1) does not reach
+    them.
   - **After that,** they are kept to establish or defend legal claims (Art. 17(3)(e)),
-    until the 7-year retention above deletes them.
+    until their own retention above deletes them. A revoked key's row is kept while it
+    must stay on the revocation list.
   - **Restricted:** they are used for nothing but the license, read only to answer a
-    license question or a legal claim. Note the request, with the rows' `id`s, in the
+    license question or a legal claim. Note the request, with the rows' ids, in the
     record of privacy requests kept outside this repository, so later reads know.
+  - The request changes nothing about the license: the keys keep working and renewing.
   - Everything else the request covers is still deleted: support mail, any copy outside
     D1.
-- **Ending the license** is a separate request from erasure. It stops further downloads
-  under the acceptance (set `revoked_at` on the person's acceptances). The rows themselves
-  stay, kept as above, until their retention ends. The privacy notice says this (§7).
+  - `license_makers` (ids and a time) and `link_secret_hash` (a hash) are not personal
+    data.
+- **Ending the license** is a separate request from erasure:
+  - **Downloads:** set `revoked_at` on the person's acceptances. That stops further
+    downloads and, for their personal keys, renewal.
+  - **Personal keys:** release them (`released_at`). They renew no more, each works until
+    it expires plus the engine's grace period, and its device slot is freed.
+  - **An appliance:** unlink the owner (`acceptance_id = NULL` on its key). The key stays
+    with the box, which it belongs to.
+  - The rows themselves stay, kept as above, until their retention ends. The privacy
+    notice says this (§7).
