@@ -959,7 +959,7 @@ curl() {
 '''
             + f'ETC="{tmp}"; BRAIN_PORT=7861; DRY_RUN=0\n'
             + _line("WAIT_IDLE_SECS=") + "WAIT_IDLE_POLL_SECS=0\n"
-            + _fn("wait_for_idle") + "wait_for_idle; echo RETURNED\n"), {"TEAPORT_WAIT_IDLE_SECS": secs}
+            + _fn("env_value") + _fn("wait_for_idle") + "wait_for_idle; echo RETURNED\n"), {"TEAPORT_WAIT_IDLE_SECS": secs}
 
 
 def test_a_restart_waits_while_someone_is_talking_and_goes_ahead_when_nobody_is():

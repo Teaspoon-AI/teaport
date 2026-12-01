@@ -114,17 +114,17 @@ def test_the_gateway_token_is_reused_from_a_root_only_brain_env():
     tmp = tempdir("teaport-env-")
     _env_file(tmp, "BRAIN_PORT=1\nGATEWAY_TOKEN=keepme\n", readable=False)
     script = f'ETC="{tmp}"; resolve_gateway_token; echo "TOKEN $GATEWAY_TOKEN"'
-    rc, out = _run(tmp, script, ["read_env_file", "resolve_gateway_token"])
+    rc, out = _run(tmp, script, ["read_env_file", "env_value", "resolve_gateway_token"])
     assert rc == 0 and "TOKEN keepme" in out, out
     # sudo refused: a fresh token, not an installer that dies with no message.
-    rc, out = _run(tmp, script, ["read_env_file", "resolve_gateway_token"], {"SUDO_REFUSED": "1"})
+    rc, out = _run(tmp, script, ["read_env_file", "env_value", "resolve_gateway_token"], {"SUDO_REFUSED": "1"})
     assert rc == 0 and "TOKEN " in out and "TOKEN keepme" not in out, out
 
 
 def test_no_brain_env_mints_a_token_without_asking_sudo():
     tmp = tempdir("teaport-env-")
     rc, out = _run(tmp, f'ETC="{tmp}"; resolve_gateway_token; echo "TOKEN $GATEWAY_TOKEN"',
-                   ["read_env_file", "resolve_gateway_token"])
+                   ["read_env_file", "env_value", "resolve_gateway_token"])
     tok = out.split("TOKEN ", 1)[1].strip()
     assert rc == 0 and len(tok) == 36, out
     assert _sudo_calls(tmp) == []
