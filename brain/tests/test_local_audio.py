@@ -585,8 +585,8 @@ def test_talk_status_carries_the_brains_ask_for_the_room(monkeypatch):
     from types import SimpleNamespace
     gs = _gateway()
     from teaport_brain import first_boot
-    monkeypatch.delenv("GATEWAY_TOKEN", raising=False)
-    req = SimpleNamespace(query_params={}, headers={})
+    monkeypatch.setenv("GATEWAY_TOKEN", "secret")
+    req = SimpleNamespace(query_params={}, headers={"authorization": "Bearer secret"})
     from teaport_brain import session_arbiter as arb
     monkeypatch.setattr(arb, "ARBITER", arb.SessionArbiter())
     monkeypatch.setattr(first_boot, "_wanted", None)
@@ -1058,8 +1058,14 @@ def test_talk_status_says_who_holds_the_engine(monkeypatch):
         return SimpleNamespace(query_params={"token": token} if token else {},
                                headers={"authorization": f"Bearer {bearer}"} if bearer else {})
     monkeypatch.delenv("GATEWAY_TOKEN", raising=False)
+    monkeypatch.delenv("TEAPORT_ALLOW_NO_AUTH", raising=False)
     a = arb.SessionArbiter()
     monkeypatch.setattr(arb, "ARBITER", a)
+    # no token set: closed to everyone (#477), unless the brain runs open on purpose
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(gs.talk_status(req()))
+    assert e.value.status_code == 401
+    monkeypatch.setenv("TEAPORT_ALLOW_NO_AUTH", "1")
     assert asyncio.run(gs.talk_status(req())) == {"active": False, "call": False, "live": False,
                                                   "holder": None, "asleep": False, "held": None,
                                                   "wanted": None}
@@ -1067,6 +1073,7 @@ def test_talk_status_says_who_holds_the_engine(monkeypatch):
     live = {"active": True, "call": False, "live": True, "holder": "talk", "asleep": False,
             "held": None, "wanted": None}
     assert asyncio.run(gs.talk_status(req())) == live
+    monkeypatch.delenv("TEAPORT_ALLOW_NO_AUTH")
     monkeypatch.setenv("GATEWAY_TOKEN", "secret")
     for bad in (req(), req(token="nope"), req(bearer="nope")):
         with pytest.raises(HTTPException) as e:

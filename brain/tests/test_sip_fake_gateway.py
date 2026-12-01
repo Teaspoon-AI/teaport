@@ -92,6 +92,7 @@ class Rig:
     def start_brain(self) -> subprocess.Popen:
         env = {k: v for k, v in os.environ.items()
                if k not in ("GATEWAY_TOKEN", "TEAPORT_AUDIO_DUMP")}
+        env["TEAPORT_ALLOW_NO_AUTH"] = "1"   # no token: nothing here uses /talk (#477)
         env.update(self.engine.env_for())
         with socket.socket() as s:   # a free port for /talk, which nothing here uses
             s.bind(("127.0.0.1", 0))

@@ -56,6 +56,9 @@ if (!GUILD_ID || !FOLLOW_USER_ID) {
 const BRAIN_URL = setting("BRAIN_URL", "ws_url") || "ws://127.0.0.1:7861/talk";
 const FORCE_JOIN_CHANNEL_ID = setting("BRIDGE_JOIN_CHANNEL_ID", "snowflake") || "";
 const VOICE = setting("TEAPORT_VOICE") || "";
+// The brain's GATEWAY_TOKEN (install.sh copies it here): /talk admits no one without it.
+// Only ever in the URL brainUrl() builds, never in a log line (those show BRAIN_URL).
+const GATEWAY_TOKEN = setting("BRIDGE_GATEWAY_TOKEN") || "";
 const TOKEN_FILE =
   setting("DISCORD_BOT_TOKEN_FILE") || `${process.env.HOME}/.config/teaport/discord_bot_token`;
 
@@ -85,6 +88,7 @@ const CLIENT_ID = "discord";
 function brainUrl() {
   const q = ["client=" + CLIENT_ID];
   if (VOICE) q.push("voice=" + encodeURIComponent(VOICE));
+  if (GATEWAY_TOKEN) q.push("token=" + encodeURIComponent(GATEWAY_TOKEN));
   return BRAIN_URL + (BRAIN_URL.includes("?") ? "&" : "?") + q.join("&");
 }
 

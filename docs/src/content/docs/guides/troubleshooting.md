@@ -26,7 +26,7 @@ teaport logs        # what did the brain report?
 `teaport doctor --fix` runs the same checks and restarts a service whose unit
 has stopped. It prints the unit that it restarts.
 
-<!-- source: cli/teaport:6#fcb6da6d; cli/teaport:361-470#af1eefc6 -->
+<!-- source: cli/teaport:6#fcb6da6d; cli/teaport:393-507#1051ca38 -->
 
 You can run the installer again at any time. It repairs an installation without
 making a second one and keeps the settings that you added yourself.
@@ -178,7 +178,26 @@ also needs up to a minute before the engine port listens.
 3. If the same check fails again, read the log. See
    [Where the logs are](#where-the-logs-are).
 
-<!-- source: cli/teaport:361-470#af1eefc6 -->
+<!-- source: cli/teaport:393-507#1051ca38 -->
+
+## The brain does not start without its token
+
+**Cause** `/etc/teaport/brain.env` has no `GATEWAY_TOKEN`. The brain refuses to start
+without it, and systemd does not restart it. `teaport doctor` shows
+`GATEWAY_TOKEN unset` and `teaport-brain refused to start`. The device doesn't answer in
+the room, in Talk, or on phone calls. Every installer run writes a token, so the line was
+lost after the install, for example by a hand edit or a restored backup.
+
+**Fix**
+
+1. Run the installer again, as for the first install. It writes a new token for the
+   brain, the agent's plugin, the room microphone, and the Discord bridge, and starts the brain.
+2. Run `teaport doctor`. The last line reads `doctor: all good`.
+
+Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
+have the same token, and the installer writes it to all of them.
+
+<!-- source: brain/teaport_brain/gateway_server.py:976-992#ea7c84d6; cli/teaport:217-224#3cd7ce00; cli/teaport:429-432#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:2384-2408#652b20c3; install.sh:2439#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3920-3923#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -406,8 +425,7 @@ the dashboard link or the app's setup code. The code is over and the screen clea
 again; if it keeps failing, check the gateway with `openclaw gateway status`.
 
 Pairing links work only through the front door, `https://teaport.local/p/...`. The
-same path on the brain's own port, `http://<device>:7861/p/...`, answers
-**Not Found**.
+brain's own port, 7861, accepts connections only from the device itself.
 
 ### The pairing link does not open
 
@@ -419,7 +437,7 @@ door's configuration or `brain.env`.
 [Install teaport](/getting-started/installation/#install-teaport). A re-run repairs
 the installation and keeps your settings. You do this one time.
 
-<!-- source: install.sh:3598-3602#3c1e6011; install.sh:3682-3685#b1e28ef5 -->
+<!-- source: install.sh:3598-3602#3c1e6011; install.sh:3705-3708#b1e28ef5 -->
 
 ## Phone calls go unanswered
 
@@ -428,7 +446,7 @@ the installation and keeps your settings. You do this one time.
 to it (`TEAPORT_SIP_SOCKET` empty in `/etc/teaport/brain.env`); or the trunk
 registration is missing, so calls from the provider never arrive.
 
-<!-- source: cli/teaport:361-470#af1eefc6 -->
+<!-- source: cli/teaport:393-507#1051ca38 -->
 
 **Fix**
 
@@ -487,7 +505,7 @@ read Chinese through the Mandarin dictionary,
 speak without tones. The other voices are not affected. The installer's checks
 report `running WITHOUT the Mandarin dict`.
 
-<!-- source: install.sh:1431-1436#5b5b2217; install.sh:4392-4395#3dd0b60f -->
+<!-- source: install.sh:1431-1436#5b5b2217; install.sh:4417-4420#3dd0b60f -->
 
 **Fix**
 
@@ -517,7 +535,7 @@ when `engine.env` sets `VOX_TTS_WATERMARK=0`. If `engine.env` sets
 watermark, and the installer's checks report `running WITHOUT the AI
 watermark`.
 
-<!-- source: install.sh:1277-1279,3316-3320,4399-4401,1441-1443#41f37ed9 -->
+<!-- source: install.sh:1277-1279,3316-3320,4424-4426,1441-1443#41f37ed9 -->
 
 **Fix**
 
@@ -720,7 +738,7 @@ run out, and asks you to connect your own account.
 3. Ask teaport something. The `answers (brain)` line reads `working`, and the
    note on the configuration page goes away, after the provider accepts a request.
 
-<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:838-844#b2285852 -->
+<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:841-847#b2285852 -->
 
 ## teaport does not remember anything
 

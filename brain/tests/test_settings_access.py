@@ -636,8 +636,9 @@ def test_a_settings_code_never_reaches_the_access_log():
 
 
 def test_no_token_does_not_open_the_front_door():
-    """An unset GATEWAY_TOKEN leaves the brain's own port open to the box itself, never
-    the front door's mount: there only a Settings session counts (#279 review)."""
+    """An unset GATEWAY_TOKEN never opens the front door's mount: there only a Settings
+    session counts (#279 review). The brain's own port opens nothing either (#477), unless
+    the brain runs open on purpose, and then to the box itself alone."""
     async def run():
         _setup()
         os.environ["GATEWAY_TOKEN"] = ""
@@ -648,7 +649,12 @@ def test_no_token_does_not_open_the_front_door():
             assert (await c.post("/settings/api/restart", json={"unit": "teaport-brain"})).status_code == 401
             assert (await c.post("/settings/api/wifi/connect", json={"ssid": "x"})).status_code == 401
         async with _client(proto=None, origin=None, port=7861, host="127.0.0.1") as c:
-            assert (await c.get("/api/config")).status_code == 200  # the box itself, open
+            assert (await c.get("/api/config")).status_code == 401  # not even the box (#477)
+            os.environ["TEAPORT_ALLOW_NO_AUTH"] = "1"
+            try:
+                assert (await c.get("/api/config")).status_code == 200  # open on purpose
+            finally:
+                del os.environ["TEAPORT_ALLOW_NO_AUTH"]
         screen = Screen()
         await Voice(screen)._heard("open my settings")
         async with _client() as c:
@@ -695,9 +701,9 @@ def test_the_brains_own_port_serves_nothing_under_settings():
 
 def test_the_operator_page_answers_only_the_box_itself():
     """http://<box>:7861/config is plain HTTP: the token it asks for would cross the LAN
-    in cleartext, and an unset one would open it to the LAN. Only a loopback peer no
-    proxy forwarded gets it -- with no token set too; /talk/status, which shares the
-    token check, stays on the LAN for the room bridge."""
+    in cleartext. Only a loopback peer no proxy forwarded gets it, and with no token set,
+    not even that (#477). /talk/status shares the token check but not the loopback rule:
+    it answers wherever the brain listens (the box alone, unless BRAIN_LISTEN widens it)."""
     async def run():
         _setup()
         app = gateway_server.app
@@ -727,14 +733,20 @@ def test_the_operator_page_answers_only_the_box_itself():
             assert (await fwd.get("/api/config", headers=auth)).status_code == 403
         async with peer("127.0.0.1", **{"X-Forwarded-Proto": "http"}) as fwd:
             assert (await fwd.get("/api/config", headers=auth)).status_code == 403
-        # No token set: open on the box, still nothing for the LAN.
+        # No token set: nothing opens, the box itself included -- a page in the agent's
+        # browser is on the box too (#477). Open on purpose: the box alone, never the LAN.
         os.environ["GATEWAY_TOKEN"] = ""
         try:
             async with peer("127.0.0.1") as box, peer("192.168.1.50") as lan:
+                assert (await box.get("/api/config")).status_code == 401
+                assert (await box.get("/talk/status")).status_code == 401
+                assert (await lan.get("/api/config")).status_code == 403
+                os.environ["TEAPORT_ALLOW_NO_AUTH"] = "1"
                 assert (await box.get("/api/config")).status_code == 200
                 assert (await lan.get("/api/config")).status_code == 403
         finally:
             os.environ["GATEWAY_TOKEN"] = TOKEN
+            os.environ.pop("TEAPORT_ALLOW_NO_AUTH", None)
     asyncio.run(run())
 
 
