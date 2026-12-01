@@ -76,7 +76,7 @@ sandbox. It fails when `brain.env` has no `GATEWAY_TOKEN`, because the brain doe
 without one, and warns when the brain's port answers beyond the device. Each check prints
 one line: a check mark for pass, `!` for warning, and a cross for failure.
 
-<!-- source: cli/teaport:533-641#a3a0f22d; cli/teaport:217-245#51509d7d; cli/teaport:69-116,495-502#cf26bf6b; cli/teaport:484-493#06ca79b5 -->
+<!-- source: cli/teaport:565-678#2b594a12; cli/teaport:222-250#51509d7d; cli/teaport:69-116,495-502#cf26bf6b; cli/teaport:484-493#06ca79b5 -->
 
 The license key check fails a `VOX_LICENSE_MODE` in `engine.env` that isn't `off`, `warn`, or `on`, because the engine reads any other value as `on` and then doesn't start without a valid key. It also fails when `license.json` isn't root's with mode 640, or 600, or the link secret isn't root's with mode 600, and when the engine refused to start for want of a valid key. Without a valid key, it warns under `warn` and fails under `on`. It warns when the last renewal was refused, when the engine refused a new key and the device kept the key it holds, when the engine license changed and needs your acceptance again, and when `license.json` is a symbolic link, which the device never renews.
 

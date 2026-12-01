@@ -15,13 +15,13 @@ You can make the edit in two places: the brain's configuration page, or the conf
 - The gateway token `GATEWAY_TOKEN`: the shared secret that clients use at `/talk`. The installer writes it to `/etc/teaport/brain.env`. You enter it on the page once, and the browser remembers it after that. The installer writes the same token into the plugin configuration.
 - An SSH connection to the device, for the procedure that edits files. On a device that ships ready to set up, sign in as `teaport`, the login you created during setup; see [Create your login in the settings](#create-your-login-in-the-settings) if you have none yet.
 
-<!-- source: brain/teaport_brain/config_ui.py:23-30#3f5d74ac; brain/teaport_brain/config_schema.toml:2244-2253#38d9c1ca; install.sh:3926#31d4462b -->
+<!-- source: brain/teaport_brain/config_ui.py:23-31#6f064266; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:3926#31d4462b -->
 
 ## Change a setting in the configuration page
 
 The brain serves the page at `https://DEVICE_NAME.local:8443/settings/config`, on the device's settings site (see [Open the settings from your phone](/guides/configuration/#open-the-settings-from-your-phone)). On the device itself it also serves the page at `http://127.0.0.1:7861/config` (port 7861 is the default; if you changed `BRAIN_PORT`, the page moves with it). That plain-HTTP address answers only the device itself, so the token never crosses the network unencrypted; from another computer without the settings site, tunnel to it over SSH, for example `ssh -L 7861:127.0.0.1:7861 DEVICE_IP`, and open `http://127.0.0.1:7861/config`. The page edits the env files and the secret files where the settings live, and shows each value as the running services read it. It never displays a secret: for a secret it shows whether one is set, and it accepts a new value.
 
-<!-- source: brain/teaport_brain/config_ui.py:106-122#6e4abba8; brain/teaport_brain/settings_access.py:223-235#82127577; brain/teaport_brain/config_ui.py:8-12,41-47#a24a491a; brain/teaport_brain/config_schema.toml:2219-2229#39346419; brain/teaport_brain/static/config.html:442-452#2b63b6f7 -->
+<!-- source: brain/teaport_brain/config_ui.py:107-124#bd8be0ba; brain/teaport_brain/settings_access.py:223-235#82127577; brain/teaport_brain/config_ui.py:8-12,41-47#a24a491a; brain/teaport_brain/config_schema.toml:2219-2229#39346419; brain/teaport_brain/static/config.html:442-452#2b63b6f7 -->
 
 To change a setting there:
 

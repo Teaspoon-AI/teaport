@@ -293,7 +293,7 @@ teaport has three optional components. The installer sets up none of them by def
    configuration, the services, and the ports. Every check prints `ok`, or a warning that
    says what to fix.
 
-   <!-- source: cli/teaport:6,540-574#4ebc3a82 -->
+   <!-- source: cli/teaport:6,572-610#fc3936b3 -->
 
 3. Optional: to confirm that speech recognition uses the fast path, read the engine's first
    messages:

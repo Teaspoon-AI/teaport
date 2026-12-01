@@ -26,7 +26,7 @@ teaport logs        # what did the brain report?
 `teaport doctor --fix` runs the same checks and restarts a service whose unit
 has stopped. It prints the unit that it restarts.
 
-<!-- source: cli/teaport:6#fcb6da6d; cli/teaport:533-643#9396747d -->
+<!-- source: cli/teaport:6#fcb6da6d; cli/teaport:565-680#c8c415e6 -->
 
 You can run the installer again at any time. It repairs an installation without
 making a second one and keeps the settings that you added yourself.
@@ -204,7 +204,7 @@ also needs up to a minute before the engine port listens.
 3. If the same check fails again, read the log. See
    [Where the logs are](#where-the-logs-are).
 
-<!-- source: cli/teaport:533-643#9396747d -->
+<!-- source: cli/teaport:565-680#c8c415e6 -->
 
 ## The brain does not start without its token
 
@@ -223,7 +223,7 @@ lost after the install, for example by a hand edit or a restored backup.
 Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
 have the same token, and the installer writes it to all of them.
 
-<!-- source: brain/teaport_brain/gateway_server.py:976-992#ea7c84d6; cli/teaport:217-224#3cd7ce00; cli/teaport:429-432#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:2626-2650#652b20c3; install.sh:2681#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3920-3923#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:976-992#ea7c84d6; cli/teaport:222-229#3cd7ce00; cli/teaport:601-604#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:2626-2650#652b20c3; install.sh:2681#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4191-4194#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -472,7 +472,7 @@ the installation and keeps your settings. You do this one time.
 to it (`TEAPORT_SIP_SOCKET` empty in `/etc/teaport/brain.env`); or the trunk
 registration is missing, so calls from the provider never arrive.
 
-<!-- source: cli/teaport:533-643#9396747d -->
+<!-- source: cli/teaport:565-680#c8c415e6 -->
 
 **Fix**
 

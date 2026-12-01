@@ -47,7 +47,7 @@ The brain holds one conversation at a time. When the bot joins, a live dashboard
 
 The installer does the rest: it copies the bridge, installs its dependencies, writes `/etc/teaport/bridge.env` and the `teaport-discord-bridge` unit, and enables the service.
 
-<!-- source: install.sh:3915-3932#b65deb64; bridge/discord/README.md:36-39#214091a7 -->
+<!-- source: install.sh:4186-4203#b65deb64; bridge/discord/README.md:36-39#214091a7 -->
 
 - On the Jetson, re-run the installer with the bridge turned on:
 
@@ -69,7 +69,7 @@ Leave the variables out and the installer prompts for the server and the user, a
 
 The token itself never lands in the unit or in `bridge.env`: the env file records the token path, `DISCORD_BOT_TOKEN_FILE`, `~/.config/teaport/discord_bot_token` by default. The bridge reads the token from that file at startup, and a `DISCORD_BOT_TOKEN` environment variable wins when set. A new token needs a bridge restart to take effect.
 
-<!-- source: install.sh:4146-4147#8e83a59d; brain/teaport_brain/config_schema.toml:2630-2650#282a1296 -->
+<!-- source: install.sh:4146-4147#8e83a59d; brain/teaport_brain/config_schema.toml:2642-2662#282a1296 -->
 
 ## Check the bridge
 
