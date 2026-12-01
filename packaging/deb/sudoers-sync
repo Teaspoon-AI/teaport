@@ -7,7 +7,10 @@
 #    config page change the box's Wi-Fi through another, /usr/lib/teaport/wifi_apply.py;
 #    the setup page and Settings create the owner's login through a third,
 #    /usr/lib/teaport/login_apply.py, which does that once and only on a box provisioning
-#    marked for it (#421). All are root-owned and run by the SYSTEM python, never the
+#    marked for it (#421); and they record the owner's acceptance of the engine license and
+#    link it to the box's license key through two more, /usr/lib/teaport/license_accept.py
+#    and /usr/lib/teaport/license_link.py, which take no acceptance id and work only while
+#    setup is unfinished (#465). All are root-owned and run by the SYSTEM python, never the
 #    venv's interpreter.
 #  - A polkit rule: `teaport update` (and the brain, when the owner says yes) may start
 #    teaport-update.service, and do nothing else with systemd. systemd asks polkit with the
@@ -28,14 +31,16 @@
 # configured).
 #
 # Run by postinst and by install.sh; one writer, so the helper paths in the lines, in
-# config_ui.APPLY_HELPER, wifi.HELPER and owner_login.HELPER change together with the
-# package. Lines that do not pass visudo are not installed: a malformed sudoers.d entry
+# config_ui.APPLY_HELPER, wifi.HELPER, owner_login.HELPER and owner_license's
+# ACCEPT_HELPER and LINK_HELPER change together with the package. Lines that do not pass visudo are not installed: a malformed sudoers.d entry
 # locks sudo for everyone, which on a headless box is a reinstall.
 set -eu
 f=/etc/sudoers.d/teaport-config
 helper=/usr/lib/teaport/config_apply.py
 wifi=/usr/lib/teaport/wifi_apply.py
 login=/usr/lib/teaport/login_apply.py
+accept=/usr/lib/teaport/license_accept.py
+link=/usr/lib/teaport/license_link.py
 update_rules=/etc/polkit-1/rules.d/50-teaport-update.rules
 wifi_rules=/etc/polkit-1/rules.d/50-teaport-wifi-setup.rules
 wifi_rules_tpl=/usr/lib/teaport/50-teaport-wifi-setup.rules.in
@@ -48,7 +53,7 @@ if [ -z "$user" ] || [ "$user" = root ]; then exit 0; fi
 case "$user" in
   *[!A-Za-z0-9._-]*|-*) echo "sudoers-sync: refusing the user name '$user'" >&2; exit 1 ;;
 esac
-for h in "$helper" "$wifi" "$login"; do
+for h in "$helper" "$wifi" "$login" "$accept" "$link"; do
   [ -f "$h" ] || { echo "sudoers-sync: $h is missing" >&2; exit 1; }
 done
 tmp="$(mktemp)"
@@ -99,6 +104,14 @@ printf '%s\n' \
   "# teaport: the setup page and Settings create the owner's login through this one, once," \
   "# on a box provisioning marked for it. See login_apply.py." \
   "$user ALL=(root) NOPASSWD:$login_tags /usr/bin/python3 $login *" >> "$tmp"
+# The owner's license helpers (#465), one line each. The accept helper's stdin is the
+# owner's email: NOLOG_INPUT too, for the same reason as the login's.
+printf '%s\n' \
+  "# teaport: the setup page and Settings record the owner's acceptance of the engine" \
+  "# license through this one, while setup is unfinished. See license_accept.py." \
+  "$user ALL=(root) NOPASSWD:$login_tags /usr/bin/python3 $accept *" \
+  "# teaport: and link it to the box's license key through this one. See license_link.py." \
+  "$user ALL=(root) NOPASSWD: /usr/bin/python3 $link *" >> "$tmp"
 if ! { [ -f "$f" ] && cmp -s "$tmp" "$f"; }; then
   visudo -cf "$tmp" >/dev/null || { echo "sudoers-sync: the generated lines do not pass visudo; $f left as it was" >&2; exit 1; }
   install -m 0440 -o root -g root "$tmp" "$f"

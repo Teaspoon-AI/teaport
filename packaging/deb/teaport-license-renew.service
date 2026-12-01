@@ -1,0 +1,29 @@
+# teaport-license-renew.service -- the box's engine license key (teaport#474 I1), as root:
+# the key it holds renewed (a personal key gets another year; an appliance key is signed
+# again under the license server's current key), or, on a box that has none yet (the server
+# could not issue one at install), asked for from the box's receipt. Ids only: the license
+# id, the acceptance or factory record, and `voxtral --device-id` (license_key.py's header).
+# Started by teaport-license-renew.timer every day, and by teaport update after every run
+# (update_apply.py). It never removes a key: a refused renewal keeps the one the box has.
+[Unit]
+Description=teaport: renew the engine license key
+Wants=network-online.target
+After=network-online.target
+# Only on a box with an engine to compute the device id with.
+ConditionPathExists=/opt/teaport/bin/voxtral
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/lib/teaport/license_key.py fetch
+StandardInput=null
+# The device id and one request (30 s), and the lock install.sh may hold (120 s).
+TimeoutStartSec=300
+# It writes license.json, the link secret and its state, nothing else: the rest of the system
+# is read-only to it, homes are hidden, /tmp is its own, and nothing it runs gains privileges
+# (the switch to the engine's user only drops them, for its --device-id and --license-status). No
+# PrivateDevices: the engine reads the GPU's UUID. A path not there is skipped (-).
+ProtectSystem=strict
+ReadWritePaths=-/etc/teaport -/var/lib/teaport
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

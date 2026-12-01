@@ -60,13 +60,14 @@ FORMS = {
         # or an entry of an array written whole after it: write_env "<dir>/<file>"
         # "${ARR[@]}" (install.sh's ENGINE_ENV, which --only engine adds from as well)
         (r'^[ \t]*write_env[ \t]+"[^"\n]*/{file}"[^\n]*"\??(?:\$\{{\w+\}})?{name}='
-         r'|^[ \t]*(\w+)=\([^)]*"\??(?:\$\{{\w+\}})?{name}=[^)]*\)(?:.*\n)*?'
+         r'|^[ \t]*(\w+)\+?=\([^)]*"\??(?:\$\{{\w+\}})?{name}=[^)]*\)(?:.*\n)*?'
          r'[ \t]*write_env[ \t]+"[^"\n]*/{file}"[ \t]+"\$\{{\1\[@\]\}}"',),
     ("shell", "writes keyvalue"):  # a `name=` line of a here-document
         (r"""<<-?[ \t]*(['"]?)(\w+)\1(?![^\s;&|<>)]).*\n(?:(?![ \t]*\2$).*\n)*?{name}=""",),
     ("shell", "keeps keyvalue"):   # read by confval/confvals, for the conf's key=value form
         (r'\bconfvals?[ \t]+"[^"\n]*"[ \t]+{name}\b',),
-    ("shell", "uses"): (r'\benvval[ \t]+"[^"\n]*/{file}"[ \t]+{name}\b',),
+    # envval as written; unit_env_value as the unit's EnvironmentFile gives it (cli/teaport)
+    ("shell", "uses"): (r'\b(?:envval|unit_env_value)[ \t]+"[^"\n]*/{file}"[ \t]+{name}\b',),
     ("unit", "uses"): (r"^EnvironmentFile=-?\S*/{file}$", r"\$\{{{name}\}}"),
     ("js", "uses"): (r"""\bprocess\.env\.{name}\b|(?<![.\w$])setting\(\s*(["']){name}\1""",),
     ("python", "uses"): (SETDEFAULT,),

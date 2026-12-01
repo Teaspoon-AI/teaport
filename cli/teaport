@@ -164,11 +164,16 @@ if not isinstance(u, dict) or u.get("state") not in ("unknown", "current", "avai
 st = u["state"]
 ch = u.get("channel", "")
 stale = "" if u.get("fresh", True) else " (last check failed; this is the last known)"
+nope = ", ".join(u.get("not_offered") or [])
 text = {"unknown": "not checked yet",
-        "current": ("the %s channel names an older release than this box has%s" if u.get("older")
-                    else "up to date (%s)%s") % (ch, stale),
-        "available": "a new release is out on %s: %s%s -- teaport update" % (
-            ch, ", ".join(u.get("changed") or []), stale)}[st]
+        "current": ("the %s channel names an older release than this box has%s" % (ch, stale) if u.get("older")
+                    else "the %s channel names a release teaport update does not install (%s)%s" % (ch, nope, stale)
+                    if nope else "up to date (%s)%s" % (ch, stale)),
+        # What is out and what installs it: the parts teaport update would not install
+        # (not_offered) are not listed, and with no step a full install.sh run is the way.
+        "available": "a new release is out on %s: %s%s -- %s" % (
+            ch, ", ".join(u.get("manual") or [] if u.get("not_offered") else u.get("changed") or []), stale,
+            "teaport update" if u.get("steps") or "steps" not in u else "a full install.sh run")}[st]
 print("%s\t%s" % (st, text))' 2>/dev/null)" || return 0
   # One being installed says so instead: the brain's look predates it.
   if update_running; then line="available"$'\t'"an update is being installed now -- teaport update --status"; fi
@@ -263,6 +268,123 @@ confvals()  { sed -nE "s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*//p" "$1" 2>/de
 # ---- status ----------------------------------------------------------------
 svc_line()  { local st; st="$(active "$1")"; local col="$RED"; [ "$st" = active ] && col="$GREEN"; printf '  %-28s %s\n' "$1" "$(c "$col" "$st")"; }
 port_line() { if listening "$1"; then printf '  %-28s %s\n' "port :$1 ($2)" "$(c "$GREEN" listening)"; else printf '  %-28s %s\n' "port :$1 ($2)" "$(c "$RED" 'not listening')"; fi; }
+# license_link_line -- the owner's link of the box's license key (#465), as its root helper
+# (license_link.py status, through its sudoers line) says it: a line only on a box that has
+# one, and LOST loudly: a copy of the box's secret took the link, and support gives it back;
+# or FAILED, a secret that never linked refused for a cause the box cannot tell (why
+# "cause_unknown"), and support finds it.
+license_link_line() {
+  [ -f /usr/lib/teaport/license_link.py ] || return 0
+  local state
+  state="$(sudo -n /usr/bin/python3 /usr/lib/teaport/license_link.py status </dev/null 2>/dev/null \
+    | python3 -I -c 'import json,sys
+try: r = json.load(sys.stdin); print(r.get("why") if r.get("why") == "cause_unknown" else r.get("state", ""))
+except Exception: print("")' 2>/dev/null)" || return 0
+  case "$state" in
+    linked)   printf '  %-28s %s\n' "license link" "linked to the box's owner" ;;
+    unlinked) printf '  %-28s %s\n' "license link" "not linked yet (the owner's setup links it)" ;;
+    lost)     printf '  %-28s %s\n' "license link" "LOST: its key was linked with a copy of the box's secret; contact Teaspoon AI support" ;;
+    cause_unknown) printf '  %-28s %s\n' "license link" "FAILED: contact Teaspoon AI support" ;;
+  esac
+}
+
+# ---- the engine license key (teaport#474) -----------------------------------------------
+# /etc/teaport/license.json, a signed key bound to this box's device id, which the engine
+# checks at start and once a day (VOX_LICENSE_MODE in engine.env: off, warn or on; anything
+# else fails closed to on). install.sh and teaport-license-renew.timer ask for and renew it
+# (license_key.py), and say what the last ask got in LICENSE_KEY_STATE.
+LICENSE_KEY_STATE="${TEAPORT_LICENSE_KEY_STATE:-/var/lib/teaport/license-key-status.json}"
+LICENSE_JSON=/etc/teaport/license.json
+LICENSE_SECRET=/etc/teaport/license-link.secret
+engine_prop() { systemctl show -p "$1" --value teaport-engine.service 2>/dev/null || true; }
+# A start the engine refused for want of a valid key (exit 78, under VOX_LICENSE_MODE=on), which
+# the unit does not retry (RestartPreventExitStatus=78).
+engine_refused() { [ "$(engine_prop Result)" = exit-code ] && [ "$(engine_prop ExecMainStatus)" = 78 ]; }
+# unit_env_value <env file> <KEY> — KEY as the unit's EnvironmentFile gives it to the engine:
+# the last assignment wins, whitespace around the key, the = and the value is dropped, and one
+# pair of surrounding quotes is removed (envval takes the first, as written).
+unit_env_value() {
+  local v; v="$(sed -nE "s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*//p" "$1" 2>/dev/null | tail -1 || true)"
+  v="${v%"${v##*[![:space:]]}"}"
+  if [ ${#v} -ge 2 ]; then case "$v" in \"*\"|\'*\') v="${v:1:${#v}-2}" ;; esac; fi
+  printf '%s' "$v"
+}
+# engine_license_status — `voxtral --license-status` as the engine runs: as its user (from
+# root, python's own switch), with engine.env's values and nothing of this shell's environment. Prints
+# what the engine prints, nothing for an engine without license keys; exits as it does.
+engine_license_status() {
+  local bin="$PREFIX/bin/voxtral" user envs=() line k v
+  [ -x "$bin" ] || return 1
+  # An engine release before license keys is never handed the flag: one that took it for a
+  # run would load its models beside the live engine's.
+  engine_has --license-status || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    case "$line" in ''|'#'*|';'*) continue ;; *=*) ;; *) continue ;; esac
+    k="${line%%=*}"; k="${k%"${k##*[![:space:]]}"}"
+    [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    v="$(unit_env_value <(printf '%s\n' "$line") "$k")"
+    envs+=("$k=$v")
+  done < <(cat "$ETC/engine.env" 2>/dev/null || true)
+  user="$(engine_prop User)"; user="${user:-root}"
+  # The values go to python on stdin (NUL-separated), never on a command line (ps shows
+  # those, to every user): python runs the engine with them as its environment alone, as
+  # the engine's user from root (subprocess's own switch, with the user's groups, video and
+  # render among them, as initgroups gives them), so no root process holds them either.
+  { if [ ${#envs[@]} -gt 0 ]; then printf '%s\0' "${envs[@]}"; fi; } | python3 -I -c 'import os,pwd,subprocess,sys
+env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+env.update(kv.split("=", 1) for kv in sys.stdin.buffer.read().decode(errors="replace").split("\0") if "=" in kv)
+bin, user = sys.argv[1], sys.argv[2]
+switch = {}
+if os.geteuid() == 0 and user != "root":
+    pw = pwd.getpwnam(user)
+    switch = {"user": pw.pw_uid, "group": pw.pw_gid, "extra_groups": os.getgrouplist(user, pw.pw_gid)}
+p = subprocess.run([bin, "--license-status"], env=env, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/", **switch)
+sys.exit(p.returncode)' "$bin" "$user"
+}
+# engine_has <flag> — the installed engine's --help lists it (license_key.py's engine_has).
+engine_has() {
+  local h; h="$("$PREFIX/bin/voxtral" --help 2>&1 || true)"
+  grep -qE -- "^[[:space:]]+$1([[:space:]]|\$)" <<< "$h"
+}
+# lic_field <status text> <field> — one "Field:   value" line of --license-status.
+lic_field() { sed -n "s/^$2:[[:space:]]*//p" <<< "$1" | head -1; }
+# license_renewal — what the last ask of the license server got (license_key.py's state), as
+# "<state>\t<text>"; nothing when it says nothing worth a line.
+license_renewal() {
+  [ -r "$LICENSE_KEY_STATE" ] || return 0
+  python3 -I -c 'import json,sys
+try: s = json.load(open(sys.argv[1]))
+except Exception: sys.exit(0)
+st, msg, contact = s.get("state"), s.get("message") or "", s.get("contact")
+if st in ("eula_changed", "refused", "fatal", "failed", "unavailable", "none", "kept_valid"):
+    print("%s\t%s%s" % (st, msg, " (licensing: %s)" % contact if contact and contact not in msg else ""))' "$LICENSE_KEY_STATE" 2>/dev/null || true
+}
+license_line() {  # the key, as a status line; nothing on a box whose engine has no keys
+  local out rc=0 result enf text col
+  [ -x "$PREFIX/bin/voxtral" ] || return 0
+  if engine_refused; then
+    printf '  %-28s %s\n' "license key" "$(c "$RED" "the engine refused to start: no valid license key (exit 78) — teaport doctor")"
+    return 0
+  fi
+  out="$(engine_license_status)" || rc=$?
+  result="$(lic_field "$out" Result)"
+  [ -n "$result" ] || return 0
+  enf="$(lic_field "$out" Enforcement)"; enf="${enf%% *}"
+  if [ "$rc" = 0 ]; then
+    text="$(lic_field "$out" "License id") ($(lic_field "$out" Tier)), expires $(lic_field "$out" Expires)"; col="$GREEN"
+  elif [ "$enf" = on ]; then
+    text="no valid key: ${result#INVALID: } — the engine refuses new sessions (enforcement: on)"; col="$RED"
+  else
+    text="no valid key: ${result#INVALID: } — the engine runs anyway (enforcement: ${enf:-unknown})"; col="$YEL"
+  fi
+  printf '  %-28s %s\n' "license key" "$(c "$col" "$text")"
+  local ren; ren="$(license_renewal)"
+  case "${ren%%$'\t'*}" in
+    eula_changed|refused|fatal|kept_valid) printf '  %-28s %s\n' "" "$(c "$YEL" "${ren#*$'\t'}")" ;;
+  esac
+}
+
 cmd_status() {
   echo "teaport — status"
   svc_line teaport-engine
@@ -278,6 +400,8 @@ cmd_status() {
   credit_line
   update_line
   agent_key_line
+  license_line
+  license_link_line
   port_line "$ENGINE_PORT" engine
   port_line "$BRAIN_PORT" "brain /talk"
   have free && printf '  %-28s %s\n' memory "$(free -h | awk 'NR==2{print $3" used, "$7" avail / "$2" total"}')"
@@ -390,6 +514,54 @@ env_file_check() {
   return 1
 }
 
+# license_check — doctor's look at the engine license key: VOX_LICENSE_MODE as the engine
+# reads it, the key files' owners and modes, the engine's own verdict as its user (the status
+# line's), and what the last ask of the license server got. Uses doctor's ok/warnc/failc.
+license_check() {
+  [ -x "$PREFIX/bin/voxtral" ] || return 0
+  if [ -r "$ETC/engine.env" ] && grep -qE '^[[:space:]]*VOX_LICENSE_MODE[[:space:]]*=' "$ETC/engine.env"; then
+    local m; m="$(unit_env_value "$ETC/engine.env" VOX_LICENSE_MODE)"
+    case "$m" in
+      off|warn|on) ok "VOX_LICENSE_MODE=$m" ;;
+      '') ok "VOX_LICENSE_MODE empty: the engine build's default" ;;
+      *) failc "VOX_LICENSE_MODE='$m' in $ETC/engine.env is not off, warn or on: the engine fails closed to on and refuses to start without a valid license key — write one of the three, or remove the line" ;;
+    esac
+  fi
+  local f own
+  if [ -L "$LICENSE_JSON" ]; then
+    warnc "$LICENSE_JSON is a symbolic link: the installer and the daily renewal never replace it, and the engine reads what it points to — make it a file of root's, mode 0640, to have it renewed"
+  fi
+  for f in "$LICENSE_JSON" "$LICENSE_SECRET"; do
+    [ -e "$f" ] && [ ! -L "$f" ] || continue
+    own="$(stat -c '%U %a' "$f" 2>/dev/null || true)"
+    case "$f:$own" in
+      "$LICENSE_JSON:root 640"|"$LICENSE_JSON:root 600"|"$LICENSE_SECRET:root 600") ;;
+      "$LICENSE_JSON:"*) failc "$f is ${own:-unreadable}: it must be root's, mode 0640 (sudo chown root:$(engine_prop User) $f; sudo chmod 0640 $f)" ;;
+      *) failc "$f is ${own:-unreadable}: it must be root's, mode 0600 — anyone who read it can link this box's license key; contact Teaspoon AI support" ;;
+    esac
+  done
+  if [ "$(engine_prop RestartPreventExitStatus)" != 78 ] && systemctl cat teaport-engine.service >/dev/null 2>&1; then
+    warnc "teaport-engine.service retries a start refused for want of a license key (no RestartPreventExitStatus=78) — re-run install.sh"
+  fi
+  local out rc=0 result enf dev
+  if engine_refused; then
+    out="$(engine_license_status)" || true
+    failc "the engine refused to start: no valid license key (exit 78): $(lic_field "$out" Result) (device id: $(lic_field "$out" "This device")); once a valid key is installed (install.sh --only license): sudo systemctl restart teaport-engine"
+  else
+    out="$(engine_license_status)" || rc=$?
+    result="$(lic_field "$out" Result)"; enf="$(lic_field "$out" Enforcement)"; dev="$(lic_field "$out" "This device")"
+    if [ -z "$result" ]; then ok "engine license key: not used by this engine release"
+    elif [ "$rc" = 0 ]; then ok "engine license key: $(lic_field "$out" "License id") ($(lic_field "$out" Tier)), expires $(lic_field "$out" Expires)"
+    elif [ "${enf%% *}" = on ]; then failc "no valid engine license key: $result — the engine enforces keys (device id: ${dev:-unknown})"
+    else warnc "no valid engine license key: $result — the engine runs anyway (enforcement: ${enf:-unknown}; device id: ${dev:-unknown})"; fi
+  fi
+  local ren; ren="$(license_renewal)"
+  case "${ren%%$'\t'*}" in
+    fatal) failc "license key: ${ren#*$'\t'}" ;;
+    eula_changed|refused|failed|unavailable|kept_valid) warnc "license key: ${ren#*$'\t'}" ;;
+  esac
+}
+
 cmd_doctor() {
   local fix=0; [ "${1:-}" = --fix ] && fix=1
   local RC=0
@@ -438,6 +610,7 @@ cmd_doctor() {
   listening "$ENGINE_PORT" && ok "engine :$ENGINE_PORT listening" || failc "engine :$ENGINE_PORT not listening (allow ~1min after start)"
   listening "$BRAIN_PORT"  && ok "brain :$BRAIN_PORT listening"  || failc "brain :$BRAIN_PORT not listening"
   brain_listen_check
+  license_check
   brain_pacing_check
   answers_check
   credit_check

@@ -39,6 +39,8 @@ brain_deb_prune() { :; }
 brain_retire_old_tools() { :; }
 brain_retire_old_venvs() { :; }
 brain_sudoers() { :; }
+PREFIX="${PREFIX:-$T/opt}"
+license_key() { :; }   # the engine license key's step (test_install_license_key.py)
 install_config_sudoers() { :; }
 sudo() { "$@"; }
 SUDO() { case "$1" in tee) command tee "$2" ;; mkdir|chmod) "$@" ;; *) : ;; esac; }

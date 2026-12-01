@@ -1,0 +1,31 @@
+# teaport-license-owner.service -- the owner's acceptance of the Teaport Engine License,
+# from setup (#465): a queued one sent to Teaspoon AI once the box is online
+# (license_accept.py flush), then the recorded one put on the box's appliance key
+# (license_link.py link). Both as root, with no environment of the run user's. Started by
+# teaport-license-owner.timer, and only while there is something to do: a queued
+# acceptance, setup unfinished (provisioning's marker), or a link's handover not yet
+# confirmed (license_link.py's marker: after setup too). On any other box it never runs.
+[Unit]
+Description=teaport: send the owner's license acceptance, and link it to the box's license key
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=|/var/lib/teaport/eula-queued.json
+ConditionPathExists=|/var/lib/teaport-owner/license-pending
+ConditionPathExists=|/var/lib/teaport/license-handover
+
+[Service]
+Type=oneshot
+# In turn; a failure of the first (an error nobody expected) leaves the second for the next run.
+ExecStart=/usr/bin/python3 -I /usr/lib/teaport/license_accept.py flush
+ExecStart=/usr/bin/python3 -I /usr/lib/teaport/license_link.py link
+StandardInput=null
+# Each helper's requests have their own limits (20 s each); a run never hangs a boot.
+TimeoutStartSec=180
+# They write the acceptance's record, queue and link state, the link secret (the handover) and
+# setup's marker, nothing else: the rest of the system is read-only to them, homes are hidden,
+# /tmp is their own, and nothing they run gains privileges. A path not there is skipped (-).
+ProtectSystem=strict
+ReadWritePaths=-/etc/teaport -/var/lib/teaport -/var/lib/teaport-owner
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

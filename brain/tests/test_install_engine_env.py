@@ -37,6 +37,10 @@ brain_deb_prune() { :; }
 brain_retire_old_tools() { :; }
 brain_retire_old_venvs() { :; }
 brain_sudoers() { :; }
+PREFIX="$T/opt"
+# The license key's step (license_key.py's, tested in test_install_license_key.py): when it
+# runs, and whether engine.env was written by then.
+license_key() { printf 'LICENSE %s engine.env:%s\n' "$1" "$([ -f "$ETC/engine.env" ] && echo written || echo missing)"; }
 sudo() { "$@"; }
 SUDO() { case "$1" in tee) command tee "$2" ;; mkdir|chmod) "$@" ;; *) : ;; esac; }
 '''
@@ -50,7 +54,7 @@ def _fn(name: str) -> str:
     return "\n".join(lines[start:end + 1]) + "\n"
 
 
-def _services(agent_mode: str, engine_env: str | None = None, sandbox: str = "") -> tuple[str, str]:
+def _services(agent_mode: str, engine_env: str | None = None, sandbox: str = "", mode: str = "") -> tuple[str, str]:
     """Run phase_services for an install whose agent is `agent_mode` ("" = voice-only),
     over an engine.env holding `engine_env` (None = a first install). Returns the
     engine.env it wrote and the run's output."""
@@ -61,7 +65,7 @@ def _services(agent_mode: str, engine_env: str | None = None, sandbox: str = "")
         (tmp / "etc" / "engine.env").write_text(engine_env)
     body = (STUBS + "".join(_fn(f) for f in ("read_env_file", "write_env", "engine_env_lines", "phase_services"))
             + f'AGENT_MODE="{agent_mode}"\nphase_services\n')
-    env = {**os.environ, "T": str(tmp), "SANDBOX": sandbox}
+    env = {**os.environ, "T": str(tmp), "SANDBOX": sandbox, "LICENSE_MODE": mode}
     p = subprocess.run(["bash", "-c", body], capture_output=True, text=True, env=env)
     out = p.stdout + p.stderr
     assert p.returncode == 0, out
@@ -92,6 +96,27 @@ def test_a_repair_moves_the_old_agent_figure_to_8_and_says_so():
     assert "OPERATOR_KNOB=7" in written.splitlines(), written
     assert "changing 1 previously-set value(s)" in out and "KOKORO_RESERVE_FPT" in out, out
 
+
+
+def test_the_license_key_is_asked_for_after_engine_env_and_before_the_restart():
+    # teaport#474 I1: the device id is computed with the engine's environment, and an engine
+    # that enforces keys starts with one.
+    _, out = _services("")
+    lines = out.splitlines()
+    lic = next(i for i, ln in enumerate(lines) if ln.startswith("LICENSE "))
+    assert lines[lic].endswith("/opt/bin/voxtral engine.env:written"), lines[lic]
+
+
+def test_vox_license_mode_is_written_only_as_asked_and_only_exactly():
+    # TEAPORT_LICENSE_MODE (checked to be off, warn or on when the arguments are read) is
+    # written as given; unset, engine.env keeps what it holds, and nothing is written.
+    for mode in ("off", "warn", "on"):
+        written, _ = _services("", mode=mode)
+        assert [ln for ln in written.splitlines() if ln.startswith("VOX_LICENSE_MODE")] == [f"VOX_LICENSE_MODE={mode}"]
+    written, _ = _services("")
+    assert "VOX_LICENSE_MODE" not in written
+    written, _ = _services("", "VOX_LICENSE_MODE=warn\n")
+    assert "VOX_LICENSE_MODE=warn" in written.splitlines()
 
 if __name__ == "__main__":
     appliance.run_tests([fn for name, fn in list(globals().items()) if name.startswith("test_")])

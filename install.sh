@@ -15,6 +15,10 @@
 #   ./install.sh --dry-run         print what would happen; touch nothing
 #   ./install.sh --accept-eula=<version> --email <email> [--license-id <id>]
 #                                  accept the engine license without a terminal (see below)
+#   ./install.sh --license-file PATH  install the engine license key Teaspoon AI sent you (a
+#                                  commercial key), checked by the engine first (see below)
+#   ./install.sh --only license    ask for (or renew) this box's engine license key, or with
+#                                  --license-file install that one; nothing else is touched
 #   ./install.sh --help
 #
 # --only brain is how a brain change reaches an appliance that is already installed. The
@@ -67,7 +71,22 @@
 # says who accepts it. A box the factory installed (teaport#464) has a receipt its factory
 # provisioning wrote instead ("method": "factory"): Teaspoon AI's record for installing its own
 # box, no one's acceptance. Its downloads need no prompt while the license server still
-# takes that record; after, the box's owner accepts as above.
+# takes that record; after, the box's owner accepts as above. A factory install keeps the
+# license's text in $STATE all the same, for its owner's setup (teaport#465), which records
+# their acceptance in the same receipt ("method": "setup", brain/teaport_brain/license_accept.py):
+# later runs get their tokens from it, as from an acceptance made here.
+#
+# The engine license key (teaport#474): /etc/teaport/license.json, a signed file bound to this
+# box's device id (`voxtral --device-id`), which the engine checks at start and once a day
+# (VOX_LICENSE_MODE: off, warn or on; the engine's build default is warn). After the engine
+# download, a full run and --only engine ask the license server for it with ids only: the
+# acceptance id (a personal key) or, on a factory box, the maker record (an appliance key,
+# with its link secret, /etc/teaport/license-link.secret); a box that holds one renews it.
+# brain/teaport_brain/license_key.py does the asking and the writing, as root. No key yet
+# (the server cannot issue them yet, or refuses this box): the run goes on, says why, and the
+# daily teaport-license-renew.timer asks again. --license-file PATH installs a key Teaspoon AI
+# signed by hand instead, once the engine has checked it on this box (--license-status), and
+# no server is asked. The key files are never the package's: upgrades and removal keep them.
 #
 # The agent: a box with OpenClaw (or a NemoClaw sandbox) set up gets Talk, the phone apps,
 # the front door (Caddy, HTTPS, a .local name) and pairing; without one it is voice-only.
@@ -79,7 +98,10 @@
 # Needs the internet (NodeSource, npm), as the rest of a full run does.
 #
 # Env overrides (mainly for dev/testing):
-#   TEAPORT_MANIFEST_URL   manifest URL or local path (default get.teaspoon.tech/manifest/stable.json)
+#   TEAPORT_MANIFEST_URL   manifest URL or local path (default get.teaspoon.tech/manifest/stable.json);
+#                          its signature, <url>.sig or <path>.sig, must verify (see fetch_manifest)
+#   TEAPORT_MANIFEST_UNSIGNED=1  install from a LOCAL manifest that has no signature beside it
+#                          (a dev box's own manifest; a URL is always verified)
 #   TEAPORT_PREFIX         install root (default /opt/teaport; the brain package only installs there)
 #   TEAPORT_ETC            non-secret env dir (default /etc/teaport)
 #   TEAPORT_BRAIN_DEB      install the brain from this teaport-brain .deb (default: the manifest's)
@@ -88,6 +110,11 @@
 #                          --accept-eula=<version>, the version its title names
 #   TEAPORT_EMAIL / TEAPORT_LICENSE_ID  who accepts it (--email, --license-id); asked on
 #                          a terminal when not given
+#   TEAPORT_LICENSE_FILE   as --license-file
+#   TEAPORT_LICENSE_MODE   off, warn or on, exactly: written to engine.env as VOX_LICENSE_MODE
+#                          by a full run (unset: engine.env keeps what it has, the build default
+#                          when nothing); --only engine adds it only when engine.env has none
+#                          (env_add_missing), --only license never writes it
 #   TEAPORT_INSTALL_AGENT=openclaw  as --install-agent
 #   TEAPORT_ALLOW_NON_JETSON=1   skip the Jetson/L4T gate (dev only; no real install)
 #   TEAPORT_ENABLE_BRIDGE=1      install + enable the opt-in Discord voice bridge
@@ -147,6 +174,8 @@ BRAIN_DEB_SRC="${TEAPORT_BRAIN_DEB:-}"
 PLUGIN_SRC="${TEAPORT_PLUGIN_SRC:-}"
 BRIDGE_SRC="${TEAPORT_BRIDGE_SRC:-}"
 ALLOW_STALE_SOURCE="${TEAPORT_ALLOW_STALE_SOURCE:-0}"
+LICENSE_FILE="${TEAPORT_LICENSE_FILE:-}"   # a license key file to install (--license-file)
+LICENSE_MODE="${TEAPORT_LICENSE_MODE:-}"   # VOX_LICENSE_MODE to write: off, warn or on, or nothing
 INSTALL_AGENT="${TEAPORT_INSTALL_AGENT:-}"   # openclaw: install the agent when there is none (install_agent)
 DRY_RUN=0
 ONLY=""       # --only <component>: "" = the whole appliance
@@ -162,9 +191,10 @@ while [ $# -gt 0 ]; do
     --install-agent) INSTALL_AGENT=openclaw ;;
     --accept-eula) usage_err "--accept-eula needs the license's version: --accept-eula=<version>, the version its title names" ;;
     --accept-eula=*) ACCEPT_EULA="${1#*=}"; [ -n "$ACCEPT_EULA" ] || usage_err "--accept-eula needs the license's version: --accept-eula=<version>" ;;
-    --email|--license-id)
+    --email|--license-id|--license-file)
       [ $# -ge 2 ] && [ -n "$2" ] || usage_err "$1 needs a value"
-      case "$1" in --email) ACCEPT_EMAIL="$2" ;; *) ACCEPT_LICENSE_ID="$2" ;; esac; shift ;;
+      case "$1" in --email) ACCEPT_EMAIL="$2" ;; --license-id) ACCEPT_LICENSE_ID="$2" ;; *) LICENSE_FILE="$2" ;; esac; shift ;;
+    --license-file=*) LICENSE_FILE="${1#*=}"; [ -n "$LICENSE_FILE" ] || usage_err "--license-file needs a path" ;;
     # No name is recorded any more. Scripts written for the installers that asked for one
     # still pass it: take it and drop it (noted once: installer_lock runs us twice).
     --name) [ $# -ge 2 ] && shift; [ -n "${TEAPORT_INSTALL_LOCKED:-}" ] || printf 'note: --name is no longer used; ignored\n' >&2 ;;
@@ -181,10 +211,21 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-# brain and engine are the components with an incremental path so far; name the rest when they get one.
-case "$ONLY" in ''|brain|engine) ;; *) usage_err "--only: unknown component '$ONLY' (supported: brain, engine)" ;; esac
+# brain and engine are the components with an incremental path so far, and the license key;
+# name the rest when they get one.
+case "$ONLY" in ''|brain|engine|license) ;; *) usage_err "--only: unknown component '$ONLY' (supported: brain, engine, license)" ;; esac
 case "$ROLLBACK" in ''|brain|engine) ;; *) usage_err "--rollback: unknown component '$ROLLBACK' (supported: brain, engine)" ;; esac
 [ -z "$ONLY" ] || [ -z "$ROLLBACK" ] || usage_err "--only and --rollback are separate runs"
+# The engine reads VOX_LICENSE_MODE as off, warn or on, exactly; anything else fails closed (on),
+# so nothing else is ever written.
+case "$LICENSE_MODE" in ''|off|warn|on) ;; *) usage_err "TEAPORT_LICENSE_MODE: off, warn or on, exactly (not '$LICENSE_MODE')" ;; esac
+# A license file is installed where the engine is: with a full run, --only engine or --only license.
+if [ -n "$LICENSE_FILE" ]; then
+  [ "$ONLY" != brain ] && [ -z "$ROLLBACK" ] || usage_err "--license-file goes with a full run, --only engine or --only license"
+  # Checked before anything is downloaded, and made absolute: the run goes on in other directories.
+  [ -f "$LICENSE_FILE" ] || usage_err "--license-file: no such file: $LICENSE_FILE"
+  LICENSE_FILE="$(CDPATH='' cd -- "$(dirname -- "$LICENSE_FILE")" && pwd -P)/$(basename -- "$LICENSE_FILE")"
+fi
 case "$INSTALL_AGENT" in ''|openclaw) ;; *) usage_err "TEAPORT_INSTALL_AGENT: unknown agent '$INSTALL_AGENT' (supported: openclaw)" ;; esac
 [ -z "$INSTALL_AGENT" ] || [ -z "$ONLY$ROLLBACK" ] || usage_err "--install-agent is part of a full run, not --only or --rollback"
 # The run user's name goes into units, sudoers and polkit rules: a plain login name only.
@@ -307,23 +348,91 @@ brain_tree_needed() {
 }
 
 # --- manifest ----------------------------------------------------------------
-MF=""  # local path to the fetched manifest
-GATED=()     # the manifest's access.gated: URL prefixes that download only with DL_TOKEN
+# A release manifest is trusted for its signature, not for where it was read: <manifest>.sig
+# must verify against the release keys (brain/teaport_brain/manifest_sig.py, which runs
+# ssh-keygen -Y verify) before anything is read out of it, and a manifest named
+# <channel>.json must say it is that channel's. The keys are the brain package's
+# ($MANIFEST_SIGNERS_PKG), else, on a box with no package yet (a first install), this
+# checkout's manifest/allowed_signers. A URL, a file:// URL and a path are treated alike: the
+# signature is read from beside the manifest (<url>.sig, <path>.sig), so a local mirror that
+# copies both verifies as the download host does. Only a LOCAL manifest with no .sig beside
+# it can be let through, and only when the person running this asks for it on purpose:
+# TEAPORT_MANIFEST_UNSIGNED=1 (a dev box's own manifest). teaport update never sets it: it
+# hands this run its own copy of the manifest it verified, the signature beside it, and that
+# pair is verified again here.
+MANIFEST_SIGNERS_PKG=/usr/lib/teaport/allowed_signers
+# The download host: every artifact, and the license gate's api and gated prefixes, are on it
+# (manifest/check.py's HOST).
+DOWNLOAD_HOST=get.teaspoon.tech
+MANIFEST_CHECK_PY="$HERE/brain/teaport_brain/manifest_sig.py"
+MANIFEST_UNSIGNED="${TEAPORT_MANIFEST_UNSIGNED:-0}"
+MF=""      # local path to the fetched manifest (its signature, when it has one, at $MF.sig)
+GATED=()     # the verified manifest's access.gated: URL prefixes that download only with DL_TOKEN
 DL_TOKEN=""  # eula_gate's: the download token for this run's acceptance
+MF_DIR=""  # the private directory (mktemp -d) both are in, removed when the run exits
+manifest_cleanup() {
+  if [ -n "${MF_DIR:-}" ]; then rm -rf "$MF_DIR"; fi
+}
+# exit_trap_base — the run's standing EXIT trap: the manifest's cleanup, and the old SIP
+# brain put back while it is detached. A trap set for a while (the OpenClaw gateway's) runs
+# its own command and then this, and goes back to this when it is done, never clearing it.
+# Each cleanup runs on its own (|| true): one that fails, under set -e, does not skip the
+# next.
+exit_trap_base() {
+  if [ "${SIP_BRAIN_DETACHED:-0}" = 1 ]; then echo 'sip_brain_restore || true; manifest_cleanup || true'
+  else echo 'manifest_cleanup || true'; fi
+}
+manifest_signers() {
+  if [ -f "$MANIFEST_SIGNERS_PKG" ]; then echo "$MANIFEST_SIGNERS_PKG"; else echo "$HERE/manifest/allowed_signers"; fi
+}
 fetch_manifest() {
-  MF="$(mktemp)"
+  # A directory of the run's own: a name beside a mktemp file in /tmp ($MF.sig) is one
+  # another user could create first.
+  manifest_cleanup
+  MF_DIR="$(mktemp -d)" || die "cannot make a temporary directory for the manifest"
+  # The run's EXIT trap; sip_brain_detach's, when that came first, is kept in it.
+  trap "$(exit_trap_base)" EXIT
+  MF="$MF_DIR/manifest.json"
+  local src="${MANIFEST_URL#file://}" said rc=0 unsigned=()
   case "$MANIFEST_URL" in
-    /*|file://*) cp "${MANIFEST_URL#file://}" "$MF" ;;
-    *) curl -q -fsSL --retry 3 -o "$MF" "$MANIFEST_URL" || die "cannot fetch manifest: $MANIFEST_URL" ;;
+    /*|file://*)
+      cp "$src" "$MF" || die "cannot read manifest: $src"
+      if [ -f "$src.sig" ]; then cp "$src.sig" "$MF.sig" || die "cannot read the manifest's signature: $src.sig"; fi
+      # Local: an absolute path or file:// only (manifest_sig.is_local says the same).
+      [ "$MANIFEST_UNSIGNED" != 1 ] || unsigned=(--unsigned-ok) ;;
+    *)
+      curl -q -fsSL --retry 3 -o "$MF" "$MANIFEST_URL" || die "cannot fetch manifest: $MANIFEST_URL"
+      # No signature there: none here, and the check below refuses the manifest.
+      curl -q -fsSL --retry 3 -o "$MF.sig" "$MANIFEST_URL.sig" 2>/dev/null || rm -f "$MF.sig" ;;
   esac
-  python3 -I -c "import json;json.load(open('$MF'))" 2>/dev/null || die "manifest is not valid JSON"
-  mapfile -t GATED < <(python3 -I - "$MF" <<'PY'
-import json, sys
-for p in (json.load(open(sys.argv[1])).get("access") or {}).get("gated") or []:
-    if isinstance(p, str) and p.startswith("https://"):
-        print(p)
+  said="$(python3 -I "$MANIFEST_CHECK_PY" check "$MF" "$MF.sig" "$(manifest_signers)" \
+            --source "$MANIFEST_URL" ${unsigned[@]+"${unsigned[@]}"} 2>&1)" || rc=$?
+  [ "$rc" = 0 ] || die "the release manifest is refused, nothing was installed: $said"
+  if [ -f "$MF.sig" ]; then log "manifest $MANIFEST_URL: $said"; else warn "manifest: $said (TEAPORT_MANIFEST_UNSIGNED=1)"; fi
+  # Read only from the verified copy: which downloads carry the license gate's token, and
+  # where who accepts the license (and later the acceptance id) is sent. Both must be https
+  # on the download host, as manifest/check.py and the signing helper require: a backstop,
+  # so a manifest that names another host for them is refused here too.
+  local gated
+  gated="$(python3 -I - "$MF" "$DOWNLOAD_HOST" <<'PY'
+import json, re, sys
+access = json.load(open(sys.argv[1])).get("access")
+if access is None:
+    sys.exit(0)
+url = re.compile(r"https://" + re.escape(sys.argv[2]) + r"((?:/(?!\.\.?(?:/|$))[A-Za-z0-9._~-]+)+)(/?)")
+def ok(value, prefix):
+    m = url.fullmatch(value) if isinstance(value, str) else None
+    return bool(m) and (m.group(2) == "/" or not prefix)
+gated = access.get("gated") if isinstance(access, dict) else None
+if not (isinstance(access, dict) and ok(access.get("api"), False) and isinstance(gated, list)
+        and all(ok(p, True) for p in gated)):
+    sys.exit(f"the release manifest's access (api, gated) is not https on {sys.argv[2]}")
+for p in gated:
+    print(p)
 PY
-)
+)" || die "the release manifest is refused, nothing was installed: its license gate is not on $DOWNLOAD_HOST"
+  GATED=()
+  if [ -n "$gated" ]; then mapfile -t GATED <<<"$gated"; fi
 }
 # mget <dotted.key.path> — read a string leaf out of the manifest (python3 = always present).
 mget() { python3 -I - "$MF" "$1" <<'PY'
@@ -333,6 +442,25 @@ for k in sys.argv[2].split("."):
     d = d[k]
 print(d)
 PY
+}
+
+# voxtral_aux <aux|aux_sha256> <file name> — one entry of models.voxtral's aux maps ("" when
+# there is none); the names have dots in them, which mget's dotted path cannot say.
+voxtral_aux() { python3 -I - "$MF" "$1" "$2" <<'PY'
+import json, sys
+node = (json.load(open(sys.argv[1])).get("models") or {}).get("voxtral") or {}
+value = (node.get(sys.argv[2]) or {}).get(sys.argv[3], "")
+print(value if isinstance(value, str) else "")
+PY
+}
+
+# sha256_ok <sha256> <what> -- die unless <sha256> is exactly 64 lowercase hex characters.
+# sha256sum -c reads a value with a newline in it as several lines, and passes once one of them
+# checks out ("<sha of anything>  /dev/null\nx" would accept any file): every manifest sha256
+# goes through this before it reaches sha256sum.
+sha256_ok() {
+  [[ "$1" =~ ^[0-9a-f]{64}$ ]] \
+    || die "the manifest's sha256 for $2 is not 64 lowercase hex characters — nothing is installed unchecked; republish the manifest"
 }
 
 # gated <url> — whether <url> downloads only with the license gate's token (access.gated).
@@ -349,7 +477,14 @@ download() {
     [ "$DRY_RUN" = 1 ] && { warn "placeholder artifact $(basename "$dest") — a real install is blocked until artifacts publish"; return 0; }
     die "artifact not published yet: $(basename "$dest") — the manifest has a placeholder url/sha"
   fi
-  if [ -f "$dest" ] && [ -n "$sha" ] && echo "$sha  $dest" | sha256sum -c --status 2>/dev/null; then
+  # Nothing is installed unchecked: a manifest that names no sha256 for an artifact (a key
+  # left out) would let whoever serves the url choose its bytes.
+  if [ -z "$sha" ]; then
+    [ "$DRY_RUN" = 1 ] && { warn "the manifest names no sha256 for $(basename "$dest") — a real install stops here"; return 0; }
+    die "the manifest names no sha256 for $(basename "$dest") ($url) — nothing is installed unchecked; republish the manifest"
+  fi
+  sha256_ok "$sha" "$(basename "$dest")"
+  if [ -f "$dest" ] && echo "$sha  $dest" | sha256sum -c --status 2>/dev/null; then
     log "have $(basename "$dest") (sha ok)"; return
   fi
   if [ "$DRY_RUN" = 1 ]; then
@@ -359,7 +494,7 @@ download() {
   fi
   # A .part a stopped run left whole (curl had finished, the check had not): asking for the
   # bytes after its end is refused (416), so it is taken as it is.
-  if [ -n "$sha" ] && [ -f "$dest.part" ] && echo "$sha  $dest.part" | sha256sum -c --status 2>/dev/null; then
+  if [ -f "$dest.part" ] && echo "$sha  $dest.part" | sha256sum -c --status 2>/dev/null; then
     SUDO mv "$dest.part" "$dest"; log "have $(basename "$dest") (sha ok)"; return
   fi
   log "download $(basename "$dest")"
@@ -385,7 +520,9 @@ download() {
   done
   # A bad .part is removed: `curl -C -` would resume it on every later run (the engine's
   # stage is kept across runs, #158), and fail the same way each time.
-  [ -n "$sha" ] && { echo "$sha  $dest.part" | sha256sum -c --status || { SUDO rm -f "$dest.part"; die "sha256 mismatch: $dest (the download is removed; the next run starts it again)"; }; }
+  # Every download is checked against the signed manifest's sha256 (gated ones too: the token
+  # opens the gate, the sha256 decides what is installed).
+  echo "$sha  $dest.part" | sha256sum -c --status || { SUDO rm -f "$dest.part"; die "sha256 mismatch: $dest (the download is removed; the next run starts it again)"; }
   SUDO mv "$dest.part" "$dest"
 }
 
@@ -536,6 +673,25 @@ print(json.dumps(d))' "$(mget channel 2>/dev/null || echo stable)" "$2" "$3" "$4
   [ -n "$ACCEPTANCE_ID" ] && [ -n "$DL_TOKEN" ] || die "the license server answered without an acceptance id or download token"
 }
 
+# eula_keep_text <url> <sha256> <version> — a factory install (teaport#464) accepts no
+# license, but keeps its text, checked against the manifest's SHA-256, as
+# $STATE/EULA-v<version>.txt (0644, as an acceptance keeps it): the setup page shows it to the
+# box's owner, who accepts it there (teaport#465), and the setup page has no internet. Best
+# effort: without it, the owner reads it in Settings once the box is online.
+eula_keep_text() {
+  [ "$DRY_RUN" != 1 ] || return 0
+  if [[ -z "$1" || "$1" == *TODO* || -z "$2" || "$2" == TODO ]]; then return 0; fi
+  [ -e "$STATE/EULA-v$3.txt" ] && echo "$2  $STATE/EULA-v$3.txt" | sha256sum -c --status && return 0
+  local txt; txt="$(mktemp)"
+  if curl -q -fsSL --retry 3 -o "$txt" "$1" && echo "$2  $txt" | sha256sum -c --status; then
+    own_dir "$STATE"
+    SUDO install -m 0644 "$txt" "$STATE/EULA-v$3.txt"
+  else
+    warn "could not keep the engine license's text for the owner's setup ($1): they read it in Settings once the box is online"
+  fi
+  rm -f "$txt"
+}
+
 eula_gate() {
   local ver url sha api
   ver="$(mget engine.eula.version 2>/dev/null || echo 1.0)"
@@ -566,6 +722,7 @@ eula_gate() {
       if [ "$mrc" = 0 ] || [ "$mrc" = 2 ]; then
         EULA_API="$api" EULA_ID="$mid" EULA_FACTORY=factory
         log "factory install: the engine's files download under Teaspoon AI's record for this box (its owner accepts engine license v$ver later)"
+        eula_keep_text "$url" "$sha" "$ver"
         return
       fi
     fi
@@ -601,12 +758,14 @@ eula_gate() {
     die "the engine license text is not published yet (manifest engine.eula.url is a placeholder)"
   fi
 
-  # Fetch + verify the text. Fail closed: a license you cannot read cannot be accepted.
+  # Fetch + verify the text. Fail closed: a license you cannot read cannot be accepted, and one
+  # the manifest names no checksum for is not shown as the license (like every download).
+  [ -n "$sha" ] && [ "$sha" != TODO ] \
+    || die "the manifest names no sha256 for the engine license (engine.eula.sha256) — republish the manifest"
+  sha256_ok "$sha" "the engine license"
   local txt; txt="$(mktemp)"
   curl -q -fsSL --retry 3 -o "$txt" "$url" || die "cannot fetch the engine license: $url"
-  if [ -n "$sha" ] && [ "$sha" != TODO ]; then
-    echo "$sha  $txt" | sha256sum -c --status || die "engine license text failed sha256 verification"
-  fi
+  echo "$sha  $txt" | sha256sum -c --status || die "engine license text failed sha256 verification"
 
   local method="tty"
   if [ -n "$ACCEPT_EULA" ]; then
@@ -651,6 +810,80 @@ print(json.dumps(d))' "$ver" "$actual_sha" "$(date -Is)" "$RUN_USER" "$method" "
   SUDO install -m 0600 /dev/null "$EULA_RECEIPT"
   printf '%s\n' "$rec" | SUDO tee "$EULA_RECEIPT" >/dev/null
   log "engine license v$ver accepted (recorded in $EULA_RECEIPT${api:+ and with Teaspoon AI})"
+}
+
+# --- the engine license key (teaport#474 I1) ------------------------------------
+# license_key <engine binary> — after the engine download: this box's license key asked for
+# (or renewed), or with --license-file the customer's installed, by license_key.py as root
+# (its header says what it sends and writes). <engine binary> is the one that will run: it
+# computes the device id (as RUN_USER, with engine.env) and checks a license file. The
+# helper prints one JSON object: what it did, and why. Only a factory box's failed
+# provisioning stops the run (exit 3: its key came without its link secret, so its owner
+# could never be linked); every other outcome is said and the run goes on, the engine
+# running without a key under its build default (warn).
+LICENSE_KEY_PY="$HERE/brain/teaport_brain/license_key.py"
+license_key() {
+  local bin="$1" out rc=0 state msg contact problem
+  local args=(--run-user "$RUN_USER" --engine "$bin" --engine-env "$ETC/engine.env" --state "$STATE")
+  if [ "$DRY_RUN" = 1 ]; then
+    if [ -n "$LICENSE_FILE" ]; then
+      printf '  [dry-run] check %s with %s --license-status as %s, then install it as /etc/teaport/license.json (root, its group %s, 0640)\n' \
+        "$LICENSE_FILE" "$bin" "$RUN_USER" "$RUN_USER"
+    else
+      printf '  [dry-run] ask the license server for this device'"'"'s engine license key, or renew it (ids only: the acceptance or factory record, %s --device-id), into /etc/teaport/license.json\n' "$bin"
+    fi
+    return 0
+  fi
+  [ -f "$LICENSE_KEY_PY" ] || die "missing $LICENSE_KEY_PY (an incomplete checkout?)"
+  if [ -n "$LICENSE_FILE" ]; then
+    out="$(SUDO python3 -I "$LICENSE_KEY_PY" install --file "$LICENSE_FILE" "${args[@]}")" || rc=$?
+    msg="$(license_field "$out" message)"
+    [ "$rc" = 0 ] || die "the license file was not installed: ${msg:-license_key.py failed (exit $rc)}"
+    log "engine license key: $msg"
+    return 0
+  fi
+  out="$(SUDO python3 -I "$LICENSE_KEY_PY" fetch "${args[@]}")" || rc=$?
+  state="$(license_field "$out" state)"; msg="$(license_field "$out" message)"
+  contact="$(license_field "$out" contact)"; problem="$(license_field "$out" mode_problem)"
+  if [ -n "$problem" ]; then warn "$ETC/engine.env: $problem — write off, warn or on (or remove it)"; fi
+  if [ "$rc" = 3 ]; then die "engine license key: $msg"; fi
+  case "$state" in
+    issued|renewed) log "engine license key $(license_field "$out" license_id) ($(license_field "$out" tier)): $msg" ;;
+    kept) log "engine license key: $msg" ;;
+    refused|eula_changed)
+      warn "engine license key: $msg${contact:+ (licensing: $contact)} — the engine runs without a new key under its default (warn)" ;;
+    *) warn "engine license key: ${msg:-license_key.py failed (exit $rc)} — the engine runs without a new key under its default (warn)" ;;
+  esac
+}
+# license_file_check <engine binary> [--now] — --license-file's file checked by that engine,
+# before the run changes anything; nothing is written. A file the engine refuses stops the
+# run there. An engine that cannot check one (none yet, or one before license keys) returns
+# 1, and the run checks again with the engine it downloads; with --now, it stops instead.
+LICENSE_FILE_CHECKED=0
+license_file_check() {
+  [ -n "$LICENSE_FILE" ] && [ "$LICENSE_FILE_CHECKED" = 0 ] || return 0
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '  [dry-run] check %s with %s --license-status before anything changes\n' "$LICENSE_FILE" "$1"
+    return 0
+  fi
+  [ -f "$LICENSE_KEY_PY" ] || die "missing $LICENSE_KEY_PY (an incomplete checkout?)"
+  local out rc=0 msg
+  out="$(SUDO python3 -I "$LICENSE_KEY_PY" check --file "$LICENSE_FILE" --run-user "$RUN_USER" --engine "$1" \
+           --engine-env "$ETC/engine.env" --state "$STATE")" || rc=$?
+  msg="$(license_field "$out" message)"
+  case "$rc" in
+    0) LICENSE_FILE_CHECKED=1; log "license file $LICENSE_FILE: $msg" ;;
+    5) if [ "${2:-}" = --now ]; then die "the license file cannot be checked, nothing was changed: $msg"; fi
+       return 1 ;;
+    *) die "the license file is refused, nothing was changed: ${msg:-license_key.py failed (exit $rc)}" ;;
+  esac
+}
+# license_field <json> <field> — a string field of license_key.py's reply, "" when absent.
+license_field() {
+  python3 -I -c 'import json,sys
+try: v = json.loads(sys.argv[1]).get(sys.argv[2])
+except Exception: v = None
+print(v if isinstance(v, str) else "")' "$1" "$2"
 }
 
 # --- phases ------------------------------------------------------------------
@@ -892,8 +1125,8 @@ setup_logs() {
 # binary over bin/voxtral writes into its inode, and would rewrite a linked copy with it.
 # A model the run does not replace is not kept (it is the same in both). So a copy made by
 # a run that changed a model holds the old model (the Voxtral one is ~4.4 GB) until it is
-# pruned. The models' tekken.json/params.json have no sha256 in the manifest; they are
-# fetched in place on every run, as before, and are not kept.
+# pruned. The models' tekken.json/params.json are fetched in place (checked against their
+# sha256 in models.voxtral.aux_sha256), and are not kept.
 # Swapping a release directory behind one symlink would make the swap one rename; it would
 # move the engine out of bin/ (which uv shares) and THIRD_PARTY_NOTICES.txt out of
 # $PREFIX, where the unit, doctor and the docs name them: a follow-up, not this.
@@ -912,6 +1145,8 @@ ENGINE_KEPT=""      # the rollback copy this run made (engine_keep_live)
 # added to ENGINE_CHANGED. download() resumes a partial one and skips a whole one.
 engine_fetch() {
   local url="$1" rel="$2" sha="$3" dest="$ENGINE_STAGE/$2"
+  # Checked before it is compared with the live file too (download() checks it again).
+  if [ -n "$sha" ] && [[ "$url" != *TODO* ]] && [ "$sha" != TODO ]; then sha256_ok "$sha" "$rel"; fi
   if [ -f "$PREFIX/$rel" ] && echo "$sha  $PREFIX/$rel" | sha256sum -c --status 2>/dev/null; then
     log "have ${rel##*/} (sha ok)"
     if [ -e "$dest" ] || [ -e "$dest.part" ]; then SUDO rm -f "$dest" "$dest.part" "$dest.sha256"; fi
@@ -1187,7 +1422,8 @@ manifest_take() {
 
 # Every url + sha256 entry read here (and eula_gate's) is listed in manifest/check.py's
 # REQUIRED, which the publish workflow checks before a manifest goes up: add one there
-# when adding one here. models.voxtral.aux is optional (a missing aux file is skipped).
+# when adding one here. models.voxtral.aux is optional (a file it does not name is skipped);
+# one it names needs its sha256 in models.voxtral.aux_sha256.
 phase_engine() {
   log "engine + models -> $PREFIX"
   # Root's (own_install_trees, at the start of the run); the engine reads them as the run user.
@@ -1311,14 +1547,20 @@ the engine ships for JetPack 7.2 (L4T R38/R39, CUDA 13) — report this with the
   # itself, right before its restart, so that it can check the result and put the previous
   # engine back, models included (engine_swap).
   if [ "$ONLY" != engine ]; then engine_swap_in; fi
-  # tekken.json / params.json ride alongside the voxtral model (manifest models.voxtral.aux.*),
-  # with their sha256 in aux_sha256: one in place is not downloaded again (and asks the
-  # license server for no token).
+  # tekken.json / params.json ride alongside the voxtral model: their urls in
+  # models.voxtral.aux, their sha256s in models.voxtral.aux_sha256 (a sibling, so the
+  # {name: url} shape older installers read stays as it is). One the manifest names
+  # without a sha256 is refused, as every other artifact is.
+  local aux u sha
   for aux in tekken.json params.json; do
-    local u s; u="$(python3 -I -c "import json;print(json.load(open('$MF'))['models']['voxtral'].get('aux',{}).get('$aux',''))")"
-    s="$(python3 -I -c "import json;print(json.load(open('$MF'))['models']['voxtral'].get('aux_sha256',{}).get('$aux',''))")"
-    [ "$s" != TODO ] || s=""
-    [ -n "$u" ] && [ "$u" != TODO ] && download "$u" "$PREFIX/models/voxtral/$aux" "$s"
+    u="$(voxtral_aux aux "$aux")"; sha="$(voxtral_aux aux_sha256 "$aux")"
+    if [ -z "$u" ] || [ "$u" = TODO ]; then continue; fi
+    if [ -z "$sha" ]; then
+      local aux_msg="manifest has no sha256 for models.voxtral.aux $aux (models.voxtral.aux_sha256) — nothing is installed unchecked; republish the manifest"
+      if [ "$DRY_RUN" = 1 ]; then warn "$aux_msg"; continue; fi
+      die "$aux_msg"
+    fi
+    download "$u" "$PREFIX/models/voxtral/$aux" "$sha"
   done
   # --only engine records what it installed once the engine has come up on it (main_engine_only).
   if [ "$ONLY" != engine ]; then
@@ -2807,7 +3049,7 @@ agent_openclaw() {
     # deactivating, one mid restart.
     if systemctl --user stop openclaw-gateway.service; then
       gw_stopped=1
-      trap 'systemctl --user start openclaw-gateway.service || true' EXIT
+      trap "systemctl --user start openclaw-gateway.service || true; $(exit_trap_base)" EXIT
     else
       warn "could not stop the OpenClaw gateway: it may restart itself while it is set up"
     fi
@@ -2881,7 +3123,7 @@ JSON
         esac
         warn "openclaw gateway start failed (it did not start or report ready): check it with openclaw gateway status --deep"
       fi
-      trap - EXIT
+      trap "$(exit_trap_base)" EXIT
     else
       "$OPENCLAW" gateway restart
     fi
@@ -3318,6 +3560,12 @@ engine_env_lines() {
   # before 1.7 ignore it.
   ENGINE_ENV=("KOKORO_RESERVE_FPT=$fpt" "ENGINE_PORT=$ENGINE_PORT" "ENGINE_DELAY=480" "TTS_CTX=192"
               "VOX_REQUIRE_DICT_G2P=1" "VOX_REQUIRE_WATERMARK=1")
+  # VOX_LICENSE_MODE only when TEAPORT_LICENSE_MODE asks for it, and only as off, warn or on
+  # (checked when the arguments are read): the engine fails closed (on) on any other value.
+  # Unset, engine.env keeps whatever it holds (teaport doctor checks it).
+  if [ -n "${LICENSE_MODE:-}" ]; then
+    ENGINE_ENV+=("VOX_LICENSE_MODE=$LICENSE_MODE")
+  fi
 }
 
 # box_id — four hex digits that tell boxes apart: the end of the Wi-Fi MAC, the same digits
@@ -3681,6 +3929,9 @@ phase_services() {
 
   engine_env_lines
   write_env "$ETC/engine.env" "${ENGINE_ENV[@]}"
+  # The license key, before the engine restarts below: the engine is live (phase_engine),
+  # engine.env is written, so the device id is the one the unit will see.
+  license_key "$PREFIX/bin/voxtral"
   # TEAPORT_AGENT tells the brain what this fork already knows: with a gateway (host
   # OpenClaw or the sandbox) it advertises the gateway tools, runs memory recall and takes
   # OpenClaw's voice context (identity and profile); voice-only it advertises the local
@@ -3904,11 +4155,31 @@ phase_bridge() {
   [ -z "$src" ] && [ -d "$HERE/bridge/discord" ] && src="$HERE/bridge/discord"
   if [ -z "$src" ]; then
     local repo tag work; repo="$(mget brain.repo)"; tag="$(mget brain.tag)"
+    # The one repository a release names (update_apply.REPO, the bootstrap's RELEASE_REPO).
+    [ "$repo" = Teaspoon-AI/teaport ] \
+      || die "the release manifest names $repo, not Teaspoon-AI/teaport: the Discord bridge is not fetched from another repository"
     work="$STATE/bridge-src"; own_dir "$STATE"
-    # Same re-run == repair fix as resolve_brain_src: `git clone` dies on a non-empty destination.
-    # This clone is pure staging too — index.js/env.js/package.json are copied out below.
+    # Same re-run == repair fix as resolve_brain_src: `git init` + fetch wants a fresh destination.
+    # This checkout is pure staging too — index.js/env.js/package.json are copied out below.
     if [ -e "$work" ] || [ -L "$work" ]; then SUDO rm -rf "$work"; fi
-    SUDO git clone --depth 1 --branch "$tag" "https://github.com/$repo.git" "$work"
+    # The commit the signed manifest names for that tag: the tag by its full ref (a branch of
+    # the same name is not it), every object checked as it arrives, then that commit by its
+    # id; a tag moved since is not used. A manifest that names no commit names nothing to
+    # fetch (a checkout has the bridge's source itself, above).
+    local commit head; commit="$(mget brain.commit 2>/dev/null || true)"
+    [[ "$commit" =~ ^[0-9a-f]{40}$ ]] \
+      || die "the release manifest names no brain.commit, so the Discord bridge's source cannot be fetched; run install.sh from a checkout of the release (it has bridge/discord), or set TEAPORT_BRIDGE_SRC"
+    SUDO git init --quiet "$work"
+    SUDO git -C "$work" -c transfer.fsckObjects=true fetch --quiet --depth 1 --no-tags \
+      "https://github.com/$repo.git" "+refs/tags/$tag:refs/tags/$tag" \
+      || die "cannot fetch $tag from github.com/$repo — the bridge was not installed"
+    SUDO git -C "$work" -c advice.detachedHead=false checkout --quiet "$commit" \
+      || die "github.com/$repo's $tag does not have the commit the release manifest names ($commit) — the bridge was not installed"
+    if [ "$DRY_RUN" != 1 ]; then
+      head="$(SUDO git -C "$work" rev-parse HEAD)"
+      [ "$head" = "$commit" ] && [ "$(SUDO git -C "$work" rev-parse "refs/tags/$tag^{commit}")" = "$commit" ] \
+        || die "github.com/$repo at $tag is $head, not the commit the release manifest names ($commit) — the bridge was not installed"
+    fi
     src="$work/bridge/discord"
   fi
   SUDO mkdir -p "$PREFIX/bridge"; SUDO chown -R -h -P "$RUN_USER" "$PREFIX/bridge"
@@ -3980,7 +4251,7 @@ sip_brain_detach() {
   # Ctrl-C, a kill while the old unit stops, a failed swap's own rollback) puts the old
   # pair back; retire clears it.
   SIP_BRAIN_DETACHED=1
-  trap sip_brain_restore EXIT
+  trap "$(exit_trap_base)" EXIT
   migrate_brain_dropins || die "the drop-in tuning could not be carried into $ETC/brain.env — nothing was swapped, the old SIP brain is untouched"
   if [ "$DRY_RUN" = 1 ]; then
     printf '  [dry-run] drop Upholds=/PartOf=teaport-sip-brain from %s; stop %s (kept until the new brain is verified)\n' "$SIP_GW_UNIT" "$SIP_BRAIN_UNIT"
@@ -4015,7 +4286,10 @@ sip_brain_restore() {
 }
 
 sip_brain_retire() {
-  trap - EXIT
+  # From here the old pair is not put back (the new brain is verified): the standing trap
+  # without it.
+  SIP_BRAIN_DETACHED=0
+  trap "$(exit_trap_base)" EXIT
   [ -e "$SIP_BRAIN_UNIT" ] || return 0
   local stamp f d=/etc/systemd/system/teaport-sip-brain.service.d
   stamp="$(date +%Y%m%d)"
@@ -4028,7 +4302,6 @@ sip_brain_retire() {
   SUDO systemctl daemon-reload
   SUDO systemctl reset-failed teaport-sip-brain.service 2>/dev/null || true
   if [ -n "$SIP_GW_SAVED" ]; then SUDO rm -f "$SIP_GW_SAVED"; SIP_GW_SAVED=""; fi
-  SIP_BRAIN_DETACHED=0
 }
 
 # migrate_brain_dropins — the per-path tuning an appliance kept in systemd drop-ins, carried
@@ -4577,6 +4850,7 @@ main_engine_only() {
   # Before anything is downloaded: render_unit would only find it missing after the swap.
   [ -f "$HERE/systemd/teaport-engine.service.in" ] || die "missing unit template: $HERE/systemd/teaport-engine.service.in"
   check_brain_source   # this checkout's freshness, in what --only engine installs (ENGINE_ONLY_PATHS)
+  license_file_check "$PREFIX/bin/voxtral" || true   # before anything changes (as a full run)
   fetch_manifest
   eula_gate
   l4t_gate --plan
@@ -4590,6 +4864,10 @@ main_engine_only() {
   local freegb; freegb="$(df -Pk "$PREFIX" 2>/dev/null | awk 'NR==2{print int($4/1048576)}')" || true
   [ -n "$freegb" ] && [ "$freegb" -lt 10 ] && warn "only ${freegb}GB free at $PREFIX (a new model stages beside the live one, ~4.4GB for Voxtral; an old copy in $ENGINE_ROLLBACKS can go to make room)"
   phase_engine
+  # The binary that will run: the staged one when it is new (its license checks below too).
+  local next="$PREFIX/bin/voxtral"
+  if contains " bin/voxtral " "$ENGINE_CHANGED "; then next="$ENGINE_STAGE/bin/voxtral"; LICENSE_FILE_CHECKED=0; fi
+  license_file_check "$next" --now
   # engine.env before the swap: a key added now changes nothing for the engine that is
   # running (it read its environment when it started), and a file that cannot be read stops
   # the run before anything has moved. The value for a missing KOKORO_RESERVE_FPT depends
@@ -4600,12 +4878,30 @@ main_engine_only() {
   wait_for_idle
   log "engine.env: only the keys it lacks are added; a value already there stays"
   env_add_missing "$ETC/engine.env" "${ENGINE_ENV[@]}"
+  # The key before the swap, so an engine that enforces it starts with it: computed and checked
+  # by the binary that will run.
+  license_key "$next"
   engine_swap
   manifest_take "$MF" engine models
   engine_record "$(mget engine.release)"
   log "done — engine $(mget engine.release 2>/dev/null || echo '?') from $MANIFEST_URL$([ "$DRY_RUN" = 1 ] && echo ' (dry-run: nothing changed)')"
   if [ -n "$ENGINE_KEPT" ] || [ "$DRY_RUN" = 1 ]; then printf '  undo:    install.sh --rollback engine\n'; fi
   printf '  check:   teaport doctor\n'
+}
+
+# --only license: the license key alone (license_key), for the installed engine: asked for or
+# renewed, or with --license-file the customer's installed. No manifest, no download, no
+# restart: a running engine reads a replaced license.json at its next connection.
+main_license_only() {
+  log "teaport installer — engine license key  (prefix=$PREFIX$([ "$DRY_RUN" = 1 ] && echo ', DRY-RUN'))"
+  if [ ! -f "$PREFIX/bin/voxtral" ]; then
+    local msg="no installed engine here ($PREFIX/bin/voxtral) — run install.sh without --only first"
+    if [ "$DRY_RUN" = 1 ]; then warn "$msg"; else die "$msg"; fi
+  fi
+  if [ "$DRY_RUN" != 1 ]; then sudo_ready "install the engine license key"; fi
+  license_key "$PREFIX/bin/voxtral"
+  log "done$([ "$DRY_RUN" = 1 ] && echo ' (dry-run: nothing changed)')"
+  printf '  check:   teaport status\n'
 }
 
 # --rollback engine: the newest engine kept in $ENGINE_ROLLBACKS goes live again, with the
@@ -4656,7 +4952,11 @@ main() {
   if [ "$ROLLBACK" = engine ]; then main_rollback_engine; return; fi
   if [ "$ONLY" = brain ]; then main_brain_only; return; fi
   if [ "$ONLY" = engine ]; then main_engine_only; return; fi
+  if [ "$ONLY" = license ]; then main_license_only; return; fi
   log "teaport installer  (prefix=$PREFIX, manifest=$MANIFEST_URL$([ "$DRY_RUN" = 1 ] && echo ', DRY-RUN'))"
+  # A --license-file the installed engine refuses stops the run before anything changes; with
+  # no engine yet (or one before license keys) the one phase_engine downloads checks it.
+  if [ -f "$PREFIX/bin/voxtral" ]; then license_file_check "$PREFIX/bin/voxtral" || true; fi
   # The manifest pins the license version/text, so fetch it first; the gate
   # still runs before any phase touches the system.
   fetch_manifest
@@ -4673,6 +4973,9 @@ main() {
   elif [ -n "$TLS_CERT" ]; then warn "TEAPORT_TLS_CERT is ignored: a voice-only install has no front door"; fi
   phase_sysdeps
   phase_engine
+  # A new engine checks the license file again, whatever the old one said of it.
+  if contains " bin/voxtral " "$ENGINE_CHANGED "; then LICENSE_FILE_CHECKED=0; fi
+  license_file_check "$PREFIX/bin/voxtral" --now
   phase_brain
   install_busy_lamp
   install_dns_resilience

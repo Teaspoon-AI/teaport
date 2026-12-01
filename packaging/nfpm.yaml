@@ -35,8 +35,9 @@ description: |-
 # Ubuntu install lacks. Then the interpreter the venv was built on (pyvenv.cfg home =
 # /usr/bin), the system python3 that runs the root-owned config helper, and curl for
 # the CLI, sudo (visudo checks the config page's sudoers line before it is installed), git
-# (the update fetches the release's installer, as the one-line installer does), and polkitd
-# (the rule that lets the run user start the update).
+# (the update fetches the release's installer, as the one-line installer does), polkitd
+# (the rule that lets the run user start the update), and openssh-client (ssh-keygen checks
+# the release manifest's signature).
 # libpam-modules-bin for mkhomedir_helper, which the owner's login helper (login_apply.py)
 # runs to finish an account a create left without its home directory; Ubuntu installs it
 # everywhere (priority required), the line says the package needs it.
@@ -50,6 +51,7 @@ depends:
   - curl
   - git
   - polkitd
+  - openssh-client
   - libc6
   - libgcc-s1
   - libstdc++6
@@ -106,6 +108,91 @@ contents:
       mode: 0o755
       owner: root
       group: root
+
+  # The release manifest's signature check (see manifest_sig.py) and the keys it trusts:
+  # update_apply.py loads the check from here by its path, and it, the brain's release check
+  # and install.sh verify every manifest against these keys before they read it.
+  - src: brain/teaport_brain/manifest_sig.py
+    dst: /usr/lib/teaport/manifest_sig.py
+    file_info:
+      mode: 0o644
+      owner: root
+      group: root
+
+  - src: manifest/allowed_signers
+    dst: /usr/lib/teaport/allowed_signers
+    file_info:
+      mode: 0o644
+      owner: root
+      group: root
+
+  # The owner's license helpers, the same way (#465): license_accept.py records the owner's
+  # acceptance at setup (the email only; it makes POST /api/accept itself), license_link.py
+  # puts it on the box's appliance key. Each works only while setup is unfinished, for the
+  # run user.
+  - src: brain/teaport_brain/license_accept.py
+    dst: /usr/lib/teaport/license_accept.py
+    file_info:
+      mode: 0o755
+      owner: root
+      group: root
+
+  - src: brain/teaport_brain/license_link.py
+    dst: /usr/lib/teaport/license_link.py
+    file_info:
+      mode: 0o755
+      owner: root
+      group: root
+
+  # Their retry, as root: an acceptance queued offline sent once online, then linked. The
+  # timer is enabled by the package itself (the link below), on every box; the service runs
+  # only where there is something to do (its conditions).
+  - src: packaging/deb/teaport-license-owner.service
+    dst: /usr/lib/systemd/system/teaport-license-owner.service
+    file_info:
+      mode: 0o644
+      owner: root
+      group: root
+
+  - src: packaging/deb/teaport-license-owner.timer
+    dst: /usr/lib/systemd/system/teaport-license-owner.timer
+    file_info:
+      mode: 0o644
+      owner: root
+      group: root
+
+  - src: /usr/lib/systemd/system/teaport-license-owner.timer
+    dst: /usr/lib/systemd/system/timers.target.wants/teaport-license-owner.timer
+    type: symlink
+
+  # The engine license key's helper (teaport#474 I1): the one writer of
+  # /etc/teaport/license.json and license-link.secret, run as root by its daily timer (and by
+  # install.sh from its own checkout). No sudoers line names it. The key files themselves are
+  # never package files, conffiles or otherwise: an upgrade, a removal or a purge keeps them.
+  - src: brain/teaport_brain/license_key.py
+    dst: /usr/lib/teaport/license_key.py
+    file_info:
+      mode: 0o755
+      owner: root
+      group: root
+
+  - src: packaging/deb/teaport-license-renew.service
+    dst: /usr/lib/systemd/system/teaport-license-renew.service
+    file_info:
+      mode: 0o644
+      owner: root
+      group: root
+
+  - src: packaging/deb/teaport-license-renew.timer
+    dst: /usr/lib/systemd/system/teaport-license-renew.timer
+    file_info:
+      mode: 0o644
+      owner: root
+      group: root
+
+  - src: /usr/lib/systemd/system/teaport-license-renew.timer
+    dst: /usr/lib/systemd/system/timers.target.wants/teaport-license-renew.timer
+    type: symlink
 
   # The Wi-Fi setup polkit rule's template: sudoers-sync rewrites a rule an earlier
   # install rendered (which granted more) from it, with no install.sh run needed.
