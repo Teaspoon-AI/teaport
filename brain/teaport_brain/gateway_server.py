@@ -41,6 +41,7 @@ from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket
+from fastapi.responses import JSONResponse
 from loguru import logger
 from starlette.websockets import WebSocketState
 
@@ -757,9 +758,16 @@ def health_body() -> dict:
 
 
 @app.get("/health")
-async def health():
-    """On the brain's own port, which listens on the box alone (#477): the CLI, the
-    installer and the config page at /config read it, with no token."""
+async def health(request: Request):
+    """For the box itself, with no token: the CLI, the installer and the config page at
+    /config ask it over 127.0.0.1. Anyone else gets a 403, as at /config
+    (settings_access.on_box): on NemoClaw the port also listens on the docker bridge,
+    which a LAN machine that routes 172.18.0.1 via the box reaches, and this names the
+    key's credit, the agent's key state and the update channel. Elsewhere it is
+    /settings/health, behind the owner's login."""
+    if not settings_access.on_box(request):
+        return JSONResponse({"detail": "/health answers the box itself only; from another "
+                             "device it is /settings/health, behind Settings"}, status_code=403)
     return health_body()
 
 

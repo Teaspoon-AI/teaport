@@ -243,7 +243,9 @@ def _build(pacing):
     engine_tts.pacing_status.cache_clear()
     try:
         tts = EngineTTSService(voice="af_heart")
-        health = TestClient(gateway_server.app).get("/health").json()["tts_pacing"]
+        # /health answers the box itself only: a loopback peer, Host 127.0.0.1
+        health = TestClient(gateway_server.app, base_url="http://127.0.0.1:7861",
+                            client=("127.0.0.1", 50000)).get("/health").json()["tts_pacing"]
     finally:
         os.environ.pop("TTS_PACING", None)
         if saved is not None:
@@ -616,7 +618,8 @@ def test_doctor_runs_every_check_on_any_box():
     assert not [c for c in checks if "KOKORO_RESERVE_FPT" in c or "LLM_BASE_URL" in c
                 or "GATEWAY_TOKEN" in c], "keys judged in a file that is not there"
     with open(os.path.join(etc, "engine.env"), "w") as f:
-        f.write("KOKORO_RESERVE_FPT=6\nKOKORO_RESERVE_FPT=50\n")   # the first one counts
+        # the last one counts, as systemd's EnvironmentFile= reads it
+        f.write("KOKORO_RESERVE_FPT=50\nKOKORO_RESERVE_FPT=6\n")
     with open(os.path.join(etc, "brain.env"), "w") as f:
         f.write("LLM_BASE_URL=http://llm:8080/v1\nGATEWAY_TOKEN=\n")
     rc, checks = _doctor_run(health, etc=etc)

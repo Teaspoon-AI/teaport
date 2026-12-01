@@ -1247,7 +1247,7 @@ def test_health_status_and_doctor_say_where_it_stands():
     os.environ["LLM_BASE_URL"] = OPENROUTER
     try:
         from teaport_brain import gateway_server
-        shown = asyncio.run(gateway_server.health())["agent_key"]
+        shown = gateway_server.health_body()["agent_key"]
     finally:
         os.environ.pop("LLM_BASE_URL", None)
     label = "model key (OpenClaw)"

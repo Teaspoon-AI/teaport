@@ -727,6 +727,16 @@ def test_the_health_answer_on_the_front_door_wants_a_login():
         async with box:
             r = await box.get("/health")
             assert r.status_code == 200 and r.json()["ok"]
+        # Anyone else: on NemoClaw the port is on the docker bridge too, which a LAN
+        # machine routing 172.18.0.1 via the box reaches; a proxied request is no peer here.
+        for peer, headers in (("172.18.0.2", {}), ("192.168.1.50", {}),
+                              ("127.0.0.1", {"X-Forwarded-For": "192.168.1.50"}),
+                              ("127.0.0.1", {"Host": "rebound.example"})):
+            other = httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=(peer, 40000)),
+                                      base_url="http://127.0.0.1:7861", headers=headers)
+            async with other:
+                r = await other.get("/health")
+                assert r.status_code == 403 and "credit" not in r.text, (peer, headers, r.text)
     asyncio.run(run())
 
 
