@@ -27,13 +27,13 @@ teaport targets the NVIDIA Jetson Orin family (Nano, NX, and AGX) and needs JetP
 
 The brain and the plugin are MIT. The engine is a separate component with its own license. The installer displays the full text, asks you to accept it, and remembers the accepted version, so a re-run prompts again only after the license changes. The license prompt is part of [Install teaport](/getting-started/installation/).
 
-<!-- source: README.md:56-57#db00dcd0; install.sh:695-750,777-787#d81650e1 -->
+<!-- source: README.md:56-57#db00dcd0; install.sh:539-593,618-628#cd83fbfa -->
 
 ## Can I run teaport without NemoClaw?
 
 Yes. Install without an agent and teaport runs in voice-only mode: the brain offers only the tools that live on the device, and the installer writes `TEAPORT_AGENT=none`. Anything that needs the OpenClaw gateway, such as web search, memory, or the agent consult, is not available in this mode. Running the installer again with `--install-agent`, or installing OpenClaw yourself and running it again, turns the agent on; the choices are in [Install an agent](/getting-started/installation/#install-an-agent).
 
-<!-- source: install.sh:3912-3933#35ef53dd; brain/teaport_brain/config_schema.toml:138,144#7d3215ea -->
+<!-- source: install.sh:3935-3956#35ef53dd; brain/teaport_brain/config_schema.toml:138,144#7d3215ea -->
 
 ## Can teaport answer phone calls?
 

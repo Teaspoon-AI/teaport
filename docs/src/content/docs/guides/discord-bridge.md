@@ -5,7 +5,7 @@ description: Install the optional Discord bridge so teaport joins you in a voice
 
 The Discord bridge is an optional host service that carries a Discord voice channel into teaport. When the user it follows joins a voice channel on your server, the teaport bot joins the same channel: you talk to the assistant through Discord, and it answers there. The installer adds the bridge only when you ask for it; a plain install leaves no bridge behind.
 
-<!-- source: bridge/discord/README.md:1-19#adc3e30a; install.sh:4095-4104#9125a571 -->
+<!-- source: bridge/discord/README.md:1-19#adc3e30a; install.sh:4118-4127#9125a571 -->
 
 ## How the bridge works
 
@@ -23,7 +23,7 @@ The brain holds one conversation at a time. When the bot joins, a live dashboard
 - Node.js 22 or later on the host. The installer stops when it is missing.
 - The ID of your Discord server (the guild ID) and your Discord user ID, both numeric.
 
-<!-- source: bridge/discord/index.js:5-8#7578d7f1; bridge/discord/index.js:25#448d6113; bridge/discord/index.js:45-52#07dbad15; install.sh:4108#c8db4d8e -->
+<!-- source: bridge/discord/index.js:5-8#7578d7f1; bridge/discord/index.js:25#448d6113; bridge/discord/index.js:45-52#07dbad15; install.sh:4131#c8db4d8e -->
 
 ## Create the Discord bot
 
@@ -41,13 +41,13 @@ The brain holds one conversation at a time. When the bot joins, a live dashboard
    Replace `DISCORD_BOT_TOKEN` with the token from the application you created.
    The file now holds the token, and only your user can read it.
 
-<!-- source: bridge/discord/README.md:30-34#e127e2a2; install.sh:4125-4127#bd40f660 -->
+<!-- source: bridge/discord/README.md:30-34#e127e2a2; install.sh:4148-4150#bd40f660 -->
 
 ## Install and enable the bridge
 
 The installer does the rest: it copies the bridge, installs its dependencies, writes `/etc/teaport/bridge.env` and the `teaport-discord-bridge` unit, and enables the service.
 
-<!-- source: install.sh:4163-4178#9ef3539e; bridge/discord/README.md:36-39#214091a7 -->
+<!-- source: install.sh:3915-3932#b65deb64; bridge/discord/README.md:36-39#214091a7 -->
 
 - On the Jetson, re-run the installer with the bridge turned on:
 
@@ -65,11 +65,11 @@ The installer writes both values to `/etc/teaport/bridge.env`.
 
 Leave the variables out and the installer prompts for the server and the user, and for the token when no token file exists. The installer also accepts the token as `DISCORD_BOT_TOKEN` and writes it to the token file. A repair run keeps the values already in `bridge.env` unless you set the variables again.
 
-<!-- source: install.sh:4110-4127#b5b61c2e -->
+<!-- source: install.sh:4133-4150#b5b61c2e -->
 
 The token itself never lands in the unit or in `bridge.env`: the env file records the token path, `DISCORD_BOT_TOKEN_FILE`, `~/.config/teaport/discord_bot_token` by default. The bridge reads the token from that file at startup, and a `DISCORD_BOT_TOKEN` environment variable wins when set. A new token needs a bridge restart to take effect.
 
-<!-- source: install.sh:4123-4124#8e83a59d; brain/teaport_brain/config_schema.toml:2611-2631#282a1296 -->
+<!-- source: install.sh:4146-4147#8e83a59d; brain/teaport_brain/config_schema.toml:2630-2650#282a1296 -->
 
 ## Check the bridge
 
@@ -95,7 +95,7 @@ The token itself never lands in the unit or in `bridge.env`: the env file record
    The line `bot is not in the configured guild` means you have not added the bot to the server in `BRIDGE_GUILD_ID`.
 3. Join a voice channel on the server as the user the bot follows, and speak. The bot joins the channel with you and leaves when you leave; the assistant hears you and answers in the channel.
 
-<!-- source: bridge/discord/index.js:392-411#cd325e18; bridge/discord/README.md:14-16#297e36b4 -->
+<!-- source: bridge/discord/index.js:396-415#cd325e18; bridge/discord/README.md:14-16#297e36b4 -->
 
 ## Turn off the bridge
 
@@ -107,7 +107,7 @@ The token itself never lands in the unit or in `bridge.env`: the env file record
 
   The bot leaves the channel, and the unit no longer starts at boot. To use the bridge again, run the same command with `enable`.
 
-<!-- source: bridge/discord/index.js:414-418#e6746af4 -->
+<!-- source: bridge/discord/index.js:418-422#e6746af4 -->
 
 ## What's next
 

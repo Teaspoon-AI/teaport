@@ -3160,7 +3160,7 @@ JSON
 agent_nemoclaw() {
   resolve_nemoclaw; resolve_gateway_token
   log "NemoClaw sandbox '$SANDBOX' — installing the plugin + wiring talk.realtime"
-  local brain_ws="ws://172.18.0.1:${BRAIN_PORT}/talk"   # sandbox -> host brain over the docker bridge
+  local brain_ws="ws://$BRAIN_BRIDGE_ADDR:${BRAIN_PORT}/talk"   # sandbox -> host brain over the docker bridge
 
   # 1. Plugin into the sandbox. Published -> npm spec; otherwise npm-pack a tgz (honors the
   #    files allowlist), upload it, and `openclaw plugins install <tgz>` copies it into
@@ -3897,6 +3897,29 @@ set_avahi_hostname() {
 # stay what an install that never ran this line has.
 TTS_PACING_SEED=("?TTS_PACING=lead" "?TTS_EAGER=low_lead")
 
+# Where the brain listens (BRAIN_LISTEN, #477): the box alone, since every client of it is
+# on the box. NemoClaw's sandbox is the exception: it reaches the host's brain over the
+# docker bridge (agent_nemoclaw's brain_ws), so its address too. Written plain every run
+# (a box that changes agents follows), but for a repair run that can't see the sandbox.
+BRAIN_BRIDGE_ADDR=172.18.0.1
+brain_listen() {
+  if [ "$AGENT_MODE" = nemoclaw ]; then printf 'BRAIN_LISTEN=127.0.0.1,%s\n' "$BRAIN_BRIDGE_ADDR"
+  # A repair run as root or another account sees no sandbox (detect_agent looks in its own
+  # home; see TEAPORT_AGENT below), so a box with one (its recover unit) only SEEDS it: an
+  # existing value stays, and the sandbox keeps its way to the brain.
+  elif [ -z "$AGENT_MODE" ] && systemctl cat teaport-sandbox-recover.service >/dev/null 2>&1; then
+    printf '?BRAIN_LISTEN=127.0.0.1,%s\n' "$BRAIN_BRIDGE_ADDR"
+  else echo BRAIN_LISTEN=127.0.0.1; fi
+}
+# --only brain writes no brain.env. A brain from before #477 listened everywhere, so a
+# NemoClaw box's sandbox reached it on the bridge with nothing written; the new one listens
+# on BRAIN_LISTEN, 127.0.0.1 when unset. Such a box (its sandbox-recover unit says so)
+# gets the bridge address too, before the new brain starts. A seed: one already set stays.
+brain_listen_seed() {
+  systemctl cat teaport-sandbox-recover.service >/dev/null 2>&1 || return 0
+  write_env "$ETC/brain.env" "?BRAIN_LISTEN=127.0.0.1,$BRAIN_BRIDGE_ADDR"
+}
+
 phase_services() {
   log "systemd units + env files"
   SUDO mkdir -p "$ETC"
@@ -3936,7 +3959,7 @@ phase_services() {
            "TEAPORT_FRONTDOOR_CA_NAME=$FRONTDOOR_CA_NAME")
   fi
   write_env "$ETC/brain.env" \
-    "BRAIN_PORT=$BRAIN_PORT" \
+    "BRAIN_PORT=$BRAIN_PORT" "$(brain_listen)" \
     "${LLM_URL_SEED}LLM_BASE_URL=$LLM_BASE_URL" "${LLM_MODEL_SEED}LLM_MODEL=$LLM_MODEL" \
     "TEAPORT_URL=ws://127.0.0.1:$ENGINE_PORT/v1/realtime" \
     "${agent[@]}" \
@@ -4164,9 +4187,11 @@ phase_bridge() {
   # --omit=dev; the host toolchain builds @discordjs/opus from source (JetPack ships gcc/make/python3).
   run npm install --omit=dev --no-audit --no-fund --prefix "$PREFIX/bridge"
 
+  # the brain's token: /talk admits no one without it (#477)
+  resolve_gateway_token
   write_env "$ETC/bridge.env" \
     "BRIDGE_GUILD_ID=$guild" "BRIDGE_FOLLOW_USER_ID=$follow" \
-    "BRAIN_URL=ws://127.0.0.1:$BRAIN_PORT/talk" \
+    "BRAIN_URL=ws://127.0.0.1:$BRAIN_PORT/talk" "BRIDGE_GATEWAY_TOKEN=$GATEWAY_TOKEN" \
     "DISCORD_BOT_TOKEN_FILE=$tokfile"
   render_unit teaport-discord-bridge.service.in teaport-discord-bridge.service
   SUDO systemctl daemon-reload
@@ -4761,6 +4786,9 @@ main_brain_only() {
   # the old SIP brain must not be left running beside it. Its unit goes only once the swap
   # is verified; a rollback puts it back (see sip_brain_detach).
   sip_brain_detach
+  # Before the new brain starts: a NemoClaw box's sandbox keeps its way to it (#477). An
+  # old brain left in place ignores the line.
+  brain_listen_seed
   # Kept right before the swap, nothing in between: a run that stops earlier (a wait that
   # gives up, a drop-in that cannot move) leaves the cache --rollback brain picks from as it
   # was, and the download stays in $STATE for the next try. brain_swap takes a package that

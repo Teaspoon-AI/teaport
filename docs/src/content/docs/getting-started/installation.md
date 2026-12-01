@@ -252,7 +252,7 @@ The installer does these tasks:
   its Wi-Fi address, the same name as its Wi-Fi setup network.
 - It starts the services and checks the installation.
 
-<!-- source: install.sh:159,942,2253,3162,3176,4636,4958,4964,3308,3880#50e075ca; manifest/stable.json:13-29#db7e6194 -->
+<!-- source: install.sh:159,942,2253,3162,3176,4661,4986,4992,3308,3880#50e075ca; manifest/stable.json:13-29#db7e6194 -->
 <!-- source: install.sh:3575-3586,3624-3674#8432a535; install.sh:3579-3590,3606-3609,3624-3678#160490d8 -->
 
 ## Optional components
@@ -269,7 +269,7 @@ teaport has three optional components. The installer sets up none of them by def
   and speaks without a phone. Turn it on with `TEAPORT_ENABLE_LOCAL_AUDIO=1`. See
   [Use a microphone on the device](/guides/local-audio/).
 
-<!-- source: install.sh:120,123,4609#2f2e05c5; cli/teaport:593#2b50b5c9; systemd/teaport-local-audio.service.in:10#c9bc2a05 -->
+<!-- source: install.sh:120,123,4634#2f2e05c5; cli/teaport:630#2b50b5c9; systemd/teaport-local-audio.service.in:10#c9bc2a05 -->
 
 ## Check the installation
 
@@ -281,7 +281,7 @@ teaport has three optional components. The installer sets up none of them by def
 
    All three services show `active`, with the engine and brain ports and the memory use.
 
-   <!-- source: cli/teaport:5,356,2058#678e2a72 -->
+   <!-- source: cli/teaport:5,388,2095#678e2a72 -->
 
 2. Run the health check:
 
@@ -315,7 +315,7 @@ The installer printed a web address at the end, similar to the following:
 browser: open https://teaport.local/#token=a-long-token from a LAN device (accept the one-time cert).
 ```
 
-<!-- source: install.sh:4704-4705#561957fe -->
+<!-- source: install.sh:4729-4730#561957fe -->
 
 Open that address on the phone or laptop. Accept the certificate warning once: the device
 signs its own certificate, and the browser needs HTTPS before it allows the microphone.
@@ -332,7 +332,7 @@ device, run the sandbox command that the installer printed instead. The token is
 `~/.openclaw/openclaw.json` under `gateway.auth.token`.
 :::
 
-<!-- source: install.sh:4709-4711,3143-3151#bc669734; install.sh:4708-4710,3142-3150#1e4a9d3e -->
+<!-- source: install.sh:4734-4736,3143-3151#bc669734; install.sh:4733-4735,3142-3150#1e4a9d3e -->
 
 Start a Talk session in the page and speak. The device answers through the phone or the
 laptop's microphone and speaker.

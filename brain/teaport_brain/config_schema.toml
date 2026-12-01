@@ -2249,8 +2249,28 @@ type = "secret"
 default = ""
 read = "startup"
 tier = "installer"
-help = "Shared secret for /talk. Empty means anyone who can reach the port gets a full agent session and can replace a client's session by claiming its id; the brain warns loudly at startup."
+help = "Shared secret for /talk, /talk/status and the configuration page on the brain's port. Without it the brain refuses to start, because anyone who reaches the port gets a full agent session and can replace a client's session by claiming its id."
 note = "Mirrored into the plugin config by install.sh. Never change one side alone."
+
+[[settings]]
+name = "TEAPORT_ALLOW_NO_AUTH"
+store = "brain_env"
+group = "installer"
+type = "flag"
+default = false
+read = "startup"
+tier = "installer"
+help = "Let the brain run with no GATEWAY_TOKEN, open to anything that reaches its port. For a developer's brain or a test, never a device: an installed device always has a token."
+
+[[settings]]
+name = "BRAIN_LISTEN"
+store = "brain_env"
+group = "installer"
+type = "string"
+default = "127.0.0.1"
+read = "startup"
+tier = "installer"
+help = "The addresses the brain listens on, comma-separated IP addresses. Every client is on the device, so 127.0.0.1 alone; a NemoClaw install adds the docker bridge's 172.18.0.1, which the sandbox reaches the brain by. --host overrides it."
 
 [[settings]]
 name = "MALLOC_ARENA_MAX"
@@ -2585,6 +2605,17 @@ type = "ws_url"
 default = "ws://127.0.0.1:7861/talk"
 tier = "installer"
 help = "Derived from BRAIN_PORT."
+source = ["bridge/discord/index.js", "install.sh"]
+
+[[settings]]
+name = "BRIDGE_GATEWAY_TOKEN"
+store = "bridge_env"
+group = "bridge"
+type = "secret"
+default = ""
+tier = "installer"
+help = "The brain's GATEWAY_TOKEN, which the bridge sends on /talk. The brain admits no one without it."
+note = "Copied from brain.env by install.sh. Never change one side alone."
 source = ["bridge/discord/index.js", "install.sh"]
 
 [[settings]]

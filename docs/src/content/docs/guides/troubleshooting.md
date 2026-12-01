@@ -206,6 +206,25 @@ also needs up to a minute before the engine port listens.
 
 <!-- source: cli/teaport:533-643#9396747d -->
 
+## The brain does not start without its token
+
+**Cause** `/etc/teaport/brain.env` has no `GATEWAY_TOKEN`. The brain refuses to start
+without it, and systemd does not restart it. `teaport doctor` shows
+`GATEWAY_TOKEN unset` and `teaport-brain refused to start`. The device doesn't answer in
+the room, in Talk, or on phone calls. Every installer run writes a token, so the line was
+lost after the install, for example by a hand edit or a restored backup.
+
+**Fix**
+
+1. Run the installer again, as for the first install. It writes a new token for the
+   brain, the agent's plugin, the room microphone, and the Discord bridge, and starts the brain.
+2. Run `teaport doctor`. The last line reads `doctor: all good`.
+
+Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
+have the same token, and the installer writes it to all of them.
+
+<!-- source: brain/teaport_brain/gateway_server.py:976-992#ea7c84d6; cli/teaport:217-224#3cd7ce00; cli/teaport:429-432#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:2626-2650#652b20c3; install.sh:2681#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3920-3923#6238ca85 -->
+
 ## The browser cannot open `https://teaport.local`
 
 **Cause** The name `teaport.local` is not published on the network, or the front
@@ -432,8 +451,7 @@ the dashboard link or the app's setup code. The code is over and the screen clea
 again; if it keeps failing, check the gateway with `openclaw gateway status`.
 
 Pairing links work only through the front door, `https://teaport.local/p/...`. The
-same path on the brain's own port, `http://<device>:7861/p/...`, answers
-**Not Found**.
+brain's own port, 7861, accepts connections only from the device itself.
 
 ### The pairing link does not open
 
@@ -445,7 +463,7 @@ door's configuration or `brain.env`.
 [Install teaport](/getting-started/installation/#install-teaport). A re-run repairs
 the installation and keeps your settings. You do this one time.
 
-<!-- source: install.sh:3846-3850#3c1e6011; install.sh:3933-3936#b1e28ef5 -->
+<!-- source: install.sh:3846-3850#3c1e6011; install.sh:3956-3959#b1e28ef5 -->
 
 ## Phone calls go unanswered
 
@@ -513,7 +531,7 @@ read Chinese through the Mandarin dictionary,
 speak without tones. The other voices are not affected. The installer's checks
 report `running WITHOUT the Mandarin dict`.
 
-<!-- source: install.sh:1673-1678#5b5b2217; install.sh:4665-4668#3dd0b60f -->
+<!-- source: install.sh:1673-1678#5b5b2217; install.sh:4690-4693#3dd0b60f -->
 
 **Fix**
 
@@ -543,7 +561,7 @@ when `engine.env` sets `VOX_TTS_WATERMARK=0`. If `engine.env` sets
 watermark, and the installer's checks report `running WITHOUT the AI
 watermark`.
 
-<!-- source: install.sh:1513-1515,3558-3562,4672-4674,1683-1685#41f37ed9 -->
+<!-- source: install.sh:1513-1515,3558-3562,4697-4699,1683-1685#41f37ed9 -->
 
 **Fix**
 
@@ -578,7 +596,7 @@ without a valid key refuses to start and exits with status 78, and
 runs anyway and says in its journal that it has no valid key. The engine also
 reads any value other than `off`, `warn`, or `on` as `on`.
 
-<!-- source: systemd/teaport-engine.service.in:23-27#02f1867c; cli/teaport:488-531#84efe243 -->
+<!-- source: systemd/teaport-engine.service.in:23-27#02f1867c; cli/teaport:520-563#84efe243 -->
 
 **Fix**
 
@@ -599,7 +617,7 @@ reads any value other than `off`, `warn`, or `on` as `on`.
    sudo systemctl restart teaport-engine
    ```
 
-<!-- source: install.sh:4867-4877#f16ef6c7; brain/teaport_brain/license_key.py:798-845#9b57e143 -->
+<!-- source: install.sh:4895-4905#f16ef6c7; brain/teaport_brain/license_key.py:798-845#9b57e143 -->
 
 ## The installer can't get a license key
 
@@ -627,7 +645,7 @@ printed. For a changed license, run `install.sh --only engine` in a terminal
 and accept the license. `teaport status` shows the last answer under the
 `license key` line.
 
-<!-- source: cli/teaport:322-354#1b030b6f -->
+<!-- source: cli/teaport:354-386#1b030b6f -->
 
 ### `the license server issued this box's appliance key without its link secret`
 
@@ -818,7 +836,7 @@ run out, and asks you to connect your own account.
 3. Ask teaport something. The `answers (brain)` line reads `working`, and the
    note on the configuration page goes away, after the provider accepts a request.
 
-<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:842-848#b2285852 -->
+<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:845-851#b2285852 -->
 
 ## teaport does not remember anything
 

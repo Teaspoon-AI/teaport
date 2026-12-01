@@ -5,7 +5,7 @@ description: Every setting teaport reads, the file it lives in, its default, and
 
 This page lists every setting teaport reads, the file it lives in, and what it does. See [Configure teaport](/guides/configuration/) for the configuration page, the secret files, and how to apply a change.
 
-<!-- source: brain/teaport_brain/config_schema.toml:1-2870#5a97238a -->
+<!-- source: brain/teaport_brain/config_schema.toml:1-2901#390882e0 -->
 
 <!-- generated from brain/teaport_brain/config_schema.toml — edit that, then: python -m teaport_brain.config_schema -->
 
@@ -344,7 +344,9 @@ In `/etc/teaport/brain.env`. Written by install.sh. Shown read-only.
 |---|---|---|
 | `BRAIN_PORT` | **7861** port (1–65535) | Passed as --port by the unit, and read by the local audio bridge to find /talk. Changing it means re-rendering the plugin config, bridge.env and Caddy. *Set by the installer.* |
 | `GATEWAY_PORT` | **7861** port (1–65535) | Code fallback for the listen port when --port is not given. On an installed box BRAIN_PORT is the effective setting. *Set by the installer.* |
-| `GATEWAY_TOKEN` | — | Shared secret for /talk. Empty means anyone who can reach the port gets a full agent session and can replace a client's session by claiming its id; the brain warns loudly at startup. Mirrored into the plugin config by install.sh. Never change one side alone. *Set by the installer.* |
+| `GATEWAY_TOKEN` | — | Shared secret for /talk, /talk/status and the configuration page on the brain's port. Without it the brain refuses to start, because anyone who reaches the port gets a full agent session and can replace a client's session by claiming its id. Mirrored into the plugin config by install.sh. Never change one side alone. *Set by the installer.* |
+| `TEAPORT_ALLOW_NO_AUTH` | **off** | Let the brain run with no GATEWAY_TOKEN, open to anything that reaches its port. For a developer's brain or a test, never a device: an installed device always has a token. *Set by the installer.* |
+| `BRAIN_LISTEN` | `127.0.0.1` | The addresses the brain listens on, comma-separated IP addresses. Every client is on the device, so 127.0.0.1 alone; a NemoClaw install adds the docker bridge's 172.18.0.1, which the sandbox reaches the brain by. --host overrides it. *Set by the installer.* |
 | `MALLOC_ARENA_MAX` | **2** (≥ 1) | glibc arena cap; part of the memory budget. *Set by the installer.* |
 | `HF_HUB_OFFLINE` | `1` | Never fetch from the Hub on the appliance. Also set by the package at import. One of `1`. *Set by the installer.* |
 
@@ -402,6 +404,7 @@ In `/etc/teaport/bridge.env`.
 | `BRIDGE_FOLLOW_USER_ID` | **required** | The user whose voice channel the bot follows. |
 | `BRIDGE_JOIN_CHANNEL_ID` | — | Force a voice channel instead of following the user. |
 | `BRAIN_URL` | `ws://127.0.0.1:7861/talk` | Derived from BRAIN_PORT. *Set by the installer.* |
+| `BRIDGE_GATEWAY_TOKEN` | — | The brain's GATEWAY_TOKEN, which the bridge sends on /talk. The brain admits no one without it. Copied from brain.env by install.sh. Never change one side alone. *Set by the installer.* |
 | `TEAPORT_VOICE` | — | TTS voice for bridge sessions; unset = the brain's TTS_VOICE. |
 | `BRIDGE_PRIME_MS` | **40** ms (≥ 0) | Downlink prime. |
 | `DISCORD_BOT_TOKEN_FILE` | `~/.config/teaport/discord_bot_token` | Where the bot token is read from. *Set by the installer.* |

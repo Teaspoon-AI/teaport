@@ -21,8 +21,9 @@ runs, this is a static file and a few file reads.
                              GET /api/licenses and GET /api/licenses/{package} (licenses.py)
 
 Auth is the same shared secret /talk uses: GATEWAY_TOKEN, as a bearer header
-or ?token=. Unset means open, exactly like /talk, and the brain already warns
-about that at startup. On the brain's own port, plain HTTP, the page and its routes
+or ?token=. Unset opens nothing, exactly like /talk, and the brain won't start
+without it (#477) unless it runs open on purpose (TEAPORT_ALLOW_NO_AUTH, a developer's).
+On the brain's own port, plain HTTP, the page and its routes
 answer only the box itself (_on_box_or_settings): over the LAN the token would travel
 in cleartext. Other devices use the front door: the routes are mounted again under
 /settings (gateway_server), on the Settings site over HTTPS, where a Settings session
@@ -105,10 +106,11 @@ ON_DEMAND_UNITS = ("teaport-wifi-setup",)
 
 def _on_box_or_settings(request: Request) -> None:
     """Every route here, on either mount. Under /settings, SettingsGuard has already
-    let only the Settings site through. On the brain's own port, plain HTTP open to the
-    LAN, only the box itself (settings_access.on_box): the token would cross the network
-    in cleartext, and an unset token would open the page to anyone on it. Elsewhere the
-    answer names the Settings site, where the same token works over HTTPS."""
+    let only the Settings site through. On the brain's own port, plain HTTP, only the box
+    itself (settings_access.on_box): the token would otherwise cross the network in
+    cleartext. The port listens on the box alone (BRAIN_LISTEN, #477), but a hand-set
+    --host or the NemoClaw bridge widens it, and this check holds whatever it listens on.
+    Elsewhere the answer names the Settings site, where the same token works over HTTPS."""
     if request.url.path.startswith(settings_access.PREFIX) or settings_access.on_box(request):
         return
     where = (f" at {settings_access.origin()}{settings_access.PAGE_PATH}"
@@ -134,19 +136,20 @@ def _authorize(request: Request) -> None:
     url = getattr(request, "url", None)  # a bare stand-in (a test's) has none
     if getattr(url, "path", "").startswith(settings_access.PREFIX):
         # The front door's mount (gateway_server): the owner's Settings session or the
-        # operator's token as a bearer header -- an unset token opens the box itself,
-        # never the front door.
+        # operator's token as a bearer header -- an unset token never opens the front
+        # door, even on a brain that runs open on purpose.
         if not settings_access.authorized(request):
             raise HTTPException(status_code=401, detail="no Settings session")
         return
     want = _token()
-    if not want:
-        return
     got = settings_access.bearer(request)
     if got is None:
         got = request.query_params.get("token", "")
-    if not settings_access.token_matches(got, want):
-        raise HTTPException(status_code=401, detail="bad or missing token")
+    # no token set opens nothing (#477): an agent's browser page on the box reaches here too
+    if not settings_access.gateway_token_ok(got, want):
+        raise HTTPException(status_code=401, detail=(
+            "bad or missing token" if want else
+            "this box has no GATEWAY_TOKEN: run the installer again (teaport doctor)"))
 
 
 # ------------------------------------------------------------------ env files
