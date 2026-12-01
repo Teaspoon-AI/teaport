@@ -176,7 +176,7 @@ device: the room microphone, the agent's plugin, the front door, the Discord bri
 `172.18.0.1`, which the agent's sandbox reaches the brain on. Other devices on your
 network can't connect to the port. Phones reach the device through its front door.
 
-<!-- source: brain/teaport_brain/gateway_server.py:90-93#6e7903d1; install.sh:3652-3665#623ec6d0 -->
+<!-- source: brain/teaport_brain/gateway_server.py:90-93#6e7903d1; install.sh:3762-3775#623ec6d0 -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
@@ -185,7 +185,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:976-992#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:140-148#d93fcafe; install.sh:2384-2408#652b20c3; install.sh:2439#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3920-3923#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:976-992#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:140-148#d93fcafe; install.sh:2494-2518#652b20c3; install.sh:2549#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4050-4053#6238ca85 -->
 
 ## Related
 
