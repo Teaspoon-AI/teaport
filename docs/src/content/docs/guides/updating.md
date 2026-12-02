@@ -5,7 +5,7 @@ description: Check a device against its release manifest, install the update wit
 
 The `teaport update --check` command compares the device with the release manifest and names the parts that differ; it changes nothing. `teaport update` installs a new brain, engine, or model by itself, through the installer's narrower paths: `install.sh --only brain` installs the brain package alone, and `install.sh --only engine` updates the engine alone. You can run those yourself too. A change to anything else takes a full installer run. `install.sh --rollback brain` and `install.sh --rollback engine` put the previous one back.
 
-<!-- source: cli/teaport:522-532#1d13aff3; install.sh:9-13#3bf0e543 -->
+<!-- source: cli/teaport:524-534#1d13aff3; install.sh:9-13#3bf0e543 -->
 
 ## Before you begin
 
@@ -43,7 +43,7 @@ To install what the check found:
 
 The update runs as the `teaport-update` service, and the command prints its output until it ends. The user that runs the brain can start that service without a password; anyone else is asked for an administrator's password. To install without the question, for example from a script, run `teaport update --yes`.
 
-<!-- source: cli/teaport:617-670#cdc96203 -->
+<!-- source: cli/teaport:619-672#cdc96203 -->
 
 The service fetches the installer of the release, at the release tag that the manifest names. It never runs an installer from a branch, or one from before `teaport update` existed. When the engine or the models changed, it runs `install.sh --only engine`; when the brain changed, it then runs `install.sh --only brain`. Each run downloads first. An update never goes back: when the channel you pick names an older brain or an older engine than the device has, `teaport update` installs nothing from it, and `teaport update --check` says so. To go back on purpose, use `install.sh --rollback`. Before it swaps in the new engine or brain, it waits until nobody is talking to the device: no phone call, no Talk session, and no conversation with the device's microphone. After an hour of conversation, the run stops before the swap and keeps what it downloaded, so the next try is quick. Each run puts the previous engine or brain back by itself if the new one doesn't come back healthy, as the next sections describe.
 
@@ -63,7 +63,7 @@ teaport update --status
 
 The command prints `running`, `done`, `failed`, or `interrupted`, for a run that a power cut stopped, with the step and the reason. The full output is in `/var/lib/teaport-update/log` and in `journalctl -u teaport-update`.
 
-<!-- source: cli/teaport:533-534,596-615#8393ae64; packaging/deb/update_apply.py:38-43#22b253f7 -->
+<!-- source: cli/teaport:535-536,598-617#8393ae64; packaging/deb/update_apply.py:38-43#22b253f7 -->
 
 ### Update only the brain
 

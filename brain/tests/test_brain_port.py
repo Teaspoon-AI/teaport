@@ -337,6 +337,23 @@ def _doctor_listen(ss_lines: list[str], *, nemoclaw: bool, listen: str) -> list[
     return [line for line in p.stdout.splitlines() if line]
 
 
+def test_doctor_reads_the_token_as_the_brain_does():
+    """systemd and the brain take the LAST line for a key: doctor too, or it says "set"
+    over a later empty line the brain refuses to start on, and fails a device that runs."""
+    text = (REPO / "cli" / "teaport").read_text()
+    prefix = text[:text.index('cmd="${1:-}"; shift || true')]
+    etc = pathlib.Path(tempdir("doctor-token-"))
+    for env, want in (("GATEWAY_TOKEN=made-up-1\nGATEWAY_TOKEN=\n", "FAIL"),
+                      ("GATEWAY_TOKEN=\nGATEWAY_TOKEN=made-up-1\n", "OK"),
+                      ('GATEWAY_TOKEN=""\n', "FAIL"), ("GATEWAY_TOKEN=made-up-1\n", "OK"),
+                      ("LLM_BASE_URL=x\n", "FAIL")):
+        (etc / "brain.env").write_text(env)
+        script = (prefix + f"ETC={etc}\n" 'ok() { echo "OK $*"; }; failc() { echo "FAIL $*"; }\n'
+                  'warnc() { echo "WARN $*"; }\ngateway_token_check\n')
+        p = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        assert p.returncode == 0 and p.stdout.split()[0] == want, (env, p.stdout, p.stderr)
+
+
 def test_doctor_says_when_the_port_answers_beyond_the_box():
     box = "LISTEN 0 2048 127.0.0.1:7861 0.0.0.0:*"
     bridge = "LISTEN 0 2048 172.18.0.1:7861 0.0.0.0:*"

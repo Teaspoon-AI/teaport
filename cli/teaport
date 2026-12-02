@@ -243,10 +243,12 @@ brain_listen_check() {
     warnc "BRAIN_LISTEN lacks $BRAIN_BRIDGE_ADDR: the NemoClaw sandbox cannot reach the brain — run install.sh again"
   fi
 }
-# envval <file> <KEY> — the first KEY= value; "" when unset or the file is unreadable.
-# One sed, no pipe: `sed | head` failed under pipefail on a missing file, and doctor's
-# `fpt="$(envval …)"` then ended doctor (set -e) on a box without engine.env.
-envval()    { sed -n "/^$2=/{s///p;q;}" "$1" 2>/dev/null || true; }
+# envval <file> <KEY> — the LAST KEY= value, as systemd's EnvironmentFile= and the brain
+# read it (a first match said "GATEWAY_TOKEN set" over a later empty line the brain
+# refused to start on); "" when unset or the file is unreadable. One sed, no pipe: `sed |
+# head` failed under pipefail on a missing file, and doctor's `fpt="$(envval …)"` then
+# ended doctor (set -e) on a box without engine.env. The hold space keeps the last match.
+envval()    { sed -n "/^$2=/h; \${x;s/^$2=//p;}" "$1" 2>/dev/null || true; }
 # confval <file> <key> — the gateway .conf. Its parser takes `key=value` AND `key = value`
 # (a hand-written conf uses the spaced form), so read it the same way, or `sip status`
 # shows `?` for a registrar that is plainly there. LAST match, like the parser (config.h
