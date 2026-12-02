@@ -1116,9 +1116,14 @@
   };
 
   // ---- load
-  const fetchHealth = async () => {  // the brain's /health (no token), or null: it is down
+  // The brain's /health, or null: it is down. On /config it takes no token; under
+  // /settings it takes what every route there does (the session cookie, or the token).
+  const fetchHealth = async () => {
     try {
-      const res = await fetch(BASE + '/health', { cache: 'no-store' });
+      const res = await fetch(BASE + '/health', {
+        cache: 'no-store', credentials: 'same-origin',
+        headers: token ? { authorization: 'Bearer ' + token } : {},
+      });
       return res.ok ? await res.json() : null;
     } catch (e) { return null; }
   };

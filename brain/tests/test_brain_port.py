@@ -52,6 +52,21 @@ def test_the_brain_listens_on_the_box_alone_by_default():
     for bad in ("", " , ", "localhost", "teaport.local", "127.0.0.1,nope",
                 "fe80::1%lo", "::ffff:127.0.0.1"):
         _raises(ValueError, gateway_server.listen_addresses, bad)
+    # one address in two spellings is one; a wildcard beside another address of its own
+    # family never binds both (EADDRINUSE, exit 3 and a restart loop): refused (exit 78)
+    assert gateway_server.listen_addresses("::1, 0::1") == ["::1"]
+    assert gateway_server.listen_addresses("0.0.0.0,::1") == ["0.0.0.0", "::1"]
+    assert gateway_server.listen_addresses(":: 0.0.0.0") == ["::", "0.0.0.0"]
+    for overlap in ("0.0.0.0,127.0.0.1", "127.0.0.1 0.0.0.0", "::,::1", "172.18.0.1,0.0.0.0,::1"):
+        _raises(ValueError, gateway_server.listen_addresses, overlap)
+
+
+def _nonlocal_bind() -> bool:
+    """net.ipv4.ip_nonlocal_bind: set, any address binds, freely or not."""
+    try:
+        return pathlib.Path("/proc/sys/net/ipv4/ip_nonlocal_bind").read_text().strip() == "1"
+    except OSError:
+        return False
 
 
 def test_the_bridge_address_is_bound_before_any_interface_holds_it():
@@ -61,7 +76,10 @@ def test_the_bridge_address_is_bound_before_any_interface_holds_it():
     finally:
         for s in socks:
             s.close()
-    # the same bind, plain, is refused: what the free bind is for
+    # the same bind, plain, is refused: what the free bind is for. Not on a host with
+    # ip_nonlocal_bind set, where every bind is free.
+    if _nonlocal_bind():
+        return
     plain = socket.socket()
     try:
         e = _raises(OSError, plain.bind, ("192.0.2.1", 0))
@@ -220,6 +238,73 @@ def test_install_writes_the_box_alone_and_for_nemoclaw_the_bridge():
     seed = _install_fn("brain_listen_seed")
     assert "teaport-sandbox-recover.service" in seed
     assert '"?BRAIN_LISTEN=127.0.0.1,$BRAIN_BRIDGE_ADDR"' in seed
+
+
+def test_install_mints_a_token_where_brain_env_has_an_empty_one():
+    """GATEWAY_TOKEN="", '' or blanks is no token to the brain, which refuses to start
+    (#477 review). The installer reads it the same way and mints one, rather than handing
+    the quotes to the plugin and the bridge and then failing the brain's restart."""
+    fns = (_install_fn("read_env_file") + _install_fn("env_value")
+           + _install_fn("resolve_gateway_token"))
+
+    def resolved(brain_env: str, preset: str = "") -> str:
+        etc = pathlib.Path(tempdir("install-token-"))
+        (etc / "brain.env").write_text(brain_env)
+        script = (fns + f'ETC={etc}; GATEWAY_TOKEN={preset}; unset TEAPORT_GATEWAY_TOKEN\n'
+                  'set -euo pipefail; resolve_gateway_token; printf %s "$GATEWAY_TOKEN"')
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                               check=True).stdout
+
+    for empty in ('GATEWAY_TOKEN=""\n', "GATEWAY_TOKEN=''\n", "GATEWAY_TOKEN= \n",
+                  'GATEWAY_TOKEN=" "\n', "GATEWAY_TOKEN=\n", "BRAIN_PORT=7861\n",
+                  "GATEWAY_TOKEN=made-up-1\nGATEWAY_TOKEN=\"\"\n"):  # the last one wins
+        got = resolved(empty)
+        assert re.fullmatch(r"[0-9a-f]{36}", got), (empty, got)  # a new one
+    for kept, want in (("GATEWAY_TOKEN=made-up-1\n", "made-up-1"),
+                       ('GATEWAY_TOKEN="made-up-1"\n', "made-up-1"),
+                       ("GATEWAY_TOKEN='made-up-1' \n", "made-up-1"),
+                       ("GATEWAY_TOKEN=\"\"\nGATEWAY_TOKEN=made-up-1\n", "made-up-1")):
+        assert resolved(kept) == want, kept
+    assert resolved('GATEWAY_TOKEN=""\n', preset="made-up-2") == "made-up-2"
+    # wait_for_idle reads the token and the port with the same reader
+    idle = _install_fn("wait_for_idle")
+    assert 'token="$(env_value "$envtxt" GATEWAY_TOKEN)"' in idle
+    assert 'port="$(env_value "$envtxt" BRAIN_PORT)"' in idle
+
+
+def test_a_plain_apt_install_keeps_the_nemoclaw_sandboxs_way_in():
+    """A NemoClaw device set up before #477 has no BRAIN_LISTEN, and the new brain would
+    listen on 127.0.0.1 alone: the package's postinst seeds the bridge address before it
+    restarts the brain, as install.sh --only brain does. A line already there stays."""
+    from test_wifi_root_env import _postinst
+    tmp = tempdir("teaport-postinst-listen-")
+    _unit, _stopgap, script, env = _postinst(tmp, systemd=True)
+    brain_env = pathlib.Path(tmp, "brain.env")
+    stub = pathlib.Path(tmp, "bin", "systemctl")
+    stub.write_text(f'#!/bin/sh\necho "$*" >> {tmp}/systemctl.log\n'
+                    f'case "$1 $2" in "cat teaport-sandbox-recover.service") [ -e {tmp}/nemoclaw ] ;; esac\n')
+
+    def run() -> list[str]:
+        p = subprocess.run(["sh", str(script), "configure"], capture_output=True, text=True, env=env)
+        assert p.returncode == 0, p.stderr
+        log = pathlib.Path(tmp, "systemctl.log").read_text().splitlines()
+        pathlib.Path(tmp, "systemctl.log").unlink()
+        return log
+
+    brain_env.write_text("GATEWAY_TOKEN=made-up-1")  # no newline at the end
+    run()
+    assert brain_env.read_text() == "GATEWAY_TOKEN=made-up-1"  # not NemoClaw: nothing
+    pathlib.Path(tmp, "nemoclaw").touch()
+    log = run()
+    assert brain_env.read_text() == "GATEWAY_TOKEN=made-up-1\nBRAIN_LISTEN=127.0.0.1,172.18.0.1\n"
+    assert log.index("cat teaport-sandbox-recover.service") < log.index("try-restart teaport-brain.service"), log
+    assert gateway_server.listen_addresses(
+        settings.parse_env(brain_env.read_text())["BRAIN_LISTEN"]) == ["127.0.0.1", "172.18.0.1"]
+    run()  # once only
+    assert brain_env.read_text().count("BRAIN_LISTEN=") == 1
+    brain_env.write_text("BRAIN_LISTEN=127.0.0.1\n")  # the operator's, kept
+    run()
+    assert brain_env.read_text() == "BRAIN_LISTEN=127.0.0.1\n"
 
 
 def test_the_discord_bridge_sends_the_token():
