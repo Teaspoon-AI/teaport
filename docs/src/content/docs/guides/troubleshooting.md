@@ -198,7 +198,7 @@ lost after the install, for example by a hand edit or a restored backup.
 Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
 have the same token, and the installer writes it to all of them.
 
-<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; cli/teaport:217-224#3cd7ce00; cli/teaport:431-434#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:2401-2425#eaaff6ad; install.sh:2456#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3937-3940#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; cli/teaport:217-224#3cd7ce00; cli/teaport:431-434#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:2401-2425#eaaff6ad; install.sh:2456#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3938-3941#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -236,7 +236,7 @@ and some corporate networks block it.
 
    Caddy must listen on port 443, and the gateway on `127.0.0.1:18789`.
 
-<!-- source: install.sh:3078#2ca3ef5a; install.sh:3526-3595#d970b544 -->
+<!-- source: install.sh:3078#2ca3ef5a; install.sh:3527-3596#d970b544 -->
 
 ## The page opens but nothing happens
 
@@ -394,7 +394,7 @@ cause.
 Each code carries a token. The token stops after 10 minutes. Every `openclaw qr`
 makes a new code. Do not scan a photograph of an old code.
 
-<!-- source: install.sh:3526-3595#d970b544; install.sh:3393-3443#a3eb07c3; install.sh:3375-3378,3393-3447#49197cea -->
+<!-- source: install.sh:3527-3596#d970b544; install.sh:3393-3444#01140e93; install.sh:3375-3378,3393-3448#4ad6d148 -->
 
 ### The phone pairs, but it has no permissions
 
@@ -438,7 +438,7 @@ door's configuration or `brain.env`.
 [Install teaport](/getting-started/installation/#install-teaport). A re-run repairs
 the installation and keeps your settings. You do this one time.
 
-<!-- source: install.sh:3615-3619#3c1e6011; install.sh:3722-3725#b1e28ef5 -->
+<!-- source: install.sh:3616-3620#3c1e6011; install.sh:3723-3726#b1e28ef5 -->
 
 ## Phone calls go unanswered
 
@@ -506,7 +506,7 @@ read Chinese through the Mandarin dictionary,
 speak without tones. The other voices are not affected. The installer's checks
 report `running WITHOUT the Mandarin dict`.
 
-<!-- source: install.sh:1448-1453#5b5b2217; install.sh:4434-4437#3dd0b60f -->
+<!-- source: install.sh:1448-1453#5b5b2217; install.sh:4435-4438#3dd0b60f -->
 
 **Fix**
 
@@ -536,7 +536,7 @@ when `engine.env` sets `VOX_TTS_WATERMARK=0`. If `engine.env` sets
 watermark, and the installer's checks report `running WITHOUT the AI
 watermark`.
 
-<!-- source: install.sh:1294-1296,3333-3337,4441-4443,1458-1460#41f37ed9 -->
+<!-- source: install.sh:1294-1296,3333-3337,4442-4444,1458-1460#41f37ed9 -->
 
 **Fix**
 
