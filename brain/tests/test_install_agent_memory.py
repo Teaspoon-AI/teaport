@@ -242,7 +242,7 @@ def test_it_runs_with_the_credentials_known():
     assert "phase_agent_memory" not in main
 
 
-def _agent(state, fail="", start_then_fail=False):
+def _agent(state, fail="", start_then_fail=False, extra_env=""):
     """agent_openclaw with every step it calls stubbed: (rc, log, the ordered calls). state:
     the gateway unit's ActiveState at the start (systemctl stop/start change it); fail: an
     openclaw subcommand ("plugins install") that fails; start_then_fail: `gateway start`
@@ -273,7 +273,8 @@ def _agent(state, fail="", start_then_fail=False):
               + "".join(ln + "\n" for ln in INSTALL.read_text().splitlines() if ln.startswith("run()  "))
               + _fn("agent_openclaw") + stubs
               + f'OPENCLAW="{oc}" BRAIN_PORT=7861 GATEWAY_PORT=18789 FRONTDOOR_HOST=x.local '
-              + f'PLUGIN_NPM_SPEC=p RUN_USER=u RUN_HOME="{t}" SECRETS="{t}/s" OPENCLAW_HEAP_MIB=1536\n'
+              + f'PLUGIN_NPM_SPEC=p RUN_USER=u RUN_HOME="{t}" SECRETS="{t}/s" OPENCLAW_HEAP_MIB=1536 '
+              + f"{extra_env}\n"
               + "agent_openclaw\n")
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                        env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "TMPDIR": str(t)})
@@ -297,6 +298,31 @@ def test_a_running_gateway_is_stopped_for_the_changes_and_started_once():
     # Not running: nothing stopped, and the unit is restarted as before.
     rc, log, calls = _agent("inactive")
     assert rc == 0 and not [c for c in calls if " stop " in c] and "openclaw gateway restart" in calls, calls
+
+
+def test_the_agents_default_model_points_at_the_keyed_route():
+    # Onboarding runs --auth-choice skip, so OpenClaw's factory default (an OpenAI-route
+    # model) has no credentials on a teapot box, and every agent consult 401s the warm
+    # lane until the default points at the route the shared key keys. The brain's choice,
+    # routed through OpenClaw's provider form, is set once here (bench 2026-12-04:
+    # openai/gpt-6-astra unauthorized; openrouter/openai/gpt-oss-120b answering).
+    rc, log, calls = _agent("inactive", extra_env=(
+        "LLM_MODEL=openai/gpt-oss-120b LLM_BASE_URL=https://openrouter.ai/api/v1"))
+    assert rc == 0, log
+    assert "openclaw models set openrouter/openai/gpt-oss-120b" in calls, calls
+    # after the last config patch, before the gateway comes back (started or restarted:
+    # the inactive path restarts the unit, a stopped running one starts it)
+    i = lambda c: next(n for n, x in enumerate(calls) if x.startswith(c))
+    gw = next(n for n, x in enumerate(calls)
+              if "gateway start" in x or "gateway restart" in x)
+    assert i("openclaw config patch") < i("openclaw models set") < gw, calls
+    # a provider the installer has no OpenClaw form for: nothing is set, no guess
+    rc, log, calls = _agent("inactive", extra_env=(
+        "LLM_MODEL=gpt-oss-120b LLM_BASE_URL=https://api.deepseek.com/v1"))
+    assert rc == 0 and not [c for c in calls if "models set" in c], calls
+    # and no model known: the factory default stays, still no call
+    rc, log, calls = _agent("inactive")
+    assert rc == 0 and not [c for c in calls if "models set" in c], calls
 
 
 def test_a_failed_gateway_start_is_said_and_never_leaves_it_stopped():
