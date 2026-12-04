@@ -15,7 +15,7 @@ You can make the edit in two places: the brain's configuration page, or the conf
 - The gateway token `GATEWAY_TOKEN`: the shared secret that clients use at `/talk`. The installer writes it to `/etc/teaport/brain.env`. You enter it on the page once, and the browser remembers it after that. The installer writes the same token into the plugin configuration.
 - An SSH connection to the device, for the procedure that edits files. On a device that ships ready to set up, sign in as `teaport`, the login you created during setup; see [Create your login in the settings](#create-your-login-in-the-settings) if you have none yet.
 
-<!-- source: brain/teaport_brain/config_ui.py:19-27#6f064266; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:3695#31d4462b -->
+<!-- source: brain/teaport_brain/config_ui.py:19-27#6f064266; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:3696#31d4462b -->
 
 ## Change a setting in the configuration page
 
@@ -140,11 +140,11 @@ To change a setting this way:
 
 The secret files live in `~/.config/teaport/`: `llm_key`, `openclaw_token`, `discord_bot_token`, `persona.md`, and `teaport-sip.conf`. The installer creates the directory with mode 700 and writes each secret with mode 600, and it keeps the secrets out of the units and images.
 
-<!-- source: install.sh:3732,3889#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2922-2924,3023-3024,3068-3070#d7455a4b -->
+<!-- source: install.sh:3733,3890#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2922-2924,3023-3024,3068-3070#d7455a4b -->
 
 You edit `persona.md` whenever you like. A repair writes the starter persona only when the file is missing, so your changes to it survive.
 
-<!-- source: install.sh:3742-3755#7403c329 -->
+<!-- source: install.sh:3743-3756#7403c329 -->
 
 For every secret, an environment variable that is set wins over the file: every reader checks the environment first. A secret that is also set in an env file is a trap, because a new value in the file changes nothing while the variable is set. If you edit the file, remove the matching line from the env file too, or empty its value. The configuration page does this for you: saving a secret writes the file and drops the env-file copy of the same name. The units that read the secret at startup then show as pending, because their environment holds the old value until the restart.
 

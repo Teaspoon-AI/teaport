@@ -1080,7 +1080,7 @@ J_READY = "TTS: Kokoro ready (24000 Hz, 600 samples/frame, ctx 192 tokens)\\n"
 
 
 def _verify(tmp, env=None):
-    return _run(tmp, VERIFY_STUBS + 'engine_verify && echo HEALTHY', ["read_env_file", "engine_verify"], env)
+    return _run(tmp, VERIFY_STUBS + 'engine_verify && echo HEALTHY', ["read_env_file", "env_value", "engine_verify"], env)
 
 
 def test_the_engine_is_healthy_once_it_listens_and_stays_up():
