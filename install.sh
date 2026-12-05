@@ -2871,6 +2871,18 @@ agent_openclaw() {
 JSON
     "$OPENCLAW" config patch --file "$patch"
     rm -f "$patch"
+    # The agent's default model: onboarding ran --auth-choice skip, so OpenClaw's
+    # factory default (an OpenAI-route model) has no credentials on a teaport box —
+    # the keyed route is the brain's, shared to this profile. Without this every
+    # agent consult 401s the warm lane until someone runs models set by hand
+    # (bench 2026-12-04: openai/gpt-6-astra unauthorized, openrouter/<brain model>
+    # answering). OpenRouter names models maker-first and OpenClaw routes them
+    # provider-first, hence the doubled prefix on the one hand-hosted provider.
+    local agent_model="" agent_url="${LLM_BASE_URL:-}"
+    if [ -n "${LLM_MODEL:-}" ] && [ "${agent_url#*openrouter.ai}" != "${agent_url:-x}" ]; then
+      agent_model="openrouter/$LLM_MODEL"
+      run "$OPENCLAW" models set "$agent_model"
+    fi
   fi
   add_docs_to_openclaw_wiki
   openclaw_memory_embeddings
