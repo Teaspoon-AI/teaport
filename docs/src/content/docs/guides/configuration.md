@@ -15,7 +15,7 @@ You can make the edit in two places: the brain's configuration page, or the conf
 - The gateway token `GATEWAY_TOKEN`: the shared secret that clients use at `/talk`. The installer writes it to `/etc/teaport/brain.env`. You enter it on the page once, and the browser remembers it after that. The installer writes the same token into the plugin configuration.
 - An SSH connection to the device, for the procedure that edits files. On a device that ships ready to set up, sign in as `teaport`, the login you created during setup; see [Create your login in the settings](#create-your-login-in-the-settings) if you have none yet.
 
-<!-- source: brain/teaport_brain/config_ui.py:21-29#6f064266; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:3727#31d4462b -->
+<!-- source: brain/teaport_brain/config_ui.py:21-29#6f064266; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:3744#31d4462b -->
 
 ## Change a setting in the configuration page
 
@@ -126,7 +126,7 @@ The [Settings reference](/reference/settings/) names the file that holds each se
 
 The env files are root-owned, so edit them with sudo. Keep one `KEY=value` line per setting; comments and blank lines are fine. A boolean reads `0`, `false`, `no`, or `off` as off, and `1`, `true`, `yes`, or `on` as on. An empty value means the setting is unset, and the default applies; space around the value is not part of it. A flag that is off says so in the journal at startup. A few settings treat an empty value as a value in its own right, off for example; the Settings reference marks them.
 
-<!-- source: brain/teaport_brain/settings.py:26-44#2c73b0c4; install.sh:3266#f2ca1efb -->
+<!-- source: brain/teaport_brain/settings.py:26-44#2c73b0c4; install.sh:3283#f2ca1efb -->
 
 To change a setting this way:
 
@@ -154,11 +154,11 @@ To change a setting this way:
 
 The secret files live in `~/.config/teaport/`: `llm_key`, `openclaw_token`, `discord_bot_token`, `persona.md`, and `teaport-sip.conf`. The installer creates the directory with mode 700 and writes each secret with mode 600, and it keeps the secrets out of the units and images.
 
-<!-- source: install.sh:3764,3921#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2953-2955,3054-3055,3099-3101#d7455a4b -->
+<!-- source: install.sh:3783,3940#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2953-2955,3071-3072,3116-3118#d7455a4b -->
 
 You edit `persona.md` whenever you like. A repair writes the starter persona only when the file is missing, so your changes to it survive.
 
-<!-- source: install.sh:3774-3787#7403c329 -->
+<!-- source: install.sh:3793-3806#7403c329 -->
 
 For every secret, an environment variable that is set wins over the file: every reader checks the environment first. A secret that is also set in an env file is a trap, because a new value in the file changes nothing while the variable is set. If you edit the file, remove the matching line from the env file too, or empty its value. The configuration page does this for you: saving a secret writes the file and drops the env-file copy of the same name. The units that read the secret at startup then show as pending, because their environment holds the old value until the restart.
 
@@ -197,18 +197,18 @@ Three settings point the brain at its LLM: `LLM_BASE_URL`, the address of an Ope
 <!-- source: brain/teaport_brain/config_schema.toml:232-263#c8ffd4ac -->
 
 :::caution[gpt-oss-120b: pick who serves it]
-On Groq and on Cerebras, `gpt-oss-120b` sometimes breaks down in the middle of a reply, most often right after it used a tool (looked something up, checked the time), and the device says it lost its train of thought. BaseTen serves the same model without that. Use OpenRouter as the endpoint, `openai/gpt-oss-120b` as the model, and send OpenRouter to BaseTen first with `LLM_EXTRA_BODY`:
+On Groq and on Cerebras, `gpt-oss-120b` sometimes breaks down in the middle of a reply, most often right after it used a tool (looked something up, checked the time), and the device says it lost its train of thought. BaseTen serves the same model without that. With OpenRouter as the endpoint and `openai/gpt-oss-120b` as the model, the installer sends OpenRouter to BaseTen first with `LLM_EXTRA_BODY`:
 
 ```ini
 LLM_BASE_URL=https://openrouter.ai/api/v1
 LLM_MODEL=openai/gpt-oss-120b
-LLM_EXTRA_BODY={"provider":{"order":["BaseTen","Groq"],"allow_fallbacks":false}}
+LLM_EXTRA_BODY={"provider":{"order":["baseten","groq"],"allow_fallbacks":true,"ignore":["cerebras"]}}
 ```
 
-Groq stays second, for when BaseTen does not answer. Write `LLM_EXTRA_BODY` in `brain.env` exactly as shown, on one line.
+Groq is second, for when BaseTen does not answer. After those two, OpenRouter picks among the other providers of the model, never Cerebras. The installer writes this only when `brain.env` has no `LLM_EXTRA_BODY`: a value of your own stays, and so does an empty one, which sends no routing. To write it by hand, put it in `brain.env` exactly as shown, on one line.
 :::
 
-<!-- source: brain/teaport_brain/config_schema.toml:302-309#bd725c65 -->
+<!-- source: brain/teaport_brain/config_schema.toml:302-309#6340934a -->
 
 ### With the configuration page
 
@@ -255,7 +255,7 @@ In a terminal on the device, the command asks for the key without showing it. It
 
    The mode keeps the file readable only by you, as the installer writes it. A key written this way is not checked, and OpenClaw doesn't get it; [teaport key set](/reference/cli/#teaport-key-set) checks it and, where OpenClaw shares the brain's key, gives it to OpenClaw too.
 
-   <!-- source: install.sh:3099-3101#37da8b7d -->
+   <!-- source: install.sh:3116-3118#37da8b7d -->
 
 4. If `brain.env` also sets `LLM_API_KEY`, remove that line or empty its value; the environment wins over the file.
 5. Restart the brain as [Apply the change](/guides/configuration/#apply-the-change) describes.
