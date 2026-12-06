@@ -2883,16 +2883,23 @@ JSON
     # Only while OpenClaw has no default of its own: one the owner chose stays, unless
     # TEAPORT_AGENT_MODEL says otherwise. Other endpoints are left to the owner (no guess at
     # OpenClaw's form for them). OpenClaw names a model provider-first, hence openrouter/.
-    local cur
+    # `config get --json` of an unset key exits 1 and prints an error object on stdout
+    # (OpenClaw 2026.10.5), so its output counts only when it succeeds; a set one prints
+    # {"primary": "<provider>/<model>", ...}. The built-in default written out by hand is
+    # still the unkeyed route, so it counts as none.
+    local cur primary
     if case "${LLM_BASE_URL:-}" in *openrouter.ai*) true ;; *) false ;; esac; then
-      cur="$("$OPENCLAW" config get agents.defaults.model --json 2>/dev/null || true)"
-      case "$(printf '%s' "$cur" | tr -d '[:space:]')" in
-        ""|null|'""'|"{}") cur="" ;;
+      cur="$("$OPENCLAW" config get agents.defaults.model --json 2>/dev/null)" || cur=""
+      cur="$(printf '%s' "$cur" | tr -d '[:space:]')"
+      case "$cur" in
+        \"*\") primary="${cur#\"}"; primary="${primary%\"}" ;;
+        *) primary="$(printf '%s' "$cur" | sed -n 's/.*"primary":"\([^"]*\)".*/\1/p')" ;;
       esac
-      if [ -z "$cur" ] || [ -n "${TEAPORT_AGENT_MODEL:-}" ]; then
+      case "$primary" in openai/gpt-6-astra|gpt-6-astra) primary="" ;; esac
+      if [ -z "$primary" ] || [ -n "${TEAPORT_AGENT_MODEL:-}" ]; then
         run "$OPENCLAW" models set "openrouter/$AGENT_MODEL"
       else
-        log "the agent keeps its default model ($(printf '%s' "$cur" | tr -d '\n' | cut -c1-80)); TEAPORT_AGENT_MODEL=<model> sets another"
+        log "the agent keeps its default model ($primary); TEAPORT_AGENT_MODEL=<model> sets another"
       fi
     fi
   fi

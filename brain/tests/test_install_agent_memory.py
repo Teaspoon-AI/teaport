@@ -262,7 +262,12 @@ def _agent(state, fail="", start_then_fail=False, extra_env=""):
     oc = t / "openclaw"
     oc.write_text(f'#!/bin/bash\necho "openclaw $*" >> "{calls}"\n'
                   + (f'[ "$1 $2" = "gateway start" ] && echo active > "{st}"\n' if start_then_fail or not fail else "")
-                  + '[ "$1 $2" = "config get" ] && [ -n "${OC_MODEL:-}" ] && printf "%s\\n" "$OC_MODEL"\n'
+                  # `config get --json` as OpenClaw 2026.10.5 answers it: an unset key exits 1 with
+                  # an error object on stdout; a set one prints its value
+                  + 'if [ "$1 $2" = "config get" ]; then\n'
+                  + '  if [ -n "${OC_MODEL:-}" ]; then printf "%s\\n" "$OC_MODEL"; exit 0; fi\n'
+                  + '  printf \'{\\n  "ok": false,\\n  "error": {\\n    "type": "cli_error",\\n    "message": "Config path is valid but unset: agents.defaults.model."\\n  }\\n}\\n\'; exit 1\n'
+                  + 'fi\n'
                   + f'[ "$1 $2" = {json.dumps(fail)} ] && exit 7\nexit 0\n')
     oc.chmod(0o755)
     stubs = "".join(f'{fn}() {{ echo "{fn}" >> "{calls}"; }}\n' for fn in (
@@ -319,17 +324,22 @@ def test_the_agents_default_model_is_its_own_on_the_keyed_route():
     gw = next(n for n, x in enumerate(calls)
               if "gateway start" in x or "gateway restart" in x)
     assert i("openclaw config patch") < i("openclaw models set") < gw, calls
-    # OpenClaw printing an empty default is no default either
-    for empty in ("null", '""', "{}"):
+    # OpenClaw printing an empty default is no default either; nor is its own built-in
+    # default written out by hand, which is still the unkeyed route
+    for empty in ("null", '""', "{}", '{"fallbacks": []}', '{"primary": "openai/gpt-6-astra"}',
+                  '"openai/gpt-6-astra"'):
         rc, log, calls = _agent("inactive", extra_env=f"{orr} OC_MODEL='{empty}'")
         assert rc == 0 and "openclaw models set openrouter/deepseek/deepseek-v4.1-flash" in calls, (empty, calls)
-    # a default the owner chose stays, and the log says how to replace it
-    rc, log, calls = _agent("inactive", extra_env=f"{orr} OC_MODEL='\"openrouter/anthropic/claude-x\"'")
-    assert rc == 0 and not [c for c in calls if "models set" in c], calls
-    assert "keeps its default model" in log and "TEAPORT_AGENT_MODEL=" in log, log
+    # a default the owner chose stays, as OpenClaw prints it (an object) or as a bare string,
+    # and the log says how to replace it
+    for chosen in ('{\n  "primary": "openrouter/anthropic/claude-x"\n}', '"openrouter/anthropic/claude-x"'):
+        rc, log, calls = _agent("inactive", extra_env=f"{orr} OC_MODEL='{chosen}'")
+        assert rc == 0 and not [c for c in calls if "models set" in c], (chosen, calls)
+        assert "keeps its default model (openrouter/anthropic/claude-x)" in log, log
+        assert "TEAPORT_AGENT_MODEL=" in log, log
     # unless TEAPORT_AGENT_MODEL is given: then it replaces whatever was there
     rc, log, calls = _agent("inactive", extra_env=(
-        f"{orr} OC_MODEL='\"openrouter/anthropic/claude-x\"' "
+        f"{orr} OC_MODEL='{{\"primary\": \"openrouter/anthropic/claude-x\"}}' "
         "TEAPORT_AGENT_MODEL=z-ai/glm-5 AGENT_MODEL=z-ai/glm-5"))
     assert rc == 0 and "openclaw models set openrouter/z-ai/glm-5" in calls, calls
     # an endpoint the installer has no OpenClaw form for: nothing is read or set, no guess
