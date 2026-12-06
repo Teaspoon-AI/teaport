@@ -2998,7 +2998,7 @@ JSON
     # {"primary": "<provider>/<model>", ...}. The built-in default written out by hand is
     # still the unkeyed route, so it counts as none.
     local cur primary
-    if case "${LLM_BASE_URL:-}" in *openrouter.ai*) true ;; *) false ;; esac; then
+    if llm_is_openrouter "${LLM_BASE_URL:-}"; then
       cur="$("$OPENCLAW" config get agents.defaults.model --json 2>/dev/null)" || cur=""
       cur="$(printf '%s' "$cur" | tr -d '[:space:]')"
       case "$cur" in
@@ -3147,18 +3147,35 @@ LLM_BASE_URL=""; LLM_MODEL=""; LLM_URL_SEED="?"; LLM_MODEL_SEED="?"
 # the brain's account features expect (first-run sign-in, the shared OpenClaw key and the
 # credit checks all test ai_account.is_openrouter).
 LLM_DEFAULT_URL="https://openrouter.ai/api/v1"
-# llm_default_model <url> — the model name to offer for <url>: OpenRouter names a model
-# with its maker (openai/gpt-oss-120b) and rejects the bare name that Groq and Cerebras
-# take. The host test is ai_account.is_openrouter's (urlsplit's hostname): openrouter.ai
-# or a subdomain of it; no scheme, no host; userinfo, port, query and fragment dropped.
-llm_default_model() {
+# llm_is_openrouter <url> — true when <url> is OpenRouter. The host test is
+# ai_account.is_openrouter's (urlsplit's hostname): openrouter.ai or a subdomain of it; no
+# scheme, no host; userinfo, port, query and fragment dropped.
+llm_is_openrouter() {
   local host=""
   case "$1" in *://*) host="${1#*://}" ;; esac
   host="${host%%[/?#]*}"; host="${host##*@}"; host="${host%%:*}"; host="${host,,}"
-  case "$host" in
-    openrouter.ai|*.openrouter.ai) printf 'openai/gpt-oss-120b\n' ;;
-    *) printf 'gpt-oss-120b\n' ;;
-  esac
+  case "$host" in openrouter.ai|*.openrouter.ai) return 0 ;; esac
+  return 1
+}
+# llm_default_model <url> — the model name to offer for <url>: OpenRouter names a model
+# with its maker (openai/gpt-oss-120b) and rejects the bare name that Groq and Cerebras
+# take.
+llm_default_model() {
+  if llm_is_openrouter "$1"; then printf 'openai/gpt-oss-120b\n'; else printf 'gpt-oss-120b\n'; fi
+}
+# Who serves gpt-oss-120b on OpenRouter (the user's decision, 2026-12-06): BaseTen first, then
+# Groq, then OpenRouter's own pick among the rest; never Cerebras (#384: mid-reply breakdowns
+# after a tool call). Measured from a box (2026-12-06): with an order, "sort": "latency" changes
+# nothing, neither within the list nor after it, so there is none. Slugs, as OpenRouter's
+# provider routing takes them.
+LLM_ROUTING_GPT_OSS='{"provider":{"order":["baseten","groq"],"allow_fallbacks":true,"ignore":["cerebras"]}}'
+# llm_routing_seed — the LLM_EXTRA_BODY seed for brain.env: the routing above for
+# openai/gpt-oss-120b on OpenRouter, as a write_env seed (?), so a value the owner set, or
+# took out by setting it empty, stays; nothing for any other endpoint or model.
+llm_routing_seed() {
+  if llm_is_openrouter "$LLM_BASE_URL" && [ "$LLM_MODEL" = openai/gpt-oss-120b ]; then
+    printf '?LLM_EXTRA_BODY=%s\n' "$LLM_ROUTING_GPT_OSS"
+  fi
 }
 phase_credentials() {
   log "credentials -> $SECRETS (secrets never baked into units)"
@@ -3866,9 +3883,11 @@ phase_services() {
            "TEAPORT_FRONTDOOR_CERT=$cert"
            "TEAPORT_FRONTDOOR_CA_NAME=$FRONTDOOR_CA_NAME")
   fi
+  local routing=(); mapfile -t routing < <(llm_routing_seed)
   write_env "$ETC/brain.env" \
     "BRAIN_PORT=$BRAIN_PORT" "$(brain_listen)" \
     "${LLM_URL_SEED}LLM_BASE_URL=$LLM_BASE_URL" "${LLM_MODEL_SEED}LLM_MODEL=$LLM_MODEL" \
+    "${routing[@]}" \
     "TEAPORT_URL=ws://127.0.0.1:$ENGINE_PORT/v1/realtime" \
     "${agent[@]}" \
     "TEAPORT_PERSONA_FILE=$SECRETS/persona.md" \

@@ -871,3 +871,51 @@ msgstr "Teaport non è riuscito a creare il tuo accesso. Riprova."
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport non è riuscito a creare il tuo accesso. Puoi connetterti ora e crearlo più tardi nelle Impostazioni."
 
+# The owner's login (#508): the Settings card that changes its password, and the setup page's save line.
+msgid "Your login"
+msgstr "Il tuo accesso"
+
+msgid "You sign in to Teaport from a computer as {username}, and use the same password for admin commands. To change it, type your current password and a new one."
+msgstr "Accedi a Teaport da un computer come {username} e usi la stessa password per i comandi di amministrazione. Per cambiarla, scrivi la password attuale e una nuova."
+
+msgid "Username"
+msgstr "Nome utente"
+
+msgid "Current password"
+msgstr "Password attuale"
+
+msgid "New password"
+msgstr "Nuova password"
+
+msgid "Type the new password again"
+msgstr "Scrivi di nuovo la nuova password"
+
+msgid "Change password"
+msgstr "Cambia password"
+
+msgid "Changing your password…"
+msgstr "Modifica della password…"
+
+msgid "Your password is changed. Sign in as {username} with the new one."
+msgstr "La password è cambiata. Accedi come {username} con quella nuova."
+
+msgid "The two new passwords don't match."
+msgstr "Le due nuove password non coincidono."
+
+msgid "That isn't your current password."
+msgstr "Non è la tua password attuale."
+
+msgid "This Teaport has no login to change."
+msgstr "Questo Teaport non ha un accesso da cambiare."
+
+msgid "Your login is being changed somewhere else. Try again in a moment."
+msgstr "Il tuo accesso è in modifica altrove. Riprova tra un momento."
+
+msgid "Teaport couldn't change your password."
+msgstr "Teaport non è riuscito a cambiare la password."
+
+msgid "Teaport couldn't change your password. Try again."
+msgstr "Teaport non è riuscito a cambiare la password. Riprova."
+
+msgid "Save this password now: write it down, or keep it in a password manager. A password your phone suggests on this page may not be saved."
+msgstr "Salva subito questa password: scrivila o conservala in un gestore di password. Una password che il telefono suggerisce in questa pagina potrebbe non essere salvata."

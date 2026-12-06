@@ -966,3 +966,51 @@ msgstr "Teaport आपका लॉगिन नहीं बना सका।
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport आपका लॉगिन नहीं बना सका। आप अभी कनेक्ट कर सकते हैं और बाद में सेटिंग्स में अपना लॉगिन बना सकते हैं।"
 
+# The owner's login (#508): the Settings card that changes its password, and the setup page's save line.
+msgid "Your login"
+msgstr "आपका लॉगिन"
+
+msgid "You sign in to Teaport from a computer as {username}, and use the same password for admin commands. To change it, type your current password and a new one."
+msgstr "आप कंप्यूटर से Teaport में {username} के रूप में साइन इन करते हैं, और एडमिन कमांड के लिए भी यही पासवर्ड इस्तेमाल करते हैं। इसे बदलने के लिए अपना मौजूदा पासवर्ड और एक नया पासवर्ड टाइप करें।"
+
+msgid "Username"
+msgstr "यूज़रनेम"
+
+msgid "Current password"
+msgstr "मौजूदा पासवर्ड"
+
+msgid "New password"
+msgstr "नया पासवर्ड"
+
+msgid "Type the new password again"
+msgstr "नया पासवर्ड दोबारा टाइप करें"
+
+msgid "Change password"
+msgstr "पासवर्ड बदलें"
+
+msgid "Changing your password…"
+msgstr "आपका पासवर्ड बदला जा रहा है…"
+
+msgid "Your password is changed. Sign in as {username} with the new one."
+msgstr "आपका पासवर्ड बदल गया है। {username} और नए पासवर्ड से साइन इन करें।"
+
+msgid "The two new passwords don't match."
+msgstr "दोनों नए पासवर्ड मेल नहीं खाते।"
+
+msgid "That isn't your current password."
+msgstr "यह आपका मौजूदा पासवर्ड नहीं है।"
+
+msgid "This Teaport has no login to change."
+msgstr "इस Teaport पर बदलने के लिए कोई लॉगिन नहीं है।"
+
+msgid "Your login is being changed somewhere else. Try again in a moment."
+msgstr "आपका लॉगिन किसी और जगह से बदला जा रहा है। थोड़ी देर में फिर से कोशिश करें।"
+
+msgid "Teaport couldn't change your password."
+msgstr "Teaport आपका पासवर्ड नहीं बदल सका।"
+
+msgid "Teaport couldn't change your password. Try again."
+msgstr "Teaport आपका पासवर्ड नहीं बदल सका। फिर से कोशिश करें।"
+
+msgid "Save this password now: write it down, or keep it in a password manager. A password your phone suggests on this page may not be saved."
+msgstr "यह पासवर्ड अभी सहेज लें: इसे लिख लें या किसी पासवर्ड मैनेजर में रखें। इस पेज पर आपका फ़ोन जो पासवर्ड सुझाता है, वह शायद सहेजा न जाए।"

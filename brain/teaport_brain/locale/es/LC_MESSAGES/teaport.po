@@ -863,3 +863,51 @@ msgstr "Teaport no pudo crear tu inicio de sesión. Inténtalo de nuevo."
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport no pudo crear tu inicio de sesión. Puedes conectarte ahora y crearlo más tarde en Ajustes."
 
+# The owner's login (#508): the Settings card that changes its password, and the setup page's save line.
+msgid "Your login"
+msgstr "Tu inicio de sesión"
+
+msgid "You sign in to Teaport from a computer as {username}, and use the same password for admin commands. To change it, type your current password and a new one."
+msgstr "Entras en Teaport desde un ordenador como {username} y usas la misma contraseña para los comandos de administración. Para cambiarla, escribe tu contraseña actual y una nueva."
+
+msgid "Username"
+msgstr "Nombre de usuario"
+
+msgid "Current password"
+msgstr "Contraseña actual"
+
+msgid "New password"
+msgstr "Contraseña nueva"
+
+msgid "Type the new password again"
+msgstr "Escribe la contraseña nueva otra vez"
+
+msgid "Change password"
+msgstr "Cambiar contraseña"
+
+msgid "Changing your password…"
+msgstr "Cambiando tu contraseña…"
+
+msgid "Your password is changed. Sign in as {username} with the new one."
+msgstr "Tu contraseña ha cambiado. Entra como {username} con la nueva."
+
+msgid "The two new passwords don't match."
+msgstr "Las dos contraseñas nuevas no coinciden."
+
+msgid "That isn't your current password."
+msgstr "Esa no es tu contraseña actual."
+
+msgid "This Teaport has no login to change."
+msgstr "Este Teaport no tiene un inicio de sesión que cambiar."
+
+msgid "Your login is being changed somewhere else. Try again in a moment."
+msgstr "Tu inicio de sesión se está cambiando en otro sitio. Inténtalo de nuevo en un momento."
+
+msgid "Teaport couldn't change your password."
+msgstr "Teaport no pudo cambiar tu contraseña."
+
+msgid "Teaport couldn't change your password. Try again."
+msgstr "Teaport no pudo cambiar tu contraseña. Inténtalo de nuevo."
+
+msgid "Save this password now: write it down, or keep it in a password manager. A password your phone suggests on this page may not be saved."
+msgstr "Guarda esta contraseña ahora: apúntala o guárdala en un gestor de contraseñas. Puede que una contraseña que tu teléfono sugiera en esta página no se guarde."
