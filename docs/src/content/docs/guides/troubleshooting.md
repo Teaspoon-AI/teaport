@@ -198,7 +198,7 @@ lost after the install, for example by a hand edit or a restored backup.
 Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
 have the same token, and the installer writes it to all of them.
 
-<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; cli/teaport:217-224#3cd7ce00; cli/teaport:431-434#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:2404-2428#eaaff6ad; install.sh:2459#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3969-3972#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; cli/teaport:217-224#3cd7ce00; cli/teaport:431-434#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:2404-2428#eaaff6ad; install.sh:2459#c2d70dd9; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3988-3991#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -236,7 +236,7 @@ and some corporate networks block it.
 
    Caddy must listen on port 443, and the gateway on `127.0.0.1:18789`.
 
-<!-- source: install.sh:3109#2ca3ef5a; install.sh:3558-3627#d970b544 -->
+<!-- source: install.sh:3126#2ca3ef5a; install.sh:3575-3644#d970b544 -->
 
 ## The page opens but nothing happens
 
@@ -394,7 +394,7 @@ cause.
 Each code carries a token. The token stops after 10 minutes. Every `openclaw qr`
 makes a new code. Do not scan a photograph of an old code.
 
-<!-- source: install.sh:3558-3627#d970b544; install.sh:3424-3475#01140e93; install.sh:3406-3409,3424-3479#4ad6d148 -->
+<!-- source: install.sh:3575-3644#d970b544; install.sh:3441-3492#01140e93; install.sh:3423-3426,3441-3496#4ad6d148 -->
 
 ### The phone pairs, but it has no permissions
 
@@ -438,7 +438,7 @@ door's configuration or `brain.env`.
 [Install teaport](/getting-started/installation/#install-teaport). A re-run repairs
 the installation and keeps your settings. You do this one time.
 
-<!-- source: install.sh:3647-3651#3c1e6011; install.sh:3754-3757#b1e28ef5 -->
+<!-- source: install.sh:3664-3668#3c1e6011; install.sh:3771-3774#b1e28ef5 -->
 
 ## Phone calls go unanswered
 
@@ -506,7 +506,7 @@ read Chinese through the Mandarin dictionary,
 speak without tones. The other voices are not affected. The installer's checks
 report `running WITHOUT the Mandarin dict`.
 
-<!-- source: install.sh:1451-1456#5b5b2217; install.sh:4466-4469#3dd0b60f -->
+<!-- source: install.sh:1451-1456#5b5b2217; install.sh:4485-4488#3dd0b60f -->
 
 **Fix**
 
@@ -536,7 +536,7 @@ when `engine.env` sets `VOX_TTS_WATERMARK=0`. If `engine.env` sets
 watermark, and the installer's checks report `running WITHOUT the AI
 watermark`.
 
-<!-- source: install.sh:1297-1299,3364-3368,4473-4475,1461-1463#41f37ed9 -->
+<!-- source: install.sh:1297-1299,3381-3385,4492-4494,1461-1463#41f37ed9 -->
 
 **Fix**
 
@@ -631,7 +631,7 @@ The installer's model question offers the name the endpoint takes:
 `openai/gpt-oss-120b` for OpenRouter, `gpt-oss-120b` for any other endpoint. A
 model you type yourself is written as you typed it.
 
-<!-- source: install.sh:3044-3052,3079-3085#4287c4a8; install.sh:3099-3102#cefd034b -->
+<!-- source: install.sh:3039-3069,3096-3102#aa77a67d; install.sh:3116-3119#cefd034b -->
 
 A re-run that names an endpoint and no model keeps the model the device has while
 the endpoint takes the same kind of name, and writes the new endpoint's name when it
@@ -639,7 +639,7 @@ moves between OpenRouter and any other endpoint. A move between two other endpoi
 Groq and Cerebras for example, keeps a model you chose yourself; if the new endpoint
 doesn't serve that name, give the model too, at the prompt or in `TEAPORT_LLM_MODEL`.
 
-<!-- source: install.sh:3089-3097#b3851890 -->
+<!-- source: install.sh:3106-3114#b3851890 -->
 
 ## teaport says it can't answer questions yet
 
@@ -739,7 +739,7 @@ run out, and asks you to connect your own account.
 3. Ask teaport something. The `answers (brain)` line reads `working`, and the
    note on the configuration page goes away, after the provider accepts a request.
 
-<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:841-847#b2285852 -->
+<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:843-849#b2285852 -->
 
 ## teaport does not remember anything
 
@@ -817,7 +817,7 @@ Teaspoon AI device, the service account, the user the brain runs as, has no pass
 and no SSH key, so nobody can sign in before then. A device that you installed yourself
 has the login of the user you installed it as, and never offers this step.
 
-<!-- source: brain/teaport_brain/login_apply.py:288-297#5640328f; brain/teaport_brain/static/config.html:873#106e56e9 -->
+<!-- source: brain/teaport_brain/login_apply.py:347-356#5640328f; brain/teaport_brain/static/config.html:877#4105a4f1 -->
 
 **Fix**
 
@@ -845,9 +845,9 @@ If neither the settings nor the setup page shows the step, one of these is true:
   [The device already has a login](#the-device-already-has-a-login) describes, or the
   seller of the device can do it.
 
-<!-- source: brain/teaport_brain/login_apply.py:288-297#5640328f -->
+<!-- source: brain/teaport_brain/login_apply.py:347-356#5640328f -->
 
-<!-- source: brain/teaport_brain/owner_login.py:99-103#3acb30a5; packaging/deb/sudoers-sync:30#89c77aa8; packaging/deb/sudoers-sync:101#d4ce799b -->
+<!-- source: brain/teaport_brain/owner_login.py:136-140#3acb30a5; packaging/deb/sudoers-sync:30#89c77aa8; packaging/deb/sudoers-sync:101#d4ce799b -->
 
 ### The device already has a login
 
@@ -859,7 +859,7 @@ until it is set up, software running on the device, such as a compromised agent,
 create it first. The setup page and the settings run as that same service account, so
 software that was compromised before you typed your password could also have read it.
 
-<!-- source: brain/teaport_brain/login_apply.py:34-41#01fb9b96; brain/teaport_brain/login_apply.py:303-310#c7e4a1ad -->
+<!-- source: brain/teaport_brain/login_apply.py:44-51#01fb9b96; brain/teaport_brain/login_apply.py:362-369#c7e4a1ad -->
 
 **Fix**
 
@@ -877,6 +877,17 @@ software that was compromised before you typed your password could also have rea
   [Install teaport](/getting-started/installation/) describe, or ask the seller of the
   device to do it.
 
+### You forgot the login's password
+
+**Cause** The **Your login** card in the settings changes the password only when you type the current one, so that nobody who reaches the settings can take over the login. The device has no reset for a forgotten password.
+
+<!-- source: brain/teaport_brain/login_apply.py:384-405#7ddc2ad9 -->
+
+**Fix**
+
+- If you saved the password in a password manager, look for it under the device's name, for example `teaport.local`, or under the username `teaport`.
+- On a Teaspoon AI device, ask the seller of the device.
+
 ### Sign in at the device itself
 
 **Cause** The device is not on your network, or SSH does not answer, so you can't reach
@@ -891,7 +902,7 @@ it from a computer.
 3. Run `teaport status` to see what is wrong. Administrator commands, such as
    `sudo systemctl restart teaport-brain`, ask for the same password.
 
-<!-- source: brain/teaport_brain/login_apply.py:84-87#d31172cc; brain/teaport_brain/login_apply.py:238-242#57a7a7ce -->
+<!-- source: brain/teaport_brain/login_apply.py:98-101#d31172cc; brain/teaport_brain/login_apply.py:297-301#57a7a7ce -->
 
 ## Where the logs are
 

@@ -872,3 +872,51 @@ msgstr "تعذّر على Teaport إنشاء حساب تسجيل الدخول. �
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "تعذّر على Teaport إنشاء حساب تسجيل الدخول. يمكنك الاتصال الآن وإنشاؤه لاحقًا من الإعدادات."
 
+# The owner's login (#508): the Settings card that changes its password, and the setup page's save line.
+msgid "Your login"
+msgstr "حساب تسجيل الدخول"
+
+msgid "You sign in to Teaport from a computer as {username}, and use the same password for admin commands. To change it, type your current password and a new one."
+msgstr "تسجّل الدخول إلى Teaport من الكمبيوتر باسم {username}، وتستخدم كلمة المرور نفسها لأوامر المسؤول. لتغييرها، اكتب كلمة المرور الحالية وكلمة مرور جديدة."
+
+msgid "Username"
+msgstr "اسم المستخدم"
+
+msgid "Current password"
+msgstr "كلمة المرور الحالية"
+
+msgid "New password"
+msgstr "كلمة المرور الجديدة"
+
+msgid "Type the new password again"
+msgstr "اكتب كلمة المرور الجديدة مرة أخرى"
+
+msgid "Change password"
+msgstr "تغيير كلمة المرور"
+
+msgid "Changing your password…"
+msgstr "جارٍ تغيير كلمة المرور…"
+
+msgid "Your password is changed. Sign in as {username} with the new one."
+msgstr "تم تغيير كلمة المرور. سجّل الدخول باسم {username} بكلمة المرور الجديدة."
+
+msgid "The two new passwords don't match."
+msgstr "كلمتا المرور الجديدتان غير متطابقتين."
+
+msgid "That isn't your current password."
+msgstr "هذه ليست كلمة المرور الحالية."
+
+msgid "This Teaport has no login to change."
+msgstr "لا يوجد حساب تسجيل دخول لتغييره على جهاز Teaport هذا."
+
+msgid "Your login is being changed somewhere else. Try again in a moment."
+msgstr "يجري تغيير حساب تسجيل الدخول من مكان آخر. حاول مرة أخرى بعد لحظة."
+
+msgid "Teaport couldn't change your password."
+msgstr "تعذّر على Teaport تغيير كلمة المرور."
+
+msgid "Teaport couldn't change your password. Try again."
+msgstr "تعذّر على Teaport تغيير كلمة المرور. حاول مرة أخرى."
+
+msgid "Save this password now: write it down, or keep it in a password manager. A password your phone suggests on this page may not be saved."
+msgstr "احفظ كلمة المرور هذه الآن: اكتبها أو احفظها في مدير كلمات المرور. قد لا تُحفظ كلمة المرور التي يقترحها هاتفك في هذه الصفحة."
