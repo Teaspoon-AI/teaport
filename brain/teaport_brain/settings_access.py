@@ -36,16 +36,18 @@
 #
 # The session is a signed expiry, not a server-side record: an HMAC under a key derived
 # from GATEWAY_TOKEN (_key), so it outlives a brain restart (the page restarts the
-# brain), ends when the token is changed, and is checked in constant time. With no
-# token the page is open on the box itself anyway; a per-process random key then signs.
+# brain), ends when the token is changed, and is checked in constant time. A brain with
+# no token runs only when open on purpose (open_without_token, a developer's); a
+# per-process random key then signs.
 #
 # What keeps a session to the owner's phone:
 #   - the code: shown on the box's screen or said aloud in the room, five minutes, once;
 #   - only what came through the Settings site over HTTPS is answered here at all
 #     (on_settings_site: Caddy over loopback saying https, for the Settings port; every
 #     /settings route, whoever mounted it, through SettingsGuard): the brain's own port,
-#     open to the LAN, gets a 404 -- the page shell too -- that is no guess, and a Secure cookie
-#     is never sent to it in cleartext;
+#     plain HTTP, gets a 404 -- the page shell too -- that is no guess, and a Secure cookie
+#     is never sent to it in cleartext. That port listens on the box alone (BRAIN_LISTEN,
+#     #477), but a page in a browser on the box (the agent's) can still reach it;
 #   - another origin cannot use the cookie: SameSite=Strict keeps the browser from
 #     sending it on any cross-site request; a request that changes anything must carry
 #     the Settings origin itself as its Origin (same_origin), and one a browser marks as
@@ -242,6 +244,22 @@ def token_matches(got: str | None, want: str | None) -> bool:
     def b(s: str | None) -> bytes:
         return (s or "").encode("utf-8", "surrogateescape")
     return hmac.compare_digest(b(got), b(want))
+
+
+def open_without_token() -> bool:
+    """TEAPORT_ALLOW_NO_AUTH: a developer's or a test's brain with no GATEWAY_TOKEN, open
+    on purpose. Off, which every install is, no token means nothing opens (#477)."""
+    return bool(setting("TEAPORT_ALLOW_NO_AUTH"))
+
+
+def gateway_token_ok(got: str | None, want: str | None) -> bool:
+    """The brain's own token checks (/talk, /talk/status, the config page on its port):
+    the configured token, presented. With none configured, nothing passes -- an empty
+    token matches an empty one (token_matches), so that is decided here, before the
+    compare -- unless the brain runs open on purpose (open_without_token)."""
+    if not want:
+        return open_without_token()
+    return token_matches(got, want)
 
 
 def bearer(request: Request) -> str | None:

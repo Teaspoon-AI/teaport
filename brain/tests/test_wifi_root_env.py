@@ -206,6 +206,7 @@ def _postinst(tmp, systemd: bool):
                      ("/etc/systemd/system/$net", tmp + "/etc/$net"), ("/usr/lib/systemd/system/$net", tmp + "/usr/$net"),
                      ("/usr/lib/teaport/sudoers-sync", "true"), ("/opt/teaport", tmp + "/opt"),
                      ("/usr/local/bin/teaport", tmp + "/no-cli"),
+                     ("/etc/teaport/brain.env", tmp + "/brain.env"),
                      ("/run/systemd/system", tmp if systemd else tmp + "/no-systemd")):
         assert old in text, old
         text = text.replace(old, new)

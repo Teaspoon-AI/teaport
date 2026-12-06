@@ -180,6 +180,26 @@ also needs up to a minute before the engine port listens.
 
 <!-- source: cli/teaport:382-491#af1eefc6 -->
 
+## The brain does not start without its token
+
+**Cause** `/etc/teaport/brain.env` has no `GATEWAY_TOKEN`, or an empty one such as
+`GATEWAY_TOKEN=""`. The brain refuses to start
+without it, and systemd does not restart it. `teaport doctor` shows
+`GATEWAY_TOKEN unset` and `teaport-brain refused to start`. The device doesn't answer in
+the room, in Talk, or on phone calls. Every installer run writes a token, so the line was
+lost after the install, for example by a hand edit or a restored backup.
+
+**Fix**
+
+1. Run the installer again, as for the first install. It writes a new token for the
+   brain, the agent's plugin, the room microphone, and the Discord bridge, and starts the brain.
+2. Run `teaport doctor`. The last line reads `doctor: all good`.
+
+Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
+have the same token, and the installer writes it to all of them.
+
+<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; cli/teaport:217-224#3cd7ce00; cli/teaport:431-434#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:2401-2425#eaaff6ad; install.sh:2456#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3938-3941#6238ca85 -->
+
 ## The browser cannot open `https://teaport.local`
 
 **Cause** The name `teaport.local` is not published on the network, or the front
@@ -406,8 +426,7 @@ the dashboard link or the app's setup code. The code is over and the screen clea
 again; if it keeps failing, check the gateway with `openclaw gateway status`.
 
 Pairing links work only through the front door, `https://teaport.local/p/...`. The
-same path on the brain's own port, `http://<device>:7861/p/...`, answers
-**Not Found**.
+brain's own port, 7861, accepts connections only from the device itself.
 
 ### The pairing link does not open
 

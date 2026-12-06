@@ -95,7 +95,7 @@ The token itself never lands in the unit or in `bridge.env`: the env file record
    The line `bot is not in the configured guild` means you have not added the bot to the server in `BRIDGE_GUILD_ID`.
 3. Join a voice channel on the server as the user the bot follows, and speak. The bot joins the channel with you and leaves when you leave; the assistant hears you and answers in the channel.
 
-<!-- source: bridge/discord/index.js:392-411#cd325e18; bridge/discord/README.md:14-16#297e36b4 -->
+<!-- source: bridge/discord/index.js:396-415#cd325e18; bridge/discord/README.md:14-16#297e36b4 -->
 
 ## Turn off the bridge
 
@@ -107,7 +107,7 @@ The token itself never lands in the unit or in `bridge.env`: the env file record
 
   The bot leaves the channel, and the unit no longer starts at boot. To use the bridge again, run the same command with `enable`.
 
-<!-- source: bridge/discord/index.js:414-418#e6746af4 -->
+<!-- source: bridge/discord/index.js:418-422#e6746af4 -->
 
 ## What's next
 

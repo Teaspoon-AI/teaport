@@ -24,20 +24,24 @@
 # session arbiter's (session_arbiter.py). This module is just the OpenClaw WebSocket
 # transport + FastAPI plumbing around them.
 #
-# Usage:  teaport-brain [--host 0.0.0.0] [--port 7861]
+# Usage:  teaport-brain [--host ADDR[,ADDR...]] [--port 7861]
+#   --host defaults to BRAIN_LISTEN (127.0.0.1: the box alone, #477).
 #   Requires the engine reachable at TEAPORT_URL (default ws://127.0.0.1:8000).
 #
 import argparse
 import asyncio
+import ipaddress
 import json
 import logging
 import re
+import socket
 import sys
 import time
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket
+from fastapi.responses import JSONResponse
 from loguru import logger
 from starlette.websockets import WebSocketState
 
@@ -72,14 +76,26 @@ from teaport_brain.services import (answers_status, make_tts, prime_model_dns,
 from teaport_brain.settings import setting
 
 LISTEN_PORT = setting("GATEWAY_PORT")
-# Shared secret for /talk. When set, a client must present it as ?token=<value> on
-# the WebSocket URL (the teaport-realtime plugin sends its TEAPORT_GATEWAY_TOKEN
-# env / provider-config token); a missing or wrong token is rejected BEFORE the
-# pipeline — and before the session arbiter — runs. When unset, anyone who can reach
-# this port gets a full agent session (memory read/write tools included) and can
-# replace a client's session by claiming its ?client= id, so we log a loud warning at
-# startup.
+# Shared secret for /talk. A client must present it as ?token=<value> on the WebSocket
+# URL (the teaport-realtime plugin sends its TEAPORT_GATEWAY_TOKEN env / provider-config
+# token); a missing or wrong token is rejected BEFORE the pipeline — and before the
+# session arbiter — runs. Without one, anyone who could reach this port would get a full
+# agent session (memory read/write tools included) and could replace a client's session
+# by claiming its ?client= id -- a page in the agent's own browser included, which
+# reaches 127.0.0.1 -- so the brain refuses to start without it (#477), unless
+# TEAPORT_ALLOW_NO_AUTH says it is open on purpose (a developer's).
 GATEWAY_TOKEN = setting("GATEWAY_TOKEN")
+# The exit status of a start refused for its configuration (sysexits EX_CONFIG): the
+# unit's RestartPreventExitStatus, so systemd shows one failure, not a restart loop.
+EXIT_CONFIG = 78
+# Where the brain listens (#477). Every client is on the box: the room's bridge, the
+# plugin, Caddy, the CLI, all at 127.0.0.1. NemoClaw's sandbox is the one exception: it
+# reaches the host over the docker bridge (install.sh writes its address here).
+LISTEN = setting("BRAIN_LISTEN")
+# IP_FREEBIND / IPV6_FREEBIND (Linux; the socket module has no names for them): bind an
+# address no interface holds yet. The docker bridge appears after the brain starts, at
+# docker's own pace; bound this way the brain needs no order and no retry for it.
+_IP_FREEBIND, _IPV6_FREEBIND = 15, 78
 # The close codes a /talk session ends with when the session arbiter (session_arbiter.py)
 # decides; 4000-4999 is the private range. Every other end — the session's own end, the
 # idle timeout, a brain shutdown — closes with 1000 or drops the socket. Clients that
@@ -714,9 +730,7 @@ app.add_middleware(settings_access.SettingsGuard)  # /settings only via the Sett
 app.include_router(pairing.router)
 
 
-@app.get("/health")
-@app.get("/settings/health")  # the page asks it, on the front door too
-async def health():
+def health_body() -> dict:
     # "sip": the SIP front-end's state (sip_server.status): off, waiting for a gateway,
     # or connected to one. `teaport sip status` and `teaport doctor` read it.
     # "tts_pacing": TTS_PACING as set and as run, which differ when the value is not a
@@ -741,6 +755,29 @@ async def health():
             "tts_pacing": pacing_status(), "answers": answers_status(),
             "credit": credit.MONITOR.status(), "update": updates.MONITOR.status(),
             "agent_key": ai_account.agent_key_status()}
+
+
+@app.get("/health")
+async def health(request: Request):
+    """For the box itself, with no token: the CLI, the installer and the config page at
+    /config ask it over 127.0.0.1. Anyone else gets a 403, as at /config
+    (settings_access.on_box): on NemoClaw the port also listens on the docker bridge,
+    which a LAN machine that routes 172.18.0.1 via the box reaches, and this names the
+    key's credit, the agent's key state and the update channel. Elsewhere it is
+    /settings/health, behind the owner's login."""
+    if not settings_access.on_box(request):
+        return JSONResponse({"detail": "/health answers the box itself only; from another "
+                             "device it is /settings/health, behind Settings"}, status_code=403)
+    return health_body()
+
+
+@app.get("/settings/health")
+async def settings_health(request: Request):
+    """The same, for the page on the front door, which the LAN reaches: only with the
+    owner's Settings session or the operator's token, as every other /settings route.
+    It names the key's credit, the agent's key state and the update channel."""
+    config_ui._authorize(request)
+    return health_body()
 
 
 # "Connect your OpenRouter account" (openrouter_connect.py, #282): its start and code
@@ -781,8 +818,9 @@ async def talk(websocket: WebSocket):
     # Auth BEFORE anything else: an unauthenticated socket must never reach the session
     # arbiter — otherwise any host that can reach this port can use the agent (and its
     # memory read/write tools), or claim a client's id and replace its session.
-    if GATEWAY_TOKEN and not settings_access.token_matches(
-            websocket.query_params.get("token"), GATEWAY_TOKEN):
+    # No configured token admits no one (#477): main() refuses to start without one, and
+    # this holds should that ever be bypassed (a test's app, an import elsewhere).
+    if not settings_access.gateway_token_ok(websocket.query_params.get("token"), GATEWAY_TOKEN):
         logger.warning("rejected /talk client: missing or bad token")
         await websocket.close(code=1008)
         return
@@ -892,39 +930,127 @@ def redact_tokens_in_uvicorn_logs() -> None:
         access.addFilter(_QuietStatusPolls())
 
 
-def serve(host: str, port: int) -> None:
-    """uvicorn.run(app, host=, port=) with a readiness notification after the bind."""
-    config = uvicorn.Config(app, host=host, port=port)
+def listen_addresses(text: str | None) -> list[str]:
+    """BRAIN_LISTEN's (or --host's) addresses: IP literals, comma- or space-separated,
+    each once (by value: ::1 and 0::1 are one). A name is refused: it would be resolved
+    once, at start, to whatever it said then. So are addresses that could never all bind,
+    here rather than in a restart loop: a wildcard (0.0.0.0, ::) beside another address of
+    its family takes the port there first. ValueError says what is wrong."""
+    ips: dict[ipaddress.IPv4Address | ipaddress.IPv6Address, str] = {}
+    for a in re.split(r"[\s,]+", text or ""):
+        if not a:
+            continue
+        try:
+            ip = ipaddress.ip_address(a)
+        except ValueError:
+            raise ValueError(f"{a!r} is not an IP address") from None
+        # bound IPv6-only, these two never bind
+        if ip.version == 6 and (ip.scope_id or ip.ipv4_mapped):
+            raise ValueError(f"{a!r}: an IPv6 scoped or IPv4-mapped address; give it plainly")
+        ips.setdefault(ip, a)
+    if not ips:
+        raise ValueError("no address to listen on")
+    for ip, a in ips.items():
+        if ip.is_unspecified and (other := next((b for o, b in ips.items()
+                                                 if o.version == ip.version and o != ip), None)):
+            raise ValueError(f"{a!r} is every address already, so {other!r} beside it "
+                             "would not bind: give one or the other")
+    return list(ips.values())
+
+
+def listen_sockets(addrs: list[str], port: int) -> list[socket.socket]:
+    """One bound socket per address (uvicorn listens on them: Server.run(sockets=)).
+    One that isn't loopback is bound free (_IP_FREEBIND), so the docker bridge's address
+    may come up after the brain. OSError if any bind fails, none left open."""
+    socks: list[socket.socket] = []
+    try:
+        for a in addrs:
+            ip = ipaddress.ip_address(a)
+            family = socket.AF_INET6 if ip.version == 6 else socket.AF_INET
+            sock = socket.socket(family, socket.SOCK_STREAM)
+            socks.append(sock)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as uvicorn's own
+            if family == socket.AF_INET6:
+                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            if not ip.is_loopback:
+                if family == socket.AF_INET6:
+                    sock.setsockopt(socket.IPPROTO_IPV6, _IPV6_FREEBIND, 1)
+                else:
+                    sock.setsockopt(socket.IPPROTO_IP, _IP_FREEBIND, 1)
+            sock.bind((a, port))
+    except OSError:
+        for sock in socks:
+            sock.close()
+        raise
+    return socks
+
+
+def serve(addrs: list[str], port: int) -> None:
+    """uvicorn.run(app, ...) on these addresses, with a readiness notification after the
+    bind."""
+    # host only names the server in uvicorn's own lines: it listens on the sockets
+    config = uvicorn.Config(app, host=addrs[0], port=port)
     redact_tokens_in_uvicorn_logs()
     server = _ReadyServer(config)
     try:
-        server.run()
+        socks = listen_sockets(addrs, port)
+    except OSError as e:
+        logger.error(f"cannot listen on {', '.join(addrs)} port {port}: {e}")
+        sys.exit(3)  # uvicorn.run's own exit status for a server that never started
+    try:
+        server.run(sockets=socks)
     except KeyboardInterrupt:  # as uvicorn.run: it re-raises a Ctrl-C after shutting down
         pass
     if not server.started:
-        sys.exit(3)  # uvicorn.run's own exit status for a server that never started
+        sys.exit(3)
+
+
+def refuse_without_token() -> None:
+    """No GATEWAY_TOKEN: exit EXIT_CONFIG, unless the brain is open on purpose
+    (TEAPORT_ALLOW_NO_AUTH, a developer's), which is said loudly instead (#477)."""
+    if GATEWAY_TOKEN:
+        return
+    if not settings_access.open_without_token():
+        logger.error(
+            "GATEWAY_TOKEN is not set in brain.env, so the brain will not start: without "
+            "it anyone who reaches /talk gets a full agent session (memory tools included). "
+            "Run the installer again: it writes the token for the brain and every client "
+            "of it ('teaport doctor' says more). A developer's brain can run open on "
+            "purpose with TEAPORT_ALLOW_NO_AUTH=1.")
+        sys.exit(EXIT_CONFIG)
+    logger.warning(
+        "GATEWAY_TOKEN is not set and TEAPORT_ALLOW_NO_AUTH=1: /talk is OPEN. Anyone who "
+        "reaches this port can use the agent (and its memory tools) and replace a "
+        "client's session.")
 
 
 def main():
     parser = argparse.ArgumentParser(
         description="teaport OpenClaw gateway-relay voice server"
     )
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--host", default=None,
+                        help="address(es) to listen on, comma-separated (default: "
+                             "BRAIN_LISTEN, 127.0.0.1)")
     parser.add_argument("--port", type=int, default=LISTEN_PORT)
     args = parser.parse_args()
     conversation_log.install()
-    if not GATEWAY_TOKEN:
-        logger.warning(
-            "GATEWAY_TOKEN is not set — /talk is UNAUTHENTICATED: anyone who can "
-            "reach this port can use the agent (and its memory tools) and replace "
-            "a client's session. Set GATEWAY_TOKEN (server) + TEAPORT_GATEWAY_TOKEN "
-            "(plugin) except on a trusted network."
-        )
+    refuse_without_token()
+    try:
+        addrs = listen_addresses(args.host or LISTEN)
+    except ValueError as e:
+        logger.error(f"{'--host' if args.host else 'BRAIN_LISTEN'}: {e}")
+        sys.exit(EXIT_CONFIG)
+    wider = [a for a in addrs if not ipaddress.ip_address(a).is_loopback]
+    if wider:
+        logger.info(f"listening beyond the box too, on {', '.join(wider)}: /talk takes "
+                    "only GATEWAY_TOKEN there")
     logger.info(agent_backend.startup_line())
     logger.info("Priming TTS service...")
     make_tts()  # warm the engine TTS client once at startup (G2P/synthesis are engine-side)
-    logger.info(f"teaport OpenClaw relay server on ws://{args.host}:{args.port}/talk")
-    serve(args.host, args.port)
+    for a in addrs:
+        shown = f"[{a}]" if ":" in a else a
+        logger.info(f"teaport OpenClaw relay server on ws://{shown}:{args.port}/talk")
+    serve(addrs, args.port)
 
 
 if __name__ == "__main__":

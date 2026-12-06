@@ -72,8 +72,9 @@ at all, which says `not set up`. On the device's included trial credit, it also 
 what is left: a warning from half used on, and a failure after it has run out. Where OpenClaw shares the brain's key, it warns while OpenClaw waits for a restart to use a new key, and fails when a key change left OpenClaw and the brain on different keys. When telephony is on, it also checks
 the SIP gateway binary and service, the brain's SIP front-end, the SIP source filter, and
 the trunk registration. When it finds a NemoClaw sandbox record, it names the configured
-sandbox. Each check prints one line: a check mark for pass, `!` for warning, and a cross
-for failure.
+sandbox. It fails when `brain.env` has no `GATEWAY_TOKEN`, because the brain does not start
+without one, and warns when the brain's port answers beyond the device. Each check prints
+one line: a check mark for pass, `!` for warning, and a cross for failure.
 
 <!-- source: cli/teaport:382-489#a156caf0; cli/teaport:69-116,360-367#cf26bf6b; cli/teaport:349-358#06ca79b5 -->
 

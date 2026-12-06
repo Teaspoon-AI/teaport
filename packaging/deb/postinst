@@ -90,6 +90,18 @@ if [ -n "$reload" ]; then systemctl daemon-reload; else systemctl daemon-reload 
 if [ -n "$reload" ] && systemctl is-active --quiet teaport-wifi-setup.service; then
   systemctl start "$net" || echo "teaport-brain: $net did not start: the port-80 rule of the Wi-Fi setup running now stays until it is next run or the box restarts" >&2
 fi
+# The brain listens where brain.env's BRAIN_LISTEN says, 127.0.0.1 when unset (#477). A
+# NemoClaw device (its teaport-sandbox-recover unit) set up before that has no such line,
+# and its sandbox reaches the brain over the docker bridge, 172.18.0.1: seeded here before
+# the restart, as install.sh does (brain_listen_seed), so a plain apt install keeps it. A
+# line already there stays.
+env=/etc/teaport/brain.env
+if [ -f "$env" ] && ! grep -q '^BRAIN_LISTEN=' "$env" \
+    && systemctl cat teaport-sandbox-recover.service >/dev/null 2>&1; then
+  if [ -s "$env" ] && [ -n "$(tail -c1 "$env")" ]; then echo >> "$env"; fi
+  echo "BRAIN_LISTEN=127.0.0.1,172.18.0.1" >> "$env"
+  echo "teaport-brain: BRAIN_LISTEN=127.0.0.1,172.18.0.1 added to $env, so the NemoClaw sandbox still reaches the brain" >&2
+fi
 # The owner's license retry (#465): the package enables its timer (timers.target.wants);
 # started now too, or it would wait for the next boot. Never a failure.
 systemctl start teaport-license-owner.timer 2>/dev/null || true

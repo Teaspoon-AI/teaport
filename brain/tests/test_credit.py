@@ -750,7 +750,7 @@ def test_health_status_doctor_and_the_settings_line():
     try:
         _run(m.refresh())
         from teaport_brain import gateway_server
-        shown = _run(gateway_server.health())["credit"]
+        shown = gateway_server.health_body()["credit"]
         assert shown["state"] == credit.LOW and shown["remaining"] == 0.87 and shown["fresh"]
         es = i18n.get("es")
         assert m.page_line(es) == es._(credit.PAGE_LINES[credit.LOW]).format(amount="$0.87")

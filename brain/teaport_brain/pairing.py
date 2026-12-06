@@ -995,9 +995,10 @@ def _expired() -> HTMLResponse:
 
 
 def via_front_door(request: Request) -> bool:
-    """Whether the request came through Caddy over HTTPS. The brain listens on every
-    interface (http://<box>:7861 serves /talk), so without this anyone on the
-    LAN could reach /p/ in cleartext, or burn a live offer with wrong guesses. uvicorn
+    """Whether the request came through Caddy over HTTPS. The brain's own port is plain
+    HTTP; it listens on the box alone (BRAIN_LISTEN, #477), but a hand-set --host or the
+    NemoClaw bridge widens it, and then without this anyone there could reach /p/ in
+    cleartext, or burn a live offer with wrong guesses. uvicorn
     trusts X-Forwarded-* only from 127.0.0.1 (its forwarded_allow_ips default) and then
     sets the scheme from X-Forwarded-Proto, so "https" here means Caddy said so. Run
     without that middleware, the same rule is checked by hand: a loopback peer that
