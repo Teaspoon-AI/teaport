@@ -5,7 +5,7 @@ description: Change teaport settings in the configuration page or in the configu
 
 Each teaport service reads its settings once, at startup. To change a setting, edit it, then restart the service that reads it. Nothing hot-reloads.
 
-<!-- source: brain/teaport_brain/config_ui.py:48-49#433b1e87 -->
+<!-- source: brain/teaport_brain/config_ui.py:49-50#433b1e87 -->
 
 You can make the edit in two places: the brain's configuration page, or the configuration files over SSH. The page edits the same files you edit by hand; the two paths differ only in convenience. For every setting, its default, and the file that holds it, see the [Settings reference](/reference/settings/).
 
@@ -15,13 +15,13 @@ You can make the edit in two places: the brain's configuration page, or the conf
 - The gateway token `GATEWAY_TOKEN`: the shared secret that clients use at `/talk`. The installer writes it to `/etc/teaport/brain.env`. You enter it on the page once, and the browser remembers it after that. The installer writes the same token into the plugin configuration.
 - An SSH connection to the device, for the procedure that edits files. On a device that ships ready to set up, sign in as `teaport`, the login you created during setup; see [Create your login in the settings](#create-your-login-in-the-settings) if you have none yet.
 
-<!-- source: brain/teaport_brain/config_ui.py:23-30#3f5d74ac; brain/teaport_brain/config_schema.toml:2244-2253#38d9c1ca; install.sh:3678#31d4462b -->
+<!-- source: brain/teaport_brain/config_ui.py:23-31#6f064266; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:3719#31d4462b -->
 
 ## Change a setting in the configuration page
 
 The brain serves the page at `https://DEVICE_NAME.local:8443/settings/config`, on the device's settings site (see [Open the settings from your phone](/guides/configuration/#open-the-settings-from-your-phone)). On the device itself it also serves the page at `http://127.0.0.1:7861/config` (port 7861 is the default; if you changed `BRAIN_PORT`, the page moves with it). That plain-HTTP address answers only the device itself, so the token never crosses the network unencrypted; from another computer without the settings site, tunnel to it over SSH, for example `ssh -L 7861:127.0.0.1:7861 DEVICE_IP`, and open `http://127.0.0.1:7861/config`. The page edits the env files and the secret files where the settings live, and shows each value as the running services read it. It never displays a secret: for a secret it shows whether one is set, and it accepts a new value.
 
-<!-- source: brain/teaport_brain/config_ui.py:106-122#6e4abba8; brain/teaport_brain/settings_access.py:221-233#82127577; brain/teaport_brain/config_ui.py:8-12,40-46#a24a491a; brain/teaport_brain/config_schema.toml:2219-2229#39346419; brain/teaport_brain/static/config.html:442-452#2b63b6f7 -->
+<!-- source: brain/teaport_brain/config_ui.py:107-124#bd8be0ba; brain/teaport_brain/settings_access.py:223-235#82127577; brain/teaport_brain/config_ui.py:8-12,41-47#a24a491a; brain/teaport_brain/config_schema.toml:2219-2229#39346419; brain/teaport_brain/static/config.html:442-452#2b63b6f7 -->
 
 To change a setting there:
 
@@ -68,7 +68,7 @@ If the device is on no network at all and spoken Wi-Fi setup is on, the device a
 
 On a device that ships ready to set up, such as a Teaspoon AI device, you create the device's login yourself: an administrator account named `teaport` that signs in with SSH and runs commands with `sudo`. The Wi-Fi setup page offers this step (see [Create your login](/guides/wifi-setup/#create-your-login)). A device that went online another way, over Ethernet or with Wi-Fi setup by voice, never shows that page, so the settings offer the same step instead: a **Create your login** card at the top, until a login exists. A device that you installed yourself never shows the card.
 
-<!-- source: brain/teaport_brain/config_ui.py:865-923#112d97d0; brain/teaport_brain/static/config.html:375#aad8baf1; brain/teaport_brain/static/config.html:872-902#26d9b68e -->
+<!-- source: brain/teaport_brain/config_ui.py:868-926#112d97d0; brain/teaport_brain/static/config.html:375#aad8baf1; brain/teaport_brain/static/config.html:872-902#26d9b68e -->
 
 To create your login in the settings, follow these steps:
 
@@ -86,7 +86,7 @@ The device creates the login one time only. If the card says that the device alr
 
 On a device that ships ready to set up, you accept the engine license, the license of the device's speech engine, during setup. The Wi-Fi setup page offers this step (see [Accept the license](/guides/wifi-setup/#accept-the-license)). A device that went online another way, or whose setup page had no copy of the license to show, offers the same step in the settings: a **Read the license** card at the top, before **Create your login**, until the license is accepted. Setup finishes only after that, and the **Create your login** card says to accept the license first; the speech engine works all the while. A device that you installed yourself never shows the card.
 
-<!-- source: brain/teaport_brain/config_ui.py:926-994#13912845; brain/teaport_brain/config_ui.py:912-918#7c51670f; brain/teaport_brain/static/config.html:374#d26e338c; brain/teaport_brain/static/config.html:903-961#58e17d0c -->
+<!-- source: brain/teaport_brain/config_ui.py:929-997#13912845; brain/teaport_brain/config_ui.py:915-921#7c51670f; brain/teaport_brain/static/config.html:374#d26e338c; brain/teaport_brain/static/config.html:903-961#58e17d0c -->
 
 To accept the license in the settings, follow these steps:
 
@@ -130,7 +130,7 @@ The [Settings reference](/reference/settings/) names the file that holds each se
 
 The env files are root-owned, so edit them with sudo. Keep one `KEY=value` line per setting; comments and blank lines are fine. A boolean reads `0`, `false`, `no`, or `off` as off, and `1`, `true`, `yes`, or `on` as on. An empty value means the setting is unset, and the default applies; space around the value is not part of it. A flag that is off says so in the journal at startup. A few settings treat an empty value as a value in its own right, off for example; the Settings reference marks them.
 
-<!-- source: brain/teaport_brain/settings.py:26-44#2c73b0c4; install.sh:3241#f2ca1efb -->
+<!-- source: brain/teaport_brain/settings.py:26-44#2c73b0c4; install.sh:3258#f2ca1efb -->
 
 To change a setting this way:
 
@@ -158,19 +158,19 @@ To change a setting this way:
 
 The secret files live in `~/.config/teaport/`: `llm_key`, `openclaw_token`, `discord_bot_token`, `persona.md`, and `teaport-sip.conf`. The installer creates the directory with mode 700 and writes each secret with mode 600, and it keeps the secrets out of the units and images.
 
-<!-- source: install.sh:3715,3872#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2928-2930,3029-3030,3074-3076#d7455a4b -->
+<!-- source: install.sh:3756,3913#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2945-2947,3046-3047,3091-3093#d7455a4b -->
 
 You edit `persona.md` whenever you like. A repair writes the starter persona only when the file is missing, so your changes to it survive.
 
-<!-- source: install.sh:3725-3738#7403c329 -->
+<!-- source: install.sh:3766-3779#7403c329 -->
 
 For every secret, an environment variable that is set wins over the file: every reader checks the environment first. A secret that is also set in an env file is a trap, because a new value in the file changes nothing while the variable is set. If you edit the file, remove the matching line from the env file too, or empty its value. The configuration page does this for you: saving a secret writes the file and drops the env-file copy of the same name. The units that read the secret at startup then show as pending, because their environment holds the old value until the restart.
 
-<!-- source: brain/teaport_brain/config_ui.py:54-59#bb168482; brain/teaport_brain/settings.py:45#e8179f7f -->
+<!-- source: brain/teaport_brain/config_ui.py:55-60#bb168482; brain/teaport_brain/settings.py:45#e8179f7f -->
 
 A new value in a secret file takes hold on its own schedule. The brain reads the large language model (LLM) key once per session, so the next conversation uses it and no restart is needed; the Discord bridge reads its token once at startup, so a new token there needs the usual restart.
 
-<!-- source: brain/teaport_brain/config_ui.py:50-53#b15d56cc -->
+<!-- source: brain/teaport_brain/config_ui.py:51-54#b15d56cc -->
 
 ## Apply the change
 
@@ -184,11 +184,11 @@ Restart the service that reads the file you changed. The table lists each config
 | `/etc/teaport/bridge.env` | `sudo systemctl restart teaport-discord-bridge` | Restarts the bridge. |
 | `/etc/teaport/local-audio.env` | `sudo systemctl restart teaport-local-audio` | Ends the local audio session, and the bridge dials the brain again at once. |
 
-<!-- source: brain/teaport_brain/config_schema.toml:61-102#bddd0583; brain/teaport_brain/sip_server.py:45-52#9213415f; install.sh:1708#38ebb95b -->
+<!-- source: brain/teaport_brain/config_schema.toml:61-102#bddd0583; brain/teaport_brain/sip_server.py:45-52#9213415f; install.sh:1725#38ebb95b -->
 
 A change to `wifi-setup.env` needs no restart: the Wi-Fi setup unit reads the file each time it runs, and the unit runs only on request. To fix a new setup password in it and print it for a card, run `teaport setup-card --new-password`; see [teaport setup-card](/reference/cli/#teaport-setup-card).
 
-<!-- source: brain/teaport_brain/config_schema.toml:98-102#a13e1c84; cli/teaport:706-752#8760cc59 -->
+<!-- source: brain/teaport_brain/config_schema.toml:98-102#a13e1c84; cli/teaport:745-791#8760cc59 -->
 
 On the configuration page, the restart runs the same command two seconds later. The delay gives the brain time to answer the page before it replaces itself, and the timer survives the brain exiting.
 
@@ -222,7 +222,7 @@ Groq stays second, for when BaseTen does not answer. Write `LLM_EXTRA_BODY` in `
 4. Enter the model name in `LLM_MODEL`, or leave it empty for the default, `gpt-oss-120b`.
 5. Save. The page lists the brain as still running the old values; restart it from the page, or as [Apply the change](/guides/configuration/#apply-the-change) describes.
 
-<!-- source: brain/teaport_brain/config_ui.py:54-59#bb168482; brain/teaport_brain/config_schema.toml:244-263#4b586e90; brain/teaport_brain/ai_account.py:177-187#7532ad3d; brain/teaport_brain/config_ui.py:700-717#3511862a; brain/teaport_brain/ai_account.py:499-534#c7fe96e5 -->
+<!-- source: brain/teaport_brain/config_ui.py:55-60#bb168482; brain/teaport_brain/config_schema.toml:244-263#4b586e90; brain/teaport_brain/ai_account.py:177-187#7532ad3d; brain/teaport_brain/config_ui.py:703-720#3511862a; brain/teaport_brain/ai_account.py:499-534#c7fe96e5 -->
 
 ### From the command line
 
@@ -234,7 +234,7 @@ teaport key set
 
 In a terminal on the device, the command asks for the key without showing it. It also reads the key from standard input, for example `teaport key set < key.txt`; over SSH, use that form, because without a terminal there is no prompt, and your own terminal shows the key as you type it. The next conversation uses the new key; the brain needs no restart. The [teaport key set](/reference/cli/#teaport-key-set) reference lists its options and exit statuses.
 
-<!-- source: brain/teaport_brain/provision.py:138-142,145-194#4d4c2267; cli/teaport:684-704#591dde97 -->
+<!-- source: brain/teaport_brain/provision.py:138-142,145-194#4d4c2267; cli/teaport:723-743#591dde97 -->
 
 ### In the configuration files
 
@@ -259,7 +259,7 @@ In a terminal on the device, the command asks for the key without showing it. It
 
    The mode keeps the file readable only by you, as the installer writes it. A key written this way is not checked, and OpenClaw doesn't get it; [teaport key set](/reference/cli/#teaport-key-set) checks it and, where OpenClaw shares the brain's key, gives it to OpenClaw too.
 
-   <!-- source: install.sh:3074-3076#37da8b7d -->
+   <!-- source: install.sh:3091-3093#37da8b7d -->
 
 4. If `brain.env` also sets `LLM_API_KEY`, remove that line or empty its value; the environment wins over the file.
 5. Restart the brain as [Apply the change](/guides/configuration/#apply-the-change) describes.
