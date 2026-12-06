@@ -310,6 +310,17 @@ def test_a_plain_apt_install_keeps_the_nemoclaw_sandboxs_way_in():
     run()
     assert brain_env.read_text() == "BRAIN_LISTEN=\nBRAIN_LISTEN=127.0.0.1,172.18.0.1\n"
     assert settings.parse_env(brain_env.read_text())["BRAIN_LISTEN"] == "127.0.0.1,172.18.0.1"
+    # quoted empty is empty too (settings.unquote, install.sh's env_value), and it is the
+    # last assignment that counts: a value earlier in the file is overridden by it
+    for empty in ('BRAIN_LISTEN=""\n', "BRAIN_LISTEN=' '\n", "BRAIN_LISTEN=127.0.0.1\nBRAIN_LISTEN=\n"):
+        brain_env.write_text(empty)
+        run()
+        assert brain_env.read_text() == empty + "BRAIN_LISTEN=127.0.0.1,172.18.0.1\n", empty
+        assert settings.parse_env(brain_env.read_text())["BRAIN_LISTEN"] == "127.0.0.1,172.18.0.1"
+    # and a quoted value is a value
+    brain_env.write_text('BRAIN_LISTEN="127.0.0.1"\n')
+    run()
+    assert brain_env.read_text() == 'BRAIN_LISTEN="127.0.0.1"\n'
     # the file the brain's unit reads, wherever install.sh put it (TEAPORT_ETC, #492);
     # /etc/teaport's is never touched
     elsewhere = pathlib.Path(tmp, "srv-teaport", "brain.env")
