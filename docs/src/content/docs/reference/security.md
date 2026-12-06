@@ -52,7 +52,7 @@ ships ready to set up has no login at all, and the owner creates it during setup
 account named `teaport` with a home folder, a Bash shell, and `sudo` rights. It is
 never the run user's own account.
 
-<!-- source: brain/teaport_brain/login_apply.py:104-105#1c1c90ab; brain/teaport_brain/login_apply.py:314-315#5f08f622; brain/teaport_brain/login_apply.py:250-254#57a7a7ce -->
+<!-- source: brain/teaport_brain/login_apply.py:118-119#1c1c90ab; brain/teaport_brain/login_apply.py:373-374#5f08f622; brain/teaport_brain/login_apply.py:309-313#57a7a7ce -->
 
 `login_apply.py` creates it one time only, and only on a device that asked for it:
 
@@ -81,7 +81,7 @@ never the run user's own account.
   exists without the account: the new account can't get a group of its own name, and a
   folder it didn't make isn't its to take over. The device then doesn't offer the step.
 
-<!-- source: brain/teaport_brain/login_apply.py:16-28#47ab3ecd; brain/teaport_brain/login_apply.py:175-196#84310eeb; brain/teaport_brain/login_apply.py:218-245#5edb85ef; brain/teaport_brain/login_apply.py:302-357#f0dd833c -->
+<!-- source: brain/teaport_brain/login_apply.py:26-38#47ab3ecd; brain/teaport_brain/login_apply.py:212-233#84310eeb; brain/teaport_brain/login_apply.py:256-271,293-304#5edb85ef; brain/teaport_brain/login_apply.py:361-397,425-443#f0dd833c -->
 
 After the login exists, the settings can change its password, and only with the current
 one, as `passwd` asks of the account itself: the run user must not be able to choose the
@@ -92,7 +92,7 @@ passwords quickly. A
 locked account stays locked: the helper refuses to change its password. There is no
 reset for a forgotten password.
 
-<!-- source: brain/teaport_brain/login_apply.py:16-25#55979e7b; brain/teaport_brain/login_apply.py:384-408#f34e5f0d; brain/teaport_brain/login_apply.py:474-475#f0abf2ea -->
+<!-- source: brain/teaport_brain/login_apply.py:16-25#55979e7b; brain/teaport_brain/login_apply.py:398-422#f34e5f0d; brain/teaport_brain/login_apply.py:490-491#f0abf2ea -->
 
 The helper finishes what it starts. It blocks every signal it can, and it runs a
 create or a change in a process of its own session, apart from the one that `sudo` started. `sudo`
@@ -105,7 +105,7 @@ stop it partway. The next create usually finishes what it left, when that is pla
 leftover; see [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login)
 for when it doesn't. The helper leaves no core dump that could hold the password.
 
-<!-- source: brain/teaport_brain/login_apply.py:51-63#e5e125ca; brain/teaport_brain/login_apply.py:411-446#57ad4d30; brain/teaport_brain/login_apply.py:385-390#e61abdcf; brain/teaport_brain/login_apply.py:457-460#701bd93e -->
+<!-- source: brain/teaport_brain/login_apply.py:62-75#5b0693de; brain/teaport_brain/login_apply.py:499-534#57ad4d30; brain/teaport_brain/login_apply.py:473-478#e61abdcf; brain/teaport_brain/login_apply.py:545-548#701bd93e -->
 
 The password goes from the setup page or the settings to the helper, and from the
 helper to `chpasswd` on standard input. It is never written to a log, the journal,
@@ -116,7 +116,7 @@ logging and doesn't accept the tag, so the rule leaves it out there. On its way 
 that prints variables. A password is at
 least 12 characters and at most 256 bytes, without control or invisible characters.
 
-<!-- source: brain/teaport_brain/login_apply.py:43-49#5f5b4325; brain/teaport_brain/owner_login.py:6-13#c2bc1e2d; brain/teaport_brain/root_helper.py:16-38#8e6425a9; packaging/deb/sudoers-sync:94-106#b51d41a8; brain/teaport_brain/login_apply.py:105-109#831554ec; brain/teaport_brain/login_apply.py:149-160#020cf4bc -->
+<!-- source: brain/teaport_brain/login_apply.py:53-60#62da1c37; brain/teaport_brain/owner_login.py:7-14#c2bc1e2d; brain/teaport_brain/root_helper.py:16-38#8e6425a9; packaging/deb/sudoers-sync:94-106#b51d41a8; brain/teaport_brain/login_apply.py:119-123#831554ec; brain/teaport_brain/login_apply.py:174-185#020cf4bc -->
 
 The setup page's form can create the administrator account, so the page answers only
 under its own names: the setup network's address and its `.local` name. A request for
@@ -129,7 +129,7 @@ origin is accepted. One whose origin is `null`, which some captive browsers send
 does a sandboxed frame on any site, is accepted only when the browser also says the post
 comes from the page itself.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:761-776#362b2378; brain/teaport_brain/wifi_setup.py:850-858#b08542fe -->
+<!-- source: brain/teaport_brain/wifi_setup.py:771-786#362b2378; brain/teaport_brain/wifi_setup.py:860-868#b08542fe -->
 
 The setup page answers only devices on the setup network itself, whose addresses are in
 its subnet (`10.42.0.0/24`). Listening on the setup address alone isn't enough: a device
@@ -139,7 +139,7 @@ mode. The page drops any connection from outside the subnet before it reads anyt
 The rule that sends port 80 to the page doesn't name the setup network's interface,
 because the code picks the Wi-Fi device when setup runs.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:601-620#30298a1c -->
+<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:611-630#30298a1c -->
 
 Teaspoon AI's provisioning, which runs outside this repository when it prepares a
 Teaspoon AI device for shipping, writes the marker, refuses a device that already has a
@@ -220,7 +220,7 @@ Anyone who can reach the setup page or the settings can create the login first, 
 - The setup page is plain HTTP over the setup network's WPA2 password. Someone who knows
   that password and recorded the phone joining the network can read what the phone
   sends, including the login password.
-<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:761-776#362b2378 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:771-786#362b2378 -->
 
 The setup page makes the step required, so on a device set up through that page the
 window ends at setup. The exception is a create that fails because of the device, not
@@ -248,7 +248,7 @@ network the device is on. So a machine on your network that sends its traffic fo
 guards everything there. `/health`, which takes no token, answers the device itself
 only.
 
-<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:3724-3737#623ec6d0; brain/teaport_brain/gateway_server.py:760-771#bdb551ba -->
+<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:3741-3754#623ec6d0; brain/teaport_brain/gateway_server.py:760-771#bdb551ba -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
@@ -257,7 +257,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:144-152#d93fcafe; install.sh:2427-2451#eaaff6ad; install.sh:2482#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3992-3995#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2427-2451#eaaff6ad; install.sh:2482#c2d70dd9; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4011-4014#6238ca85 -->
 
 ## Related
 

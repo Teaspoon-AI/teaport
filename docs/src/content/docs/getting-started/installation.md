@@ -14,7 +14,7 @@ This page walks you through installing teaport on a Jetson Orin Nano Dev Kit (8 
 - A **phone or laptop with a browser** on the same network. Its microphone and speaker carry the audio. Nothing to plug in: the device is already powered and on the network.
 - About **15 GB** of free disk space for the engine and its models. The installer warns when it finds less.
 
-<!-- source: install.sh:700-706,711-717,731-732,3080-3120#e7a81f24 -->
+<!-- source: install.sh:700-706,711-717,731-732,3097-3137#e7a81f24 -->
 
 ## Install JetPack 7.2
 
@@ -101,7 +101,7 @@ openclaw gateway status
 
 The line `Runtime:` must say `running`, and `Connectivity probe:` must say `ok`. The gateway listens on `127.0.0.1:18789`; the installer fronts it with Caddy.
 
-<!-- source: install.sh:2881,3132#9ad55e01 -->
+<!-- source: install.sh:2881,3149#9ad55e01 -->
 
 ### Option B — NemoClaw
 
@@ -146,7 +146,7 @@ The installer asks you:
 3. **Your Discord server and user IDs, and the bot token.** The installer asks these only
    when you set `TEAPORT_ENABLE_BRIDGE=1` to add the Discord bridge.
 
-<!-- source: install.sh:90-93,148-150,465-488,662-672,3062-3075,3098-3120#28a1fb17 -->
+<!-- source: install.sh:90-93,148-150,465-488,662-672,3062-3092,3115-3137#437535c2 -->
 
 :::caution[OpenRouter needs the full model name]
 OpenRouter names a model with its maker, `openai/gpt-oss-120b`. The bare `gpt-oss-120b`
@@ -165,13 +165,13 @@ naming the version its title shows, and `TEAPORT_LLM_BASE_URL`, `TEAPORT_LLM_MOD
 and `TEAPORT_LLM_API_KEY` preset the LLM answers. The flags and variables are in
 [Installer reference](/reference/installer/).
 
-<!-- source: install.sh:90-93,148-150,3080-3083#f1f3b5e5 -->
+<!-- source: install.sh:90-93,148-150,3097-3100#f1f3b5e5 -->
 
 You can run the installer again at any time. A re-run repairs the existing installation; it
 does not create a second one. It keeps settings that you added to `/etc/teaport/brain.env`
 yourself.
 
-<!-- source: install.sh:5,139,3206,3231-3258#49c391aa -->
+<!-- source: install.sh:5,139,3223,3248-3275#49c391aa -->
 
 The installer does these tasks:
 
@@ -187,8 +187,8 @@ The installer does these tasks:
   its Wi-Fi address, the same name as its Wi-Fi setup network.
 - It starts the services and checks the installation.
 
-<!-- source: install.sh:138,752,2054,2991,3005,4460,4755,4761,3137,3704#50e075ca; manifest/stable.json:13-29#db7e6194 -->
-<!-- source: install.sh:3398-3409,3447-3498#8a545f5c; install.sh:3402-3413,3429-3432,3447-3502#b3f0a18e -->
+<!-- source: install.sh:138,752,2054,2991,3005,4479,4774,4780,3154,3721#50e075ca; manifest/stable.json:13-29#db7e6194 -->
+<!-- source: install.sh:3415-3426,3464-3515#8a545f5c; install.sh:3419-3430,3446-3449,3464-3519#b3f0a18e -->
 
 ## Optional components
 
@@ -204,7 +204,7 @@ teaport has three optional components. The installer sets up none of them by def
   and speaks without a phone. Turn it on with `TEAPORT_ENABLE_LOCAL_AUDIO=1`. See
   [Use a microphone on the device](/guides/local-audio/).
 
-<!-- source: install.sh:96,99,4433#2f2e05c5; cli/teaport:480#2b50b5c9; systemd/teaport-local-audio.service.in:10#c9bc2a05 -->
+<!-- source: install.sh:96,99,4452#2f2e05c5; cli/teaport:480#2b50b5c9; systemd/teaport-local-audio.service.in:14#c9bc2a05 -->
 
 ## Check the installation
 
@@ -250,7 +250,7 @@ The installer printed a web address at the end, similar to the following:
 browser: open https://teaport.local/#token=a-long-token from a LAN device (accept the one-time cert).
 ```
 
-<!-- source: install.sh:4528-4529#561957fe -->
+<!-- source: install.sh:4547-4548#561957fe -->
 
 Open that address on the phone or laptop. Accept the certificate warning once: the device
 signs its own certificate, and the browser needs HTTPS before it allows the microphone.
@@ -267,7 +267,7 @@ device, run the sandbox command that the installer printed instead. The token is
 `~/.openclaw/openclaw.json` under `gateway.auth.token`.
 :::
 
-<!-- source: install.sh:4533-4535,2972-2980#bc669734; install.sh:4532-4534,2971-2979#1e4a9d3e -->
+<!-- source: install.sh:4552-4554,2972-2980#bc669734; install.sh:4551-4553,2971-2979#1e4a9d3e -->
 
 Start a Talk session in the page and speak. The device answers through the phone or the
 laptop's microphone and speaker.
@@ -313,8 +313,8 @@ installer was given your own certificate (see
 [Use your own certificate](/reference/installer/#use-your-own-certificate)), there is
 nothing to trust, and the page leaves the step out.
 
-<!-- source: install.sh:3670-3674#3c1e6011 -->
-<!-- source: install.sh:3447-3498#01140e93; brain/teaport_brain/pairing.py:132-135,911-914#5e7da7f2; install.sh:3429-3432,3447-3502#4ad6d148 -->
+<!-- source: install.sh:3687-3691#3c1e6011 -->
+<!-- source: install.sh:3464-3515#01140e93; brain/teaport_brain/pairing.py:132-135,911-914#5e7da7f2; install.sh:3446-3449,3464-3519#4ad6d148 -->
 
 ## What's next
 
