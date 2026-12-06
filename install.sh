@@ -110,6 +110,9 @@
 #   TEAPORT_OPENCLAW_HEAP_MIB     the host OpenClaw gateway's JS heap limit (default 1536)
 #   TEAPORT_MEMORY_EMBED_MODEL    the embedding model a host OpenClaw's memory search gets on
 #                          OpenRouter, where it has no provider yet (default baai/bge-m3)
+#   TEAPORT_AGENT_MODEL    the OpenRouter model a host OpenClaw agent gets while it has no
+#                          default of its own (default deepseek/deepseek-v4.1-flash); given,
+#                          it replaces the agent's default whatever it was
 #   TEAPORT_HOST           the front door's name (default teaport.local, or teaport-<id>.local
 #                          when another box already answers to teaport.local)
 #   TEAPORT_TLS_CERT / TEAPORT_TLS_KEY  a certificate (full chain, PEM) and key for that name,
@@ -2557,6 +2560,7 @@ write_openclaw_cli_record() {
 # agent already run on OpenRouter that is the same outage, which is why the key comes from
 # there, never from anywhere else.
 MEMORY_EMBED_MODEL="${TEAPORT_MEMORY_EMBED_MODEL:-baai/bge-m3}"
+AGENT_MODEL="${TEAPORT_AGENT_MODEL:-deepseek/deepseek-v4.1-flash}"
 
 # write_memory_embed_patch OUT CURRENT PROVIDERS LLM_URL KEYFILE RECORD CONFIG — the
 # memory.search patch, from what is there: CURRENT is OpenClaw's memory.search and PROVIDERS
@@ -2894,6 +2898,33 @@ agent_openclaw() {
 JSON
     "$OPENCLAW" config patch --file "$patch"
     rm -f "$patch"
+    # The agent's default model: onboarding ran --auth-choice skip, so OpenClaw falls back
+    # to its built-in openai/gpt-6-astra, which has no credentials on a teaport box: every
+    # agent consult 401s the warm lane (bench 2026-12-04). The keyed route is OpenRouter,
+    # the brain's shared profile, so the agent gets its own OpenRouter model there
+    # ($AGENT_MODEL, not the brain's LLM_MODEL: the voice and the agent are chosen apart).
+    # Only while OpenClaw has no default of its own: one the owner chose stays, unless
+    # TEAPORT_AGENT_MODEL says otherwise. Other endpoints are left to the owner (no guess at
+    # OpenClaw's form for them). OpenClaw names a model provider-first, hence openrouter/.
+    # `config get --json` of an unset key exits 1 and prints an error object on stdout
+    # (OpenClaw 2026.10.5), so its output counts only when it succeeds; a set one prints
+    # {"primary": "<provider>/<model>", ...}. The built-in default written out by hand is
+    # still the unkeyed route, so it counts as none.
+    local cur primary
+    if case "${LLM_BASE_URL:-}" in *openrouter.ai*) true ;; *) false ;; esac; then
+      cur="$("$OPENCLAW" config get agents.defaults.model --json 2>/dev/null)" || cur=""
+      cur="$(printf '%s' "$cur" | tr -d '[:space:]')"
+      case "$cur" in
+        \"*\") primary="${cur#\"}"; primary="${primary%\"}" ;;
+        *) primary="$(printf '%s' "$cur" | sed -n 's/.*"primary":"\([^"]*\)".*/\1/p')" ;;
+      esac
+      case "$primary" in openai/gpt-6-astra|gpt-6-astra) primary="" ;; esac
+      if [ -z "$primary" ] || [ -n "${TEAPORT_AGENT_MODEL:-}" ]; then
+        run "$OPENCLAW" models set "openrouter/$AGENT_MODEL"
+      else
+        log "the agent keeps its default model ($primary); TEAPORT_AGENT_MODEL=<model> sets another"
+      fi
+    fi
   fi
   add_docs_to_openclaw_wiki
   openclaw_memory_embeddings
