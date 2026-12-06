@@ -302,6 +302,7 @@
   .wifi-net span { flex: 1; overflow-wrap: anywhere; font-weight: 500; } .wifi-net small { font-size: 13px; color: var(--faint); white-space: nowrap; }
   .wifi-form { display: grid; gap: 10px; max-width: 560px; margin: 12px 0 0; }
   .wifi-form input, .account input { height: var(--btn-height); font: inherit; font-size: 16px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: var(--control-radius); background: var(--card); color: var(--text); width: 100%; }
+  .account input[readonly] { background: var(--surface); color: var(--muted); }
   .wifi-form input:focus, .account input:focus, .gate input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-wash); }
   .wifi-form .btn-primary { justify-self: start; }
   .wifi-msg { margin: 12px 0 0; color: var(--muted); }
@@ -870,31 +871,40 @@
     sec.hidden = false;
   };
   // ---- the owner's login (#421): offered while one is pending on this box (a box that got
-  // online without the setup page), in the reader's language, until it exists. The
-  // passwords go to POST /api/login and nowhere else; the fields are cleared either way.
+  // online without the setup page), in the reader's language, until it exists; then "Your
+  // login", which changes its password given the current one (#508). The passwords go to
+  // POST /api/login or /api/login/password and nowhere else; the fields are cleared either
+  // way. The username field (read-only) is there for a password manager: with it, the new
+  // password is saved as the box's own login, under its name.
   const renderLogin = async () => {
     const sec = $('#login');
     let l;
     try { l = (await api('/api/login')).body; } catch (e) { sec.hidden = true; return; }
-    if (!l.offered) { sec.hidden = true; return; }
+    if (!l.offered && !l.change) { sec.hidden = true; return; }
     const T = l.text || {};
-    const field = (label) => h('input', { type: 'password', autocomplete: 'new-password', autocapitalize: 'none', spellcheck: 'false', 'aria-label': label, placeholder: label });
+    const field = (label, auto) => h('input', { type: 'password', autocomplete: auto || 'new-password', autocapitalize: 'none', spellcheck: 'false', 'aria-label': label, placeholder: label });
+    const user = h('input', { type: 'text', name: 'username', autocomplete: 'username', value: l.username, readonly: '', 'aria-label': T.username || l.username });
+    const current = l.change ? field(T.current, 'current-password') : null;
     const pw = field(T.password), again = field(T.again);
     const out = h('p', { class: 'acct-msg', 'aria-live': 'polite' });
-    const btn = h('button', { class: 'btn-primary', type: 'submit' }, T.create);
+    const btn = h('button', { class: 'btn-primary', type: 'submit' }, l.change ? T.change : T.create);
     const form = h('form', { class: 'acct-form', onsubmit: async (e) => {
       e.preventDefault();
+      if (current && !current.value) { current.focus(); return; }
       if (!pw.value) { pw.focus(); return; }
-      btn.disabled = true; out.className = 'acct-msg'; out.textContent = T.creating;
+      btn.disabled = true; out.className = 'acct-msg'; out.textContent = l.change ? T.changing : T.creating;
       try {
-        const res = await api('/api/login', { method: 'POST', body: JSON.stringify({ password: pw.value, again: again.value }) });
-        // busy: another create of this login is under way (a second tap elsewhere), not a failure.
+        const res = l.change
+          ? await api('/api/login/password', { method: 'POST', body: JSON.stringify({ current: current.value, password: pw.value, again: again.value }) })
+          : await api('/api/login', { method: 'POST', body: JSON.stringify({ password: pw.value, again: again.value }) });
+        // busy: another create or change of this login is under way elsewhere, not a failure.
         out.className = 'acct-msg ' + (res.body.ok ? 'ok' : res.body.why === 'busy' ? '' : 'err'); out.textContent = res.body.message || res.body.detail || '';
-        // Done, or another login got there first: the form goes, the message stays.
-        if (res.body.ok || res.body.why === 'exists' || res.body.why === 'not_offered') form.remove();
+        // A create done, or another login got there first: the form goes, the message stays.
+        // A change keeps its form: the owner may change it again.
+        if (!l.change && (res.body.ok || res.body.why === 'exists' || res.body.why === 'not_offered')) form.remove();
       } catch (err) { out.className = 'acct-msg err'; out.textContent = err.message; }
-      finally { pw.value = ''; again.value = ''; btn.disabled = false; }
-    } }, pw, again, h('p', { class: 'note' }, T.rule), h('div', { class: 'acct-actions' }, btn));
+      finally { if (current) current.value = ''; pw.value = ''; again.value = ''; btn.disabled = false; }
+    } }, user, current, pw, again, h('p', { class: 'note' }, T.rule), h('div', { class: 'acct-actions' }, btn));
     sec.replaceChildren(
       h('div', { class: 'group-head' }, h('h2', {}, T.title), h('p', { class: 'group-blurb' }, T.intro)),
       h('div', { class: 'group-body' }, form, out));

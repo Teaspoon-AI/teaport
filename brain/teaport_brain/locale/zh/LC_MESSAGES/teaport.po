@@ -861,6 +861,54 @@ msgstr "Teaport 没能创建你的登录账户。请再试一次。"
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport 没能创建你的登录账户。你可以先连接，以后再到设置中创建。"
 
+# The owner's login (#508): the Settings card that changes its password, and the setup page's save line.
+msgid "Your login"
+msgstr "你的登录账户"
+
+msgid "You sign in to Teaport from a computer as {username}, and use the same password for admin commands. To change it, type your current password and a new one."
+msgstr "你在电脑上以 {username} 登录 Teaport，管理员命令也用同一个密码。要修改密码，请输入当前密码和一个新密码。"
+
+msgid "Username"
+msgstr "用户名"
+
+msgid "Current password"
+msgstr "当前密码"
+
+msgid "New password"
+msgstr "新密码"
+
+msgid "Type the new password again"
+msgstr "再输入一次新密码"
+
+msgid "Change password"
+msgstr "修改密码"
+
+msgid "Changing your password…"
+msgstr "正在修改密码…"
+
+msgid "Your password is changed. Sign in as {username} with the new one."
+msgstr "密码已修改。请用 {username} 和新密码登录。"
+
+msgid "The two new passwords don't match."
+msgstr "两次输入的新密码不一致。"
+
+msgid "That isn't your current password."
+msgstr "这不是你的当前密码。"
+
+msgid "This Teaport has no login to change."
+msgstr "这台 Teaport 没有可以修改的登录账户。"
+
+msgid "Your login is being changed somewhere else. Try again in a moment."
+msgstr "你的登录账户正在别处修改。请稍后再试。"
+
+msgid "Teaport couldn't change your password."
+msgstr "Teaport 没能修改你的密码。"
+
+msgid "Teaport couldn't change your password. Try again."
+msgstr "Teaport 没能修改你的密码。请再试一次。"
+
+msgid "Save this password now: write it down, or keep it in a password manager. A password your phone suggests on this page may not be saved."
+msgstr "现在就保存这个密码：把它写下来，或存进密码管理器。手机在这个页面上建议的密码可能不会被保存。"
 # The owner's license (#465): the setup page's step and the Settings card (owner_license.py).
 msgid "Read the license"
 msgstr "阅读许可协议"

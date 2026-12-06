@@ -285,6 +285,7 @@ border-radius:var(--radius);background:var(--surface)}details.acct summary{curso
 details.acct p{margin:8px 0 0}
 .login{margin:26px 0 0}.login h2{font-size:20px;line-height:1.3;margin:0 0 4px}
 .login p{margin:0}.login p.hint{margin:8px 0 0;color:var(--faint);font-size:14px}
+.login input[readonly]{color:var(--muted)}.login p.save{margin:12px 0 0;font-weight:600}
 .show{display:flex;gap:8px;align-items:center;color:var(--muted);margin-top:8px}
 .eula{margin:26px 0 0}.eula h2{font-size:20px;line-height:1.3;margin:0 0 4px}
 .eula p{margin:0}.eula p.hint{margin:8px 0 0;color:var(--faint);font-size:14px}

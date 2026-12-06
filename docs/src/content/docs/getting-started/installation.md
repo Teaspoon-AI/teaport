@@ -220,9 +220,9 @@ completes and then fails at the first sentence you speak. Accept the model quest
 default, or type the full name.
 :::
 
-For `gpt-oss-120b`, OpenRouter routed to BaseTen is the steadier choice; on Groq and Cerebras the model sometimes breaks down in the middle of a reply, most often after it uses a tool. [Set up the language model](/guides/configuration/#set-up-the-language-model) shows the setting.
+For `gpt-oss-120b`, OpenRouter routed to BaseTen is the steadier choice; on Groq and Cerebras the model sometimes breaks down in the middle of a reply, most often after it uses a tool. With OpenRouter and that model, the installer routes it to BaseTen first, then Groq, and never Cerebras. [Set up the language model](/guides/configuration/#set-up-the-language-model) shows the setting.
 
-<!-- source: brain/teaport_brain/config_schema.toml:302-309#bd725c65 -->
+<!-- source: brain/teaport_brain/config_schema.toml:302-309#6340934a -->
 
 Every question has an environment variable, so you can also run the installer unattended:
 `TEAPORT_ACCEPT_EULA=<version>` with `TEAPORT_EMAIL` accepts the license,

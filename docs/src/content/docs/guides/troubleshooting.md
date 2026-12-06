@@ -837,7 +837,7 @@ run out, and asks you to connect your own account.
 3. Ask teaport something. The `answers (brain)` line reads `working`, and the
    note on the configuration page goes away, after the provider accepts a request.
 
-<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:845-851#b2285852 -->
+<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:847-853#b2285852 -->
 
 ## teaport does not remember anything
 
@@ -915,7 +915,7 @@ Teaspoon AI device, the service account, the user the brain runs as, has no pass
 and no SSH key, so nobody can sign in before then. A device that you installed yourself
 has the login of the user you installed it as, and never offers this step.
 
-<!-- source: brain/teaport_brain/login_apply.py:302-311#5640328f; brain/teaport_brain/static/config.html:879#106e56e9 -->
+<!-- source: brain/teaport_brain/login_apply.py:361-370#5640328f; brain/teaport_brain/static/config.html:883#4105a4f1 -->
 
 **Fix**
 
@@ -943,9 +943,9 @@ If neither the settings nor the setup page shows the step, one of these is true:
   [The device already has a login](#the-device-already-has-a-login) describes, or the
   seller of the device can do it.
 
-<!-- source: brain/teaport_brain/login_apply.py:302-311#5640328f -->
+<!-- source: brain/teaport_brain/login_apply.py:361-370#5640328f -->
 
-<!-- source: brain/teaport_brain/owner_login.py:99-103#3acb30a5; packaging/deb/sudoers-sync:33#89c77aa8; packaging/deb/sudoers-sync:106#d4ce799b -->
+<!-- source: brain/teaport_brain/owner_login.py:136-140#3acb30a5; packaging/deb/sudoers-sync:33#89c77aa8; packaging/deb/sudoers-sync:106#d4ce799b -->
 
 ### The device already has a login
 
@@ -957,7 +957,7 @@ until it is set up, software running on the device, such as a compromised agent,
 create it first. The setup page and the settings run as that same service account, so
 software that was compromised before you typed your password could also have read it.
 
-<!-- source: brain/teaport_brain/login_apply.py:34-41#01fb9b96; brain/teaport_brain/login_apply.py:317-324#c7e4a1ad -->
+<!-- source: brain/teaport_brain/login_apply.py:44-51#01fb9b96; brain/teaport_brain/login_apply.py:376-383#c7e4a1ad -->
 
 **Fix**
 
@@ -975,6 +975,17 @@ software that was compromised before you typed your password could also have rea
   [Install teaport](/getting-started/installation/) describe, or ask the seller of the
   device to do it.
 
+### You forgot the login's password
+
+**Cause** The **Your login** card in the settings changes the password only when you type the current one, so that nobody who reaches the settings can take over the login. The device has no reset for a forgotten password.
+
+<!-- source: brain/teaport_brain/login_apply.py:398-419#7ddc2ad9 -->
+
+**Fix**
+
+- If you saved the password in a password manager, look for it under the device's name, for example `teaport.local`, or under the username `teaport`.
+- On a Teaspoon AI device, ask the seller of the device.
+
 ### Sign in at the device itself
 
 **Cause** The device is not on your network, or SSH does not answer, so you can't reach
@@ -989,7 +1000,7 @@ it from a computer.
 3. Run `teaport status` to see what is wrong. Administrator commands, such as
    `sudo systemctl restart teaport-brain`, ask for the same password.
 
-<!-- source: brain/teaport_brain/login_apply.py:84-87#d31172cc; brain/teaport_brain/login_apply.py:250-254#57a7a7ce -->
+<!-- source: brain/teaport_brain/login_apply.py:98-101#d31172cc; brain/teaport_brain/login_apply.py:309-313#57a7a7ce -->
 
 ## Where the logs are
 

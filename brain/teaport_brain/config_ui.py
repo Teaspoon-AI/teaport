@@ -11,8 +11,10 @@ runs, this is a static file and a few file reads.
                              written through config_apply under sudo (env files) or
                              directly (secret files, which the run user owns)
     POST /api/restart        {unit} — deferred restart through config_apply
-    GET  /api/login          whether the owner's login is pending (#421), and its words
+    GET  /api/login          whether the owner's login is pending (#421) or made (#508),
+                             and the words of its card
     POST /api/login          {password, again} — creates it, through owner_login
+    POST /api/login/password {current, password, again} — changes its password (#508)
     GET  /api/eula           whether the owner's license step is pending (#465), the
                              license's text, and the step's words
     POST /api/eula           {email, accept, eula_sha256} — the owner accepts it, through
@@ -868,8 +870,9 @@ async def account(request: Request):
 # ------------------------------------------------------------------ the owner's login
 # The "Create your login" card (#421): offered while a login is pending on this box, for
 # an owner whose box got online without the setup page (Ethernet, voice-only Wi-Fi setup).
-# The creating is owner_login's, through login_apply as root; the password goes there and
-# nowhere else (no log line, no answer).
+# Once the login exists, the "Your login" card changes its password, given the current
+# one (#508). The creating and the changing are owner_login's, through login_apply as
+# root; the passwords go there and nowhere else (no log line, no answer).
 
 
 def _owner_login():
@@ -878,25 +881,30 @@ def _owner_login():
     return owner_login.Login()
 
 
-def _login_body(body) -> tuple:
-    """{password, again} as two owner_login.Secrets; a 400 for anything else."""
+def _login_body(body, keys=("password", "again")) -> tuple:
+    """The `keys` of the body ({password, again}) as owner_login.Secrets; a 400 for
+    anything else."""
     from teaport_brain import owner_login
-    fields = [body.get(k) if isinstance(body, dict) else None for k in ("password", "again")]
+    fields = [body.get(k) if isinstance(body, dict) else None for k in keys]
     if not all(isinstance(f, str) for f in fields):
-        raise HTTPException(status_code=400, detail="password and again must be text")
-    return owner_login.Secret(fields[0]), owner_login.Secret(fields[1])
+        raise HTTPException(status_code=400, detail=" and ".join(keys) + " must be text")
+    return tuple(owner_login.Secret(f) for f in fields)
 
 
 @router.get("/api/login")
 async def login_state(request: Request):
-    """Whether the card is offered, and its words in the reader's language."""
+    """Which card is offered -- "Create your login" (offered: one is pending) or "Your
+    login" (change: one exists) -- and its words in the reader's language."""
     from teaport_brain import owner_login
     _authorize(request)
     t = _reader(request)
-    pending = await asyncio.to_thread(_owner_login().pending)
-    return {"offered": pending, "username": owner_login.USERNAME,
+    state = await asyncio.to_thread(_owner_login().state)
+    pending = state == owner_login.PENDING
+    table = owner_login.TEXT if pending else owner_login.CHANGE_TEXT
+    return {"offered": pending, "change": state == owner_login.CREATED,
+            "username": owner_login.USERNAME,
             "lang": t.lang.replace("_", "-"), "dir": t.dir,
-            "text": {k: owner_login.say(t, v) for k, v in owner_login.TEXT.items()}}
+            "text": {k: owner_login.say(t, v) for k, v in table.items()}}
 
 
 @router.post("/api/login")
@@ -926,6 +934,23 @@ async def login_create(request: Request):
     return {"ok": ok, "why": why or None, "message": owner_login.say(t, msgid)}
 
 
+@router.post("/api/login/password")
+async def login_change(request: Request):
+    """{current, password, again}: the login's new password. {ok, why, message}, as
+    POST /api/login: a refusal is a 200 with ok false, said in the card."""
+    from teaport_brain import owner_login
+    _authorize(request)
+    try:
+        current, password, again = _login_body(await request.json(),
+                                               ("current", "password", "again"))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="the request is not JSON") from None
+    ok, why = await asyncio.to_thread(_owner_login().change, current, password, again)
+    logger.info("config: the owner's login password " + ("changed" if ok else f"not changed ({why})")
+                + " from Settings")
+    t = _reader(request)
+    msgid = owner_login.CHANGE_TEXT["changed"] if ok else owner_login.CHANGE_WHY[why]
+    return {"ok": ok, "why": why or None, "message": owner_login.say(t, msgid)}
 # ------------------------------------------------------------------ the owner's license
 # The "Read the license" card (#465), beside "Create your login": offered while setup is
 # unfinished on a box provisioning marked for it and nobody has accepted the license there

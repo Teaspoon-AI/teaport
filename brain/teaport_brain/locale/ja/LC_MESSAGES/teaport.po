@@ -966,6 +966,54 @@ msgstr "Teaport はログインを作成できませんでした。もう一度�
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport はログインを作成できませんでした。今は接続だけ行い、あとで設定からログインを作成することもできます。"
 
+# The owner's login (#508): the Settings card that changes its password, and the setup page's save line.
+msgid "Your login"
+msgstr "あなたのログイン"
+
+msgid "You sign in to Teaport from a computer as {username}, and use the same password for admin commands. To change it, type your current password and a new one."
+msgstr "コンピューターから Teaport に {username} としてサインインし、管理コマンドにも同じパスワードを使います。変更するには、今のパスワードと新しいパスワードを入力してください。"
+
+msgid "Username"
+msgstr "ユーザー名"
+
+msgid "Current password"
+msgstr "今のパスワード"
+
+msgid "New password"
+msgstr "新しいパスワード"
+
+msgid "Type the new password again"
+msgstr "新しいパスワードをもう一度入力してください"
+
+msgid "Change password"
+msgstr "パスワードを変更"
+
+msgid "Changing your password…"
+msgstr "パスワードを変更しています…"
+
+msgid "Your password is changed. Sign in as {username} with the new one."
+msgstr "パスワードを変更しました。{username} と新しいパスワードでサインインしてください。"
+
+msgid "The two new passwords don't match."
+msgstr "2つの新しいパスワードが一致しません。"
+
+msgid "That isn't your current password."
+msgstr "今のパスワードではありません。"
+
+msgid "This Teaport has no login to change."
+msgstr "この Teaport には変更できるログインがありません。"
+
+msgid "Your login is being changed somewhere else. Try again in a moment."
+msgstr "ログインは別の場所で変更中です。少ししてからもう一度お試しください。"
+
+msgid "Teaport couldn't change your password."
+msgstr "Teaport はパスワードを変更できませんでした。"
+
+msgid "Teaport couldn't change your password. Try again."
+msgstr "Teaport はパスワードを変更できませんでした。もう一度お試しください。"
+
+msgid "Save this password now: write it down, or keep it in a password manager. A password your phone suggests on this page may not be saved."
+msgstr "このパスワードを今すぐ保存してください。書き留めるか、パスワードマネージャーに保存しましょう。このページでスマートフォンが提案するパスワードは、保存されないことがあります。"
 # The owner's license (#465): the setup page's step and the Settings card (owner_license.py).
 msgid "Read the license"
 msgstr "ライセンスを読む"

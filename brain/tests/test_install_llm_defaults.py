@@ -14,6 +14,7 @@
 #
 # Run: python test_install_llm_defaults.py   (or via pytest test_suite.py)
 #
+import json
 import os
 import pathlib
 import subprocess
@@ -63,11 +64,12 @@ def _line(prefix: str) -> str:
 
 
 def _globals() -> str:
-    return "".join(_line(p) for p in ('LLM_BASE_URL=""', "LLM_DEFAULT_URL=", "TTS_PACING_SEED="))
+    return "".join(_line(p) for p in ('LLM_BASE_URL=""', "LLM_DEFAULT_URL=", "TTS_PACING_SEED=",
+                                      "LLM_ROUTING_GPT_OSS="))
 
 
 def _install(env: dict | None = None, brain_env: str | None = None,
-             answers: list[str] | None = None) -> tuple[dict, str]:
+             answers: list[str] | None = None, prelude: str = "") -> tuple[dict, str]:
     """phase_credentials then phase_services over a brain.env holding `brain_env` (None = a
     first install): unattended, or with `answers` typed at the prompts on a terminal
     (script(1) gives bash a pty, so `[ -t 0 ]` holds). Returns the brain.env it wrote, as a
@@ -77,9 +79,11 @@ def _install(env: dict | None = None, brain_env: str | None = None,
     (tmp / "secrets").mkdir()
     if brain_env is not None:
         (tmp / "etc" / "brain.env").write_text(brain_env)
-    fns = ("read_env_file", "write_env", "engine_env_lines", "llm_default_model",
+    fns = ("read_env_file", "write_env", "engine_env_lines", "llm_is_openrouter", "llm_default_model",
+           "llm_routing_seed",
            "phase_credentials", "phase_services")
-    body = STUBS + _globals() + "".join(_fn(f) for f in fns) + "phase_credentials\nphase_services\n"
+    body = (STUBS + _globals() + "".join(_fn(f) for f in fns) + prelude
+            + "phase_credentials\nphase_services\n")
     clean = {k: v for k, v in os.environ.items() if not k.startswith("TEAPORT_LLM_")}
     if answers is None:
         p = subprocess.run(["bash", "-c", body], capture_output=True, text=True,
@@ -100,7 +104,7 @@ def _install(env: dict | None = None, brain_env: str | None = None,
 
 
 def _model_for(url: str) -> str:
-    body = _fn("llm_default_model") + f'llm_default_model "{url}"\n'
+    body = _fn("llm_is_openrouter") + _fn("llm_default_model") + f'llm_default_model "{url}"\n'
     return subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=True).stdout.strip()
 
 
@@ -135,6 +139,77 @@ def test_a_named_model_wins():
     env, out = _install({"TEAPORT_LLM_MODEL": "some/model"})
     assert env["LLM_BASE_URL"] == "https://openrouter.ai/api/v1", out
     assert env["LLM_MODEL"] == "some/model", out
+
+
+def _agent(host: str) -> str:
+    """What phase_agent and resolve_frontdoor leave for phase_services on a box with OpenClaw."""
+    return (f'AGENT_MODE=openclaw; FRONTDOOR_HOST={host}; GATEWAY_PORT=18789; SETTINGS_PORT=8443; '
+            'TLS_CERT=""; FRONTDOOR_CA_NAME="Teaport ab12 Local Authority"\n')
+
+
+def test_a_rerun_keeps_the_agent_and_the_front_door_name():
+    # The bench (2026-12-04, rc8) reported a re-run that put TEAPORT_FRONTDOOR_HOST back to
+    # teaport.local and lost TEAPORT_AGENT. The name was rc8's resolve_frontdoor reading the
+    # factory's quoted value (#495, test_install_frontdoor); this pins the rest: whatever a
+    # re-run detects, the agent's lines stay.
+    claimed = "TEAPORT_SETUP_ON_FIRST_BOOT=1\nTEAPORT_FRONTDOOR_HOST='teaport-ab12.local'\n"
+    first, out = _install(brain_env=claimed, prelude=_agent("teaport-ab12.local"))
+    assert first["TEAPORT_AGENT"] == "openclaw" and first["TEAPORT_FRONTDOOR_HOST"] == "teaport-ab12.local", out
+    assert first["TEAPORT_SETUP_ON_FIRST_BOOT"] == "1", out
+    as_text = "".join(f"{k}={v}\n" for k, v in first.items())
+    same = lambda env: {k: v for k, v in env.items() if k != "TEAPORT_PERSONA_FILE"}  # per-run tmp
+    again, out = _install(brain_env=as_text, prelude=_agent("teaport-ab12.local"))
+    assert same(again) == same(first), out
+    # run as root or another account: OpenClaw not found in that $HOME, so no agent is
+    # detected; that is not evidence of none, and the box keeps its agent and its name
+    blind, out = _install(brain_env=as_text, prelude='AGENT_MODE=""\n')
+    assert same(blind) == same(first), out
+
+
+ROUTING = {"provider": {"order": ["baseten", "groq"], "allow_fallbacks": True, "ignore": ["cerebras"]}}
+
+
+def _routing(env: dict) -> dict | None:
+    """LLM_EXTRA_BODY as the brain reads it (settings.parse_env: systemd's rules)."""
+    from teaport_brain import settings
+    raw = env.get("LLM_EXTRA_BODY")
+    if raw is None:
+        return None
+    v = settings.parse_env(f"LLM_EXTRA_BODY={raw}\n")["LLM_EXTRA_BODY"]
+    return json.loads(v) if v else {}
+
+
+def test_gpt_oss_on_openrouter_is_routed_to_baseten_then_groq_never_cerebras():
+    # The user's decision (2026-12-06): BaseTen first, Groq second, then OpenRouter's pick
+    # among the rest, never Cerebras (#384's mid-reply breakdowns).
+    env, out = _install()
+    assert _routing(env) == ROUTING, out
+    env, out = _install({"TEAPORT_LLM_BASE_URL": "https://openrouter.ai/api/v1"})
+    assert _routing(env) == ROUTING, out
+    # A repair of a box installed before this gets it too: the key was never there.
+    env, out = _install(brain_env="LLM_BASE_URL=https://openrouter.ai/api/v1\nLLM_MODEL=openai/gpt-oss-120b\n")
+    assert _routing(env) == ROUTING, out
+
+
+def test_routing_is_only_for_gpt_oss_on_openrouter():
+    env, out = _install({"TEAPORT_LLM_BASE_URL": "https://api.groq.com/openai/v1"})
+    assert "LLM_EXTRA_BODY" not in env, out
+    env, out = _install({"TEAPORT_LLM_MODEL": "deepseek/deepseek-v4.1-flash"})
+    assert "LLM_EXTRA_BODY" not in env, out
+    # a model the owner moved to on the configuration page: no gpt-oss routing on a repair
+    env, out = _install(brain_env="LLM_BASE_URL=https://openrouter.ai/api/v1\nLLM_MODEL=other/model\n")
+    assert "LLM_EXTRA_BODY" not in env, out
+
+
+def test_the_owners_routing_stays_even_empty():
+    mine = '{"provider":{"order":["deepinfra"]}}'
+    env, out = _install(brain_env=("LLM_BASE_URL=https://openrouter.ai/api/v1\n"
+                                   f"LLM_MODEL=openai/gpt-oss-120b\nLLM_EXTRA_BODY={mine}\n"))
+    assert env["LLM_EXTRA_BODY"] == mine, out
+    # set empty: no routing at all, and a repair does not put it back
+    env, out = _install(brain_env=("LLM_BASE_URL=https://openrouter.ai/api/v1\n"
+                                   "LLM_MODEL=openai/gpt-oss-120b\nLLM_EXTRA_BODY=\n"))
+    assert env["LLM_EXTRA_BODY"] == "" and _routing(env) == {}, out
 
 
 def test_a_repair_keeps_the_llm_it_has():
