@@ -50,7 +50,7 @@ ships ready to set up has no login at all, and the owner creates it during setup
 account named `teaport` with a home folder, a Bash shell, and `sudo` rights. It is
 never the run user's own account.
 
-<!-- source: brain/teaport_brain/login_apply.py:105-106#1c1c90ab; brain/teaport_brain/login_apply.py:358-359#5f08f622; brain/teaport_brain/login_apply.py:296-300#57a7a7ce -->
+<!-- source: brain/teaport_brain/login_apply.py:106-107#1c1c90ab; brain/teaport_brain/login_apply.py:359-360#5f08f622; brain/teaport_brain/login_apply.py:297-301#57a7a7ce -->
 
 `login_apply.py` creates it one time only, and only on a device that asked for it:
 
@@ -79,7 +79,7 @@ never the run user's own account.
   exists without the account: the new account can't get a group of its own name, and a
   folder it didn't make isn't its to take over. The device then doesn't offer the step.
 
-<!-- source: brain/teaport_brain/login_apply.py:26-38#47ab3ecd; brain/teaport_brain/login_apply.py:199-220#84310eeb; brain/teaport_brain/login_apply.py:243-258,280-291#5edb85ef; brain/teaport_brain/login_apply.py:346-382,410-428#f0dd833c -->
+<!-- source: brain/teaport_brain/login_apply.py:26-38#47ab3ecd; brain/teaport_brain/login_apply.py:200-221#84310eeb; brain/teaport_brain/login_apply.py:244-259,281-292#5edb85ef; brain/teaport_brain/login_apply.py:347-383,411-429#f0dd833c -->
 
 After the login exists, the settings can change its password, and only with the current
 one, as `passwd` asks of the account itself: the run user must not be able to choose the
@@ -90,10 +90,10 @@ passwords quickly. A
 locked account stays locked: the helper refuses to change its password. There is no
 reset for a forgotten password.
 
-<!-- source: brain/teaport_brain/login_apply.py:16-25#55979e7b; brain/teaport_brain/login_apply.py:383-407#f34e5f0d; brain/teaport_brain/login_apply.py:473-474#f0abf2ea -->
+<!-- source: brain/teaport_brain/login_apply.py:16-25#55979e7b; brain/teaport_brain/login_apply.py:384-408#f34e5f0d; brain/teaport_brain/login_apply.py:474-475#f0abf2ea -->
 
-The helper finishes what it starts. It blocks every signal it can, and it runs the
-create in a process of its own session, apart from the one that `sudo` started. `sudo`
+The helper finishes what it starts. It blocks every signal it can, and it runs a
+create or a change in a process of its own session, apart from the one that `sudo` started. `sudo`
 can end its command, for example when the run user sends `sudo` an alarm signal, and
 then stops the command's whole process group with `SIGKILL`; the create goes on
 regardless, through to removing the marker. The create still belongs to the service
@@ -103,7 +103,7 @@ stop it partway. The next create usually finishes what it left, when that is pla
 leftover; see [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login)
 for when it doesn't. The helper leaves no core dump that could hold the password.
 
-<!-- source: brain/teaport_brain/login_apply.py:62-74#e5e125ca; brain/teaport_brain/login_apply.py:482-517#57ad4d30; brain/teaport_brain/login_apply.py:456-461#e61abdcf; brain/teaport_brain/login_apply.py:528-531#701bd93e -->
+<!-- source: brain/teaport_brain/login_apply.py:62-75#5b0693de; brain/teaport_brain/login_apply.py:483-518#57ad4d30; brain/teaport_brain/login_apply.py:457-462#e61abdcf; brain/teaport_brain/login_apply.py:529-532#701bd93e -->
 
 The password goes from the setup page or the settings to the helper, and from the
 helper to `chpasswd` on standard input. It is never written to a log, the journal,
@@ -114,7 +114,7 @@ logging and doesn't accept the tag, so the rule leaves it out there. On its way 
 that prints variables. A password is at
 least 12 characters and at most 256 bytes, without control or invisible characters.
 
-<!-- source: brain/teaport_brain/login_apply.py:53-60#62da1c37; brain/teaport_brain/owner_login.py:7-14#c2bc1e2d; brain/teaport_brain/root_helper.py:16-38#8e6425a9; packaging/deb/sudoers-sync:89-101#b51d41a8; brain/teaport_brain/login_apply.py:106-110#831554ec; brain/teaport_brain/login_apply.py:161-172#020cf4bc -->
+<!-- source: brain/teaport_brain/login_apply.py:53-60#62da1c37; brain/teaport_brain/owner_login.py:7-14#c2bc1e2d; brain/teaport_brain/root_helper.py:16-38#8e6425a9; packaging/deb/sudoers-sync:89-101#b51d41a8; brain/teaport_brain/login_apply.py:107-111#831554ec; brain/teaport_brain/login_apply.py:162-173#020cf4bc -->
 
 The setup page's form can create the administrator account, so the page answers only
 under its own names: the setup network's address and its `.local` name. A request for
@@ -202,7 +202,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:140-148#d93fcafe; install.sh:2404-2428#eaaff6ad; install.sh:2459#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3969-3972#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:142-150#d93fcafe; install.sh:2404-2428#eaaff6ad; install.sh:2459#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3969-3972#6238ca85 -->
 
 ## Related
 

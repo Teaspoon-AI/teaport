@@ -15,7 +15,7 @@ You can make the edit in two places: the brain's configuration page, or the conf
 - The gateway token `GATEWAY_TOKEN`: the shared secret that clients use at `/talk`. The installer writes it to `/etc/teaport/brain.env`. You enter it on the page once, and the browser remembers it after that. The installer writes the same token into the plugin configuration.
 - An SSH connection to the device, for the procedure that edits files. On a device that ships ready to set up, sign in as `teaport`, the login you created during setup; see [Create your login in the settings](#create-your-login-in-the-settings) if you have none yet.
 
-<!-- source: brain/teaport_brain/config_ui.py:19-27#6f064266; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:3727#31d4462b -->
+<!-- source: brain/teaport_brain/config_ui.py:21-29#6f064266; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:3727#31d4462b -->
 
 ## Change a setting in the configuration page
 
@@ -76,11 +76,11 @@ To create your login in the settings, follow these steps:
 2. In the **Create your login** card, type a password of at least 12 characters, and type it again in the second field. Spaces and letters from any language are fine; invisible or control characters are not. The longest password is 256 bytes: 256 unaccented letters, for example, or 85 Chinese, Japanese, or Korean characters. An accented letter, such as é, takes 2 bytes.
 3. Tap **Create login**. The card says that your login is ready, and the next time you open the settings the card is gone.
 
-<!-- source: brain/teaport_brain/login_apply.py:97,109-110#e21145c0; brain/teaport_brain/login_apply.py:161-172#020cf4bc -->
+<!-- source: brain/teaport_brain/login_apply.py:98,110-111#e21145c0; brain/teaport_brain/login_apply.py:162-173#020cf4bc -->
 
 The device creates the login one time only. If the card says that the device already has a login, someone created it before you; see [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login). If it says that it couldn't create your login, try again: the next try usually finishes one that stopped partway. If the card then says that the device already has a login, or the card doesn't come back, see [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login). If it says that it is creating your login, another try is already under way; open the settings again in a moment.
 
-<!-- source: brain/teaport_brain/login_apply.py:26-38#47ab3ecd; brain/teaport_brain/login_apply.py:346-382,410-428#f0dd833c; brain/teaport_brain/owner_login.py:60-77#622d193b -->
+<!-- source: brain/teaport_brain/login_apply.py:26-38#47ab3ecd; brain/teaport_brain/login_apply.py:347-383,411-429#f0dd833c; brain/teaport_brain/owner_login.py:60-77#622d193b -->
 
 ## Change your login's password
 
@@ -94,7 +94,7 @@ To change the password, follow these steps:
 
 If you forgot the current password, the settings can't change it; see [You forgot the login's password](/guides/troubleshooting/#you-forgot-the-logins-password).
 
-<!-- source: brain/teaport_brain/owner_login.py:81-105#3c50b4ec; brain/teaport_brain/login_apply.py:383-407#f34e5f0d; brain/teaport_brain/static/config.html:873-884#c1f74473 -->
+<!-- source: brain/teaport_brain/owner_login.py:81-105#3c50b4ec; brain/teaport_brain/login_apply.py:384-408#f34e5f0d; brain/teaport_brain/static/config.html:873-884#c1f74473 -->
 
 ## Connect your OpenRouter account
 

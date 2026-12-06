@@ -84,7 +84,7 @@ ssh teaport@DEVICE_NAME.local
 
 Replace `DEVICE_NAME` with the device's name, for example `teaport`. `sudo` asks for the same password.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:713-771#aa3523c5; brain/teaport_brain/wifi_setup.py:793-804#c77b64d7; brain/teaport_brain/login_apply.py:97-100,109-110#1dd88d3a; brain/teaport_brain/login_apply.py:161-172#020cf4bc; brain/teaport_brain/login_apply.py:296-300#57a7a7ce -->
+<!-- source: brain/teaport_brain/wifi_setup.py:713-771#aa3523c5; brain/teaport_brain/wifi_setup.py:793-804#c77b64d7; brain/teaport_brain/login_apply.py:98-101,110-111#1dd88d3a; brain/teaport_brain/login_apply.py:162-173#020cf4bc; brain/teaport_brain/login_apply.py:297-301#57a7a7ce -->
 
 If the device can't create the login, it doesn't start the join: the setup page comes back with the reason at the top, and the device stays in setup mode. Type your Wi-Fi password and both login passwords again:
 

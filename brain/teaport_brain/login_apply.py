@@ -59,11 +59,12 @@
 # for change's current password: it reaches crypt() in this process and nothing else. The process
 # can leave no core dump (RLIMIT_CORE 0, and not dumpable), which would hold it.
 #
-# Nothing the run user can do stops a create part-way. Every signal that can be blocked is
+# Nothing the run user can do stops a create or a change part-way. Every signal that can be blocked is
 # (sudo passes the run user's signals on: TERM, INT, HUP, but also USR1, USR2, ALRM and
 # QUIT, which it can send from another process group). That is not enough: sudo itself,
 # sent SIGALRM, ends its command -- HUP, TERM, then SIGKILL to its process group two
-# seconds later (use_pty, Ubuntu's default). So a create runs detached (_detached): a
+# seconds later (use_pty, Ubuntu's default). So a create, and a change (#508), runs
+# detached (_detached): a
 # child in a session and process group of its own does the whole of it, the lock
 # included, and the process sudo started only relays its answer. sudo can kill that one;
 # the child finishes regardless, its marker removal included. The child is still in the
