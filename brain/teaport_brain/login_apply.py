@@ -13,6 +13,14 @@
 #           password set through chpasswd on stdin. Only while the pending marker
 #           (PENDING_PATH) is there; success removes the marker, so it works once. A
 #           failed step undoes the ones before it.
+#   change  the login's password (#508), once it exists (CREATED), and only given its
+#           current one -- what `passwd` asks of the account itself. The run user must not
+#           be able to set a password it chose: that is the login's sudo, so root's. The
+#           current password is checked here, against the shadow entry (Ops.verify), and a
+#           wrong one costs WRONG_SECS under the lock: one guess at a time, slowly. A
+#           locked account (its hash behind a "!") is refused, not unlocked by a new
+#           password. A forgotten password is not this verb's: it needs proof the run user
+#           cannot fake (#508's reset, not built).
 # The marker means "no owner login yet". While it is there, a `teaport` account that a
 # create began and never gave a password (a power cut between useradd and chpasswd) is
 # finished by the next create -- its home directory if useradd did not get that far, its
@@ -45,7 +53,8 @@
 # stdout; a request this does not do gets {"refused": why, "why": code} and exit 2. The
 # password reaches nothing but chpasswd's stdin: no reply, no log line, no error carries
 # it -- chpasswd's own output is not passed on, and an error nobody expected is reported
-# by its type alone (main), since an exception's text can quote its input. The process
+# by its type alone (main), since an exception's text can quote its input. The same holds
+# for change's current password: it reaches crypt() in this process and nothing else. The process
 # can leave no core dump (RLIMIT_CORE 0, and not dumpable), which would hold it.
 #
 # Nothing the run user can do stops a create part-way. Every signal that can be blocked is
@@ -72,6 +81,7 @@
 #
 import ctypes
 import fcntl
+import hmac
 import json
 import os
 import resource
@@ -79,6 +89,7 @@ import signal
 import stat
 import subprocess
 import sys
+import time
 import unicodedata
 
 USERNAME = "teaport"
@@ -107,10 +118,20 @@ PENDING, CREATED, NOT_OFFERED = "pending", "created", "not_offered"
 # one is under way).
 SHORT, LONG, CHARACTER, EXISTS, FAILED, REFUSED, BUSY, GROUP, HOME = (
     "short", "long", "character", "exists", "failed", "refused", "busy", "group", "home")
+# Why a change did not happen, beyond those: the current password is not the login's
+# (WRONG), or the account is locked (LOCKED).
+WRONG, LOCKED = "wrong", "locked"
+# What a wrong current password costs, under the lock (the module comment).
+WRONG_SECS = 3
+# The C library crypt(3) is in (libxcrypt): it knows every hash a shadow entry holds
+# (yescrypt, SHA-512, ...), from the entry's own prefix.
+LIBCRYPT = "libcrypt.so.1"
 # The most account-tool calls a create makes (each up to TOOL_SECS): systemctl, getent
 # passwd, then getent group, useradd, chpasswd and an undo's userdel for a new account,
 # or getent shadow, mkhomedir_helper, chpasswd and usermod to finish one. The caller's
-# timeout is built on it (owner_login.HELPER_SECS); tests hold both paths to it.
+# timeout is built on it (owner_login.HELPER_SECS); tests hold both paths to it. A change
+# makes at most five (systemctl, getent passwd and shadow for status, getent shadow,
+# chpasswd), and a wrong current password adds WRONG_SECS.
 MAX_TOOL_CALLS = 6
 # A shadow password field that no chpasswd ever set: empty, or locked with no hash behind
 # it (useradd's "!", and the forms other tools write).
@@ -146,6 +167,18 @@ def check_password(password) -> str:
     if len(password.encode()) > MAX_PASSWORD_BYTES:
         raise Refused(f"a password has at most {MAX_PASSWORD_BYTES} bytes", LONG)
     return password
+
+
+def libcrypt(password: bytes, setting: bytes) -> bytes | None:
+    """crypt(3) of `password` with `setting` (a whole shadow hash is one): the hash, or
+    None when the library cannot be loaded. libxcrypt answers a setting it cannot use
+    with a "*0"/"*1" token, which matches no hash."""
+    try:
+        fn = ctypes.CDLL(LIBCRYPT).crypt
+    except OSError:
+        return None
+    fn.restype, fn.argtypes = ctypes.c_char_p, (ctypes.c_char_p, ctypes.c_char_p)
+    return fn(password, setting)
 
 
 def run_tool(argv: list[str], stdin: bytes | None = None) -> tuple[int, str, str]:
@@ -187,8 +220,9 @@ class Ops:
     """The account tools. `run(argv, stdin=None) -> (rc, stdout, stderr)`; `home` is the
     new account's home directory (a test's temporary one)."""
 
-    def __init__(self, run=run_tool, home: str = HOME_DIR, login_defs: str = LOGIN_DEFS):
-        self._run, self.home, self.login_defs = run, home, login_defs
+    def __init__(self, run=run_tool, home: str = HOME_DIR, login_defs: str = LOGIN_DEFS,
+                 crypt=libcrypt):
+        self._run, self.home, self.login_defs, self._crypt = run, home, login_defs, crypt
 
     def passwd(self) -> list[str] | None:
         """The account's passwd entry, split; None when there is none."""
@@ -219,6 +253,26 @@ class Ops:
             return True
         return (stat.S_ISDIR(st.st_mode) and st.st_uid == int(entry[2])
                 and not os.path.lexists(os.path.join(self.home, ".ssh")))
+
+    def password_hash(self) -> str:
+        """The account's shadow password field ("" when there is no answer)."""
+        rc, out, _ = self._run(["getent", "shadow", USERNAME])
+        fields = out.strip().split(":")
+        return fields[1] if rc == 0 and len(fields) >= 2 else ""
+
+    def verify(self, password, hashed: str) -> bool:
+        """`password` is the one `hashed` (a shadow field) was made from. Anything that
+        is not a password at all (not text, a NUL, past the longest) is simply not it."""
+        if not isinstance(password, str) or "\x00" in password:
+            return False
+        try:
+            raw = password.encode()
+        except UnicodeEncodeError:   # a lone surrogate
+            return False
+        if len(raw) > MAX_PASSWORD_BYTES:
+            return False
+        got = self._crypt(raw, hashed.encode())
+        return got is not None and hmac.compare_digest(got, hashed.encode())
 
     def home_ready(self) -> bool:
         """An unfinished account's home directory, there (unfinished() checked it) or made
@@ -322,6 +376,28 @@ def create(ops: Ops, marker: Marker, req: dict) -> dict:
     return {"ok": True, "username": USERNAME} if done else {"ok": False, "why": FAILED}
 
 
+def change(ops: Ops, marker: Marker, req: dict, wait=time.sleep) -> dict:
+    """The login's new password, given its current one (the module comment). `wait` is
+    the delay a wrong current password costs (a test's own)."""
+    password = check_password(req.get("password"))
+    if ops.run_user() == USERNAME:
+        raise Refused(f"the brain runs as {USERNAME}: its password is not this helper's")
+    # status()'s CREATED, without its leftover checks (a box with no login has nothing
+    # to change, leftovers or not).
+    entry = ops.passwd()
+    if not entry or (marker.present() and ops.unfinished(entry)):
+        raise Refused("this box has no login to change", NOT_OFFERED)
+    hashed = ops.password_hash()
+    if not hashed.startswith("$"):   # locked ("!..."), never set, or no answer
+        raise Refused("the login is locked or has no password", LOCKED)
+    if not ops.verify(req.get("current"), hashed):
+        wait(WRONG_SECS)
+        return {"ok": False, "why": WRONG}
+    if ops.chpasswd(password):
+        return {"ok": True, "username": USERNAME}
+    return {"ok": False, "why": FAILED}
+
+
 def _no_leftovers(ops: Ops) -> None:
     """No account, and nothing of one in the way of a new one (the module comment)."""
     if ops.group_exists():
@@ -350,6 +426,8 @@ def handle(ops: Ops, marker: Marker, verb: str, req) -> dict:
         return status(ops, marker)
     if verb == "create":
         return create(ops, marker, req)
+    if verb == "change":
+        return change(ops, marker, req)
     raise Refused(f"unknown request {verb!r}")
 
 
@@ -362,7 +440,7 @@ def _lock(path: str = LOCK_PATH) -> int:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         os.close(fd)
-        raise Refused("another login is being created", BUSY) from None
+        raise Refused("another create or change of the login is under way", BUSY) from None
     return fd
 
 
@@ -383,7 +461,7 @@ def _serve(verb: str, req) -> tuple[int, dict]:
     """One request, to its exit status and reply; an error nobody expected by its type
     alone (the module comment says why), in "error" for main to report."""
     try:
-        if verb == "create":
+        if verb in ("create", "change"):
             _lock()   # this process's own: the one that does the work holds it
         return 0, handle(Ops(), Marker(), verb, req)
     except Refused as e:

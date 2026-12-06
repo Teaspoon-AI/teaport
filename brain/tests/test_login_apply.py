@@ -16,6 +16,9 @@
 #   - main refuses without root, takes its request on stdin, blocks every signal it can
 #     (a real process, sent the ones sudo passes on, still finishes), leaves no core dump,
 #     and lets one create run at a time (a second is BUSY, not a failure);
+#   - change (#508) sets a new password only on a login that exists, only given its current
+#     one (checked as root, against the shadow entry), costs WRONG_SECS for a wrong one,
+#     leaves a locked account locked, and its current password reaches crypt() alone;
 #   - the run user's side (owner_login.py) calls it through sudo with the password on
 #     stdin, and the package ships it with its sudoers line.
 # All passwords here are made up for the test.
@@ -69,7 +72,8 @@ class FakeTools:
             if name not in self.users:
                 return 2, "", ""
             if db == "shadow":
-                field = "$y$j9T$fakehash" if self.users[name] else "!"
+                # fake_crypt's hash of the password: Ops.verify can check one.
+                field = "$fake$" + self.users[name] if self.users[name] else "!"
                 return 0, f"{name}:{field}:20000:0:99999:7:::\n", ""
             uid = os.getuid()   # the test's own: the home directory it makes is "the account's"
             return 0, f"{name}:x:{uid}:{uid}:{self.gecos[name]}:/home/{name}:/bin/bash\n", ""
@@ -125,6 +129,12 @@ class FakeTools:
                                                    "mkhomedir_helper")]
 
 
+def fake_crypt(password: bytes, setting: bytes) -> bytes:
+    """crypt(3) for FakeTools' shadow entries ("$fake$" and the password); anything else
+    is a setting it cannot use, answered as libxcrypt does."""
+    return b"$fake$" + password if setting.startswith(b"$fake$") else b"*0"
+
+
 class Killed(BaseException):
     """The helper's process dying in a tool: no finally of it runs on the box."""
 
@@ -138,7 +148,7 @@ def _box(tmp_path, marker=True, **kw):
         (d / "pending").chmod(0o600)
     tools = FakeTools(str(tmp_path / "home/teaport"), **kw)
     (tmp_path / "home").mkdir()
-    ops = login_apply.Ops(tools, home=tools.home)
+    ops = login_apply.Ops(tools, home=tools.home, crypt=fake_crypt)
     return tools, ops, login_apply.Marker(str(d / "pending"), owner=os.getuid())
 
 
@@ -566,11 +576,12 @@ def test_the_password_reaches_no_reply_and_no_output_however_it_fails(monkeypatc
 
 
 def test_one_create_at_a_time(tmp_path):
-    # Two at once would each find no user, and the second's undo would remove the first's.
+    # Two at once would each find no user, and the second's undo would remove the first's;
+    # a change holds it too, so wrong current passwords are tried one at a time (#508).
     path = str(tmp_path / "run/lock")
     held = login_apply._lock(path)
     try:
-        with pytest.raises(login_apply.Refused, match="another login") as e:
+        with pytest.raises(login_apply.Refused, match="another create or change") as e:
             login_apply._lock(path)
         assert e.value.why == login_apply.BUSY     # under way, not failed
     finally:
@@ -717,6 +728,109 @@ def test_every_reason_has_words():
     assert set(owner_login.WHY) == codes
 
 
+# ------------------------------------------------------------------ change (#508)
+
+NEW = "a-brand-new-passphrase"   # made up, as GOOD
+
+
+def _created(tmp_path, **kw):
+    """A box whose login was made (through create, as on a real one)."""
+    tools, ops, marker = _box(tmp_path, **kw)
+    assert login_apply.handle(ops, marker, "create", {"password": GOOD})["ok"] is True
+    tools.calls.clear(), tools.stdins.clear()
+    return tools, ops, marker
+
+
+def test_a_change_with_the_current_password_sets_the_new_one(tmp_path):
+    tools, ops, marker = _created(tmp_path)
+    waits = []
+    r = login_apply.change(ops, marker, {"current": GOOD, "password": NEW}, wait=waits.append)
+    assert r == {"ok": True, "username": "teaport"} and tools.users["teaport"] == NEW
+    assert waits == [] and tools.stdins == [f"teaport:{NEW}\n".encode()]
+    # Within the caller's timeout (owner_login.HELPER_SECS): the most calls a change makes.
+    assert len(tools.calls) <= login_apply.MAX_TOOL_CALLS
+    # The current password went nowhere but crypt(): no command line, no stdin, no reply.
+    assert GOOD not in json.dumps(tools.calls) and all(GOOD.encode() not in x for x in tools.stdins)
+    assert GOOD not in json.dumps(r)
+
+
+@pytest.mark.parametrize("current", ["not-the-password-at-all", GOOD + " ", "", None, 12,
+                                     "lone-\ud800-surrogate", "nul\x00" + GOOD, "x" * 300])
+def test_a_wrong_current_password_changes_nothing_and_costs_the_wait(tmp_path, current):
+    tools, ops, marker = _created(tmp_path)
+    waits = []
+    r = login_apply.change(ops, marker, {"current": current, "password": NEW}, wait=waits.append)
+    assert r == {"ok": False, "why": login_apply.WRONG}
+    assert waits == [login_apply.WRONG_SECS] and tools.users["teaport"] == GOOD
+    assert not tools.changes()
+
+
+@pytest.mark.parametrize("password, why", [("short-one", login_apply.SHORT), ("x" * 257, login_apply.LONG),
+                                           ("tab\tin-the-password", login_apply.CHARACTER), (None, login_apply.REFUSED)])
+def test_a_new_password_the_helper_does_not_set_is_refused_before_anything(tmp_path, password, why):
+    tools, ops, marker = _created(tmp_path)
+    with pytest.raises(login_apply.Refused) as e:
+        login_apply.handle(ops, marker, "change", {"current": GOOD, "password": password})
+    assert e.value.why == why and tools.calls == []   # not even a lookup
+
+
+@pytest.mark.parametrize("kw", [{}, {"marker": False}, {"users": ["teaport"]}],
+                         ids=["pending", "no-login", "a-create-leftover"])
+def test_there_is_nothing_to_change_before_the_login_exists(tmp_path, kw):
+    tools, ops, marker = _box(tmp_path, **kw)
+    with pytest.raises(login_apply.Refused) as e:
+        login_apply.change(ops, marker, {"current": GOOD, "password": NEW}, wait=pytest.fail)
+    assert e.value.why == login_apply.NOT_OFFERED and not tools.changes()
+
+
+def test_a_locked_login_stays_locked(tmp_path):
+    # No marker and an account with no usable hash ("!"): someone locked it; a new password
+    # would unlock it, so the change is refused.
+    tools, ops, marker = _box(tmp_path, marker=False, users=["teaport"])
+    with pytest.raises(login_apply.Refused) as e:
+        login_apply.change(ops, marker, {"current": GOOD, "password": NEW}, wait=pytest.fail)
+    assert e.value.why == login_apply.LOCKED and not tools.changes()
+
+
+def test_the_brain_running_as_the_login_changes_nothing(tmp_path):
+    tools, ops, marker = _created(tmp_path)
+    tools.run_user = "teaport"
+    with pytest.raises(login_apply.Refused):
+        login_apply.change(ops, marker, {"current": GOOD, "password": NEW}, wait=pytest.fail)
+    assert tools.users["teaport"] == GOOD and not tools.changes()
+
+
+def test_a_change_that_chpasswd_refuses_is_a_failure_that_quotes_nothing(tmp_path):
+    tools, ops, marker = _created(tmp_path)
+    tools.fail, tools.noisy = {"chpasswd"}, True
+    r = login_apply.change(ops, marker, {"current": GOOD, "password": NEW}, wait=pytest.fail)
+    assert r == {"ok": False, "why": login_apply.FAILED} and NEW not in json.dumps(r)
+
+
+def test_change_is_a_verb_and_takes_the_lock(tmp_path, monkeypatch):
+    tools, ops, marker = _created(tmp_path)
+    monkeypatch.setattr(login_apply.time, "sleep", lambda s: None)
+    assert login_apply.handle(ops, marker, "change", {"current": "wrong-password-here", "password": NEW}) == \
+        {"ok": False, "why": login_apply.WRONG}
+    locked = []
+    monkeypatch.setattr(login_apply, "_lock", lambda: locked.append(True))
+    monkeypatch.setattr(login_apply, "handle", lambda ops, marker, verb, req: {"ok": True})
+    assert login_apply._serve("change", {}) == (0, {"ok": True}) and locked == [True]
+    assert login_apply._serve("status", {}) == (0, {"ok": True}) and locked == [True]
+
+
+def test_the_real_crypt_checks_a_real_shadow_hash():
+    # libxcrypt, as on the box: SHA-512 (login.defs' ENCRYPT_METHOD) and yescrypt.
+    for setting in (b"$6$madeupsalt$", b"$y$j9T$zjL7z8sKqcwm0bNgGpdNZ0$"):
+        hashed = login_apply.libcrypt(GOOD.encode(), setting)
+        assert hashed and hashed.startswith(setting[:3]), setting
+        ops = login_apply.Ops()
+        assert ops.verify(GOOD, hashed.decode()) is True
+        assert ops.verify(GOOD + "x", hashed.decode()) is False
+        assert ops.verify("", hashed.decode()) is False
+    assert login_apply.Ops().verify(GOOD, "!") is False   # a setting crypt cannot use
+
+
 # ------------------------------------------------------------------ packaging
 
 
@@ -726,8 +840,8 @@ def test_the_package_ships_the_helper_on_the_system_python():
     assert owner_login.HELPER == "/usr/lib/teaport/login_apply.py"
     # Standard library only: it runs on the system python, outside the venv.
     imports = set(re.findall(r"^(?:import|from) (\w+)", (ROOT / "brain/teaport_brain/login_apply.py").read_text(), re.M))
-    assert imports <= {"ctypes", "fcntl", "json", "os", "resource", "signal", "stat", "subprocess",
-                       "sys", "unicodedata"}, imports
+    assert imports <= {"ctypes", "fcntl", "hmac", "json", "os", "resource", "signal", "stat",
+                       "subprocess", "sys", "time", "unicodedata"}, imports
     ci = (ROOT / ".github/workflows/ci.yml").read_text()
     assert "/usr/lib/teaport/login_apply.py" in ci   # compiled on the installed package
 

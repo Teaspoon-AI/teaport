@@ -1,7 +1,8 @@
 #
 # teaport — the owner's login (#421), from the run user's side: what the setup page
 # (wifi_setup.py, offline) and Settings (config_ui.py, online) share -- whether a login is
-# pending, creating it, and the words the owner reads about it.
+# pending, creating it, and the words the owner reads about it -- and, once it exists,
+# changing its password from Settings with the current one (#508).
 #
 # The creating is login_apply.py's, as root, behind its sudoers line, and only once, on a
 # box that provisioning marked (see there, and its known window). The run user is the
@@ -19,7 +20,8 @@ from teaport_brain.root_helper import Secret  # noqa: F401 -- the callers' wrapp
 # The root-owned copy the sudoers line names (packaging/deb/sudoers-sync).
 HELPER = "/usr/lib/teaport/login_apply.py"
 # A create's longest path: login_apply.MAX_TOOL_CALLS account-tool calls, each to the
-# helper's own limit, and a margin for the rest (python's start, the lock, the fork).
+# helper's own limit, and a margin for the rest (python's start, the lock, the fork, a
+# change's wait after a wrong current password).
 HELPER_SECS = login_apply.MAX_TOOL_CALLS * login_apply.TOOL_SECS + 30
 # The helper never stops part-way (it blocks the stop signals): how long a stopped caller
 # waits for it to finish before it gives up on it (the create goes on regardless).
@@ -28,6 +30,7 @@ USERNAME = login_apply.USERNAME
 MIN_PASSWORD = login_apply.MIN_PASSWORD
 PENDING, CREATED, NOT_OFFERED = login_apply.PENDING, login_apply.CREATED, login_apply.NOT_OFFERED
 EXISTS, BUSY, GROUP, HOME = login_apply.EXISTS, login_apply.BUSY, login_apply.GROUP, login_apply.HOME
+WRONG, LOCKED = login_apply.WRONG, login_apply.LOCKED
 # Why a create did not happen, beyond the helper's codes: the two passwords differ.
 MISMATCH = "mismatch"
 # The reasons that are the system's, not the password's: retyping cannot fix them.
@@ -40,7 +43,12 @@ TEXT = {
                 "{username}."),
     "password": N_("Choose a password"),
     "again": N_("Type it again"),
+    "username": N_("Username"),
     "rule": N_("Use at least {count} characters."),
+    # The setup page (#508): opened in a phone's setup window (its captive sheet), a
+    # password the phone suggests there may be saved nowhere, and nobody can read it back.
+    "save": N_("Save this password now: write it down, or keep it in a password manager. "
+               "A password your phone suggests on this page may not be saved."),
     "create": N_("Create login"),
     "creating": N_("Creating your login…"),
     "created": N_("Your login is ready. Sign in as {username} with the password you chose."),
@@ -66,6 +74,35 @@ WHY = {
     GROUP: N_("Teaport couldn't create your login. Try again."),
     # A /home/teaport with no account behind it: the same (status hides the step).
     HOME: N_("Teaport couldn't create your login. Try again."),
+}
+
+# The "Your login" card in Settings, once the login exists (#508): its password changed,
+# given the current one.
+CHANGE_TEXT = {
+    "title": N_("Your login"),
+    "intro": N_("You sign in to Teaport from a computer as {username}, and use the same "
+                "password for admin commands. To change it, type your current password "
+                "and a new one."),
+    "username": TEXT["username"],
+    "current": N_("Current password"),
+    "password": N_("New password"),
+    "again": N_("Type the new password again"),
+    "rule": TEXT["rule"],
+    "change": N_("Change password"),
+    "changing": N_("Changing your password…"),
+    "changed": N_("Your password is changed. Sign in as {username} with the new one."),
+}
+CHANGE_WHY = {
+    MISMATCH: N_("The two new passwords don't match."),
+    login_apply.SHORT: WHY[login_apply.SHORT],
+    login_apply.LONG: WHY[login_apply.LONG],
+    login_apply.CHARACTER: WHY[login_apply.CHARACTER],
+    WRONG: N_("That isn't your current password."),
+    login_apply.NOT_OFFERED: N_("This Teaport has no login to change."),
+    BUSY: N_("Your login is being changed somewhere else. Try again in a moment."),
+    LOCKED: N_("Teaport couldn't change your password."),
+    login_apply.FAILED: N_("Teaport couldn't change your password. Try again."),
+    login_apply.REFUSED: N_("Teaport couldn't change your password. Try again."),
 }
 
 
@@ -120,3 +157,19 @@ class Login:
             return True, ""
         why = r.get("why")
         return False, why if why in WHY else login_apply.FAILED
+
+    def change(self, current: Secret, password: Secret, again: Secret) -> tuple[bool, str]:
+        """(True, "") once the password is the new one, else (False, a CHANGE_WHY code).
+        As create: a typo in the new one costs no sudo. The current one is the helper's to
+        check, never this side's (the run user must not decide it)."""
+        if password != again:
+            return False, MISMATCH
+        try:
+            login_apply.check_password(password.reveal())
+        except login_apply.Refused as e:
+            return False, e.why
+        r = self._helper("change", {"current": current, "password": password})
+        if r.get("ok") is True:
+            return True, ""
+        why = r.get("why")
+        return False, why if why in CHANGE_WHY else login_apply.FAILED

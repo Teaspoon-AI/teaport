@@ -280,7 +280,7 @@ The card has no login for the device. On a device that ships ready to set up, th
 creates the login during setup, on the Wi-Fi setup page or in the settings, as
 [Create your login](/guides/wifi-setup/#create-your-login) describes.
 
-<!-- source: brain/teaport_brain/provision.py:24-26#b71000d2; brain/teaport_brain/login_apply.py:29-32#71da1c1e -->
+<!-- source: brain/teaport_brain/provision.py:24-26#b71000d2; brain/teaport_brain/login_apply.py:37-40#71da1c1e -->
 
 | Option | Description |
 | --- | --- |

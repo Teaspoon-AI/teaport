@@ -861,3 +861,51 @@ msgstr "Teaport kon je login niet aanmaken. Probeer het opnieuw."
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport kon je login niet aanmaken. Je kunt nu verbinding maken en je login later aanmaken in Instellingen."
 
+# The owner's login (#508): the Settings card that changes its password, and the setup page's save line.
+msgid "Your login"
+msgstr "Je login"
+
+msgid "You sign in to Teaport from a computer as {username}, and use the same password for admin commands. To change it, type your current password and a new one."
+msgstr "Je logt vanaf een computer in op Teaport als {username} en gebruikt hetzelfde wachtwoord voor beheeropdrachten. Typ je huidige wachtwoord en een nieuw om het te wijzigen."
+
+msgid "Username"
+msgstr "Gebruikersnaam"
+
+msgid "Current password"
+msgstr "Huidig wachtwoord"
+
+msgid "New password"
+msgstr "Nieuw wachtwoord"
+
+msgid "Type the new password again"
+msgstr "Typ het nieuwe wachtwoord nog een keer"
+
+msgid "Change password"
+msgstr "Wachtwoord wijzigen"
+
+msgid "Changing your password…"
+msgstr "Je wachtwoord wordt gewijzigd…"
+
+msgid "Your password is changed. Sign in as {username} with the new one."
+msgstr "Je wachtwoord is gewijzigd. Log in als {username} met het nieuwe."
+
+msgid "The two new passwords don't match."
+msgstr "De twee nieuwe wachtwoorden komen niet overeen."
+
+msgid "That isn't your current password."
+msgstr "Dat is niet je huidige wachtwoord."
+
+msgid "This Teaport has no login to change."
+msgstr "Deze Teaport heeft geen login om te wijzigen."
+
+msgid "Your login is being changed somewhere else. Try again in a moment."
+msgstr "Je login wordt ergens anders gewijzigd. Probeer het zo opnieuw."
+
+msgid "Teaport couldn't change your password."
+msgstr "Teaport kon je wachtwoord niet wijzigen."
+
+msgid "Teaport couldn't change your password. Try again."
+msgstr "Teaport kon je wachtwoord niet wijzigen. Probeer het opnieuw."
+
+msgid "Save this password now: write it down, or keep it in a password manager. A password your phone suggests on this page may not be saved."
+msgstr "Bewaar dit wachtwoord nu: schrijf het op of bewaar het in een wachtwoordbeheerder. Een wachtwoord dat je telefoon op deze pagina voorstelt, wordt misschien niet bewaard."

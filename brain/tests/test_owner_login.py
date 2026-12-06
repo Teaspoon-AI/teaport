@@ -34,6 +34,7 @@ from test_wifi_setup import FakeNM, _Recorded, _run_setup
 from test_config_ui import H, setup as _config_client
 
 GOOD = "correct-horse-battery"   # a made-up password
+S = owner_login.Secret
 EN = i18n.get("en")
 
 
@@ -55,6 +56,12 @@ def test_the_step_is_on_the_page_only_while_a_login_is_pending():
     # The form's button goes grey on the first tap: a second one posts nothing.
     assert "onsubmit=\"this.querySelector('button[type=submit]').disabled=true\"" in page
     assert 'name="login_password"' not in ws.render_page([], "", EN)
+    # A password manager saves it as the login's (#508), and the owner can see what the
+    # phone suggested and is asked to keep it: the phone's setup window may save nothing.
+    assert 'id="login_username" value="teaport" autocomplete="username" readonly' in page
+    assert "login_password.type=login_again.type=this.checked?'text':'password'" in page
+    assert "write it down, or keep it in a password manager" in page
+    assert 'name="username"' not in page    # not part of the form: nothing new is posted
     ja = ws.render_page([], "", i18n.get("ja"), login=True)
     assert owner_login.say(i18n.get("ja"), owner_login.TEXT["title"]) in ja
     assert "Create your login" not in ja and "teaport" in ja
@@ -526,11 +533,78 @@ def test_a_create_already_under_way_is_said_as_progress(settings, monkeypatch):
     assert r == {"ok": False, "why": "busy", "message": "Creating your login…"}
 
 
+# ------------------------------------------------------------------ Settings: change (#508)
+
+NEW = "a-brand-new-passphrase"   # made up
+
+
+def test_once_the_login_exists_the_card_changes_its_password(settings):
+    client, tools, marker, lines = settings
+    assert client.post("/api/login", headers=H, json={"password": GOOD, "again": GOOD}).json()["ok"]
+    state = client.get("/api/login", headers=H).json()
+    assert state["offered"] is False and state["change"] is True
+    assert state["text"]["title"] == "Your login" and state["text"]["current"] == "Current password"
+    r = client.post("/api/login/password", headers=H,
+                    json={"current": GOOD, "password": NEW, "again": NEW + "x"}).json()
+    assert r == {"ok": False, "why": "mismatch", "message": "The two new passwords don't match."}
+    r = client.post("/api/login/password", headers=H,
+                    json={"current": "not-the-password", "password": NEW, "again": NEW}).json()
+    assert r == {"ok": False, "why": "wrong", "message": "That isn't your current password."}
+    assert tools.users["teaport"] == GOOD
+    r = client.post("/api/login/password", headers=H,
+                    json={"current": GOOD, "password": NEW, "again": NEW}).json()
+    assert r["ok"] is True and r["message"] == "Your password is changed. Sign in as teaport with the new one."
+    assert tools.users["teaport"] == NEW
+    log = "\n".join(lines)
+    assert "password changed from Settings" in log and "not changed (wrong)" in log
+    assert GOOD not in log and NEW not in log and "not-the-password" not in log
+
+
+def test_the_change_card_needs_the_token_and_three_passwords(settings):
+    client, tools, _, lines = settings
+    body = {"current": GOOD, "password": NEW, "again": NEW}
+    assert client.post("/api/login/password", json=body).status_code == 401
+    for bad in ({"password": NEW, "again": NEW}, {**body, "current": 1}, ["a list"]):
+        r = client.post("/api/login/password", headers=H, json=bad)
+        assert r.status_code == 400 and NEW not in r.text
+    assert not tools.changes() and NEW not in "\n".join(lines)
+
+
+def test_before_the_login_exists_there_is_no_change_card(settings):
+    client, _, marker, _ = settings
+    assert client.get("/api/login", headers=H).json()["change"] is False   # pending
+    marker.remove()
+    state = client.get("/api/login", headers=H).json()                     # none at all
+    assert state["offered"] is False and state["change"] is False
+
+
+def test_a_change_never_asks_the_helper_for_a_typo_and_keeps_its_codes():
+    asked = []
+    login = owner_login.Login(helper=lambda verb, req: asked.append(verb) or {"ok": True})
+    assert login.change(S(GOOD), S(NEW), S(NEW + "x")) == (False, owner_login.MISMATCH)
+    assert login.change(S(GOOD), S("short-one"), S("short-one")) == (False, login_apply.SHORT)
+    assert asked == []
+    sent = []
+    login = owner_login.Login(helper=lambda verb, req: sent.append((verb, req)) or {"ok": False, "why": "group"})
+    assert login.change(S(GOOD), S(NEW), S(NEW)) == (False, login_apply.FAILED)   # not a change's
+    assert sent[0][0] == "change" and isinstance(sent[0][1]["current"], owner_login.Secret)
+
+
+def test_every_change_reason_has_words():
+    assert set(owner_login.CHANGE_WHY) == {
+        owner_login.MISMATCH, login_apply.SHORT, login_apply.LONG, login_apply.CHARACTER,
+        login_apply.WRONG, login_apply.NOT_OFFERED, login_apply.BUSY, login_apply.LOCKED,
+        login_apply.FAILED, login_apply.REFUSED}
+
+
 def test_the_page_draws_the_card_from_the_routes():
     page = open(os.path.join(config_ui.STATIC_DIR, "config.html"), encoding="utf-8").read()
     assert '<section class="account" id="login" hidden></section>' in page
     assert "api('/api/login'" in page and "renderLogin();" in page
     assert "autocomplete: 'new-password'" in page
+    # The change card (#508): the current password as such, and the username for a manager.
+    assert "api('/api/login/password'" in page and "'current-password'" in page
+    assert "autocomplete: 'username'" in page
 
 
 if __name__ == "__main__":

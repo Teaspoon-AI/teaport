@@ -970,3 +970,51 @@ msgstr "Teaport가 로그인을 만들지 못했어요. 다시 시도해 주세�
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport가 로그인을 만들지 못했어요. 지금 연결하고 나중에 설정에서 로그인을 만들 수 있어요."
 
+# The owner's login (#508): the Settings card that changes its password, and the setup page's save line.
+msgid "Your login"
+msgstr "내 로그인"
+
+msgid "You sign in to Teaport from a computer as {username}, and use the same password for admin commands. To change it, type your current password and a new one."
+msgstr "컴퓨터에서 {username}(으)로 Teaport에 로그인하고, 관리자 명령에도 같은 비밀번호를 써요. 바꾸려면 지금 비밀번호와 새 비밀번호를 입력해 주세요."
+
+msgid "Username"
+msgstr "사용자 이름"
+
+msgid "Current password"
+msgstr "지금 비밀번호"
+
+msgid "New password"
+msgstr "새 비밀번호"
+
+msgid "Type the new password again"
+msgstr "새 비밀번호를 한 번 더 입력해 주세요"
+
+msgid "Change password"
+msgstr "비밀번호 바꾸기"
+
+msgid "Changing your password…"
+msgstr "비밀번호를 바꾸는 중…"
+
+msgid "Your password is changed. Sign in as {username} with the new one."
+msgstr "비밀번호를 바꿨어요. {username}과 새 비밀번호로 로그인하세요."
+
+msgid "The two new passwords don't match."
+msgstr "두 새 비밀번호가 서로 달라요."
+
+msgid "That isn't your current password."
+msgstr "지금 비밀번호가 아니에요."
+
+msgid "This Teaport has no login to change."
+msgstr "이 Teaport에는 바꿀 로그인이 없어요."
+
+msgid "Your login is being changed somewhere else. Try again in a moment."
+msgstr "다른 곳에서 로그인을 바꾸고 있어요. 잠시 후에 다시 시도해 주세요."
+
+msgid "Teaport couldn't change your password."
+msgstr "Teaport가 비밀번호를 바꾸지 못했어요."
+
+msgid "Teaport couldn't change your password. Try again."
+msgstr "Teaport가 비밀번호를 바꾸지 못했어요. 다시 시도해 주세요."
+
+msgid "Save this password now: write it down, or keep it in a password manager. A password your phone suggests on this page may not be saved."
+msgstr "이 비밀번호를 지금 저장해 두세요. 적어 두거나 비밀번호 관리자에 보관하세요. 이 페이지에서 휴대폰이 제안하는 비밀번호는 저장되지 않을 수 있어요."
