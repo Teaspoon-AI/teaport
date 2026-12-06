@@ -819,6 +819,30 @@ def test_change_is_a_verb_and_takes_the_lock(tmp_path, monkeypatch):
     assert login_apply._serve("status", {}) == (0, {"ok": True}) and locked == [True]
 
 
+def test_a_box_that_cannot_check_a_password_says_so_not_wrong(tmp_path):
+    # No libcrypt to load: a failure of the box's, said as one (not "that isn't your
+    # current password"), and no wait, since nothing was guessed.
+    tools, ops, marker = _created(tmp_path)
+    ops._crypt = lambda password, setting: None
+    r = login_apply.change(ops, marker, {"current": GOOD, "password": NEW}, wait=pytest.fail)
+    assert r == {"ok": False, "why": login_apply.FAILED} and tools.users["teaport"] == GOOD
+
+
+def test_a_change_runs_detached_as_a_create_does(monkeypatch):
+    # Out of reach of sudo's SIGKILL to its process group: the wait after a wrong password
+    # and the chpasswd are never cut short.
+    detached = []
+    monkeypatch.setattr(login_apply.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(login_apply.signal, "pthread_sigmask", lambda how, mask: None)
+    monkeypatch.setattr(login_apply, "_harden", lambda: None)
+    monkeypatch.setattr(login_apply, "_detached", lambda work: detached.append(True) or (0, {"ok": True}))
+    monkeypatch.setattr(login_apply, "_serve", lambda verb, req: (0, {"state": "created"}))
+    monkeypatch.setattr(login_apply.sys, "stdin", io.StringIO("{}"))
+    monkeypatch.setattr(login_apply.sys, "stdout", io.StringIO())
+    for verb, want in (("change", [True]), ("create", [True, True]), ("status", [True, True])):
+        assert login_apply.main([verb]) == 0 and detached == want, verb
+
+
 def test_the_real_crypt_checks_a_real_shadow_hash():
     # libxcrypt, as on the box: SHA-512 (login.defs' ENCRYPT_METHOD) and yescrypt.
     for setting in (b"$6$madeupsalt$", b"$y$j9T$zjL7z8sKqcwm0bNgGpdNZ0$"):

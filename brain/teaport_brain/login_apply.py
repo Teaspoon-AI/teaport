@@ -17,7 +17,9 @@
 #           current one -- what `passwd` asks of the account itself. The run user must not
 #           be able to set a password it chose: that is the login's sudo, so root's. The
 #           current password is checked here, against the shadow entry (Ops.verify), and a
-#           wrong one costs WRONG_SECS under the lock: one guess at a time, slowly. A
+#           wrong one costs WRONG_SECS under the lock, in the detached child (as create):
+#           one guess at a time, slowly, through this helper. (`su teaport` stays the
+#           run user's to try, as before, with PAM's own delay.) A
 #           locked account (its hash behind a "!") is refused, not unlocked by a new
 #           password. A forgotten password is not this verb's: it needs proof the run user
 #           cannot fake (#508's reset, not built).
@@ -130,8 +132,9 @@ LIBCRYPT = "libcrypt.so.1"
 # passwd, then getent group, useradd, chpasswd and an undo's userdel for a new account,
 # or getent shadow, mkhomedir_helper, chpasswd and usermod to finish one. The caller's
 # timeout is built on it (owner_login.HELPER_SECS); tests hold both paths to it. A change
-# makes at most five (systemctl, getent passwd and shadow for status, getent shadow,
-# chpasswd), and a wrong current password adds WRONG_SECS.
+# makes at most five (systemctl, getent passwd, getent shadow for unfinished() while the
+# marker is there, getent shadow for the hash, chpasswd), and a wrong current password
+# adds WRONG_SECS.
 MAX_TOOL_CALLS = 6
 # A shadow password field that no chpasswd ever set: empty, or locked with no hash behind
 # it (useradd's "!", and the forms other tools write).
@@ -260,9 +263,10 @@ class Ops:
         fields = out.strip().split(":")
         return fields[1] if rc == 0 and len(fields) >= 2 else ""
 
-    def verify(self, password, hashed: str) -> bool:
+    def verify(self, password, hashed: str) -> bool | None:
         """`password` is the one `hashed` (a shadow field) was made from. Anything that
-        is not a password at all (not text, a NUL, past the longest) is simply not it."""
+        is not a password at all (not text, a NUL, past the longest) is simply not it.
+        None: crypt(3) could not be loaded, so nothing can be checked."""
         if not isinstance(password, str) or "\x00" in password:
             return False
         try:
@@ -272,7 +276,7 @@ class Ops:
         if len(raw) > MAX_PASSWORD_BYTES:
             return False
         got = self._crypt(raw, hashed.encode())
-        return got is not None and hmac.compare_digest(got, hashed.encode())
+        return None if got is None else hmac.compare_digest(got, hashed.encode())
 
     def home_ready(self) -> bool:
         """An unfinished account's home directory, there (unfinished() checked it) or made
@@ -388,9 +392,14 @@ def change(ops: Ops, marker: Marker, req: dict, wait=time.sleep) -> dict:
     if not entry or (marker.present() and ops.unfinished(entry)):
         raise Refused("this box has no login to change", NOT_OFFERED)
     hashed = ops.password_hash()
-    if not hashed.startswith("$"):   # locked ("!..."), never set, or no answer
+    # Locked ("!..."), never set, or no answer; an old hash without a "$" prefix (DES)
+    # counts too, which no box of ours has: refused, never unlocked.
+    if not hashed.startswith("$"):
         raise Refused("the login is locked or has no password", LOCKED)
-    if not ops.verify(req.get("current"), hashed):
+    right = ops.verify(req.get("current"), hashed)
+    if right is None:   # the box cannot check a password: not the owner's mistake
+        return {"ok": False, "why": FAILED}
+    if not right:
         wait(WRONG_SECS)
         return {"ok": False, "why": WRONG}
     if ops.chpasswd(password):
@@ -536,7 +545,10 @@ def main(argv: list[str] | None = None) -> int:
         _reply({"ok": False, "why": FAILED})
         return 1
     verb = argv[0]
-    rc, reply = _detached(lambda: _serve(verb, req)) if verb == "create" else _serve(verb, req)
+    # A change too: its wait after a wrong password, and its chpasswd, must not be cut
+    # short by what sudo does to its command (a cheaper guess, a half-written shadow).
+    rc, reply = (_detached(lambda: _serve(verb, req)) if verb in ("create", "change")
+                 else _serve(verb, req))
     if "error" in reply:
         sys.stderr.write(f"login_apply: {reply.pop('error')}\n")
     _reply(reply)

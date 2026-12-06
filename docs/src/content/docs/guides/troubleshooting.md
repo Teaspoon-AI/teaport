@@ -817,7 +817,7 @@ Teaspoon AI device, the service account, the user the brain runs as, has no pass
 and no SSH key, so nobody can sign in before then. A device that you installed yourself
 has the login of the user you installed it as, and never offers this step.
 
-<!-- source: brain/teaport_brain/login_apply.py:342-351#5640328f; brain/teaport_brain/static/config.html:877#4105a4f1 -->
+<!-- source: brain/teaport_brain/login_apply.py:346-355#5640328f; brain/teaport_brain/static/config.html:877#4105a4f1 -->
 
 **Fix**
 
@@ -845,7 +845,7 @@ If neither the settings nor the setup page shows the step, one of these is true:
   [The device already has a login](#the-device-already-has-a-login) describes, or the
   seller of the device can do it.
 
-<!-- source: brain/teaport_brain/login_apply.py:342-351#5640328f -->
+<!-- source: brain/teaport_brain/login_apply.py:346-355#5640328f -->
 
 <!-- source: brain/teaport_brain/owner_login.py:136-140#3acb30a5; packaging/deb/sudoers-sync:30#89c77aa8; packaging/deb/sudoers-sync:101#d4ce799b -->
 
@@ -859,7 +859,7 @@ until it is set up, software running on the device, such as a compromised agent,
 create it first. The setup page and the settings run as that same service account, so
 software that was compromised before you typed your password could also have read it.
 
-<!-- source: brain/teaport_brain/login_apply.py:42-49#01fb9b96; brain/teaport_brain/login_apply.py:357-364#c7e4a1ad -->
+<!-- source: brain/teaport_brain/login_apply.py:44-51#01fb9b96; brain/teaport_brain/login_apply.py:361-368#c7e4a1ad -->
 
 **Fix**
 
@@ -881,7 +881,7 @@ software that was compromised before you typed your password could also have rea
 
 **Cause** The **Your login** card in the settings changes the password only when you type the current one, so that nobody who reaches the settings can take over the login. The device has no reset for a forgotten password.
 
-<!-- source: brain/teaport_brain/login_apply.py:379-394#13bac3d8 -->
+<!-- source: brain/teaport_brain/login_apply.py:383-404#7ddc2ad9 -->
 
 **Fix**
 
@@ -902,7 +902,7 @@ it from a computer.
 3. Run `teaport status` to see what is wrong. Administrator commands, such as
    `sudo systemctl restart teaport-brain`, ask for the same password.
 
-<!-- source: brain/teaport_brain/login_apply.py:95-98#d31172cc; brain/teaport_brain/login_apply.py:292-296#57a7a7ce -->
+<!-- source: brain/teaport_brain/login_apply.py:97-100#d31172cc; brain/teaport_brain/login_apply.py:296-300#57a7a7ce -->
 
 ## Where the logs are
 

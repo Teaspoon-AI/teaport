@@ -28,7 +28,7 @@ environment. The `teaport-brain` package installs the helpers, and
 Each helper refuses any request outside that list. A helper that takes a password reads
 it on standard input, never on a command line, where any user could read it.
 
-<!-- source: brain/teaport_brain/login_apply.py:51-53#5955915f; brain/teaport_brain/wifi_apply.py:28-30#b0c60a6e -->
+<!-- source: brain/teaport_brain/login_apply.py:53-55#5955915f; brain/teaport_brain/wifi_apply.py:28-30#b0c60a6e -->
 
 The settings in `/etc/teaport/` are written on the run user's behalf, so no command
 that runs as root takes its environment from them.
@@ -50,7 +50,7 @@ ships ready to set up has no login at all, and the owner creates it during setup
 account named `teaport` with a home folder, a Bash shell, and `sudo` rights. It is
 never the run user's own account.
 
-<!-- source: brain/teaport_brain/login_apply.py:103-104#1c1c90ab; brain/teaport_brain/login_apply.py:354-355#5f08f622; brain/teaport_brain/login_apply.py:292-296#57a7a7ce -->
+<!-- source: brain/teaport_brain/login_apply.py:105-106#1c1c90ab; brain/teaport_brain/login_apply.py:358-359#5f08f622; brain/teaport_brain/login_apply.py:296-300#57a7a7ce -->
 
 `login_apply.py` creates it one time only, and only on a device that asked for it:
 
@@ -79,17 +79,18 @@ never the run user's own account.
   exists without the account: the new account can't get a group of its own name, and a
   folder it didn't make isn't its to take over. The device then doesn't offer the step.
 
-<!-- source: brain/teaport_brain/login_apply.py:24-36#47ab3ecd; brain/teaport_brain/login_apply.py:196-217#84310eeb; brain/teaport_brain/login_apply.py:240-255,276-287#5edb85ef; brain/teaport_brain/login_apply.py:342-378,401-419#f0dd833c -->
+<!-- source: brain/teaport_brain/login_apply.py:26-38#47ab3ecd; brain/teaport_brain/login_apply.py:199-220#84310eeb; brain/teaport_brain/login_apply.py:243-258,280-291#5edb85ef; brain/teaport_brain/login_apply.py:346-382,410-428#f0dd833c -->
 
 After the login exists, the settings can change its password, and only with the current
 one, as `passwd` asks of the account itself: the run user must not be able to choose the
 password that has `sudo`. The helper checks the current password itself, as `root`,
 against the account's entry in `/etc/shadow`. A wrong one takes 3 seconds, and the
-helper takes one create or change at a time, so passwords can't be tried quickly. A
+helper takes one create or change at a time, so the settings can't be used to try
+passwords quickly. A
 locked account stays locked: the helper refuses to change its password. There is no
 reset for a forgotten password.
 
-<!-- source: brain/teaport_brain/login_apply.py:16-23#fab64b81; brain/teaport_brain/login_apply.py:379-398#f0453a50; brain/teaport_brain/login_apply.py:464-465#f0abf2ea -->
+<!-- source: brain/teaport_brain/login_apply.py:16-25#55979e7b; brain/teaport_brain/login_apply.py:383-407#f34e5f0d; brain/teaport_brain/login_apply.py:473-474#f0abf2ea -->
 
 The helper finishes what it starts. It blocks every signal it can, and it runs the
 create in a process of its own session, apart from the one that `sudo` started. `sudo`
@@ -102,7 +103,7 @@ stop it partway. The next create usually finishes what it left, when that is pla
 leftover; see [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login)
 for when it doesn't. The helper leaves no core dump that could hold the password.
 
-<!-- source: brain/teaport_brain/login_apply.py:60-72#e5e125ca; brain/teaport_brain/login_apply.py:473-508#57ad4d30; brain/teaport_brain/login_apply.py:447-452#e61abdcf; brain/teaport_brain/login_apply.py:519-522#701bd93e -->
+<!-- source: brain/teaport_brain/login_apply.py:62-74#e5e125ca; brain/teaport_brain/login_apply.py:482-517#57ad4d30; brain/teaport_brain/login_apply.py:456-461#e61abdcf; brain/teaport_brain/login_apply.py:528-531#701bd93e -->
 
 The password goes from the setup page or the settings to the helper, and from the
 helper to `chpasswd` on standard input. It is never written to a log, the journal,
@@ -113,7 +114,7 @@ logging and doesn't accept the tag, so the rule leaves it out there. On its way 
 that prints variables. A password is at
 least 12 characters and at most 256 bytes, without control or invisible characters.
 
-<!-- source: brain/teaport_brain/login_apply.py:51-58#62da1c37; brain/teaport_brain/owner_login.py:7-14#c2bc1e2d; brain/teaport_brain/root_helper.py:16-38#8e6425a9; packaging/deb/sudoers-sync:89-101#b51d41a8; brain/teaport_brain/login_apply.py:104-108#831554ec; brain/teaport_brain/login_apply.py:158-169#020cf4bc -->
+<!-- source: brain/teaport_brain/login_apply.py:53-60#62da1c37; brain/teaport_brain/owner_login.py:7-14#c2bc1e2d; brain/teaport_brain/root_helper.py:16-38#8e6425a9; packaging/deb/sudoers-sync:89-101#b51d41a8; brain/teaport_brain/login_apply.py:106-110#831554ec; brain/teaport_brain/login_apply.py:161-172#020cf4bc -->
 
 The setup page's form can create the administrator account, so the page answers only
 under its own names: the setup network's address and its `.local` name. A request for
@@ -175,7 +176,7 @@ step in the settings until the owner creates the login. The marker limits the wi
 whose owner has no login yet; it doesn't prevent it. See
 [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login).
 
-<!-- source: brain/teaport_brain/login_apply.py:42-49#01fb9b96; brain/teaport_brain/wifi_setup.py:37-51#de9e3f82 -->
+<!-- source: brain/teaport_brain/login_apply.py:44-51#01fb9b96; brain/teaport_brain/wifi_setup.py:37-51#de9e3f82 -->
 
 ## The brain's port
 

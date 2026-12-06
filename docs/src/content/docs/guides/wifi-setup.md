@@ -84,7 +84,7 @@ ssh teaport@DEVICE_NAME.local
 
 Replace `DEVICE_NAME` with the device's name, for example `teaport`. `sudo` asks for the same password.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:713-771#aa3523c5; brain/teaport_brain/wifi_setup.py:793-804#c77b64d7; brain/teaport_brain/login_apply.py:95-98,107-108#1dd88d3a; brain/teaport_brain/login_apply.py:158-169#020cf4bc; brain/teaport_brain/login_apply.py:292-296#57a7a7ce -->
+<!-- source: brain/teaport_brain/wifi_setup.py:713-771#aa3523c5; brain/teaport_brain/wifi_setup.py:793-804#c77b64d7; brain/teaport_brain/login_apply.py:97-100,109-110#1dd88d3a; brain/teaport_brain/login_apply.py:161-172#020cf4bc; brain/teaport_brain/login_apply.py:296-300#57a7a7ce -->
 
 If the device can't create the login, it doesn't start the join: the setup page comes back with the reason at the top, and the device stays in setup mode. Type your Wi-Fi password and both login passwords again:
 
@@ -92,7 +92,7 @@ If the device can't create the login, it doesn't start the join: the setup page 
 - If the page says that the device already has a login: the step goes away. Tap **Connect** again for the Wi-Fi alone. If you didn't create that login, see [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login).
 - If the page says that it couldn't create your login and that you can connect now: try again, or leave the login fields empty and tap **Connect**, and create the login later in the settings. The next try usually finishes one that stopped partway. If the device then says that it already has a login, or the step doesn't come back, see [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login).
 
-<!-- source: brain/teaport_brain/wifi_setup.py:713-771#aa3523c5; brain/teaport_brain/owner_login.py:60-77#622d193b; brain/teaport_brain/login_apply.py:24-36#47ab3ecd -->
+<!-- source: brain/teaport_brain/wifi_setup.py:713-771#aa3523c5; brain/teaport_brain/owner_login.py:60-77#622d193b; brain/teaport_brain/login_apply.py:26-38#47ab3ecd -->
 
 ## Connect your AI account
 
