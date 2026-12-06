@@ -204,7 +204,7 @@ Only root writes the engine license key and its link secret, through `license_ke
 - It runs the engine's checks as the user that runs the engine, with that user's groups. The values in `engine.env`, which the run user's configuration page can change, reach only the engine itself, as its environment: no process that runs as root has them in its environment, and no process has them on its command line, which any user can read. `teaport status` and `teaport doctor` run the engine the same way.
 - `teaport-license-renew.service` runs it with the rest of the system read-only, except `/etc/teaport` and `/var/lib/teaport`, with home folders hidden, a private `/tmp`, and no way to gain privileges.
 
-<!-- source: brain/teaport_brain/license_key.py:20-45#dbecb607; brain/teaport_brain/license_key.py:357-442#54484ecf; brain/teaport_brain/license_key.py:219-240#09bd9b08; cli/teaport:315-344#4675915b; packaging/deb/teaport-license-renew.service:21-29#a98de37a -->
+<!-- source: brain/teaport_brain/license_key.py:20-45#dbecb607; brain/teaport_brain/license_key.py:357-442#54484ecf; brain/teaport_brain/license_key.py:219-240#09bd9b08; cli/teaport:317-346#4675915b; packaging/deb/teaport-license-renew.service:21-29#a98de37a -->
 
 ## The known window
 
@@ -251,7 +251,7 @@ network the device is on. So a machine on your network that sends its traffic fo
 guards everything there. `/health`, which takes no token, answers the device itself
 only.
 
-<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:3693-3706#623ec6d0; brain/teaport_brain/gateway_server.py:760-771#bdb551ba -->
+<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:3918-3931#623ec6d0; brain/teaport_brain/gateway_server.py:760-771#bdb551ba -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
@@ -260,7 +260,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:976-992#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:144-152#d93fcafe; install.sh:2626-2650#652b20c3; install.sh:2681#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4191-4194#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:144-152#d93fcafe; install.sh:2643-2667#eaaff6ad; install.sh:2698#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4209-4212#6238ca85 -->
 
 ## Related
 
