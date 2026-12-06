@@ -277,6 +277,23 @@ read_env_file() {
   else sudo cat "$1"; fi
 }
 
+# The value key $2 has in env-file text $1, as systemd's EnvironmentFile= and the brain
+# read it: the last assignment wins, and surrounding blanks and one pair of matching
+# quotes are dropped. So GATEWAY_TOKEN="" or ' ' reads as no token, which is how the
+# brain reads it (#477). Parsed in-shell, with no `sed | tail` (see resolve_gateway_token).
+# Always returns 0, since it runs inside $( ) under set -e; prints nothing when the key
+# is unset.
+env_value() {
+  local line v=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in "$2"=*) v="${line#"$2"=}" ;; esac
+  done <<<"$1"
+  v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+  case "$v" in \"*\"|\'*\') [ "${#v}" -lt 2 ] || v="${v:1:${#v}-2}" ;; esac
+  v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+  printf '%s' "$v"
+}
+
 # --- one run at a time ---------------------------------------------------------
 # Two runs at once trample each other: a full run's phase_engine stages and swaps the same
 # engine files an --only engine run has staged (#158), and either can be half way through
@@ -1592,9 +1609,9 @@ wait_for_idle() {
   [ "$WAIT_IDLE_SECS" -gt 0 ] && [ "$DRY_RUN" != 1 ] || return 0
   local envtxt port token body code live said=0 deadline=$((SECONDS + WAIT_IDLE_SECS))
   envtxt="$(read_env_file "$ETC/brain.env" --lenient)"
-  port="$(sed -n 's/^BRAIN_PORT=//p' <<<"$envtxt" | tail -1)"; port="${port//[\"\']/}"; port="${port:-$BRAIN_PORT}"
+  port="$(env_value "$envtxt" BRAIN_PORT)"; port="${port:-$BRAIN_PORT}"
   case "$port" in ''|*[!0-9]*) port="$BRAIN_PORT" ;; esac   # a port, never a host to send the token to
-  token="$(sed -n 's/^GATEWAY_TOKEN=//p' <<<"$envtxt" | tail -1)"; token="${token//[\"\' ]/}"
+  token="$(env_value "$envtxt" GATEWAY_TOKEN)"
   body="$(mktemp)"
   while :; do
     # The token on curl's stdin (-K -), not its command line, where every user can read it.
@@ -1636,7 +1653,7 @@ wait_for_idle() {
 engine_verify() {
   local port envtxt id now st i up=0 line sel
   envtxt="$(read_env_file "$ETC/engine.env" --lenient)"
-  port="$(sed -n 's/^ENGINE_PORT=//p' <<<"$envtxt" | tail -1)"; port="${port//[\"\']/}"; port="${port:-$ENGINE_PORT}"
+  port="$(env_value "$envtxt" ENGINE_PORT)"; port="${port:-$ENGINE_PORT}"
   id="$(systemctl show -p InvocationID --value teaport-engine.service 2>/dev/null || true)"
   # Up to three minutes: the load takes about one, longer from a cold page cache, and
   # rolling back an engine that was only slow would cost another load.
@@ -1895,7 +1912,7 @@ brain_verify() {
   # healthy brain, so it is read privileged when the plain read fails.
   local envtxt=""
   envtxt="$(read_env_file "$ETC/brain.env" --lenient)"
-  port="$(sed -n 's/^BRAIN_PORT=//p' <<<"$envtxt" | tail -1)"; port="${port//[\"\']/}"; port="${port:-$BRAIN_PORT}"
+  port="$(env_value "$envtxt" BRAIN_PORT)"; port="${port:-$BRAIN_PORT}"
   if contains teaport-brain.service "$*"; then
     local deadline=$((SECONDS + 90))
     while [ "$SECONDS" -lt "$deadline" ]; do
@@ -2637,12 +2654,12 @@ resolve_gateway_token() {
   # 2026-08-12). Read privileged when the plain read fails (read_env_file), and parse
   # in-shell: `sed | head` also risks SIGPIPE killing sed under pipefail, which is the same
   # class of bug.
+  # A token that is empty once read as the brain reads it (GATEWAY_TOKEN="", '' or blanks)
+  # is none. Reused, it went into the plugin's and the bridge's configs while the brain
+  # refused to start without one, and the installer's restart of the brain then failed
+  # (#477). A new one is minted instead, and write_env puts it in brain.env.
   if [ -f "$ETC/brain.env" ]; then
-    local envtxt="" line
-    envtxt="$(read_env_file "$ETC/brain.env" --lenient)"
-    while IFS= read -r line || [ -n "$line" ]; do
-      case "$line" in GATEWAY_TOKEN=*) GATEWAY_TOKEN="${line#GATEWAY_TOKEN=}"; break ;; esac
-    done <<<"$envtxt"
+    GATEWAY_TOKEN="$(env_value "$(read_env_file "$ETC/brain.env" --lenient)" GATEWAY_TOKEN)"
   fi
   [ -n "$GATEWAY_TOKEN" ] && return 0
   GATEWAY_TOKEN="$( (head -c18 /dev/urandom 2>/dev/null || echo "teaport-$$") | od -An -tx1 | tr -d ' \n')"
@@ -3639,8 +3656,9 @@ resolve_frontdoor() {
     fi
   fi
   if [ -z "${TEAPORT_HOST:-}" ]; then
-    local had; had="$(read_env_file "$ETC/brain.env" --lenient | grep -E '^TEAPORT_FRONTDOOR_HOST=' | tail -1 || true)"
-    had="$(printf '%s' "${had#*=}" | tr 'A-Z' 'a-z')"   # lowercased like TEAPORT_HOST above
+    # Read as systemd and the brain read it: the factory writes the value single-quoted.
+    local had; had="$(env_value "$(read_env_file "$ETC/brain.env" --lenient)" TEAPORT_FRONTDOOR_HOST)"
+    had="$(printf '%s' "$had" | tr 'A-Z' 'a-z')"   # lowercased like TEAPORT_HOST above
     if [ -n "$had" ] && ! host_name_ok "$had"; then
       warn "ignoring TEAPORT_FRONTDOOR_HOST in $ETC/brain.env: not a host name ($(printf '%q' "$had"))"
       had=""

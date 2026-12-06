@@ -41,6 +41,7 @@ from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket
+from fastapi.responses import JSONResponse
 from loguru import logger
 from starlette.websockets import WebSocketState
 
@@ -729,9 +730,7 @@ app.add_middleware(settings_access.SettingsGuard)  # /settings only via the Sett
 app.include_router(pairing.router)
 
 
-@app.get("/health")
-@app.get("/settings/health")  # the page asks it, on the front door too
-async def health():
+def health_body() -> dict:
     # "sip": the SIP front-end's state (sip_server.status): off, waiting for a gateway,
     # or connected to one. `teaport sip status` and `teaport doctor` read it.
     # "tts_pacing": TTS_PACING as set and as run, which differ when the value is not a
@@ -756,6 +755,29 @@ async def health():
             "tts_pacing": pacing_status(), "answers": answers_status(),
             "credit": credit.MONITOR.status(), "update": updates.MONITOR.status(),
             "agent_key": ai_account.agent_key_status()}
+
+
+@app.get("/health")
+async def health(request: Request):
+    """For the box itself, with no token: the CLI, the installer and the config page at
+    /config ask it over 127.0.0.1. Anyone else gets a 403, as at /config
+    (settings_access.on_box): on NemoClaw the port also listens on the docker bridge,
+    which a LAN machine that routes 172.18.0.1 via the box reaches, and this names the
+    key's credit, the agent's key state and the update channel. Elsewhere it is
+    /settings/health, behind the owner's login."""
+    if not settings_access.on_box(request):
+        return JSONResponse({"detail": "/health answers the box itself only; from another "
+                             "device it is /settings/health, behind Settings"}, status_code=403)
+    return health_body()
+
+
+@app.get("/settings/health")
+async def settings_health(request: Request):
+    """The same, for the page on the front door, which the LAN reaches: only with the
+    owner's Settings session or the operator's token, as every other /settings route.
+    It names the key's credit, the agent's key state and the update channel."""
+    config_ui._authorize(request)
+    return health_body()
 
 
 # "Connect your OpenRouter account" (openrouter_connect.py, #282): its start and code
@@ -910,20 +932,30 @@ def redact_tokens_in_uvicorn_logs() -> None:
 
 def listen_addresses(text: str | None) -> list[str]:
     """BRAIN_LISTEN's (or --host's) addresses: IP literals, comma- or space-separated,
-    each once. A name is refused: it would be resolved once, at start, to whatever it
-    said then. ValueError says what is wrong."""
-    addrs = list(dict.fromkeys(a for a in re.split(r"[\s,]+", text or "") if a))
-    if not addrs:
-        raise ValueError("no address to listen on")
-    for a in addrs:
+    each once (by value: ::1 and 0::1 are one). A name is refused: it would be resolved
+    once, at start, to whatever it said then. So are addresses that could never all bind,
+    here rather than in a restart loop: a wildcard (0.0.0.0, ::) beside another address of
+    its family takes the port there first. ValueError says what is wrong."""
+    ips: dict[ipaddress.IPv4Address | ipaddress.IPv6Address, str] = {}
+    for a in re.split(r"[\s,]+", text or ""):
+        if not a:
+            continue
         try:
             ip = ipaddress.ip_address(a)
         except ValueError:
             raise ValueError(f"{a!r} is not an IP address") from None
-        # bound IPv6-only, these two never bind: refused here, not in a restart loop
+        # bound IPv6-only, these two never bind
         if ip.version == 6 and (ip.scope_id or ip.ipv4_mapped):
             raise ValueError(f"{a!r}: an IPv6 scoped or IPv4-mapped address; give it plainly")
-    return addrs
+        ips.setdefault(ip, a)
+    if not ips:
+        raise ValueError("no address to listen on")
+    for ip, a in ips.items():
+        if ip.is_unspecified and (other := next((b for o, b in ips.items()
+                                                 if o.version == ip.version and o != ip), None)):
+            raise ValueError(f"{a!r} is every address already, so {other!r} beside it "
+                             "would not bind: give one or the other")
+    return list(ips.values())
 
 
 def listen_sockets(addrs: list[str], port: int) -> list[socket.socket]:

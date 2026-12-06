@@ -151,14 +151,15 @@ def _setup(host=HOST, port=PORT):
 
 
 def _client(proto="https", origin=ORIGIN, cookie=None, lang=None, port=PORT, fetch_site=None,
-            host=HOST):
+            host=HOST, app=None):
     """Through the Settings site as Caddy is one: a loopback peer saying https, with the
-    browser's Host (the Settings port) passed on."""
-    app = FastAPI()
-    app.include_router(config_ui.router)
-    app.include_router(config_ui.router, prefix="/settings")
-    app.include_router(settings_access.router)
-    app.add_middleware(settings_access.SettingsGuard)
+    browser's Host (the Settings port) passed on. `app`: the brain's own, for its routes."""
+    if app is None:
+        app = FastAPI()
+        app.include_router(config_ui.router)
+        app.include_router(config_ui.router, prefix="/settings")
+        app.include_router(settings_access.router)
+        app.add_middleware(settings_access.SettingsGuard)
     headers = {"X-Forwarded-Proto": proto} if proto else {}
     headers["Host"] = f"{host}:{port}" if port != 443 else host
     if fetch_site:
@@ -696,6 +697,46 @@ def test_the_brains_own_port_serves_nothing_under_settings():
             assert r.status_code == 200 and "<html" in r.text.lower()
             assert r.headers["x-frame-options"] == "DENY"
             assert (await site.get("/settings/api/config")).status_code == 401
+    asyncio.run(run())
+
+
+def test_the_health_answer_on_the_front_door_wants_a_login():
+    """/settings/health names the key's credit, the agent's key state and the update
+    channel, and the front door is on the LAN: it wants the owner's Settings session or
+    the operator's token, as /settings/api/config does. /health on the brain's own port,
+    which listens on the box alone (#477), stays open for the CLI and the installer."""
+    async def run():
+        _setup()
+        app = gateway_server.app
+        async with _client(app=app) as c:
+            r = await c.get("/settings/health")
+            assert r.status_code == 401 and "credit" not in r.text, r.text
+            screen = Screen()
+            await Voice(screen)._heard("open my settings")
+            session = await _signed_in(c, _code_of(screen))
+        async with _client(app=app, cookie=session) as c:
+            r = await c.get("/settings/health")
+            assert r.status_code == 200 and r.json()["ok"] and "credit" in r.json()
+        async with _client(app=app) as c:
+            r = await c.get("/settings/health", headers={"authorization": f"Bearer {TOKEN}"})
+            assert r.status_code == 200 and r.json()["ok"]
+            r = await c.get("/settings/health", headers={"authorization": "Bearer wrong"})
+            assert r.status_code == 401
+        box = httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 40000)),
+                                base_url="http://127.0.0.1:7861")
+        async with box:
+            r = await box.get("/health")
+            assert r.status_code == 200 and r.json()["ok"]
+        # Anyone else: on NemoClaw the port is on the docker bridge too, which a LAN
+        # machine routing 172.18.0.1 via the box reaches; a proxied request is no peer here.
+        for peer, headers in (("172.18.0.2", {}), ("192.168.1.50", {}),
+                              ("127.0.0.1", {"X-Forwarded-For": "192.168.1.50"}),
+                              ("127.0.0.1", {"Host": "rebound.example"})):
+            other = httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=(peer, 40000)),
+                                      base_url="http://127.0.0.1:7861", headers=headers)
+            async with other:
+                r = await other.get("/health")
+                assert r.status_code == 403 and "credit" not in r.text, (peer, headers, r.text)
     asyncio.run(run())
 
 

@@ -114,17 +114,17 @@ def test_the_gateway_token_is_reused_from_a_root_only_brain_env():
     tmp = tempdir("teaport-env-")
     _env_file(tmp, "BRAIN_PORT=1\nGATEWAY_TOKEN=keepme\n", readable=False)
     script = f'ETC="{tmp}"; resolve_gateway_token; echo "TOKEN $GATEWAY_TOKEN"'
-    rc, out = _run(tmp, script, ["read_env_file", "resolve_gateway_token"])
+    rc, out = _run(tmp, script, ["read_env_file", "env_value", "resolve_gateway_token"])
     assert rc == 0 and "TOKEN keepme" in out, out
     # sudo refused: a fresh token, not an installer that dies with no message.
-    rc, out = _run(tmp, script, ["read_env_file", "resolve_gateway_token"], {"SUDO_REFUSED": "1"})
+    rc, out = _run(tmp, script, ["read_env_file", "env_value", "resolve_gateway_token"], {"SUDO_REFUSED": "1"})
     assert rc == 0 and "TOKEN " in out and "TOKEN keepme" not in out, out
 
 
 def test_no_brain_env_mints_a_token_without_asking_sudo():
     tmp = tempdir("teaport-env-")
     rc, out = _run(tmp, f'ETC="{tmp}"; resolve_gateway_token; echo "TOKEN $GATEWAY_TOKEN"',
-                   ["read_env_file", "resolve_gateway_token"])
+                   ["read_env_file", "env_value", "resolve_gateway_token"])
     tok = out.split("TOKEN ", 1)[1].strip()
     assert rc == 0 and len(tok) == 36, out
     assert _sudo_calls(tmp) == []
@@ -175,10 +175,10 @@ def test_brain_verify_polls_the_port_from_a_root_only_brain_env():
     tmp = tempdir("teaport-env-")
     _env_file(tmp, 'BRAIN_PORT="9123"\n', readable=False)
     script = f'{BRAIN_VERIFY_STUBS}ETC="{tmp}"; brain_verify teaport-brain.service; echo VERIFIED'
-    rc, out = _run(tmp, script, ["read_env_file", "brain_verify"])
+    rc, out = _run(tmp, script, ["read_env_file", "env_value", "brain_verify"])
     assert rc == 0 and "CURL http://127.0.0.1:9123/health" in out and "VERIFIED" in out, out
     # sudo refused: the default port, and still no failure from the read itself.
-    rc, out = _run(tmp, script, ["read_env_file", "brain_verify"], {"SUDO_REFUSED": "1"})
+    rc, out = _run(tmp, script, ["read_env_file", "env_value", "brain_verify"], {"SUDO_REFUSED": "1"})
     assert rc == 0 and "CURL http://127.0.0.1:7861/health" in out, out
 
 

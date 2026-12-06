@@ -241,11 +241,17 @@ whose owner has no login yet; it doesn't prevent it. See
 The brain listens on port 7861 (`BRAIN_PORT`). Every program that talks to it runs on the
 device: the room microphone, the agent's plugin, the front door, the Discord bridge, and
 `teaport`. So the brain listens only on the device itself, `127.0.0.1`
-(`BRAIN_LISTEN`). With NemoClaw, the installer adds the docker bridge's address,
-`172.18.0.1`, which the agent's sandbox reaches the brain on. Other devices on your
-network can't connect to the port. Phones reach the device through its front door.
+(`BRAIN_LISTEN`), and other devices on your network can't connect to the port. Phones
+reach the device through its front door.
 
-<!-- source: brain/teaport_brain/gateway_server.py:90-93#6e7903d1; install.sh:3900-3913#623ec6d0 -->
+With NemoClaw, the installer adds the docker bridge's address, `172.18.0.1`, which the
+agent's sandbox reaches the brain on. Linux answers on an address of the device from any
+network the device is on. So a machine on your network that sends its traffic for
+`172.18.0.1` to the device reaches the port on that address. The gateway token still
+guards everything there. `/health`, which takes no token, answers the device itself
+only.
+
+<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:3693-3706#623ec6d0; brain/teaport_brain/gateway_server.py:760-771#bdb551ba -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the

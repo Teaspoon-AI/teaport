@@ -7,7 +7,9 @@
 //   talk.realtime.mode      = "realtime"
 //   talk.realtime.transport = "gateway-relay"
 //   talk.realtime.brain     = "agent-consult"  // optional, the default; see below. Never "none"
-//   talk.realtime.providers.teaport.url = "ws://<pipecat-host>:7861/talk"
+//   talk.realtime.providers.teaport.url = "ws://127.0.0.1:7861/talk"  // the brain listens
+//     on the device alone (BRAIN_LISTEN); NemoClaw's sandbox uses ws://172.18.0.1:7861/talk
+//   talk.realtime.providers.teaport.token = "<GATEWAY_TOKEN>"  // the brain admits no one without it
 //   talk.realtime.providers.teaport.assistantTranscripts = "auto"  // optional; see below
 //
 // assistantTranscripts is how assistant captions reach the Talk view: "delta" (each

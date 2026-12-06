@@ -208,7 +208,8 @@ also needs up to a minute before the engine port listens.
 
 ## The brain does not start without its token
 
-**Cause** `/etc/teaport/brain.env` has no `GATEWAY_TOKEN`. The brain refuses to start
+**Cause** `/etc/teaport/brain.env` has no `GATEWAY_TOKEN`, or an empty one such as
+`GATEWAY_TOKEN=""`. The brain refuses to start
 without it, and systemd does not restart it. `teaport doctor` shows
 `GATEWAY_TOKEN unset` and `teaport-brain refused to start`. The device doesn't answer in
 the room, in Talk, or on phone calls. Every installer run writes a token, so the line was
