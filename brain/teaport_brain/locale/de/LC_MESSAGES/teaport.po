@@ -861,3 +861,51 @@ msgstr "Teaport konnte deine Anmeldung nicht erstellen. Versuch es noch einmal."
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport konnte deine Anmeldung nicht erstellen. Du kannst dich jetzt verbinden und die Anmeldung später in den Einstellungen erstellen."
 
+# The owner's login (#508): the Settings card that changes its password, and the setup page's save line.
+msgid "Your login"
+msgstr "Deine Anmeldung"
+
+msgid "You sign in to Teaport from a computer as {username}, and use the same password for admin commands. To change it, type your current password and a new one."
+msgstr "Du meldest dich an einem Computer als {username} bei Teaport an und nutzt dasselbe Passwort für Admin-Befehle. Um es zu ändern, gib dein aktuelles Passwort und ein neues ein."
+
+msgid "Username"
+msgstr "Benutzername"
+
+msgid "Current password"
+msgstr "Aktuelles Passwort"
+
+msgid "New password"
+msgstr "Neues Passwort"
+
+msgid "Type the new password again"
+msgstr "Gib das neue Passwort noch einmal ein"
+
+msgid "Change password"
+msgstr "Passwort ändern"
+
+msgid "Changing your password…"
+msgstr "Dein Passwort wird geändert…"
+
+msgid "Your password is changed. Sign in as {username} with the new one."
+msgstr "Dein Passwort ist geändert. Melde dich als {username} mit dem neuen an."
+
+msgid "The two new passwords don't match."
+msgstr "Die beiden neuen Passwörter stimmen nicht überein."
+
+msgid "That isn't your current password."
+msgstr "Das ist nicht dein aktuelles Passwort."
+
+msgid "This Teaport has no login to change."
+msgstr "Dieser Teaport hat keine Anmeldung, die sich ändern lässt."
+
+msgid "Your login is being changed somewhere else. Try again in a moment."
+msgstr "Deine Anmeldung wird gerade an anderer Stelle geändert. Versuch es gleich noch einmal."
+
+msgid "Teaport couldn't change your password."
+msgstr "Teaport konnte dein Passwort nicht ändern."
+
+msgid "Teaport couldn't change your password. Try again."
+msgstr "Teaport konnte dein Passwort nicht ändern. Versuch es noch einmal."
+
+msgid "Save this password now: write it down, or keep it in a password manager. A password your phone suggests on this page may not be saved."
+msgstr "Speichere dieses Passwort jetzt: Schreib es auf oder bewahre es in einem Passwort-Manager auf. Ein Passwort, das dein Handy auf dieser Seite vorschlägt, wird vielleicht nicht gespeichert."
