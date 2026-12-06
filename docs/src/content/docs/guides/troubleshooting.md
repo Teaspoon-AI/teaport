@@ -877,6 +877,17 @@ software that was compromised before you typed your password could also have rea
   [Install teaport](/getting-started/installation/) describe, or ask the seller of the
   device to do it.
 
+### You forgot the login's password
+
+**Cause** The **Your login** card in the settings changes the password only when you type the current one, so that nobody who reaches the settings can take over the login. The device has no reset for a forgotten password.
+
+<!-- source: brain/teaport_brain/login_apply.py:384-405#7ddc2ad9 -->
+
+**Fix**
+
+- If you saved the password in a password manager, look for it under the device's name, for example `teaport.local`, or under the username `teaport`.
+- On a Teaspoon AI device, ask the seller of the device.
+
 ### Sign in at the device itself
 
 **Cause** The device is not on your network, or SSH does not answer, so you can't reach

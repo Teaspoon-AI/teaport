@@ -374,18 +374,28 @@ def render_account(t: i18n.T) -> str:
 def render_login(t: i18n.T, required: bool = True) -> str:
     """The "Create your login" step (#421): the password for the box's admin account,
     typed twice. Required (the module comment says why) unless a create failed for the
-    system's reason in this run (`required` False: it can be left empty)."""
+    system's reason in this run (`required` False: it can be left empty).
+    The username, read-only, is there for a password manager (it saves the password as
+    the `teaport` login, not as the Wi-Fi's). A phone's setup window may suggest a
+    password and save it nowhere (#508), so the step can show what was typed and asks the
+    owner to save it. The field carries no name: the username is not part of the form."""
     def say(key):
         return html.escape(owner_login.say(t, owner_login.TEXT[key]))
     field = ('<input type="password" id="{id}" name="{id}" autocomplete="new-password" '
              'autocapitalize="none" spellcheck="false"'
              + (f' required minlength="{owner_login.MIN_PASSWORD}">' if required else '>'))
+    show = ("login_password.type=login_again.type=this.checked?'text':'password'")
     return (f'<div class="login"><h2>{say("title")}</h2><p>{say("intro")}</p>'
+            f'<label class="f" for="login_username">{say("username")}</label>'
+            f'<input type="text" id="login_username" value="{html.escape(owner_login.USERNAME, quote=True)}" '
+            'autocomplete="username" readonly>'
             f'<label class="f" for="login_password">{say("password")}</label>'
             + field.format(id="login_password")
             + f'<label class="f" for="login_again">{say("again")}</label>'
             + field.format(id="login_again")
-            + f'<p class="hint">{say("rule")}</p></div>')
+            + f'<label class="show"><input type="checkbox" onclick="{show}"> '
+            f'{html.escape(t._("Show password"))}</label>'
+            + f'<p class="hint">{say("rule")}</p><p class="save">{say("save")}</p></div>')
 
 
 def render_eula(t: i18n.T, doc: dict | None, accepted: dict | None = None) -> str:

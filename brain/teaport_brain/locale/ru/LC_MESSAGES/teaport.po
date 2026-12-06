@@ -869,6 +869,54 @@ msgstr "Teaport не удалось создать учётную запись. 
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "Teaport не удалось создать учётную запись. Можно подключиться сейчас и создать её позже в Настройках."
 
+# The owner's login (#508): the Settings card that changes its password, and the setup page's save line.
+msgid "Your login"
+msgstr "Ваша учётная запись"
+
+msgid "You sign in to Teaport from a computer as {username}, and use the same password for admin commands. To change it, type your current password and a new one."
+msgstr "Вы входите в Teaport с компьютера как {username} и используете тот же пароль для команд администратора. Чтобы сменить его, введите текущий пароль и новый."
+
+msgid "Username"
+msgstr "Имя пользователя"
+
+msgid "Current password"
+msgstr "Текущий пароль"
+
+msgid "New password"
+msgstr "Новый пароль"
+
+msgid "Type the new password again"
+msgstr "Введите новый пароль ещё раз"
+
+msgid "Change password"
+msgstr "Сменить пароль"
+
+msgid "Changing your password…"
+msgstr "Меняем пароль…"
+
+msgid "Your password is changed. Sign in as {username} with the new one."
+msgstr "Пароль изменён. Входите как {username} с новым паролем."
+
+msgid "The two new passwords don't match."
+msgstr "Новые пароли не совпадают."
+
+msgid "That isn't your current password."
+msgstr "Это не ваш текущий пароль."
+
+msgid "This Teaport has no login to change."
+msgstr "На этом Teaport нет учётной записи, пароль которой можно сменить."
+
+msgid "Your login is being changed somewhere else. Try again in a moment."
+msgstr "Учётную запись сейчас меняют в другом месте. Попробуйте ещё раз чуть позже."
+
+msgid "Teaport couldn't change your password."
+msgstr "Teaport не удалось сменить пароль."
+
+msgid "Teaport couldn't change your password. Try again."
+msgstr "Teaport не удалось сменить пароль. Попробуйте ещё раз."
+
+msgid "Save this password now: write it down, or keep it in a password manager. A password your phone suggests on this page may not be saved."
+msgstr "Сохраните этот пароль сейчас: запишите его или сохраните в менеджере паролей. Пароль, который телефон предлагает на этой странице, может нигде не сохраниться."
 # The owner's license (#465): the setup page's step and the Settings card (owner_license.py).
 msgid "Read the license"
 msgstr "Прочитайте лицензию"

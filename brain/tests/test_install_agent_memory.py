@@ -277,7 +277,7 @@ def _agent(state, fail="", start_then_fail=False, extra_env=""):
               'cap_openclaw_heap() { return 1; }\nas_user() { "$@"; }\ncontains() { case "$2" in *"$1"*) return 0;; esac; return 1; }\n')
     script = ("set -euo pipefail\nDRY_RUN=0\n" + _helpers()
               + "".join(ln + "\n" for ln in INSTALL.read_text().splitlines() if ln.startswith("run()  "))
-              + _fn("agent_openclaw") + stubs
+              + _fn("agent_openclaw") + _fn("llm_is_openrouter") + stubs
               + f'OPENCLAW="{oc}" BRAIN_PORT=7861 GATEWAY_PORT=18789 FRONTDOOR_HOST=x.local '
               + f'PLUGIN_NPM_SPEC=p RUN_USER=u RUN_HOME="{t}" SECRETS="{t}/s" OPENCLAW_HEAP_MIB=1536 '
               + 'AGENT_MODEL=deepseek/deepseek-v4.1-flash '

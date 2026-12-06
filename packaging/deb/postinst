@@ -94,9 +94,19 @@ fi
 # NemoClaw device (its teaport-sandbox-recover unit) set up before that has no such line,
 # and its sandbox reaches the brain over the docker bridge, 172.18.0.1: seeded here before
 # the restart, as install.sh does (brain_listen_seed), so a plain apt install keeps it. A
-# line already there stays.
-env=/etc/teaport/brain.env
-if [ -f "$env" ] && ! grep -q '^BRAIN_LISTEN=' "$env" \
+# line already there with a value stays. What counts is the last assignment, as for
+# systemd and the brain; empty, or only blanks and quotes (BRAIN_LISTEN="", a hand edit),
+# is none, and the line added after it wins.
+# brain.env is the file the brain's unit reads (install.sh renders it from TEAPORT_ETC,
+# not always /etc/teaport, #492): "<path> (ignore_errors=no)", the first word. No unit
+# loaded, no path: nothing to seed.
+env="$(systemctl show -p EnvironmentFiles --value teaport-brain.service 2>/dev/null | head -n 1)"
+env="${env%% *}"
+listen=""
+if [ -n "$env" ] && [ -f "$env" ]; then
+  listen="$(sed -n 's/^BRAIN_LISTEN=//p' "$env" | tail -n 1 | tr -d " \t\"'")"
+fi
+if [ -n "$env" ] && [ -f "$env" ] && [ -z "$listen" ] \
     && systemctl cat teaport-sandbox-recover.service >/dev/null 2>&1; then
   if [ -s "$env" ] && [ -n "$(tail -c1 "$env")" ]; then echo >> "$env"; fi
   echo "BRAIN_LISTEN=127.0.0.1,172.18.0.1" >> "$env"

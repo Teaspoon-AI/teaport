@@ -5,7 +5,11 @@
 # BRAIN_PORT) come from @ETC@/brain.env, the card and channel from @ETC@/local-audio.env.
 # Laid down INERT (ConditionPathExists on local-audio.env): `systemctl enable --now` it
 # once the env file exists. /talk holds one session, so this evicts a dashboard Talk
-# session and vice versa. Needs alsa-utils (arecord/aplay) and @USER@ in the audio group.
+# session and vice versa. Needs alsa-utils (arecord/aplay). The sound card is the unit's own
+# (SupplementaryGroups=audio below): @USER@ is NOT in the audio group, on purpose. It is
+# also the agent's user, so a login shell or the agent cannot open the card (#507); to
+# debug audio by hand, run aplay/arecord with sudo or through `systemd-run -p
+# SupplementaryGroups=audio`.
 [Unit]
 Description=teaport local audio bridge (mic array + speaker -> brain /talk)
 # Soft dep only: the bridge redials the brain, so a brain restart must not stop it.

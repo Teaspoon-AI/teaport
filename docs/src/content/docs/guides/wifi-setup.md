@@ -47,15 +47,15 @@ A device with a screen shows, under the title "Setup mode", the setup network's 
 
 Say "repeat" to hear the network's name, the password, and the address read out. A device without a screen reads them out straight away. Some phones open the page on their own after they join the setup network; if yours does not, use the address.
 
-<!-- source: brain/teaport_brain/wifi_voice.py:345-393#92babf91; brain/teaport_brain/wifi_voice.py:1093#d902fb7c; brain/teaport_brain/wifi_setup.py:934-946#5198d7ad; brain/teaport_brain/wifi_setup.py:1083-1100#29d0dfed; brain/teaport_brain/wifi_setup.py:138-140#4b966a03; brain/teaport_brain/wifi_setup.py:22-26#8149162a -->
+<!-- source: brain/teaport_brain/wifi_voice.py:345-393#92babf91; brain/teaport_brain/wifi_voice.py:1093#d902fb7c; brain/teaport_brain/wifi_setup.py:842-854#5198d7ad; brain/teaport_brain/wifi_setup.py:986-1003#29d0dfed; brain/teaport_brain/wifi_setup.py:127-129#4b966a03; brain/teaport_brain/wifi_setup.py:22-26#8149162a -->
 
 If you start setup by voice, the screen shows its words in the language that the device speaks; if you start it another way, in English. After you pick your network on the setup page, the screens that follow are in the page's language. Network names appear as they are written. This depends on fonts for other scripts on the device: a device without them shows the words in English and drops the characters outside ASCII from a network's name, for example "Cafe" for "Café". If that changes the setup network's name and a QR code is on the screen, the screen shows "(scan the code)" in place of the name.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:652-656#ccf7af71; brain/teaport_brain/wifi_setup.py:809#3f54bcf1; brain/teaport_brain/wifi_setup.py:996-1000#14cffbaa; brain/teaport_brain/wifi_setup.py:1092-1101#87626463; brain/teaport_brain/display.py:115-128,147-148#f3e8f797; brain/teaport_brain/wifi_setup.py:142-149#f5be084a; brain/teaport_brain/wifi_voice.py:781-786#cebe7db2 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:599-603#ccf7af71; brain/teaport_brain/wifi_setup.py:744#3f54bcf1; brain/teaport_brain/wifi_setup.py:904-908#14cffbaa; brain/teaport_brain/wifi_setup.py:995-1004#87626463; brain/teaport_brain/display.py:115-128,147-148#f3e8f797; brain/teaport_brain/wifi_setup.py:131-138#f5be084a; brain/teaport_brain/wifi_voice.py:781-786#cebe7db2 -->
 
 The setup network uses WPA2. Its password is the one printed on the paper insert, stored on the device as `WIFI_SETUP_PASSWORD` in `/etc/teaport/wifi-setup.env`. Without that stored password, the device makes a fresh random one for each run: twelve characters in three groups of four, for example `k7mq-x4tn-p9wr`, lowercase letters and digits without look-alikes or sound-alikes (no 0 or o, no 1, l or i, no q). The hyphens are part of the password; type it as the screen shows it. The screen shows it, and the device reads it out, character by character with "dash" between the groups, when it has no screen or you say "repeat". A password for the paper insert should use the same grouped form: `teaport setup-card --new-password` makes one, stores it, and prints what goes on the insert (see [teaport setup-card](/reference/cli/#teaport-setup-card)).
 
-<!-- source: brain/teaport_brain/wifi_setup.py:7-12,126-133#e06919a7; brain/teaport_brain/config_schema.toml:98-101#61c30a35; install.sh:4350-4354#0fa4dad8 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:7-12,115-122#e06919a7; brain/teaport_brain/config_schema.toml:98-101#61c30a35; install.sh:4346-4350#0fa4dad8 -->
 
 ## Accept the license
 
@@ -119,7 +119,10 @@ To create your login on the setup page, follow these steps:
 
 1. Under **Choose a password**, type a password of at least 12 characters. Spaces and letters from any language are fine; invisible or control characters are not. The longest password is 256 bytes: 256 unaccented letters, for example, or 85 Chinese, Japanese, or Korean characters. An accented letter, such as é, takes 2 bytes.
 2. Under **Type it again**, type the same password.
-3. Tap **Connect** with your Wi-Fi choice.
+3. Save the password now: write it down, or keep it in a password manager. To see what you typed, select **Show password** under the login fields. If your phone suggested the password, save it yourself: the window a phone opens for a setup page might not save passwords, and the device can't show the password again later.
+4. Tap **Connect** with your Wi-Fi choice.
+
+<!-- source: brain/teaport_brain/wifi_setup.py:375-386#aac34606; brain/teaport_brain/owner_login.py:48-51#b0c38e9f -->
 
 The device creates the login as soon as you tap **Connect**, before it leaves the setup network, because this needs no internet. The page that says the device is joining your network also says that your login is ready. After the device is online, sign in from a computer on the same network:
 

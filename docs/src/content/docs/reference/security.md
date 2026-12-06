@@ -30,7 +30,7 @@ environment. The `teaport-brain` package installs the helpers, and
 Each helper refuses any request outside that list. A helper that takes a password reads
 it on standard input, never on a command line, where any user could read it.
 
-<!-- source: brain/teaport_brain/login_apply.py:43-45#5955915f; brain/teaport_brain/wifi_apply.py:28-30#b0c60a6e -->
+<!-- source: brain/teaport_brain/login_apply.py:53-55#5955915f; brain/teaport_brain/wifi_apply.py:28-30#b0c60a6e -->
 
 The settings in `/etc/teaport/` are written on the run user's behalf, so no command
 that runs as root takes its environment from them.
@@ -83,8 +83,19 @@ never the run user's own account.
 
 <!-- source: brain/teaport_brain/login_apply.py:16-28#47ab3ecd; brain/teaport_brain/login_apply.py:175-196#84310eeb; brain/teaport_brain/login_apply.py:218-245#5edb85ef; brain/teaport_brain/login_apply.py:302-357#f0dd833c -->
 
-The helper finishes what it starts. It blocks every signal it can, and it runs the
-create in a process of its own session, apart from the one that `sudo` started. `sudo`
+After the login exists, the settings can change its password, and only with the current
+one, as `passwd` asks of the account itself: the run user must not be able to choose the
+password that has `sudo`. The helper checks the current password itself, as `root`,
+against the account's entry in `/etc/shadow`. A wrong one takes 3 seconds, and the
+helper takes one create or change at a time, so the settings can't be used to try
+passwords quickly. A
+locked account stays locked: the helper refuses to change its password. There is no
+reset for a forgotten password.
+
+<!-- source: brain/teaport_brain/login_apply.py:16-25#55979e7b; brain/teaport_brain/login_apply.py:384-408#f34e5f0d; brain/teaport_brain/login_apply.py:474-475#f0abf2ea -->
+
+The helper finishes what it starts. It blocks every signal it can, and it runs a
+create or a change in a process of its own session, apart from the one that `sudo` started. `sudo`
 can end its command, for example when the run user sends `sudo` an alarm signal, and
 then stops the command's whole process group with `SIGKILL`; the create goes on
 regardless, through to removing the marker. The create still belongs to the service
@@ -220,7 +231,7 @@ step in the settings until the owner creates the login. The marker limits the wi
 whose owner has no login yet; it doesn't prevent it. See
 [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login).
 
-<!-- source: brain/teaport_brain/login_apply.py:34-41#01fb9b96; brain/teaport_brain/wifi_setup.py:37-51#de9e3f82 -->
+<!-- source: brain/teaport_brain/login_apply.py:44-51#01fb9b96; brain/teaport_brain/wifi_setup.py:37-51#de9e3f82 -->
 
 ## The brain's port
 
