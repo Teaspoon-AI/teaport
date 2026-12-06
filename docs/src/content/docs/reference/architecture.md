@@ -63,7 +63,7 @@ Every conversation reaches the brain through one of four front ends:
 
 - **The room microphone.** The optional `teaport-local-audio` service attaches a microphone and a speaker on the device to `/talk`. It announces the `volume` and `restart` client features, and it sleeps until a wake word.
 
-  <!-- source: systemd/teaport-local-audio.service.in:1-10#4c9ee60d; brain/teaport_brain/tools.py:33-38#264a8cfb; brain/teaport_brain/session_arbiter.py:10-13#80bbf27f -->
+  <!-- source: systemd/teaport-local-audio.service.in:1-5#9f9fb9d1; brain/teaport_brain/tools.py:33-38#264a8cfb; brain/teaport_brain/session_arbiter.py:10-13#80bbf27f -->
 
 ## One conversation at a time
 
