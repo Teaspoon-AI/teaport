@@ -294,7 +294,7 @@ Where the installed `sudo` is classic `sudo`, the login helper's rule also says 
 
 The package also installs the user documentation, these pages as Markdown, in `/usr/share/teaport/docs/`, and `docs-wiki-sync` in `/usr/lib/teaport/`. With OpenClaw on the device, the installer turns on OpenClaw's memory wiki and runs `docs-wiki-sync`, which writes one wiki page for each section of the documentation, so that the agent can look up how to set up or fix teaport. Each update of the package refreshes those pages, as the user that runs the brain. Your own wiki pages are not changed, and a plain memory search does not return the documentation.
 
-<!-- source: packaging/nfpm.yaml:76-177#38a15b6f; install.sh:2480-2509#be0cb5c5; packaging/deb/postinst:119#34a9a5ff -->
+<!-- source: packaging/nfpm.yaml:76-177#38a15b6f; install.sh:2480-2509#be0cb5c5; packaging/deb/postinst:129#34a9a5ff -->
 
 **`/var/lib/teaport-owner/`**
 
