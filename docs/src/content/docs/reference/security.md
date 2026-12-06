@@ -191,7 +191,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:140-148#d93fcafe; install.sh:2404-2428#eaaff6ad; install.sh:2459#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3988-3991#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:140-148#d93fcafe; install.sh:2404-2428#eaaff6ad; install.sh:2459#c2d70dd9; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3988-3991#6238ca85 -->
 
 ## Related
 

@@ -346,7 +346,7 @@ The SIP front end for phone calls. Rendered on every run, never enabled by the i
 
 The local microphone and speaker bridge for a USB mic array, piping audio to the brain's `/talk` endpoint. Rendered on every install but inert until `.env` exists. `TEAPORT_ENABLE_LOCAL_AUDIO=1` seeds that file and enables the unit; a repair without it leaves the enabled state alone, so a bridge the operator disabled stays off.
 
-<!-- source: install.sh:4325-4329,4430,4449#df1caeef; systemd/teaport-local-audio.service.in:10,14#e3a2bd5b -->
+<!-- source: install.sh:4325-4329,4430,4449#df1caeef; systemd/teaport-local-audio.service.in:14,18#e3a2bd5b -->
 
 **`teaport-wifi-setup.service`**
 
