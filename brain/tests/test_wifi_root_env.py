@@ -188,6 +188,17 @@ OLD_WIFI_UNIT = ("[Unit]\nDescription=old\n[Service]\nUser=bob\nEnvironmentFile=
                  "ExecStopPost=+/usr/local/lib/teaport/wifi-setup-net down\n")
 
 
+# `systemctl show -p EnvironmentFiles --value teaport-brain.service` as systemd 255 answers
+# it: the brain unit's env file (tmp/brain.env, or what tmp/brain-env-path names) with its
+# flag, and nothing (exit 0) when tmp/no-brain-unit says the unit is not loaded (#492).
+SHOW_BRAIN_ENV = (
+    'if [ "$1 $2 $3 $4 $5" = "show -p EnvironmentFiles --value teaport-brain.service" ]; then\n'
+    '  [ -e {tmp}/no-brain-unit ] && exit 0\n'
+    '  p={tmp}/brain.env; [ -e {tmp}/brain-env-path ] && p="$(cat {tmp}/brain-env-path)"\n'
+    '  echo "$p (ignore_errors=no)"; exit 0\n'
+    'fi\n')
+
+
 def _postinst(tmp, systemd: bool):
     """postinst with its paths moved under tmp (the package's copy of the root unit in
     tmp/usr, /etc/systemd/system's in tmp/etc); under "systemd", systemctl is a stub that
@@ -206,7 +217,6 @@ def _postinst(tmp, systemd: bool):
                      ("/etc/systemd/system/$net", tmp + "/etc/$net"), ("/usr/lib/systemd/system/$net", tmp + "/usr/$net"),
                      ("/usr/lib/teaport/sudoers-sync", "true"), ("/opt/teaport", tmp + "/opt"),
                      ("/usr/local/bin/teaport", tmp + "/no-cli"),
-                     ("/etc/teaport/brain.env", tmp + "/brain.env"),
                      ("/run/systemd/system", tmp if systemd else tmp + "/no-systemd")):
         assert old in text, old
         text = text.replace(old, new)
@@ -216,6 +226,7 @@ def _postinst(tmp, systemd: bool):
     bin_.mkdir(exist_ok=True)
     stub = bin_ / "systemctl"
     stub.write_text(f'#!/bin/sh\necho "$*" >> {tmp}/systemctl.log\n'
+                    + SHOW_BRAIN_ENV.format(tmp=tmp) +
                     f'if [ "$1" = daemon-reload ] && [ -e {tmp}/reload-fails ]; then exit 1; fi\n'
                     f'[ "$1" != is-active ] || [ -e {tmp}/active ]\n')
     stub.chmod(0o755)

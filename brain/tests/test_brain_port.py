@@ -276,13 +276,13 @@ def test_a_plain_apt_install_keeps_the_nemoclaw_sandboxs_way_in():
     """A NemoClaw device set up before #477 has no BRAIN_LISTEN, and the new brain would
     listen on 127.0.0.1 alone: the package's postinst seeds the bridge address before it
     restarts the brain, as install.sh --only brain does. A line already there stays."""
-    from test_wifi_root_env import _postinst
+    from test_wifi_root_env import SHOW_BRAIN_ENV, _postinst
     tmp = tempdir("teaport-postinst-listen-")
     _unit, _stopgap, script, env = _postinst(tmp, systemd=True)
     brain_env = pathlib.Path(tmp, "brain.env")
     stub = pathlib.Path(tmp, "bin", "systemctl")
-    stub.write_text(f'#!/bin/sh\necho "$*" >> {tmp}/systemctl.log\n'
-                    f'case "$1 $2" in "cat teaport-sandbox-recover.service") [ -e {tmp}/nemoclaw ] ;; esac\n')
+    stub.write_text(f'#!/bin/sh\necho "$*" >> {tmp}/systemctl.log\n' + SHOW_BRAIN_ENV.format(tmp=tmp)
+                    + f'case "$1 $2" in "cat teaport-sandbox-recover.service") [ -e {tmp}/nemoclaw ] ;; esac\n')
 
     def run() -> list[str]:
         p = subprocess.run(["sh", str(script), "configure"], capture_output=True, text=True, env=env)
@@ -305,6 +305,27 @@ def test_a_plain_apt_install_keeps_the_nemoclaw_sandboxs_way_in():
     brain_env.write_text("BRAIN_LISTEN=127.0.0.1\n")  # the operator's, kept
     run()
     assert brain_env.read_text() == "BRAIN_LISTEN=127.0.0.1\n"
+    # an empty line is a hand edit, not a choice: the seed goes after it, and wins (#492)
+    brain_env.write_text("BRAIN_LISTEN=\n")
+    run()
+    assert brain_env.read_text() == "BRAIN_LISTEN=\nBRAIN_LISTEN=127.0.0.1,172.18.0.1\n"
+    assert settings.parse_env(brain_env.read_text())["BRAIN_LISTEN"] == "127.0.0.1,172.18.0.1"
+    # the file the brain's unit reads, wherever install.sh put it (TEAPORT_ETC, #492);
+    # /etc/teaport's is never touched
+    elsewhere = pathlib.Path(tmp, "srv-teaport", "brain.env")
+    elsewhere.parent.mkdir()
+    elsewhere.write_text("GATEWAY_TOKEN=made-up-2\n")
+    pathlib.Path(tmp, "brain-env-path").write_text(str(elsewhere))
+    brain_env.write_text("GATEWAY_TOKEN=made-up-1\n")
+    run()
+    assert elsewhere.read_text() == "GATEWAY_TOKEN=made-up-2\nBRAIN_LISTEN=127.0.0.1,172.18.0.1\n"
+    assert brain_env.read_text() == "GATEWAY_TOKEN=made-up-1\n"
+    # no brain unit loaded: no path, nothing seeded anywhere
+    pathlib.Path(tmp, "no-brain-unit").touch()
+    elsewhere.write_text("GATEWAY_TOKEN=made-up-2\n")
+    run()
+    assert elsewhere.read_text() == "GATEWAY_TOKEN=made-up-2\n"
+    assert brain_env.read_text() == "GATEWAY_TOKEN=made-up-1\n"
 
 
 def test_the_discord_bridge_sends_the_token():
