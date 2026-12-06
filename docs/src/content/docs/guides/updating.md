@@ -5,14 +5,14 @@ description: Check a device against its release manifest, install the update wit
 
 The `teaport update --check` command compares the device with the release manifest and names the parts that differ; it changes nothing. `teaport update` installs a new brain, engine, or model by itself, through the installer's narrower paths: `install.sh --only brain` installs the brain package alone, and `install.sh --only engine` updates the engine alone. You can run those yourself too. A change to anything else takes a full installer run. `install.sh --rollback brain` and `install.sh --rollback engine` put the previous one back.
 
-<!-- source: cli/teaport:524-534#1d13aff3; install.sh:9-13#3bf0e543 -->
+<!-- source: cli/teaport:529-539#1d13aff3; install.sh:9-13#3bf0e543 -->
 
 ## Before you begin
 
 - An SSH connection to the device: every command on this page runs on it.
 - A device with teaport installed. `teaport update --check` reads `/opt/teaport/manifest.json`, the manifest the installer wrote, and exits with an error if the file is missing.
 
-<!-- source: brain/teaport_brain/updates.py:75-86,512-513#c715a888; install.sh:1345,4653#cb7eb1ce -->
+<!-- source: brain/teaport_brain/updates.py:85-96,563-564#c715a888; install.sh:1455,4785#cb7eb1ce -->
 
 ## Check for updates
 
@@ -43,7 +43,7 @@ To install what the check found:
 
 The update runs as the `teaport-update` service, and the command prints its output until it ends. The user that runs the brain can start that service without a password; anyone else is asked for an administrator's password. To install without the question, for example from a script, run `teaport update --yes`.
 
-<!-- source: cli/teaport:619-672#cdc96203 -->
+<!-- source: cli/teaport:624-677#cdc96203 -->
 
 The service reads the release manifest of the device's channel, and its signature, from the download server. It installs nothing unless the signature verifies, as [The signed release manifest](#the-signed-release-manifest) describes. The service fetches the installer of the release, at the release tag that the manifest names, and only when that tag is still at the commit the manifest names. It never runs an installer from a branch, from a tag that was moved, or from before `teaport update` existed. When the engine or the models changed, it runs `install.sh --only engine`; when the brain changed, it then runs `install.sh --only brain`. Each run downloads first. An update never goes back: when the channel you pick names an older brain or an older engine than the device has, `teaport update` installs nothing from it, and `teaport update --check` says so. To go back on purpose, use `install.sh --rollback`. Before it swaps in the new engine or brain, it waits until nobody is talking to the device: no phone call, no Talk session, and no conversation with the device's microphone. After an hour of conversation, the run stops before the swap and keeps what it downloaded, so the next try is quick. Each run puts the previous engine or brain back by itself if the new one doesn't come back healthy, as the next sections describe.
 
@@ -51,7 +51,7 @@ On a device that an older installer set up, the first run of this version's inst
 
 If the engine's license is newer than the one you accepted, the engine update stops and asks for a terminal. Run `install.sh --only engine` from the one-line install in a terminal, accept the license, and then run `teaport update` again. The same happens on a device with no acceptance on record with Teaspoon AI, whatever license version it accepted: the installer asks at the terminal, and `teaport update` stops at the engine step.
 
-<!-- source: packaging/deb/update_apply.py:3-8,14-43,85#cac4cbc8; install.sh:1359-1365#90143c15; packaging/deb/update_apply.py:335-338#032843e1; install.sh:1793-1808#530a8394; packaging/deb/update_apply.py:191-271,402#52468ac8; brain/teaport_brain/updates.py:250-258#76305232 -->
+<!-- source: packaging/deb/update_apply.py:3-8,14-43,85#cac4cbc8; install.sh:1469-1475#90143c15; packaging/deb/update_apply.py:427-430#032843e1; install.sh:1903-1918#530a8394; packaging/deb/update_apply.py:250-330,495#52468ac8; brain/teaport_brain/updates.py:271-279#76305232 -->
 
 The device updates from its own channel, `TEAPORT_UPDATE_CHANNEL` in `/etc/teaport/brain.env`. A change to the plugin or to the OpenClaw version needs a full installer run, described in [Update everything](#update-everything).
 
@@ -63,13 +63,13 @@ teaport update --status
 
 The command prints `running`, `done`, `failed`, or `interrupted`, for a run that a power cut stopped, with the step and the reason. The full output is in `/var/lib/teaport-update/log` and in `journalctl -u teaport-update`.
 
-<!-- source: cli/teaport:535-536,598-617#8393ae64; packaging/deb/update_apply.py:38-43#22b253f7 -->
+<!-- source: cli/teaport:540-541,603-622#8393ae64; packaging/deb/update_apply.py:45-50#22b253f7 -->
 
 ### Update only the brain
 
 The brain is a package, `teaport-brain`, that the project builds in CI. Nothing is built on the device. The package holds the brain's Python environment (`/opt/teaport/brain`), the `teaport` command (`/usr/bin/teaport`), and the helpers that the configuration page, Wi-Fi setup, and the owner's login run as root.
 
-<!-- source: install.sh:1716-1719#cee553a8; packaging/nfpm.yaml:65-108#c48d03ff -->
+<!-- source: install.sh:1826-1829#cee553a8; packaging/nfpm.yaml:67-110#c48d03ff -->
 
 From a checkout of the teaport repository, update the source and install the package the release manifest names:
 
@@ -89,19 +89,19 @@ To install a package file that you have, for example a build from a pull request
 TEAPORT_BRAIN_DEB=/path/to/teaport-brain_VERSION_arm64.deb ./install.sh --only brain
 ```
 
-<!-- source: install.sh:3,20-22#108120c1; install.sh:1765-1838#7f7db3bd -->
+<!-- source: install.sh:3,20-22#108120c1; install.sh:1875-1948#7f7db3bd -->
 
 The run downloads the package and checks its sha256, keeps a copy in `/var/cache/teaport`, and installs it with `apt-get`. It renders the units that run brain code (`teaport-brain`, plus the audio bridge and the Wi-Fi setup when the device has them), restarts `teaport-brain`, and checks that the brain comes back. If the brain does not come back healthy, the run installs the package that was installed before and fails. If `apt-get` cannot install the package at all, for example because another package manager holds the lock for more than two minutes, the run stops with the device as it was and restarts nothing.
 
-<!-- source: install.sh:20-26#03f10c8d; install.sh:1947-2026#309a5ec8; install.sh:1946-2025#599472ac -->
+<!-- source: install.sh:20-26#03f10c8d; install.sh:2057-2136#309a5ec8; install.sh:2056-2135#599472ac -->
 
 The `teaport-brain` unit waits for the brain to report that it is serving, so a restart fails when the new brain never gets ready. The swap restarts the local audio bridge with the brain when the `teaport-local-audio` service is active; the brain's health alone decides whether the swap stays.
 
-<!-- source: systemd/teaport-brain.service.in:12-17#78e8f1b4; install.sh:1947-2026#309a5ec8; install.sh:1946-2025#599472ac -->
+<!-- source: systemd/teaport-brain.service.in:12-17#78e8f1b4; install.sh:2057-2136#309a5ec8; install.sh:2056-2135#599472ac -->
 
 A Talk session in progress ends at the restart. A phone call stays connected at the gateway, and the brain rejoins it with a short notice that it lost the connection.
 
-<!-- source: install.sh:1705#38ebb95b; brain/teaport_brain/sip_server.py:45-52#9213415f -->
+<!-- source: install.sh:1815#38ebb95b; brain/teaport_brain/sip_server.py:45-52#9213415f -->
 
 Nothing else changes: no engine download, no license prompt, no system packages beyond the package's own dependencies, and no edit to `/etc/teaport`. A brain change that needs a new setting there ships in a full run instead.
 
@@ -129,31 +129,31 @@ bash <(curl -fsSL https://get.teaspoon.tech/teaport) --only engine
 
 The engine comes from the release manifest, and the `teaport-engine` unit comes from the checkout. The run downloads only the files whose sha256 differs from the manifest, out of the engine's binary, its pronunciation dictionary, its part-of-speech tagger, its Mandarin dictionary and its AI watermark weights (both from engine 1.7), `THIRD_PARTY_NOTICES.txt`, and its two models. It downloads them beside the live files, so the engine keeps serving, and checks them as a full run does. If a download is interrupted, the next run continues it where it stopped.
 
-<!-- source: install.sh:39-43,955-960,990-991,999-1015,1374-1375,1397-1398#fffb3923; install.sh:1285-1286#462dacb2 -->
+<!-- source: install.sh:40-44,990-995,1025-1026,1034-1050,1409-1410,1432-1433#fffb3923; install.sh:1389-1390#462dacb2 -->
 
 Then the run keeps a copy of the live engine for a rollback, moves the new files in, renders `teaport-engine.service`, and restarts the engine. The brain reconnects to it. The run checks that the engine listens on its port within three minutes, stays up, loaded its pronunciation dictionary, and, from engine 1.7, loaded its AI watermark. If the engine does not come back healthy, the run puts back the previous engine with its models and its unit, removes the keys it added to `engine.env`, and fails.
 
-<!-- source: install.sh:45-48,1421,1429,1444,1527-1545#671772e7; install.sh:1461-1463#c24c55ca -->
+<!-- source: install.sh:45-48,1531,1539,1554,1637-1655#671772e7; install.sh:1571-1573#c24c55ca -->
 
 If the run stops while it moves the new files in, it puts the previous engine back. If a power cut stops it there, the next run of the installer does that first. The installer runs one at a time: a second run started while one is running stops right away with `another install.sh is running on this box`.
 
-<!-- source: install.sh:268-286,1044-1049,1072-1107#7f5b003a -->
+<!-- source: install.sh:271-289,1147-1152,1175-1210#7f5b003a -->
 
 The engine takes about a minute to load its models after a restart, and a Talk session or a phone call in progress loses the engine. When the engine's files, its unit, and `engine.env` are already current and the engine is running, the run checks the engine and doesn't restart it.
 
-<!-- source: install.sh:52,1476,1519-1525#7a387a56; brain/teaport_brain/config_schema.toml:66#80379fdf -->
+<!-- source: install.sh:52,1586,1629-1635#7a387a56; brain/teaport_brain/config_schema.toml:66#80379fdf -->
 
 `/etc/teaport/engine.env` gains only the keys it lacks. A value that is already in the file stays, so a `KOKORO_RESERVE_FPT` that you tuned survives the update. A full run writes the installer's values over it.
 
-<!-- source: install.sh:49-50,3304,3318,3731-3732#1d268b76 -->
+<!-- source: install.sh:49-50,3414,3428,3841-3842#1d268b76 -->
 
 The run asks you to accept the engine license only when its version differs from the one you accepted. It installs no system packages: it checks that `espeak-ng`, `libopenblas.so.0`, and `libcudnn.so.9` are present, and stops when one is missing. Nothing else changes: no brain build and no other unit.
 
-<!-- source: install.sh:50-51,4630-4636#d2f3ce52 -->
+<!-- source: install.sh:50-51,4762-4768#d2f3ce52 -->
 
 If a drop-in changes the engine's unit, for example one that a manual deployment left in `/run`, the run names it and leaves it in place. Remove it if you don't need it, and then run `sudo systemctl daemon-reload`.
 
-<!-- source: install.sh:1486-1495#c43a4851 -->
+<!-- source: install.sh:1596-1605#c43a4851 -->
 
 ### Update everything
 
@@ -179,11 +179,11 @@ To put the previous brain package back, run the rollback on its own:
 
 The run installs the newest other package kept in `/var/cache/teaport`, restarts the brain, and checks it comes back. The `teaport` command and the root helpers come with the package, so they go back together with the brain. The package that the run replaces stays kept, so running the rollback again undoes it.
 
-<!-- source: install.sh:4589-4609#a43d31fd -->
+<!-- source: install.sh:4721-4741#a43d31fd -->
 
 The installer accepts two components, `brain` and `engine`, and `--only` and `--rollback` do not combine in one run.
 
-<!-- source: install.sh:187-190#ffc7d7a8 -->
+<!-- source: install.sh:190-193#ffc7d7a8 -->
 
 The brain-only update rolls back on its own when the brain fails its health check. A full run does not; use the rollback by hand there.
 
@@ -201,11 +201,11 @@ To put the previous engine back, run the rollback on its own:
 
 The run takes the newest engine kept in `engine.rollback/` in the install root and makes it the live engine again, with the unit it ran under and any model it kept. It keeps the live engine there first, moves the kept files back, restarts the engine, and checks that it comes back. To undo the rollback, run it again.
 
-<!-- source: install.sh:13,53-54,1114-1134,4660-4699#c2118019 -->
+<!-- source: install.sh:13,53-54,1217-1237,4792-4831#c2118019 -->
 
 The engine-only update rolls back on its own when the engine fails its check. A rollback doesn't: if the engine doesn't come back, the run stops and says so. A full run doesn't roll back either; use the rollback by hand there.
 
-<!-- source: install.sh:48,54-55,1333,4662-4663,4695#a9536167 -->
+<!-- source: install.sh:48,54-55,1437,4794-4795,4827#a9536167 -->
 
 ## Choose a release channel
 
@@ -219,17 +219,17 @@ Both the installer and `teaport update --check` read the URL or local path in `T
 TEAPORT_MANIFEST_URL=https://get.teaspoon.tech/manifest/beta.json ./install.sh
 ```
 
-<!-- source: install.sh:72-73,123#42e5c1e4; brain/teaport_brain/updates.py:113-116#315efc5e -->
+<!-- source: install.sh:82-83,137#42e5c1e4; brain/teaport_brain/updates.py:113-116#315efc5e -->
 
 The installer takes its channel from that variable alone; `teaport update` passes the device's channel to the installer it runs. `teaport update --check` also takes `--channel stable` or `--channel beta` for one run. The brain checks every day too: set `TEAPORT_UPDATE_CHANNEL=beta` in `/etc/teaport/brain.env` to make `beta` the channel it and the command look at, and `TEAPORT_UPDATE_CHECK_SECS=0` to turn the daily check off. The brain sees `TEAPORT_MANIFEST_URL` only when it is in `/etc/teaport/brain.env`; exported in a shell, it changes the command and not the daily check.
 
-<!-- source: install.sh:162-186#2ebae15a; brain/teaport_brain/updates.py:104-116,371-384#86726fb1 -->
+<!-- source: install.sh:165-189#2ebae15a; brain/teaport_brain/updates.py:104-116,371-384#86726fb1 -->
 
 ## The signed release manifest
 
 Each release manifest is signed. The signature is a file next to the manifest, with the same name and `.sig` added: `stable.json.sig` next to `stable.json`. The keys that can sign a release are in `/usr/lib/teaport/allowed_signers`, which the brain package installs: a main key and a backup key. Before they read anything from a manifest, the installer, `teaport update`, and the brain's daily check verify its signature against those keys with `ssh-keygen`. A manifest named `stable.json` or `beta.json` must also name that channel inside it, so the manifest of one channel can't stand in for the other's. Only the `beta` channel names a release candidate, a tag such as `brain-v0.1.1-rc2` whose brain package is version `0.1.1~rc2`; a signed `stable.json` that names one is refused, and so is a manifest whose brain package isn't the version its release tag builds, or one that names a release under a tag that isn't a release tag. On a device that doesn't have the brain package yet, such as during a first install, the installer uses `manifest/allowed_signers` from its own checkout.
 
-<!-- source: brain/teaport_brain/manifest_sig.py:4-12#4d2ee9ce; install.sh:298-334#947f532f; packaging/nfpm.yaml:112-127#c685f91b; brain/teaport_brain/updates.py:130-143#d522a480 -->
+<!-- source: brain/teaport_brain/manifest_sig.py:4-12#4d2ee9ce; install.sh:333-369#947f532f; packaging/nfpm.yaml:112-127#c685f91b; brain/teaport_brain/updates.py:130-143#d522a480 -->
 
 When the signature is missing or doesn't verify, nothing is installed:
 
@@ -237,21 +237,21 @@ When the signature is missing or doesn't verify, nothing is installed:
 - `teaport update` ends as `failed`, and `teaport update --status` prints the reason.
 - `teaport update --check` exits with `cannot read the release manifest:` and the reason, and the daily check doesn't offer the release.
 
-<!-- source: install.sh:355-357#ca94faed; packaging/deb/update_apply.py:206-224#5d09851d; brain/teaport_brain/updates.py:568-572#5898d5d7 -->
+<!-- source: install.sh:390-392#ca94faed; packaging/deb/update_apply.py:206-224#5d09851d; brain/teaport_brain/updates.py:568-572#5898d5d7 -->
 
 A copy of a manifest on a local disk or on a mirror is checked the same way. Copy the `.sig` file with the manifest, and set `TEAPORT_MANIFEST_URL` to the copy's absolute path or URL. To install from a local manifest that has no signature, such as one you wrote for a development device, set `TEAPORT_MANIFEST_UNSIGNED=1` for that run of the installer. The variable doesn't apply to a URL, and `teaport update` never sets it. The brain's daily check sees it, as it sees `TEAPORT_MANIFEST_URL`, only when it is in `/etc/teaport/brain.env`.
 
-<!-- source: install.sh:335-383#44445033; packaging/deb/update_apply.py:417-430#e8ec9da2; brain/teaport_brain/updates.py:130-143#d522a480 -->
+<!-- source: install.sh:370-418#44445033; packaging/deb/update_apply.py:417-430#e8ec9da2; brain/teaport_brain/updates.py:130-143#d522a480 -->
 
 ## Retained releases
 
 The installer keeps the newest three brain packages in `/var/cache/teaport`, plus the installed one, and removes the rest after each install. A rollback goes back to the newest other package in that directory.
 
-<!-- source: install.sh:1734-1735#5997041c; install.sh:1849-1858#4f210a86 -->
+<!-- source: install.sh:1844-1845#5997041c; install.sh:1959-1968#4f210a86 -->
 
 A run that changes the engine's files first keeps the engine they replace in `engine.rollback/` in the install root: its files, the unit it ran under, its entry from the installed manifest, and any model the run replaces. Each copy is numbered, so the newest copy is the one with the highest number, whatever the device's clock says. The installer keeps the newest two and removes the rest. A run that changes no engine file keeps nothing. A copy that holds a model takes that model's disk space until the installer removes the copy; the speech-to-text model is about 4.4 GB.
 
-<!-- source: install.sh:961-968,975-982,989,1072-1083,1214-1218#420fb4ad -->
+<!-- source: install.sh:996-1003,1010-1017,1024,1107-1118,1249-1253#420fb4ad -->
 
 ## What's next
 
