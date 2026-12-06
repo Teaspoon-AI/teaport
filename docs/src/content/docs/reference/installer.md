@@ -127,11 +127,20 @@ The installer honors the overrides in this table; the default applies when the v
 | `TEAPORT_NEWER_ONLY` | `0` | `1` makes `--only brain` stop rather than install a brain package older than the installed one. `teaport update` sets it; going back is `--rollback brain`. |
 | `TEAPORT_OPENCLAW_HEAP_MIB` | `1536` | The host OpenClaw gateway's JS heap limit. |
 | `TEAPORT_MEMORY_EMBED_MODEL` | `baai/bge-m3` | The OpenRouter embedding model that the installer gives the host OpenClaw's memory search. See [OpenClaw memory search](#openclaw-memory-search). |
+| `TEAPORT_AGENT_MODEL` | `deepseek/deepseek-v4.1-flash` | The OpenRouter model that the installer gives the host OpenClaw agent while the agent has no default model of its own. When you set it, it replaces the agent's default whatever it was. See [The OpenClaw agent's model](#the-openclaw-agents-model). |
 | `TEAPORT_HOST` | `teaport.local`; `teaport-ab12.local` when another device already answers to that name | The front door's name, a host name of lowercase ASCII letters, digits, hyphens, and dots. Capitals are lowercased. A re-run keeps the name an earlier run chose, unless another device answers to it or it is not a host name. |
 | `TEAPORT_TLS_CERT`, `TEAPORT_TLS_KEY` | The certificate an earlier run was given, else none | Your own certificate and key for the front door, in place of the device's own. Set both empty to go back to the device's own. See [Use your own certificate](#use-your-own-certificate). |
 | `TEAPORT_REGENERATE_CA` | `0` | `1` replaces the device's own certificate authority, on every run where it is set. See [Replace the device's certificate](#replace-the-devices-certificate). |
 
 <!-- source: install.sh:137-143,3641-3692#4e549714; install.sh:137-143,3623-3626,3641-3696#6cb2aadd -->
+
+## The OpenClaw agent's model
+
+The OpenClaw agent answers with its own model, chosen apart from the voice model (`LLM_MODEL`). When the language model is on OpenRouter, the installer gives the agent `deepseek/deepseek-v4.1-flash` on OpenRouter, paid for with the same key. Without it, OpenClaw falls back to its own default, an OpenAI model, for which the device has no key, and every question that the voice hands to the agent fails.
+
+The installer sets the model only while the agent has no default model of its own. A model that you chose with `openclaw models set` stays on later runs. To replace it from the installer, set `TEAPORT_AGENT_MODEL`. With a language model that is not on OpenRouter, the installer leaves the agent's model to you.
+
+<!-- source: install.sh:113-115,2563,2901-2927#cc7cc4e2 -->
 
 ## OpenClaw memory search
 
