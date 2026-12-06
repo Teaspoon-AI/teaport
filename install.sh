@@ -236,6 +236,23 @@ read_env_file() {
   else sudo cat "$1"; fi
 }
 
+# The value key $2 has in env-file text $1, as systemd's EnvironmentFile= and the brain
+# read it: the last assignment wins, and surrounding blanks and one pair of matching
+# quotes are dropped. So GATEWAY_TOKEN="" or ' ' reads as no token, which is how the
+# brain reads it (#477). Parsed in-shell, with no `sed | tail` (see resolve_gateway_token).
+# Always returns 0, since it runs inside $( ) under set -e; prints nothing when the key
+# is unset.
+env_value() {
+  local line v=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in "$2"=*) v="${line#"$2"=}" ;; esac
+  done <<<"$1"
+  v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+  case "$v" in \"*\"|\'*\') [ "${#v}" -lt 2 ] || v="${v:1:${#v}-2}" ;; esac
+  v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+  printf '%s' "$v"
+}
+
 # --- one run at a time ---------------------------------------------------------
 # Two runs at once trample each other: a full run's phase_engine stages and swaps the same
 # engine files an --only engine run has staged (#158), and either can be half way through
@@ -1350,9 +1367,9 @@ wait_for_idle() {
   [ "$WAIT_IDLE_SECS" -gt 0 ] && [ "$DRY_RUN" != 1 ] || return 0
   local envtxt port token body code live said=0 deadline=$((SECONDS + WAIT_IDLE_SECS))
   envtxt="$(read_env_file "$ETC/brain.env" --lenient)"
-  port="$(sed -n 's/^BRAIN_PORT=//p' <<<"$envtxt" | tail -1)"; port="${port//[\"\']/}"; port="${port:-$BRAIN_PORT}"
+  port="$(env_value "$envtxt" BRAIN_PORT)"; port="${port:-$BRAIN_PORT}"
   case "$port" in ''|*[!0-9]*) port="$BRAIN_PORT" ;; esac   # a port, never a host to send the token to
-  token="$(sed -n 's/^GATEWAY_TOKEN=//p' <<<"$envtxt" | tail -1)"; token="${token//[\"\' ]/}"
+  token="$(env_value "$envtxt" GATEWAY_TOKEN)"
   body="$(mktemp)"
   while :; do
     # The token on curl's stdin (-K -), not its command line, where every user can read it.
@@ -1394,7 +1411,7 @@ wait_for_idle() {
 engine_verify() {
   local port envtxt id now st i up=0 line sel
   envtxt="$(read_env_file "$ETC/engine.env" --lenient)"
-  port="$(sed -n 's/^ENGINE_PORT=//p' <<<"$envtxt" | tail -1)"; port="${port//[\"\']/}"; port="${port:-$ENGINE_PORT}"
+  port="$(env_value "$envtxt" ENGINE_PORT)"; port="${port:-$ENGINE_PORT}"
   id="$(systemctl show -p InvocationID --value teaport-engine.service 2>/dev/null || true)"
   # Up to three minutes: the load takes about one, longer from a cold page cache, and
   # rolling back an engine that was only slow would cost another load.
@@ -1653,7 +1670,7 @@ brain_verify() {
   # healthy brain, so it is read privileged when the plain read fails.
   local envtxt=""
   envtxt="$(read_env_file "$ETC/brain.env" --lenient)"
-  port="$(sed -n 's/^BRAIN_PORT=//p' <<<"$envtxt" | tail -1)"; port="${port//[\"\']/}"; port="${port:-$BRAIN_PORT}"
+  port="$(env_value "$envtxt" BRAIN_PORT)"; port="${port:-$BRAIN_PORT}"
   if contains teaport-brain.service "$*"; then
     local deadline=$((SECONDS + 90))
     while [ "$SECONDS" -lt "$deadline" ]; do
@@ -2395,12 +2412,12 @@ resolve_gateway_token() {
   # 2026-08-12). Read privileged when the plain read fails (read_env_file), and parse
   # in-shell: `sed | head` also risks SIGPIPE killing sed under pipefail, which is the same
   # class of bug.
+  # A token that is empty once read as the brain reads it (GATEWAY_TOKEN="", '' or blanks)
+  # is none. Reused, it went into the plugin's and the bridge's configs while the brain
+  # refused to start without one, and the installer's restart of the brain then failed
+  # (#477). A new one is minted instead, and write_env puts it in brain.env.
   if [ -f "$ETC/brain.env" ]; then
-    local envtxt="" line
-    envtxt="$(read_env_file "$ETC/brain.env" --lenient)"
-    while IFS= read -r line || [ -n "$line" ]; do
-      case "$line" in GATEWAY_TOKEN=*) GATEWAY_TOKEN="${line#GATEWAY_TOKEN=}"; break ;; esac
-    done <<<"$envtxt"
+    GATEWAY_TOKEN="$(env_value "$(read_env_file "$ETC/brain.env" --lenient)" GATEWAY_TOKEN)"
   fi
   [ -n "$GATEWAY_TOKEN" ] && return 0
   GATEWAY_TOKEN="$( (head -c18 /dev/urandom 2>/dev/null || echo "teaport-$$") | od -An -tx1 | tr -d ' \n')"
@@ -2918,7 +2935,7 @@ JSON
 agent_nemoclaw() {
   resolve_nemoclaw; resolve_gateway_token
   log "NemoClaw sandbox '$SANDBOX' — installing the plugin + wiring talk.realtime"
-  local brain_ws="ws://172.18.0.1:${BRAIN_PORT}/talk"   # sandbox -> host brain over the docker bridge
+  local brain_ws="ws://$BRAIN_BRIDGE_ADDR:${BRAIN_PORT}/talk"   # sandbox -> host brain over the docker bridge
 
   # 1. Plugin into the sandbox. Published -> npm spec; otherwise npm-pack a tgz (honors the
   #    files allowlist), upload it, and `openclaw plugins install <tgz>` copies it into
@@ -3391,8 +3408,9 @@ resolve_frontdoor() {
     fi
   fi
   if [ -z "${TEAPORT_HOST:-}" ]; then
-    local had; had="$(read_env_file "$ETC/brain.env" --lenient | grep -E '^TEAPORT_FRONTDOOR_HOST=' | tail -1 || true)"
-    had="$(printf '%s' "${had#*=}" | tr 'A-Z' 'a-z')"   # lowercased like TEAPORT_HOST above
+    # Read as systemd and the brain read it: the factory writes the value single-quoted.
+    local had; had="$(env_value "$(read_env_file "$ETC/brain.env" --lenient)" TEAPORT_FRONTDOOR_HOST)"
+    had="$(printf '%s' "$had" | tr 'A-Z' 'a-z')"   # lowercased like TEAPORT_HOST above
     if [ -n "$had" ] && ! host_name_ok "$had"; then
       warn "ignoring TEAPORT_FRONTDOOR_HOST in $ETC/brain.env: not a host name ($(printf '%q' "$had"))"
       had=""
@@ -3649,6 +3667,29 @@ set_avahi_hostname() {
 # stay what an install that never ran this line has.
 TTS_PACING_SEED=("?TTS_PACING=lead" "?TTS_EAGER=low_lead")
 
+# Where the brain listens (BRAIN_LISTEN, #477): the box alone, since every client of it is
+# on the box. NemoClaw's sandbox is the exception: it reaches the host's brain over the
+# docker bridge (agent_nemoclaw's brain_ws), so its address too. Written plain every run
+# (a box that changes agents follows), but for a repair run that can't see the sandbox.
+BRAIN_BRIDGE_ADDR=172.18.0.1
+brain_listen() {
+  if [ "$AGENT_MODE" = nemoclaw ]; then printf 'BRAIN_LISTEN=127.0.0.1,%s\n' "$BRAIN_BRIDGE_ADDR"
+  # A repair run as root or another account sees no sandbox (detect_agent looks in its own
+  # home; see TEAPORT_AGENT below), so a box with one (its recover unit) only SEEDS it: an
+  # existing value stays, and the sandbox keeps its way to the brain.
+  elif [ -z "$AGENT_MODE" ] && systemctl cat teaport-sandbox-recover.service >/dev/null 2>&1; then
+    printf '?BRAIN_LISTEN=127.0.0.1,%s\n' "$BRAIN_BRIDGE_ADDR"
+  else echo BRAIN_LISTEN=127.0.0.1; fi
+}
+# --only brain writes no brain.env. A brain from before #477 listened everywhere, so a
+# NemoClaw box's sandbox reached it on the bridge with nothing written; the new one listens
+# on BRAIN_LISTEN, 127.0.0.1 when unset. Such a box (its sandbox-recover unit says so)
+# gets the bridge address too, before the new brain starts. A seed: one already set stays.
+brain_listen_seed() {
+  systemctl cat teaport-sandbox-recover.service >/dev/null 2>&1 || return 0
+  write_env "$ETC/brain.env" "?BRAIN_LISTEN=127.0.0.1,$BRAIN_BRIDGE_ADDR"
+}
+
 phase_services() {
   log "systemd units + env files"
   SUDO mkdir -p "$ETC"
@@ -3685,7 +3726,7 @@ phase_services() {
            "TEAPORT_FRONTDOOR_CA_NAME=$FRONTDOOR_CA_NAME")
   fi
   write_env "$ETC/brain.env" \
-    "BRAIN_PORT=$BRAIN_PORT" \
+    "BRAIN_PORT=$BRAIN_PORT" "$(brain_listen)" \
     "${LLM_URL_SEED}LLM_BASE_URL=$LLM_BASE_URL" "${LLM_MODEL_SEED}LLM_MODEL=$LLM_MODEL" \
     "TEAPORT_URL=ws://127.0.0.1:$ENGINE_PORT/v1/realtime" \
     "${agent[@]}" \
@@ -3893,9 +3934,11 @@ phase_bridge() {
   # --omit=dev; the host toolchain builds @discordjs/opus from source (JetPack ships gcc/make/python3).
   run npm install --omit=dev --no-audit --no-fund --prefix "$PREFIX/bridge"
 
+  # the brain's token: /talk admits no one without it (#477)
+  resolve_gateway_token
   write_env "$ETC/bridge.env" \
     "BRIDGE_GUILD_ID=$guild" "BRIDGE_FOLLOW_USER_ID=$follow" \
-    "BRAIN_URL=ws://127.0.0.1:$BRAIN_PORT/talk" \
+    "BRAIN_URL=ws://127.0.0.1:$BRAIN_PORT/talk" "BRIDGE_GATEWAY_TOKEN=$GATEWAY_TOKEN" \
     "DISCORD_BOT_TOKEN_FILE=$tokfile"
   render_unit teaport-discord-bridge.service.in teaport-discord-bridge.service
   SUDO systemctl daemon-reload
@@ -4488,6 +4531,9 @@ main_brain_only() {
   # the old SIP brain must not be left running beside it. Its unit goes only once the swap
   # is verified; a rollback puts it back (see sip_brain_detach).
   sip_brain_detach
+  # Before the new brain starts: a NemoClaw box's sandbox keeps its way to it (#477). An
+  # old brain left in place ignores the line.
+  brain_listen_seed
   # Kept right before the swap, nothing in between: a run that stops earlier (a wait that
   # gives up, a drop-in that cannot move) leaves the cache --rollback brain picks from as it
   # was, and the download stays in $STATE for the next try. brain_swap takes a package that

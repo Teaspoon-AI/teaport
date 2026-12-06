@@ -5,10 +5,12 @@ your LLM → engine TTS) with heard-grounded barge-in, memory recall, and tools.
 
 ```
 uv sync --locked                     # in brain/ — venv from uv.lock, the validated closure
-uv run teaport-brain --port 7861     # serves the OpenClaw plugin at ws://<host>:7861/talk
+GATEWAY_TOKEN=<token> uv run teaport-brain --port 7861   # serves the OpenClaw plugin at ws://127.0.0.1:7861/talk
 ```
 
 Needs the engine reachable at `TEAPORT_URL` (STT + TTS); it is not started here.
+Without `GATEWAY_TOKEN` it refuses to start; `TEAPORT_ALLOW_NO_AUTH=1` runs it open, for
+development. It listens on `BRAIN_LISTEN`, 127.0.0.1 by default.
 Config lives in the environment — see the [Settings reference](https://docs.teaspoon.tech/reference/settings/).
 
 ## Layout

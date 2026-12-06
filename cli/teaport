@@ -211,10 +211,44 @@ installed() { systemctl cat "$1.service" >/dev/null 2>&1; }
 # Not `grep -q`: under pipefail, grep leaving at its first match can SIGPIPE ss and
 # fail the pipeline for a port that IS listening (install.sh's contains() says more).
 listening() { ss -ltn 2>/dev/null | grep -F ":$1 " >/dev/null; }
-# envval <file> <KEY> — the first KEY= value; "" when unset or the file is unreadable.
-# One sed, no pipe: `sed | head` failed under pipefail on a missing file, and doctor's
-# `fpt="$(envval …)"` then ended doctor (set -e) on a box without engine.env.
-envval()    { sed -n "/^$2=/{s///p;q;}" "$1" 2>/dev/null || true; }
+# a brain flag's "on" words (settings.FLAG_TRUE)
+truthy() { case "${1,,}" in 1|true|yes|y|on) return 0 ;; *) return 1 ;; esac; }
+# doctor: the brain will not start without GATEWAY_TOKEN (#477), unless it runs open on
+# purpose (TEAPORT_ALLOW_NO_AUTH, a developer's). Blank or whitespace is not set, as the
+# brain reads it. ok/warnc/failc are cmd_doctor's.
+gateway_token_check() {
+  if [ -n "$(envval "$ETC/brain.env" GATEWAY_TOKEN | tr -d "\"' \t")" ]; then ok "GATEWAY_TOKEN set"
+  elif truthy "$(envval "$ETC/brain.env" TEAPORT_ALLOW_NO_AUTH | tr -d "\"' \t")"; then
+    warnc "GATEWAY_TOKEN unset and TEAPORT_ALLOW_NO_AUTH on — the brain runs open on purpose (a developer's, never a box)"
+  else failc "GATEWAY_TOKEN unset in $ETC/brain.env — the brain will not start without it (#477): run install.sh again, which writes it for the brain and every client of it"; fi
+}
+# The brain's port answers only the box (#477): every client of it is there. The one other
+# address it may hold is the docker bridge's, for a NemoClaw sandbox (BRAIN_LISTEN).
+BRAIN_BRIDGE_ADDR=172.18.0.1
+brain_listen_check() {
+  local addr wide=() line
+  while IFS= read -r line; do
+    addr="$(awk '{print $4}' <<<"$line")"; addr="${addr%:*}"
+    case "$addr" in
+      127.*|'[::1]'|"$BRAIN_BRIDGE_ADDR") ;;
+      *) wide+=("$addr") ;;
+    esac
+  done < <(ss -Hltn "sport = :$BRAIN_PORT" 2>/dev/null || true)
+  if [ "${#wide[@]}" -gt 0 ]; then
+    warnc "brain :$BRAIN_PORT answers beyond the box (${wide[*]}): a brain from before #477, or BRAIN_LISTEN / --host set wide — run install.sh again"
+  fi
+  # a NemoClaw box: its sandbox reaches the brain only on the bridge
+  if [ -r "$ETC/brain.env" ] && systemctl cat teaport-sandbox-recover.service >/dev/null 2>&1 \
+     && [[ ",$(envval "$ETC/brain.env" BRAIN_LISTEN | tr -d "\"' \t")," != *",$BRAIN_BRIDGE_ADDR,"* ]]; then
+    warnc "BRAIN_LISTEN lacks $BRAIN_BRIDGE_ADDR: the NemoClaw sandbox cannot reach the brain — run install.sh again"
+  fi
+}
+# envval <file> <KEY> — the LAST KEY= value, as systemd's EnvironmentFile= and the brain
+# read it (a first match said "GATEWAY_TOKEN set" over a later empty line the brain
+# refused to start on); "" when unset or the file is unreadable. One sed, no pipe: `sed |
+# head` failed under pipefail on a missing file, and doctor's `fpt="$(envval …)"` then
+# ended doctor (set -e) on a box without engine.env. The hold space keeps the last match.
+envval()    { sed -n "/^$2=/h; \${x;s/^$2=//p;}" "$1" 2>/dev/null || true; }
 # confval <file> <key> — the gateway .conf. Its parser takes `key=value` AND `key = value`
 # (a hand-written conf uses the spaced form), so read it the same way, or `sip status`
 # shows `?` for a registrar that is plainly there. LAST match, like the parser (config.h
@@ -383,7 +417,7 @@ cmd_doctor() {
   fi
   if env_file_check "$ETC/brain.env"; then
     [ -n "$(envval "$ETC/brain.env" LLM_BASE_URL)" ] && ok "LLM_BASE_URL set" || failc "LLM_BASE_URL unset in $ETC/brain.env"
-    [ -n "$(envval "$ETC/brain.env" GATEWAY_TOKEN | tr -d "\"' \t")" ] && ok "GATEWAY_TOKEN set" || warnc "GATEWAY_TOKEN unset — /talk is unauthenticated"
+    gateway_token_check
     # The owner's Settings site (#279) comes with a full install, not with --only brain.
     if [ -n "$(envval "$ETC/brain.env" TEAPORT_FRONTDOOR_HOST)" ] && [ -z "$(envval "$ETC/brain.env" TEAPORT_SETTINGS_PORT)" ]; then
       warnc "no Settings site (TEAPORT_SETTINGS_PORT unset): \"open my settings\" cannot work until install.sh runs without --only"
@@ -394,6 +428,10 @@ cmd_doctor() {
   for u in teaport-engine teaport-brain; do
     st="$(active "$u")"
     if [ "$st" = active ]; then ok "$u active"
+    elif [ "$u" = teaport-brain ] && [ "$(systemctl show -p ExecMainStatus --value teaport-brain.service 2>/dev/null)" = 78 ]; then
+      # 78: the brain refused its configuration (no GATEWAY_TOKEN, a bad BRAIN_LISTEN): a
+      # restart would only refuse again (#477)
+      failc "$u refused to start: its configuration (GATEWAY_TOKEN or BRAIN_LISTEN, above; journalctl -u $u -n 5)"
     else
       failc "$u is $st"
       if [ "$fix" = 1 ]; then warnc "  --fix: systemctl restart $u"; SUDO systemctl restart "$u.service" || true; fi
@@ -401,6 +439,7 @@ cmd_doctor() {
   done
   listening "$ENGINE_PORT" && ok "engine :$ENGINE_PORT listening" || failc "engine :$ENGINE_PORT not listening (allow ~1min after start)"
   listening "$BRAIN_PORT"  && ok "brain :$BRAIN_PORT listening"  || failc "brain :$BRAIN_PORT not listening"
+  brain_listen_check
   brain_pacing_check
   answers_check
   credit_check

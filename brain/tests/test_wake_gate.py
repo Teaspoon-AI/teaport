@@ -301,7 +301,17 @@ async def test_a_phone_call_closes_the_asleep_mic_session_and_holds_the_room_off
         assert await call.start("c1") is None
         assert asleep.task.cancelled and asleep_ws.closed == [(gs.YIELD_CLOSE_CODE, gs.YIELD_CLOSE_REASON)]
         assert gs.call_live()
-        status = await gs.talk_status(type("R", (), {"query_params": {}, "headers": {}})())
+        # the room bridge's own poll, with the brain's token (#477: none opens nothing)
+        before = os.environ.get("GATEWAY_TOKEN")
+        os.environ["GATEWAY_TOKEN"] = "t0k3n"
+        try:
+            status = await gs.talk_status(type("R", (), {"query_params": {},
+                                                         "headers": {"authorization": "Bearer t0k3n"}})())
+        finally:
+            if before is None:
+                del os.environ["GATEWAY_TOKEN"]
+            else:
+                os.environ["GATEWAY_TOKEN"] = before
         assert status["call"] is True and status["holder"] == "call"
         call.end()
         call.end()                                     # twice: harmless

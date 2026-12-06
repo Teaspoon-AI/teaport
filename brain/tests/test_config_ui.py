@@ -372,12 +372,14 @@ def test_doctor_reads_a_blank_secret_as_not_set():
     # `teaport doctor`'s two secret checks (cli/teaport cmd_doctor) by the same rule as the
     # brain: a blank or whitespace-only llm_key and a GATEWAY_TOKEN="  " are not set. The
     # CLI's functions as they are (everything above its dispatch, as test_tts_pacing.py
-    # takes them), then those two lines of cmd_doctor.
+    # takes them), then the key's line of cmd_doctor and the token's check. No token is a
+    # failure (the brain will not start, #477) unless it runs open on purpose.
     import pathlib
     import subprocess
     text = (pathlib.Path(__file__).resolve().parents[2] / "cli" / "teaport").read_text()
-    lines = [l for l in text.splitlines() if 'ok "GATEWAY_TOKEN set"' in l or 'ok "LLM API key present"' in l]
-    assert len(lines) == 2, lines
+    lines = ["gateway_token_check"] + [
+        l for l in text.splitlines() if 'ok "LLM API key present"' in l]
+    assert len(lines) == 2 and "\n    gateway_token_check\n" in text, lines
     prefix = text[:text.index('cmd="${1:-}"; shift || true')]
 
     def doctor(token_line, key_file, key_env=""):
@@ -388,7 +390,8 @@ def test_doctor_reads_a_blank_secret_as_not_set():
             with open(os.path.join(secrets, "llm_key"), "w") as f:
                 f.write(key_file)
         script = (prefix + f"ETC={etc}; SECRETS={secrets}\n"
-                  'ok() { echo "OK $*"; }; warnc() { echo "WARN $*"; }\n' + "\n".join(lines) + "\n")
+                  'ok() { echo "OK $*"; }; warnc() { echo "WARN $*"; }; failc() { echo "FAIL $*"; }\n'
+                  + "\n".join(lines) + "\n")
         env = {k: v for k, v in os.environ.items() if k != "LLM_API_KEY"}
         if key_env:
             env["LLM_API_KEY"] = key_env
@@ -396,10 +399,13 @@ def test_doctor_reads_a_blank_secret_as_not_set():
         return [l.split()[0] for l in p.stdout.splitlines()]
 
     assert doctor("GATEWAY_TOKEN=t0k3n", "sk-x\n") == ["OK", "OK"]
-    assert doctor('GATEWAY_TOKEN="  "', " \n\t\n") == ["WARN", "WARN"]
-    assert doctor("GATEWAY_TOKEN=", "") == ["WARN", "WARN"]
-    assert doctor("GATEWAY_TOKEN=''", None, key_env="  ") == ["WARN", "WARN"]
+    assert doctor('GATEWAY_TOKEN="  "', " \n\t\n") == ["FAIL", "WARN"]
+    assert doctor("GATEWAY_TOKEN=", "") == ["FAIL", "WARN"]
+    assert doctor("GATEWAY_TOKEN=''", None, key_env="  ") == ["FAIL", "WARN"]
     assert doctor('GATEWAY_TOKEN="t0k3n"', None, key_env="sk-x") == ["OK", "OK"]
+    # open on purpose: said, not failed; an off word is still a failure
+    assert doctor("GATEWAY_TOKEN=\nTEAPORT_ALLOW_NO_AUTH=Yes", "sk-x") == ["WARN", "OK"]
+    assert doctor("GATEWAY_TOKEN=\nTEAPORT_ALLOW_NO_AUTH=0", "sk-x") == ["FAIL", "OK"]
 
 
 def test_get_shows_what_other_readers_get_as_written():

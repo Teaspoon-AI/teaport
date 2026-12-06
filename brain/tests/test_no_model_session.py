@@ -540,7 +540,7 @@ def test_no_spoken_line_names_the_machinery():
 async def test_health_says_no_model_is_configured_and_the_cli_shows_it():
     _no_model()
     from teaport_brain import gateway_server as gs
-    answers = (await gs.health())["answers"]
+    answers = gs.health_body()["answers"]
     assert answers == {"state": "unconfigured", "reason": "no endpoint address"}, answers
     from test_llm_account_error import _doctor_answers, _status_answers
     served = {"ok": True, "answers": answers}

@@ -114,17 +114,17 @@ def test_the_gateway_token_is_reused_from_a_root_only_brain_env():
     tmp = tempdir("teaport-env-")
     _env_file(tmp, "BRAIN_PORT=1\nGATEWAY_TOKEN=keepme\n", readable=False)
     script = f'ETC="{tmp}"; resolve_gateway_token; echo "TOKEN $GATEWAY_TOKEN"'
-    rc, out = _run(tmp, script, ["read_env_file", "resolve_gateway_token"])
+    rc, out = _run(tmp, script, ["read_env_file", "env_value", "resolve_gateway_token"])
     assert rc == 0 and "TOKEN keepme" in out, out
     # sudo refused: a fresh token, not an installer that dies with no message.
-    rc, out = _run(tmp, script, ["read_env_file", "resolve_gateway_token"], {"SUDO_REFUSED": "1"})
+    rc, out = _run(tmp, script, ["read_env_file", "env_value", "resolve_gateway_token"], {"SUDO_REFUSED": "1"})
     assert rc == 0 and "TOKEN " in out and "TOKEN keepme" not in out, out
 
 
 def test_no_brain_env_mints_a_token_without_asking_sudo():
     tmp = tempdir("teaport-env-")
     rc, out = _run(tmp, f'ETC="{tmp}"; resolve_gateway_token; echo "TOKEN $GATEWAY_TOKEN"',
-                   ["read_env_file", "resolve_gateway_token"])
+                   ["read_env_file", "env_value", "resolve_gateway_token"])
     tok = out.split("TOKEN ", 1)[1].strip()
     assert rc == 0 and len(tok) == 36, out
     assert _sudo_calls(tmp) == []
@@ -175,10 +175,10 @@ def test_brain_verify_polls_the_port_from_a_root_only_brain_env():
     tmp = tempdir("teaport-env-")
     _env_file(tmp, 'BRAIN_PORT="9123"\n', readable=False)
     script = f'{BRAIN_VERIFY_STUBS}ETC="{tmp}"; brain_verify teaport-brain.service; echo VERIFIED'
-    rc, out = _run(tmp, script, ["read_env_file", "brain_verify"])
+    rc, out = _run(tmp, script, ["read_env_file", "env_value", "brain_verify"])
     assert rc == 0 and "CURL http://127.0.0.1:9123/health" in out and "VERIFIED" in out, out
     # sudo refused: the default port, and still no failure from the read itself.
-    rc, out = _run(tmp, script, ["read_env_file", "brain_verify"], {"SUDO_REFUSED": "1"})
+    rc, out = _run(tmp, script, ["read_env_file", "env_value", "brain_verify"], {"SUDO_REFUSED": "1"})
     assert rc == 0 and "CURL http://127.0.0.1:7861/health" in out, out
 
 
@@ -187,7 +187,7 @@ def test_brain_verify_polls_the_port_from_a_root_only_brain_env():
 ONLY_BRAIN_STUBS = r'''
 BRAIN_DEB_CACHED=/cache/x.deb BRAIN_DEB_NEW=2.0
 systemctl() { [ "$1" = cat ] && [ "${NO_UNIT:-0}" = 0 ]; }   # the brain unit is installed
-for f in check_brain_source brain_deb_fetch brain_deb_keep wait_for_idle sip_brain_detach brain_swap sip_brain_retire \
+for f in check_brain_source brain_deb_fetch brain_deb_keep wait_for_idle sip_brain_detach brain_listen_seed brain_swap sip_brain_retire \
          brain_retire_old_tools brain_retire_old_venvs install_busy_lamp install_dns_resilience install_arp_multihome \
          brain_deb_prune; do eval "$f() { echo STEP $f; }"; done
 '''
@@ -241,10 +241,27 @@ def test_only_brain_installs_the_package_first_and_the_rest_only_after_the_verif
     order = [ln.split()[1] for ln in out.splitlines() if ln.startswith("STEP ")]
     # The wait for nobody talking (teaport update's runs) comes after the download and before
     # the package is kept: a wait that gives up leaves the cache --rollback brain reads as it was.
-    assert order == ["check_brain_source", "brain_deb_fetch", "wait_for_idle", "sip_brain_detach", "brain_deb_keep",
+    assert order == ["check_brain_source", "brain_deb_fetch", "wait_for_idle", "sip_brain_detach",
+                     "brain_listen_seed", "brain_deb_keep",
                      "brain_swap", "sip_brain_retire", "brain_retire_old_tools", "brain_retire_old_venvs",
                      "install_busy_lamp",
                      "install_dns_resilience", "install_arp_multihome", "brain_deb_prune"], order
+
+
+def test_only_brain_keeps_a_nemoclaw_sandbox_on_the_bridge():
+    # --only brain writes no brain.env, and the new brain listens on BRAIN_LISTEN (#477):
+    # a NemoClaw box (its sandbox-recover unit) gets the bridge too, as a seed; any other
+    # box nothing.
+    def seed(nemoclaw):
+        script = ('BRAIN_BRIDGE_ADDR=172.18.0.1; ETC=/etc/teaport\n'
+                  f'systemctl() {{ [ "$1 $2" = "cat teaport-sandbox-recover.service" ] && {str(nemoclaw).lower()}; }}\n'
+                  'write_env() { echo "WRITE $*"; }\n'
+                  'brain_listen_seed')
+        return _run(tempdir("teaport-only-"), script, ["brain_listen_seed"])
+    rc, out = seed(True)
+    assert rc == 0 and "WRITE /etc/teaport/brain.env ?BRAIN_LISTEN=127.0.0.1,172.18.0.1" in out, out
+    rc, out = seed(False)
+    assert rc == 0 and "WRITE" not in out, out
 
 
 # --- the resolver's serve-stale drop-in ------------------------------------------------

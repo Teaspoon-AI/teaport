@@ -21,15 +21,15 @@ The engine transcribes one session at a time. That single STT slot is the scarce
 
 The brain is the voice pipeline service `teaport-brain`. It runs a Pipecat pipeline: the engine's STT, your large language model (LLM), and then the engine's TTS. The LLM runs wherever you point the brain, and the brain reads its configuration from the environment.
 
-<!-- source: brain/README.md:3-4#4d22de21; brain/README.md:12#050b5bc3; README.md:18#79a8bc31 -->
+<!-- source: brain/README.md:3-4#4d22de21; brain/README.md:14#050b5bc3; README.md:18#79a8bc31 -->
 
 The brain owns the conversation: barge-in, the heard-grounding ledger, memory recall, the tools, and the persona. It sends plain text to the engine and receives audio and per-word timestamps back.
 
-<!-- source: README.md:6-8#f5cf0fb3; brain/teaport_brain/persona.py:2-7#6b43c813; brain/teaport_brain/engine_tts.py:4-12#8b2db407; brain/README.md:27#147b489c -->
+<!-- source: README.md:6-8#f5cf0fb3; brain/teaport_brain/persona.py:2-7#6b43c813; brain/teaport_brain/engine_tts.py:4-12#8b2db407; brain/README.md:29#147b489c -->
 
 The heard-grounding ledger records what you actually heard, the endpointing policy adds voice activity detection (VAD) gates, a Smart Turn threshold, and a barge-in guard, and on a phone call the playout pauses the moment you talk over the brain (on Talk too with `TEAPORT_BARGE_PAUSE_TALK`, and in the room with `TEAPORT_BARGE_PAUSE_ROOM`).
 
-<!-- source: brain/README.md:26-32#9f165574 -->
+<!-- source: brain/README.md:28-34#9f165574 -->
 
 One process serves every front end: the `/talk` WebSocket and the phone line live in `teaport-brain`. Each session still gets a pipeline of its own, so one session's failure ends that session only.
 
@@ -51,7 +51,7 @@ Every conversation reaches the brain through one of four front ends:
 
 - **The `/talk` WebSocket.** The brain's main entrance, served with a `/health` endpoint. The OpenClaw plugin, the Discord bridge, the room microphone, the OpenClaw app, and the dashboard connect here as clients.
 
-  <!-- source: brain/README.md:20#9528fc28; brain/teaport_brain/session_arbiter.py:9-11#f1671043 -->
+  <!-- source: brain/README.md:22#9528fc28; brain/teaport_brain/session_arbiter.py:9-11#f1671043 -->
 
 - **The phone line.** The SIP front end (`sip_server.py`) runs in the brain's process and event loop and connects to the `teaport-sip` gateway over a UNIX domain socket whenever the gateway is up. Each call gets a pipeline built fresh, and tearing it down at hangup frees the engine's single STT slot.
 
@@ -133,7 +133,7 @@ Client tools run on the client, not in the brain: the client announces its featu
 
 Only the plugin's Talk session has a relay for `openclaw_agent_consult`. The plugin announces `relay` in its features when OpenClaw gives the session a tool-call handler. The brain also counts the run-control protocol, which only the plugin speaks, so a brain updated without its plugin keeps the relay. A consult on any other session goes straight to the agent: the brain sends no call to the client and does not wait for the relay to acknowledge one.
 
-<!-- source: brain/teaport_brain/tools.py:1715-1729#264ea14e; plugin/README.md:39-47#e5b53562; brain/teaport_brain/gateway_server.py:339-340#62541491 -->
+<!-- source: brain/teaport_brain/tools.py:1715-1729#264ea14e; plugin/README.md:39-47#e5b53562; brain/teaport_brain/gateway_server.py:355-356#62541491 -->
 
 ## Network ports
 
@@ -142,10 +142,10 @@ The table lists each port a teaport service listens on, and the service behind i
 | Port | Service | What it serves |
 | --- | --- | --- |
 | 8000 | `teaport-engine` | speech-to-text and text-to-speech for every front end |
-| 7861 | `teaport-brain` | the `/talk` WebSocket and `/health`; the plugin, the Discord bridge, and the room microphone connect here as clients |
+| 7861 | `teaport-brain` | the `/talk` WebSocket and `/health`, on the device only (`127.0.0.1`, and with NemoClaw the docker bridge's `172.18.0.1`); the plugin, the Discord bridge, and the room microphone connect here as clients |
 | 80 | `teaport-wifi-setup`, through a redirect | captive-portal probes on the setup network, sent to the setup page while the service runs |
 
-<!-- source: brain/teaport_brain/gateway_server.py:27-28#c17952f7; install.sh:3060#b5bc5408; brain/README.md:8#8e48c7c2; brain/README.md:20#9528fc28; systemd/teaport-brain.service.in:1-2#4ed91011; plugin/README.md:31#0ebd73fa; systemd/teaport-wifi-setup.service.in:47-48#9f8061d8; systemd/teaport-wifi-setup.service.in:47-49#a17974f8; systemd/teaport-wifi-setup-net.service.in:20-25#54bea25a -->
+<!-- source: brain/teaport_brain/gateway_server.py:27-28#faaeaf03; brain/teaport_brain/config_schema.toml:2265-2273#b67adc04; install.sh:3077#b5bc5408; brain/README.md:8#e5434ca7; brain/README.md:22#9528fc28; systemd/teaport-brain.service.in:1-2#4ed91011; plugin/README.md:31#0ebd73fa; systemd/teaport-wifi-setup.service.in:47-48#9f8061d8; systemd/teaport-wifi-setup.service.in:47-49#a17974f8; systemd/teaport-wifi-setup-net.service.in:20-25#54bea25a -->
 
 The `teaport-sip` gateway binds the SIP port that its trunk configuration names, and it binds nothing before `teaport sip configure` writes the credentials file. The gateway talks to the brain over a UNIX domain socket under `/run/teaport`, not TCP. The Discord bridge and the room microphone open no ports; both connect out to the brain's `/talk` WebSocket.
 

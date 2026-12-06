@@ -154,11 +154,7 @@ Anyone who can reach the setup page or the settings can create the login first, 
 - The setup page is plain HTTP over the setup network's WPA2 password. Someone who knows
   that password and recorded the phone joining the network can read what the phone
   sends, including the login password.
-- On a device without a gateway token (`GATEWAY_TOKEN`), the configuration page on the
-  device itself, `http://127.0.0.1:7861/config`, needs no token, so any user or program
-  on the device can create the login there.
-
-<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:686-701#362b2378; brain/teaport_brain/config_ui.py:102-118#6e4abba8; brain/teaport_brain/config_ui.py:138-140#7c7d40df -->
+<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:686-701#362b2378 -->
 
 The setup page makes the step required, so on a device set up through that page the
 window ends at setup. The exception is a create that fails because of the device, not
@@ -170,6 +166,32 @@ whose owner has no login yet; it doesn't prevent it. See
 [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login).
 
 <!-- source: brain/teaport_brain/login_apply.py:34-41#01fb9b96; brain/teaport_brain/wifi_setup.py:37-51#de9e3f82 -->
+
+## The brain's port
+
+The brain listens on port 7861 (`BRAIN_PORT`). Every program that talks to it runs on the
+device: the room microphone, the agent's plugin, the front door, the Discord bridge, and
+`teaport`. So the brain listens only on the device itself, `127.0.0.1`
+(`BRAIN_LISTEN`), and other devices on your network can't connect to the port. Phones
+reach the device through its front door.
+
+With NemoClaw, the installer adds the docker bridge's address, `172.18.0.1`, which the
+agent's sandbox reaches the brain on. Linux answers on an address of the device from any
+network the device is on. So a machine on your network that sends its traffic for
+`172.18.0.1` to the device reaches the port on that address. The gateway token still
+guards everything there. `/health`, which takes no token, answers the device itself
+only.
+
+<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:3670-3683#623ec6d0; brain/teaport_brain/gateway_server.py:760-771#bdb551ba -->
+
+A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
+page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
+brain, the agent's plugin, the room microphone, and the Discord bridge. A page in a browser on the device, such
+as the agent's, can reach `127.0.0.1` too, so the token is required there as well. Without
+a token the brain does not start; see
+[The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
+
+<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:140-148#d93fcafe; install.sh:2401-2425#eaaff6ad; install.sh:2456#c2d70dd9; systemd/teaport-local-audio.service.in:23#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:3938-3941#6238ca85 -->
 
 ## Related
 
