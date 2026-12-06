@@ -861,3 +861,51 @@ msgstr "O Teaport não conseguiu criar seu login. Tente de novo."
 msgid "Teaport couldn't create your login. You can connect now and create it later in Settings."
 msgstr "O Teaport não conseguiu criar seu login. Você pode se conectar agora e criá-lo depois, em Configurações."
 
+# The owner's login (#508): the Settings card that changes its password, and the setup page's save line.
+msgid "Your login"
+msgstr "Seu login"
+
+msgid "You sign in to Teaport from a computer as {username}, and use the same password for admin commands. To change it, type your current password and a new one."
+msgstr "Você entra no Teaport pelo computador como {username} e usa a mesma senha para comandos de administração. Para mudá-la, digite a senha atual e uma nova."
+
+msgid "Username"
+msgstr "Nome de usuário"
+
+msgid "Current password"
+msgstr "Senha atual"
+
+msgid "New password"
+msgstr "Nova senha"
+
+msgid "Type the new password again"
+msgstr "Digite a nova senha de novo"
+
+msgid "Change password"
+msgstr "Mudar senha"
+
+msgid "Changing your password…"
+msgstr "Mudando sua senha…"
+
+msgid "Your password is changed. Sign in as {username} with the new one."
+msgstr "Sua senha foi mudada. Entre como {username} com a nova."
+
+msgid "The two new passwords don't match."
+msgstr "As duas senhas novas não são iguais."
+
+msgid "That isn't your current password."
+msgstr "Essa não é sua senha atual."
+
+msgid "This Teaport has no login to change."
+msgstr "Este Teaport não tem um login para mudar."
+
+msgid "Your login is being changed somewhere else. Try again in a moment."
+msgstr "Seu login está sendo mudado em outro lugar. Tente de novo daqui a pouco."
+
+msgid "Teaport couldn't change your password."
+msgstr "O Teaport não conseguiu mudar sua senha."
+
+msgid "Teaport couldn't change your password. Try again."
+msgstr "O Teaport não conseguiu mudar sua senha. Tente de novo."
+
+msgid "Save this password now: write it down, or keep it in a password manager. A password your phone suggests on this page may not be saved."
+msgstr "Guarde esta senha agora: anote ou salve em um gerenciador de senhas. Uma senha que o celular sugerir nesta página pode não ser salva."
