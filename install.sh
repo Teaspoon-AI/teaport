@@ -1411,7 +1411,7 @@ wait_for_idle() {
 engine_verify() {
   local port envtxt id now st i up=0 line sel
   envtxt="$(read_env_file "$ETC/engine.env" --lenient)"
-  port="$(sed -n 's/^ENGINE_PORT=//p' <<<"$envtxt" | tail -1)"; port="${port//[\"\']/}"; port="${port:-$ENGINE_PORT}"
+  port="$(env_value "$envtxt" ENGINE_PORT)"; port="${port:-$ENGINE_PORT}"
   id="$(systemctl show -p InvocationID --value teaport-engine.service 2>/dev/null || true)"
   # Up to three minutes: the load takes about one, longer from a cold page cache, and
   # rolling back an engine that was only slow would cost another load.
@@ -1670,7 +1670,7 @@ brain_verify() {
   # healthy brain, so it is read privileged when the plain read fails.
   local envtxt=""
   envtxt="$(read_env_file "$ETC/brain.env" --lenient)"
-  port="$(sed -n 's/^BRAIN_PORT=//p' <<<"$envtxt" | tail -1)"; port="${port//[\"\']/}"; port="${port:-$BRAIN_PORT}"
+  port="$(env_value "$envtxt" BRAIN_PORT)"; port="${port:-$BRAIN_PORT}"
   if contains teaport-brain.service "$*"; then
     local deadline=$((SECONDS + 90))
     while [ "$SECONDS" -lt "$deadline" ]; do
@@ -3420,8 +3420,9 @@ resolve_frontdoor() {
     fi
   fi
   if [ -z "${TEAPORT_HOST:-}" ]; then
-    local had; had="$(read_env_file "$ETC/brain.env" --lenient | grep -E '^TEAPORT_FRONTDOOR_HOST=' | tail -1 || true)"
-    had="$(printf '%s' "${had#*=}" | tr 'A-Z' 'a-z')"   # lowercased like TEAPORT_HOST above
+    # Read as systemd and the brain read it: the factory writes the value single-quoted.
+    local had; had="$(env_value "$(read_env_file "$ETC/brain.env" --lenient)" TEAPORT_FRONTDOOR_HOST)"
+    had="$(printf '%s' "$had" | tr 'A-Z' 'a-z')"   # lowercased like TEAPORT_HOST above
     if [ -n "$had" ] && ! host_name_ok "$had"; then
       warn "ignoring TEAPORT_FRONTDOOR_HOST in $ETC/brain.env: not a host name ($(printf '%q' "$had"))"
       had=""

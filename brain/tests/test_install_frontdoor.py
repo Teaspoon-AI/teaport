@@ -66,7 +66,7 @@ def _fn(name: str) -> str:
     return "\n".join(lines[start:end + 1]) + "\n"
 
 
-FNS = ("box_id", "frontdoor_name_taken", "resolve_frontdoor", "host_name_ok", "check_own_cert", "write_root",
+FNS = ("env_value", "box_id", "frontdoor_name_taken", "resolve_frontdoor", "host_name_ok", "check_own_cert", "write_root",
        "write_caddyfile", "reissue_short_intermediate", "install_caddy_apt")
 # The lifetimes, as install.sh sets them.
 LIFETIMES = next(ln for ln in INSTALL.read_text().splitlines() if ln.startswith("LEAF_LIFETIME="))
@@ -185,6 +185,23 @@ def test_the_name_an_earlier_run_settled_on_stays_unless_taken_and_teaport_host_
     # A DNS name is not second-guessed: it may resolve to a proxy, not to this box.
     pathlib.Path(t, "etc", "brain.env").write_text("TEAPORT_FRONTDOOR_HOST=box.example.com\n")
     assert _resolved(_run(t, RESOLVE)[1])["HOST"] == "box.example.com"
+
+
+def test_a_saved_name_is_read_as_systemd_reads_it_quotes_and_all():
+    # The factory writes TEAPORT_FRONTDOOR_HOST='teaport-ab12.local' (single-quoted, as
+    # systemd's EnvironmentFile= takes it). Read with the quotes on, the name was "not a
+    # host name": avahi went on publishing teaport.local while the Caddyfile and the
+    # pairing QR code said teaport-ab12.local, a name nothing answered to.
+    t = tempdir()
+    _box(t)
+    pathlib.Path(t, "etc").mkdir()
+    for line in ("TEAPORT_FRONTDOOR_HOST='teaport-ab12.local'", 'TEAPORT_FRONTDOOR_HOST="teaport-ab12.local"',
+                 "TEAPORT_FRONTDOOR_HOST= 'Teaport-AB12.local' ",
+                 "TEAPORT_FRONTDOOR_HOST=teaport.local\nTEAPORT_FRONTDOOR_HOST='teaport-ab12.local'"):
+        pathlib.Path(t, "etc", "brain.env").write_text(line + "\n")
+        rc, out = _run(t, RESOLVE)
+        assert rc == 0 and _resolved(out)["HOST"] == "teaport-ab12.local", (line, out)
+        assert "ignoring" not in out, (line, out)
 
 
 def test_a_saved_name_that_is_not_a_host_name_is_ignored_and_teaport_host_refused():

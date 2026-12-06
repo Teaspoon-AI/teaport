@@ -175,10 +175,10 @@ def test_brain_verify_polls_the_port_from_a_root_only_brain_env():
     tmp = tempdir("teaport-env-")
     _env_file(tmp, 'BRAIN_PORT="9123"\n', readable=False)
     script = f'{BRAIN_VERIFY_STUBS}ETC="{tmp}"; brain_verify teaport-brain.service; echo VERIFIED'
-    rc, out = _run(tmp, script, ["read_env_file", "brain_verify"])
+    rc, out = _run(tmp, script, ["read_env_file", "env_value", "brain_verify"])
     assert rc == 0 and "CURL http://127.0.0.1:9123/health" in out and "VERIFIED" in out, out
     # sudo refused: the default port, and still no failure from the read itself.
-    rc, out = _run(tmp, script, ["read_env_file", "brain_verify"], {"SUDO_REFUSED": "1"})
+    rc, out = _run(tmp, script, ["read_env_file", "env_value", "brain_verify"], {"SUDO_REFUSED": "1"})
     assert rc == 0 and "CURL http://127.0.0.1:7861/health" in out, out
 
 
