@@ -65,7 +65,7 @@ def _globals() -> str:
 
 
 def _install(env: dict | None = None, brain_env: str | None = None,
-             answers: list[str] | None = None) -> tuple[dict, str]:
+             answers: list[str] | None = None, prelude: str = "") -> tuple[dict, str]:
     """phase_credentials then phase_services over a brain.env holding `brain_env` (None = a
     first install): unattended, or with `answers` typed at the prompts on a terminal
     (script(1) gives bash a pty, so `[ -t 0 ]` holds). Returns the brain.env it wrote, as a
@@ -77,7 +77,8 @@ def _install(env: dict | None = None, brain_env: str | None = None,
         (tmp / "etc" / "brain.env").write_text(brain_env)
     fns = ("read_env_file", "write_env", "engine_env_lines", "llm_default_model",
            "phase_credentials", "phase_services")
-    body = STUBS + _globals() + "".join(_fn(f) for f in fns) + "phase_credentials\nphase_services\n"
+    body = (STUBS + _globals() + "".join(_fn(f) for f in fns) + prelude
+            + "phase_credentials\nphase_services\n")
     clean = {k: v for k, v in os.environ.items() if not k.startswith("TEAPORT_LLM_")}
     if answers is None:
         p = subprocess.run(["bash", "-c", body], capture_output=True, text=True,
@@ -133,6 +134,31 @@ def test_a_named_model_wins():
     env, out = _install({"TEAPORT_LLM_MODEL": "some/model"})
     assert env["LLM_BASE_URL"] == "https://openrouter.ai/api/v1", out
     assert env["LLM_MODEL"] == "some/model", out
+
+
+def _agent(host: str) -> str:
+    """What phase_agent and resolve_frontdoor leave for phase_services on a box with OpenClaw."""
+    return (f'AGENT_MODE=openclaw; FRONTDOOR_HOST={host}; GATEWAY_PORT=18789; SETTINGS_PORT=8443; '
+            'TLS_CERT=""; FRONTDOOR_CA_NAME="Teaport ab12 Local Authority"\n')
+
+
+def test_a_rerun_keeps_the_agent_and_the_front_door_name():
+    # The bench (2026-12-04, rc8) reported a re-run that put TEAPORT_FRONTDOOR_HOST back to
+    # teaport.local and lost TEAPORT_AGENT. The name was rc8's resolve_frontdoor reading the
+    # factory's quoted value (#495, test_install_frontdoor); this pins the rest: whatever a
+    # re-run detects, the agent's lines stay.
+    claimed = "TEAPORT_SETUP_ON_FIRST_BOOT=1\nTEAPORT_FRONTDOOR_HOST='teaport-ab12.local'\n"
+    first, out = _install(brain_env=claimed, prelude=_agent("teaport-ab12.local"))
+    assert first["TEAPORT_AGENT"] == "openclaw" and first["TEAPORT_FRONTDOOR_HOST"] == "teaport-ab12.local", out
+    assert first["TEAPORT_SETUP_ON_FIRST_BOOT"] == "1", out
+    as_text = "".join(f"{k}={v}\n" for k, v in first.items())
+    same = lambda env: {k: v for k, v in env.items() if k != "TEAPORT_PERSONA_FILE"}  # per-run tmp
+    again, out = _install(brain_env=as_text, prelude=_agent("teaport-ab12.local"))
+    assert same(again) == same(first), out
+    # run as root or another account: OpenClaw not found in that $HOME, so no agent is
+    # detected; that is not evidence of none, and the box keeps its agent and its name
+    blind, out = _install(brain_env=as_text, prelude='AGENT_MODE=""\n')
+    assert same(blind) == same(first), out
 
 
 def test_a_repair_keeps_the_llm_it_has():
