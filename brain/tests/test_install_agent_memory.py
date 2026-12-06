@@ -262,6 +262,7 @@ def _agent(state, fail="", start_then_fail=False, extra_env=""):
     oc = t / "openclaw"
     oc.write_text(f'#!/bin/bash\necho "openclaw $*" >> "{calls}"\n'
                   + (f'[ "$1 $2" = "gateway start" ] && echo active > "{st}"\n' if start_then_fail or not fail else "")
+                  + '[ "$1 $2" = "config get" ] && [ -n "${OC_MODEL:-}" ] && printf "%s\\n" "$OC_MODEL"\n'
                   + f'[ "$1 $2" = {json.dumps(fail)} ] && exit 7\nexit 0\n')
     oc.chmod(0o755)
     stubs = "".join(f'{fn}() {{ echo "{fn}" >> "{calls}"; }}\n' for fn in (
@@ -274,7 +275,9 @@ def _agent(state, fail="", start_then_fail=False, extra_env=""):
               + _fn("agent_openclaw") + stubs
               + f'OPENCLAW="{oc}" BRAIN_PORT=7861 GATEWAY_PORT=18789 FRONTDOOR_HOST=x.local '
               + f'PLUGIN_NPM_SPEC=p RUN_USER=u RUN_HOME="{t}" SECRETS="{t}/s" OPENCLAW_HEAP_MIB=1536 '
+              + 'AGENT_MODEL=deepseek/deepseek-v4.1-flash '
               + f"{extra_env}\n"
+              + "export OC_MODEL\n"  # what the stub's `config get` prints, when set
               + "agent_openclaw\n")
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                        env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "TMPDIR": str(t)})
@@ -300,27 +303,40 @@ def test_a_running_gateway_is_stopped_for_the_changes_and_started_once():
     assert rc == 0 and not [c for c in calls if " stop " in c] and "openclaw gateway restart" in calls, calls
 
 
-def test_the_agents_default_model_points_at_the_keyed_route():
-    # Onboarding runs --auth-choice skip, so OpenClaw's factory default (an OpenAI-route
-    # model) has no credentials on a teapot box, and every agent consult 401s the warm
-    # lane until the default points at the route the shared key keys. The brain's choice,
-    # routed through OpenClaw's provider form, is set once here (bench 2026-12-04:
-    # openai/gpt-6-astra unauthorized; openrouter/openai/gpt-oss-120b answering).
-    rc, log, calls = _agent("inactive", extra_env=(
-        "LLM_MODEL=openai/gpt-oss-120b LLM_BASE_URL=https://openrouter.ai/api/v1"))
+def test_the_agents_default_model_is_its_own_on_the_keyed_route():
+    # Onboarding runs --auth-choice skip, so OpenClaw falls back to its built-in
+    # openai/gpt-6-astra, which has no credentials on a teaport box: every agent consult
+    # 401s the warm lane (bench 2026-12-04). The agent gets its own model on OpenRouter, the
+    # route the shared key keys: not the brain's voice model.
+    orr = "LLM_MODEL=openai/gpt-oss-120b LLM_BASE_URL=https://openrouter.ai/api/v1"
+    rc, log, calls = _agent("inactive", extra_env=orr)
     assert rc == 0, log
-    assert "openclaw models set openrouter/openai/gpt-oss-120b" in calls, calls
+    assert "openclaw models set openrouter/deepseek/deepseek-v4.1-flash" in calls, calls
+    assert not [c for c in calls if "gpt-oss" in c], calls
     # after the last config patch, before the gateway comes back (started or restarted:
     # the inactive path restarts the unit, a stopped running one starts it)
     i = lambda c: next(n for n, x in enumerate(calls) if x.startswith(c))
     gw = next(n for n, x in enumerate(calls)
               if "gateway start" in x or "gateway restart" in x)
     assert i("openclaw config patch") < i("openclaw models set") < gw, calls
-    # a provider the installer has no OpenClaw form for: nothing is set, no guess
+    # OpenClaw printing an empty default is no default either
+    for empty in ("null", '""', "{}"):
+        rc, log, calls = _agent("inactive", extra_env=f"{orr} OC_MODEL='{empty}'")
+        assert rc == 0 and "openclaw models set openrouter/deepseek/deepseek-v4.1-flash" in calls, (empty, calls)
+    # a default the owner chose stays, and the log says how to replace it
+    rc, log, calls = _agent("inactive", extra_env=f"{orr} OC_MODEL='\"openrouter/anthropic/claude-x\"'")
+    assert rc == 0 and not [c for c in calls if "models set" in c], calls
+    assert "keeps its default model" in log and "TEAPORT_AGENT_MODEL=" in log, log
+    # unless TEAPORT_AGENT_MODEL is given: then it replaces whatever was there
+    rc, log, calls = _agent("inactive", extra_env=(
+        f"{orr} OC_MODEL='\"openrouter/anthropic/claude-x\"' "
+        "TEAPORT_AGENT_MODEL=z-ai/glm-5 AGENT_MODEL=z-ai/glm-5"))
+    assert rc == 0 and "openclaw models set openrouter/z-ai/glm-5" in calls, calls
+    # an endpoint the installer has no OpenClaw form for: nothing is read or set, no guess
     rc, log, calls = _agent("inactive", extra_env=(
         "LLM_MODEL=gpt-oss-120b LLM_BASE_URL=https://api.deepseek.com/v1"))
-    assert rc == 0 and not [c for c in calls if "models set" in c], calls
-    # and no model known: the factory default stays, still no call
+    assert rc == 0 and not [c for c in calls if "models set" in c or "config get" in c], calls
+    # and no endpoint known: OpenClaw's default stays, still no call
     rc, log, calls = _agent("inactive")
     assert rc == 0 and not [c for c in calls if "models set" in c], calls
 
