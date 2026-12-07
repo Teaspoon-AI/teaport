@@ -298,8 +298,10 @@ class Reset:
         if not os.path.isfile(os.path.join(d, "home.tar")):
             raise Refused("the factory baseline has no home copy")
         if self.mounts_under(user.pw_dir):
-            raise Refused("a disk is mounted inside the run user's home: remove it (and its "
-                          "line in /etc/fstab), then try again")
+            # said so it can be done at the console, with no login: also when a reset
+            # part-way finds a disk that was not there before
+            raise Refused("a disk is mounted inside the box's storage: unplug every USB "
+                          "disk from the box, then restart it")
         return {"dir": d, "user": user}
 
     def mounts_under(self, home: str) -> list[str]:
