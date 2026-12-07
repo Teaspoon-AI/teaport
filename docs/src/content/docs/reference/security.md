@@ -101,7 +101,7 @@ only while a USB keyboard is attached, and only when the factory seal left a cop
 device's factory state, readable by `root` alone. The reset erases the owner's login and
 data, puts back that copy, and makes new tokens, which also ends every settings session.
 
-<!-- source: brain/teaport_brain/factory_reset.py:279-305#41defb07; brain/teaport_brain/factory_reset.py:368-381#4523e60b; brain/teaport_brain/factory_reset.py:663-684#45a651be; packaging/deb/teaport-factory-reset.service:10-26#7d1bc644 -->
+<!-- source: brain/teaport_brain/factory_reset.py:279-305#45083226; brain/teaport_brain/factory_reset.py:368-381#b7cff85e; brain/teaport_brain/factory_reset.py:663-684#45a651be; packaging/deb/teaport-factory-reset.service:10-26#7d1bc644 -->
 
 The helper finishes what it starts. It blocks every signal it can, and it runs a
 create or a change in a process of its own session, apart from the one that `sudo` started. `sudo`

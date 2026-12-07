@@ -284,7 +284,7 @@ class Reset:
             with open(os.path.join(d, "baseline.json")) as f:
                 meta = json.load(f)
         except (OSError, ValueError):
-            raise Refused("this box has no factory baseline to go back to") from None
+            raise Refused("this device has no factory baseline to go back to") from None
         if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
             raise Refused("the factory baseline is not root's alone")
         if not isinstance(meta, dict) or meta.get("format") != FORMAT:
@@ -300,8 +300,8 @@ class Reset:
         if self.mounts_under(user.pw_dir):
             # said so it can be done at the console, with no login: also when a reset
             # part-way finds a disk that was not there before
-            raise Refused("a disk is mounted inside the box's storage: unplug every USB "
-                          "disk from the box, then restart it")
+            raise Refused("a disk is mounted inside the device's storage: unplug every USB "
+                          "disk from the device, then restart it")
         return {"dir": d, "user": user}
 
     def mounts_under(self, home: str) -> list[str]:
@@ -377,7 +377,7 @@ class Reset:
             if not os.path.lexists(h):
                 return
             self.ops.sleep(1)
-        raise Refused("the license link is in the middle of a change: connect the box "
+        raise Refused("the license link is in the middle of a change: connect the device "
                       "to the internet, restart it, and try again")
 
     def data_dirs(self, user) -> list[str]:
@@ -511,7 +511,7 @@ class Reset:
             # not a reason to stop: a box that cannot finish is worse than an agent to pair
             # again (teaport's install repairs it)
             self.say("  (OpenClaw's config did not take its new token: talking through the "
-                     "OpenClaw app may not work; ask the seller of the box)")
+                     "OpenClaw app may not work; ask the seller of the device)")
 
     def clear_license(self) -> None:
         for name in LICENSE_OWNER_FILES:
@@ -649,9 +649,9 @@ def _read_line(fd: int, secs: float) -> str:
 WARNING = """
 FACTORY RESET
 
-Everything on this box will be erased: the owner's login, the conversations,
+Everything on this device will be erased: the owner's login, the conversations,
 recordings and memory, the AI account, the paired phones, the saved Wi-Fi
-networks, and the phone and Discord settings. The box then starts again as it
+networks, and the phone and Discord settings. The device then starts again as it
 came from the factory, ready to be set up from the setup page.
 
 This cannot be undone.
@@ -690,14 +690,14 @@ def _go(reset: Reset, out, ops: Ops, reboot: bool) -> int:
     except Exception as e:   # noqa: BLE001 -- said by its type alone; the next boot resumes
         why = str(e) if isinstance(e, Refused) else type(e).__name__
         if reset.started:
-            print(f"\nThe factory reset stopped part-way ({why}). Restart the box to "
+            print(f"\nThe factory reset stopped part-way ({why}). Restart the device to "
                   "finish it.", file=out)
         else:
             print(f"\nThe factory reset did not go ahead: {why}. Nothing was erased.",
                   file=out)
         ops.sleep(10)
         return 1
-    print("\nDone. The box restarts now, ready to be set up.", file=out)
+    print("\nDone. The device restarts now, ready to be set up.", file=out)
     if reboot:
         ops.tool(["systemctl", "--no-block", "reboot"])
     return 0

@@ -465,7 +465,7 @@ def drive_ops(tmp_path, ops, typed, keyboard=True):
 def test_r_then_reset_erases_the_box(tmp_path):
     rc, root, ops, text = drive(tmp_path, ["r", "RESET\n"])
     assert rc == 0 and fr.USERNAME not in ops.users
-    assert ["chvt", "1"] in ops.calls and "Everything on this box will be erased" in text
+    assert ["chvt", "1"] in ops.calls and "Everything on this device will be erased" in text
 
 
 @pytest.mark.parametrize("typed", [["x"], [], ["r", "reset\n"], ["r", "\n"], ["r", "RESET NOW\n"]])
