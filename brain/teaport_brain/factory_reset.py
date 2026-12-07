@@ -49,7 +49,8 @@
 #   * the journal: rotated and emptied. One line then says a factory reset happened, and
 #     when. Nothing says what it removed.
 # What stays: the release (/opt/teaport, the engine, the models, /var/lib/teaport's
-# release state), the box's identity and name, the printed setup password
+# release state; the agent's runtime in the home is the seal's, as the appliance's own
+# updates, `--only brain`, never change it, and the docs in its wiki are written again), the box's identity and name, the printed setup password
 # (wifi-setup.env), the engine's license and link secret, the signing trust anchors.
 # Not undone: what an owner changed as an administrator, with sudo, outside teaport's own
 # files (other accounts, packages, system settings). That needs a re-flash.
@@ -62,10 +63,11 @@
 # Its tokens are not used (new ones are made), so the seal may leave them out.
 #
 # SAFE AGAINST THE RUN USER. The unit runs before anything of the run user's can (its
-# services, its user manager, cron, at, sshd). Root empties the run user's home through
-# directory descriptors opened without following links (_empty_dir), so nothing planted
-# there -- a link, a directory without write permission -- stops it or leads it
-# elsewhere; the copy is then unpacked AS the run user (setpriv). Values read from
+# services, its user manager, cron, at, sshd). Root empties the run user's home with GNU
+# rm, which follows no link, needs no write permission and has no depth limit, so nothing
+# planted there -- a link, a directory without write permission, a deep tree -- stops it
+# or leads it elsewhere; it stays on the home's filesystem. The copy is then unpacked AS
+# the run user (setpriv). Values read from
 # brain.env (where recordings are) are used only as the run user, and only for a
 # directory that user owns. Nothing runs with /etc/teaport's environment.
 #
@@ -122,6 +124,9 @@ RUN_UNITS = ("teaport-brain.service", "teaport-local-audio.service", "teaport-si
              "teaport-wifi-setup.service", "teaport-oled-avatar.service", "caddy.service")
 # Settings naming a directory of the owner's data, which may be outside the home.
 DATA_DIRS = ("TEAPORT_CALL_RECORDING_DIR", "TEAPORT_AUDIO_DUMP")
+# The docs in OpenClaw's memory wiki are the release's: the restored home has the seal's,
+# so they are written again (as the package's postinst does).
+DOCS_WIKI_SYNC = "/usr/lib/teaport/docs-wiki-sync"
 # OpenClaw's gateway unit, where its own token may also be set (Environment=).
 OPENCLAW_UNIT = ".config/systemd/user/openclaw-gateway.service"
 TOOL_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
@@ -304,9 +309,12 @@ class Reset:
         if os.path.exists(marker):
             try:
                 with open(marker) as f:
-                    extra = [p for p in json.load(f).get("extra", []) if isinstance(p, str)]
+                    saved = json.load(f).get("extra", [])
             except (OSError, ValueError, AttributeError):
-                extra = []
+                saved = []
+            # checked again: what the first run read, if it is still such a directory
+            extra = [p for p in (saved if isinstance(saved, list) else [])
+                     if isinstance(p, str) and self._owned_dir(user, p)]
         else:
             self.settle_handover()
             extra = self.data_dirs(user)
@@ -321,6 +329,8 @@ class Reset:
                   lambda: self.restore_home(base)),
                  ("Restoring the settings", lambda: self.restore_etc(base)),
                  ("Making new access tokens", lambda: self.new_tokens(user)),
+                 ("Bringing the agent's copy of the docs up to date",
+                  lambda: self.ops.as_user(user, [DOCS_WIKI_SYNC, "--if-present"])),
                  ("Clearing the license acceptance", self.clear_license),
                  ("Forgetting Wi-Fi networks", self.forget_wifi),
                  ("Removing the front door's certificates", self.remove_ca),
@@ -360,16 +370,20 @@ class Reset:
                 v = home + v[1:]
             if not os.path.isabs(v):
                 continue
-            v = os.path.normpath(v)
-            if v == "/" or v == home or v.startswith(home + "/"):
-                continue
-            try:
-                st = os.lstat(self.ops.path(v))
-            except OSError:
-                continue
-            if stat.S_ISDIR(st.st_mode) and st.st_uid == user.pw_uid:
-                out.append(v)
+            if self._owned_dir(user, v):
+                out.append(os.path.normpath(v))
         return out
+
+    def _owned_dir(self, user, v: str) -> bool:
+        home = os.path.normpath(user.pw_dir)
+        v = os.path.normpath(v)
+        if not os.path.isabs(v) or v == "/" or v == home or v.startswith(home + "/"):
+            return False
+        try:
+            st = os.lstat(self.ops.path(v))
+        except OSError:
+            return False
+        return stat.S_ISDIR(st.st_mode) and st.st_uid == user.pw_uid
 
     def stop_units(self, user) -> None:
         self.ops.tool(["systemctl", "stop", *RUN_UNITS])
@@ -399,14 +413,22 @@ class Reset:
         with open(os.path.join(base["dir"], "home.tar"), "rb") as f:
             data = f.read()
         _check_tar(data)
-        fd = os.open(user.pw_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            if os.geteuid() == 0:
-                os.fchown(fd, user.pw_uid, user.pw_gid)
-            os.fchmod(fd, 0o750)
-            _empty_dir(fd)
-        finally:
-            os.close(fd)
+        home = user.pw_dir
+        st = os.lstat(home)   # /home is root's: the run user cannot swap the home itself
+        if not stat.S_ISDIR(st.st_mode):
+            raise Refused("the run user's home is not a directory")
+        names = os.listdir(home)
+        if names:
+            # GNU rm as root: no depth limit, never follows a link, needs no write
+            # permission, and stays on the home's filesystem (a disk mounted inside it is
+            # left alone, and so is its mount point)
+            self.ops.tool(["rm", "-rf", "--one-file-system", "--",
+                           *(os.path.join(home, n) for n in names)])
+        left = [n for n in os.listdir(home)
+                if os.lstat(os.path.join(home, n)).st_dev == st.st_dev
+                and not os.path.ismount(os.path.join(home, n))]
+        if left:
+            raise Refused("the run user's home could not be emptied")
         if self.ops.as_user(user, ["tar", "-x", "--no-same-owner", "-C", user.pw_dir, "-f", "-"],
                             data) != 0:
             raise Refused("the factory copy could not be restored")
@@ -453,8 +475,8 @@ class Reset:
         if rc != 0:
             # not a reason to stop: a box that cannot finish is worse than an agent to pair
             # again (teaport's install repairs it)
-            self.say("  (OpenClaw's config did not take its new token: run the installer "
-                     "again after setup)")
+            self.say("  (OpenClaw's config did not take its new token: talking through the "
+                     "OpenClaw app may not work; ask the seller of the box)")
 
     def clear_license(self) -> None:
         for name in LICENSE_OWNER_FILES:
@@ -505,24 +527,6 @@ def _remove(path: str) -> None:
         shutil.rmtree(path)
     else:
         os.unlink(path)
-
-
-def _empty_dir(fd: int) -> None:
-    """Everything in the directory open at `fd` gone, as root, through descriptors: a link
-    is removed as a link, never followed; a directory is opened with O_NOFOLLOW and given
-    its owner's write permission first, so a mode set to stop the removal does not."""
-    for name in os.listdir(fd):
-        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
-        if stat.S_ISDIR(st.st_mode):
-            sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            try:
-                os.fchmod(sub, 0o700)
-                _empty_dir(sub)
-            finally:
-                os.close(sub)
-            os.rmdir(name, dir_fd=fd)
-        else:
-            os.unlink(name, dir_fd=fd)
 
 
 def _check_tar(data: bytes) -> None:

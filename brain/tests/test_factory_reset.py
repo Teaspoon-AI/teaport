@@ -74,6 +74,8 @@ class FakeOps(fr.Ops):
 
     def tool(self, argv, stdin=None):
         self.calls.append(argv)
+        if argv[:1] == ["rm"]:   # root's rm of the home: the real one, as this test's user
+            return subprocess.run(argv, capture_output=True).returncode
         if argv[:1] == ["userdel"]:
             self.users.pop(argv[-1], None)
         if argv[:1] == ["groupdel"]:
@@ -86,6 +88,8 @@ class FakeOps(fr.Ops):
 
     def as_user(self, user, argv, stdin=None):
         self.calls.append(["as_user", *argv])
+        if argv[0] == fr.DOCS_WIKI_SYNC:
+            return 0
         return subprocess.run(argv, input=stdin, capture_output=True).returncode
 
     def wifi_profiles(self):
@@ -199,6 +203,7 @@ def test_a_reset_erases_the_owner_and_restores_the_factory_state(tmp_path):
                  "keep.txt", ".config/systemd/user/agent.service"):
         assert not (home / gone).exists(), gone
     assert (home / ".bashrc").read_text() == "factory\n"
+    assert ["as_user", fr.DOCS_WIKI_SYNC, "--if-present"] in ops.calls
     assert ["crontab", "-r", "-u", RUN] in ops.calls
     unit = (home / ".config/systemd/user/openclaw-gateway.service").read_text()
     # settings: the baseline's, the backups and an env file it has not gone
@@ -327,13 +332,24 @@ def test_nothing_planted_in_the_home_stops_the_reset_or_leads_it_out(tmp_path):
     home = root / "home" / RUN
     outside = tmp_path / "outside"
     write(outside / "precious", "keep")
-    write(home / ".openclaw/a/b/f", "x")
-    (home / ".openclaw/a/b").chmod(0o500)
-    (home / ".openclaw/a").chmod(0o500)
+    deep = home / "deep"
+    deep.mkdir()
+    fd = os.open(deep, os.O_RDONLY)
+    for _ in range(1200):   # deeper than Python's recursion and a service's open files
+        os.mkdir("d", dir_fd=fd)
+        nfd = os.open("d", os.O_RDONLY, dir_fd=fd)
+        os.close(fd)
+        fd = nfd
+    os.close(fd)
     os.symlink(str(outside), str(home / "out"))
+    os.symlink(str(outside), str(home / ".config/teaport/llm_key.link"))
     fr.Reset(ops, say=lambda t: None).run()
     assert (outside / "precious").read_text() == "keep"
-    assert not (home / "out").exists() and not (home / ".openclaw/a").exists()
+    assert not (home / "out").exists() and not (home / "deep").exists()
+    # the home is emptied by root's rm (a directory without write permission is no
+    # obstacle to root, which this test cannot be)
+    assert ["rm", "-rf", "--one-file-system", "--"] == \
+        [c for c in ops.calls if c[:1] == ["rm"]][0][:4]
 
 
 def test_without_openclaw_the_reset_still_finishes(tmp_path):
