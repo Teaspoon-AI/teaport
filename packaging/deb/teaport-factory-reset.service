@@ -1,0 +1,31 @@
+# teaport-factory-reset — the factory reset at the box's text console (#511; see
+# /usr/lib/teaport/factory_reset.py). At each boot, before the sign-in prompt and before
+# anything of the run user's starts, it offers "press R within 10 seconds" on tty1 -- only
+# on a box the factory sealed with a baseline, and only while a USB keyboard is attached:
+# any other boot passes straight through. Root's, from the package; no sudoers line names
+# the helper, so the run user (the agent's account) can never start a reset.
+#
+# Enabled by the package itself (its multi-user.target.wants link), and no EnvironmentFile=,
+# ever (test_factory_reset.py checks).
+[Unit]
+Description=teaport factory reset at the console
+After=local-fs.target systemd-udev-trigger.service NetworkManager.service
+Before=systemd-user-sessions.service getty@tty1.service teaport-brain.service
+Before=teaport-engine.service teaport-local-audio.service teaport-sip.service
+Before=teaport-discord-bridge.service teaport-wifi-setup.service caddy.service
+Before=teaport-oled-avatar.service cron.service atd.service ssh.service ssh.socket
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/lib/teaport/factory_reset.py console
+StandardInput=tty
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TimeoutStartSec=infinity
+SyslogIdentifier=teaport-factory-reset
+
+[Install]
+WantedBy=multi-user.target
