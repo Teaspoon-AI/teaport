@@ -879,14 +879,44 @@ software that was compromised before you typed your password could also have rea
 
 ### You forgot the login's password
 
-**Cause** The **Your login** card in the settings changes the password only when you type the current one, so that nobody who reaches the settings can take over the login. The device has no reset for a forgotten password.
+**Cause** The **Your login** card in the settings changes the password only when you type the current one, so that nobody who reaches the settings can take over the login.
 
 <!-- source: brain/teaport_brain/login_apply.py:384-405#7ddc2ad9 -->
 
 **Fix**
 
 - If you saved the password in a password manager, look for it under the device's name, for example `teaport.local`, or under the username `teaport`.
-- On a Teaspoon AI device, ask the seller of the device.
+- If you can't find it, [reset the device to its factory state](#reset-the-device-to-its-factory-state). The reset erases everything on the device, and you then set it up again.
+
+### Reset the device to its factory state
+
+**Cause** You forgot the login's password, or the device is in a state you can't repair. The device has no reset button. Its factory reset is at the device itself, with a USB keyboard and a display, so nobody can start it from the network.
+
+**Fix**
+
+1. Connect a USB keyboard and a display to the device, then restart the device. To restart it, unplug its power and plug it in again.
+2. When the display says **press R within 10 seconds for a factory reset**, press <kbd>R</kbd>.
+3. Read the warning. Type `RESET` in capital letters, then press <kbd>Enter</kbd>. Any other answer cancels the reset, and nothing is erased.
+4. Wait until the device restarts. Then set it up again as a new device: see [Wi-Fi setup](/guides/wifi-setup/).
+
+The reset erases:
+
+- the login and its files;
+- the conversations, the recordings and the agent's memory;
+- your AI account's key and the paired phones;
+- the saved Wi-Fi networks;
+- the phone line and Discord settings, and every setting you changed;
+- your acceptance of the license. The next owner accepts it again during setup.
+
+The device then has the included trial credit again, with what was left of it. The device makes a new certificate for its address, so each phone and computer must trust the new certificate again.
+
+The reset keeps the installed release, the device's name, and the setup password that came with the device. It doesn't undo changes you made as an administrator, with `sudo`, outside teaport. For those, the device must be installed again.
+
+<!-- source: brain/teaport_brain/factory_reset.py:548-570#4561c323; brain/teaport_brain/factory_reset.py:534-546#b8b1f9a3; brain/teaport_brain/factory_reset.py:277-301#a12d632d; packaging/deb/teaport-factory-reset.service:10-25#5bbc1852 -->
+
+Only a Teaspoon AI device offers the reset. A device you installed yourself doesn't.
+
+<!-- source: brain/teaport_brain/factory_reset.py:246-268#5c083ee9 -->
 
 ### Sign in at the device itself
 
@@ -896,7 +926,8 @@ it from a computer.
 **Fix**
 
 1. Connect a USB keyboard and a display to the device. The device starts to a text
-   console, with a sign-in prompt.
+   console, with a sign-in prompt. On a Teaspoon AI device, the display first offers a
+   factory reset for 10 seconds: don't press any key until the sign-in prompt appears.
 2. Sign in as `teaport` with your login's password. On a device you installed yourself,
    sign in as the user you installed teaport as.
 3. Run `teaport status` to see what is wrong. Administrator commands, such as
