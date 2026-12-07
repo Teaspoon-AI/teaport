@@ -86,7 +86,7 @@ class FakeOps(fr.Ops):
             os.unlink(self.path(fr.HANDOVER))
         return 0
 
-    def as_user(self, user, argv, stdin=None):
+    def as_user(self, user, argv, stdin=None, secs=None):
         self.calls.append(["as_user", *argv])
         if argv[0] == fr.DOCS_WIKI_SYNC:
             return 0
@@ -204,6 +204,7 @@ def test_a_reset_erases_the_owner_and_restores_the_factory_state(tmp_path):
         assert not (home / gone).exists(), gone
     assert (home / ".bashrc").read_text() == "factory\n"
     assert ["as_user", fr.DOCS_WIKI_SYNC, "--if-present"] in ops.calls
+    assert (home).stat().st_mode & 0o777 == 0o700
     assert ["crontab", "-r", "-u", RUN] in ops.calls
     unit = (home / ".config/systemd/user/openclaw-gateway.service").read_text()
     # settings: the baseline's, the backups and an env file it has not gone
@@ -363,7 +364,7 @@ def test_without_openclaw_the_reset_still_finishes(tmp_path):
 
 def test_the_real_ops_drop_to_the_run_user_with_a_clean_environment(monkeypatch):
     seen = []
-    monkeypatch.setattr(fr, "run_tool", lambda argv, stdin=None: seen.append(argv) or 0)
+    monkeypatch.setattr(fr, "run_tool", lambda argv, stdin=None, secs=None: seen.append(argv) or 0)
     user = pwd.struct_passwd((RUN, "x", 1001, 1002, "", "/home/runner", "/bin/bash"))
     fr.Ops().as_user(user, ["tar", "-x"])
     assert seen == [["setpriv", "--reuid=1001", "--regid=1002", "--init-groups", "--",
@@ -504,3 +505,23 @@ def test_the_package_ships_it_root_only_and_enabled_with_no_sudo_way_in():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
+
+
+def test_a_home_the_run_user_made_unwritable_is_still_restored(tmp_path):
+    root, ops = make_box(tmp_path)
+    home = root / "home" / RUN
+    home.chmod(0o500)
+    fr.Reset(ops, say=lambda t: None).run()
+    assert (home / ".bashrc").read_text() == "factory\n"
+
+
+def test_a_disk_mounted_in_the_home_refuses_before_anything_goes(tmp_path):
+    root, ops = make_box(tmp_path)
+    home = root / "home" / RUN
+    write(root / "proc/self/mountinfo",
+          f"36 35 98:0 / / rw - ext4 /dev/root rw\n"
+          f"40 36 8:1 / {home}/my\\040disk rw - vfat /dev/sda1 rw\n")
+    assert fr.Reset(ops).mounts_under(str(home)) == [f"{home}/my disk"]
+    with pytest.raises(fr.Refused):
+        fr.Reset(ops, say=lambda t: None).run()
+    assert not (root / fr.IN_PROGRESS.lstrip("/")).exists() and fr.USERNAME in ops.users

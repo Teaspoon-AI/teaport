@@ -912,11 +912,11 @@ The device then has the included trial credit again, with what was left of it. T
 
 The reset keeps the installed release, the device's name, and the setup password that came with the device. It doesn't undo changes you made as an administrator, with `sudo`, outside teaport. For those, the device must be installed again.
 
-<!-- source: brain/teaport_brain/factory_reset.py:628-649#45a651be; brain/teaport_brain/factory_reset.py:614-625#e70a6235; brain/teaport_brain/factory_reset.py:305-343#25ce5495; packaging/deb/teaport-factory-reset.service:10-26#7d1bc644 -->
+<!-- source: brain/teaport_brain/factory_reset.py:661-682#45a651be; brain/teaport_brain/factory_reset.py:647-658#e70a6235; brain/teaport_brain/factory_reset.py:325-364#eb799c36; packaging/deb/teaport-factory-reset.service:10-26#7d1bc644 -->
 
 Only a Teaspoon AI device offers the reset. A device you installed yourself doesn't.
 
-<!-- source: brain/teaport_brain/factory_reset.py:274-295#e81e3cfb -->
+<!-- source: brain/teaport_brain/factory_reset.py:279-303#c2955951 -->
 
 ### Sign in at the device itself
 

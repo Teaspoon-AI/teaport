@@ -127,6 +127,10 @@ DATA_DIRS = ("TEAPORT_CALL_RECORDING_DIR", "TEAPORT_AUDIO_DUMP")
 # The docs in OpenClaw's memory wiki are the release's: the restored home has the seal's,
 # so they are written again (as the package's postinst does).
 DOCS_WIKI_SYNC = "/usr/lib/teaport/docs-wiki-sync"
+DOCS_SYNC_SECS = 300   # postinst's own limit for it
+# If an update ever writes into the run user's home (the plugin, the SIP gateway, ~/.local
+# -- today's appliance update, install.sh --only brain, does not), a reset would put back
+# the seal's older copy of it: such an update must be followed here.
 # OpenClaw's gateway unit, where its own token may also be set (Environment=).
 OPENCLAW_UNIT = ".config/systemd/user/openclaw-gateway.service"
 TOOL_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
@@ -144,10 +148,10 @@ class Refused(Exception):
     """A reset this box cannot do, or a step it could not take; said on the console."""
 
 
-def run_tool(argv: list[str], stdin: bytes | None = None) -> int:
+def run_tool(argv: list[str], stdin: bytes | None = None, secs: float = TOOL_SECS) -> int:
     try:
         return subprocess.run(argv, input=stdin, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=TOOL_SECS,
+                              stderr=subprocess.DEVNULL, timeout=secs,
                               env=TOOL_ENV).returncode
     except (subprocess.TimeoutExpired, FileNotFoundError):
         return 127
@@ -243,12 +247,13 @@ class Ops:
     def tool(self, argv: list[str], stdin: bytes | None = None) -> int:
         return run_tool(argv, stdin)
 
-    def as_user(self, user, argv: list[str], stdin: bytes | None = None) -> int:
+    def as_user(self, user, argv: list[str], stdin: bytes | None = None,
+                secs: float = TOOL_SECS) -> int:
         """`argv` as the run user (`user` a pwd entry), with nothing of root's environment."""
         return run_tool(["setpriv", f"--reuid={user.pw_uid}", f"--regid={user.pw_gid}",
                          "--init-groups", "--", "env", "-i", f"HOME={user.pw_dir}",
                          f"USER={user.pw_name}", f"LOGNAME={user.pw_name}",
-                         "PATH=/usr/bin:/bin", *argv], stdin)
+                         "PATH=/usr/bin:/bin", *argv], stdin, secs)
 
     def wifi_profiles(self) -> list[str]:
         out = tool_output(["nmcli", "-t", "-f", "UUID,TYPE", "connection", "show"])
@@ -292,7 +297,22 @@ class Reset:
             raise Refused("the run user the baseline names is not an account here")
         if not os.path.isfile(os.path.join(d, "home.tar")):
             raise Refused("the factory baseline has no home copy")
+        if self.mounts_under(user.pw_dir):
+            raise Refused("a disk is mounted inside the run user's home: remove it (and its "
+                          "line in /etc/fstab), then try again")
         return {"dir": d, "user": user}
+
+    def mounts_under(self, home: str) -> list[str]:
+        """Mount points inside `home` (mountinfo's fifth field, octal escapes undone)."""
+        home = os.path.normpath(home)
+        out = []
+        for line in _read(self.ops.path("/proc/self/mountinfo")).splitlines():
+            f = line.split()
+            if len(f) > 4:
+                mp = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), f[4])
+                if mp.startswith(home + "/"):
+                    out.append(mp)
+        return out
 
     def offered(self) -> bool:
         try:
@@ -330,7 +350,8 @@ class Reset:
                  ("Restoring the settings", lambda: self.restore_etc(base)),
                  ("Making new access tokens", lambda: self.new_tokens(user)),
                  ("Bringing the agent's copy of the docs up to date",
-                  lambda: self.ops.as_user(user, [DOCS_WIKI_SYNC, "--if-present"])),
+                  lambda: self.ops.as_user(user, [DOCS_WIKI_SYNC, "--if-present"],
+                                           secs=DOCS_SYNC_SECS)),
                  ("Clearing the license acceptance", self.clear_license),
                  ("Forgetting Wi-Fi networks", self.forget_wifi),
                  ("Removing the front door's certificates", self.remove_ca),
@@ -417,7 +438,19 @@ class Reset:
         st = os.lstat(home)   # /home is root's: the run user cannot swap the home itself
         if not stat.S_ISDIR(st.st_mode):
             raise Refused("the run user's home is not a directory")
-        names = os.listdir(home)
+        # the home is the run user's, which could have taken its own write permission away
+        # (tar, as that user, could then write nothing): root's, through a descriptor
+        fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if os.geteuid() == 0:
+                os.fchown(fd, user.pw_uid, user.pw_gid)
+            os.fchmod(fd, 0o700)   # the copy's own "." entry then sets the sealed mode
+        finally:
+            os.close(fd)
+        # a top-level name on another filesystem (rm would empty it) is not ours to take;
+        # baseline() refuses a home with mounts before anything is erased
+        names = [n for n in os.listdir(home)
+                 if os.lstat(os.path.join(home, n)).st_dev == st.st_dev]
         if names:
             # GNU rm as root: no depth limit, never follows a link, needs no write
             # permission, and stays on the home's filesystem (a disk mounted inside it is
