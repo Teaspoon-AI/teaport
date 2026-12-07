@@ -13,7 +13,7 @@ After=local-fs.target systemd-udev-trigger.service NetworkManager.service
 Before=systemd-user-sessions.service getty@tty1.service teaport-brain.service
 Before=teaport-engine.service teaport-local-audio.service teaport-sip.service
 Before=teaport-discord-bridge.service teaport-wifi-setup.service caddy.service
-Before=teaport-oled-avatar.service
+Before=teaport-oled-avatar.service cron.service atd.service ssh.service ssh.socket
 
 [Service]
 Type=oneshot

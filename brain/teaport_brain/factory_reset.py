@@ -25,12 +25,13 @@
 #   * the owner's login: the `teaport` account, its group and its home go, and the login's
 #     pending marker is written again, so the setup page offers "Create your login" once
 #     more (login_apply.py);
-#   * the run user's teaport and OpenClaw state (~/.openclaw, ~/.config/teaport,
-#     ~/.local/state/teaport) is replaced by the seal's copy of it (the baseline): the
-#     agent's config as the factory left it, the starter key and its records, first boot
-#     not done. Memory, the workspace, conversations, paired phones, the owner's AI key,
-#     SIP and Discord secrets all went with the old state;
-#   * call recordings, an audio dump directory and the engine's log go;
+#   * the run user's whole home is emptied and replaced by the seal's copy of it (the
+#     baseline): the agent's config as the factory left it, the starter key and its
+#     records, first boot not done. Memory, the workspace, conversations, recordings,
+#     paired phones, the owner's AI key, SIP and Discord secrets, and anything an agent
+#     left there to start again (user units, shell files, programs) all go with it, and
+#     so does the run user's crontab;
+#   * a recordings or audio dump directory the owner set outside that home goes too;
 #   * /etc/teaport's settings files (brain.env, engine.env, bridge.env, local-audio.env)
 #     are the baseline's again, and the Settings backups of them (*.bak-*) go;
 #   * new tokens: GATEWAY_TOKEN, which also ends every Settings session (they are keyed
@@ -56,19 +57,23 @@
 # THE BASELINE. The factory seal (teaport-factory) writes it, root's alone (0700), once
 # the box is sealed:
 #   BASELINE_DIR/baseline.json   {"format": 1, "run_user": "<the run user>"}
-#   BASELINE_DIR/home.tar        .openclaw, .config/teaport and .local/state/teaport,
-#                                relative to the run user's home, as sealed
+#   BASELINE_DIR/home.tar        the run user's home, as sealed, its paths relative to it
 #   BASELINE_DIR/etc/<name>.env  each of ENV_NAMES the sealed box has
 # Its tokens are not used (new ones are made), so the seal may leave them out.
 #
-# SAFE AGAINST THE RUN USER. Everything in the run user's home is removed and written AS
-# the run user (setpriv), so a link planted there reaches nothing that user could not
-# already write. Values read from brain.env (where the recordings are) are used only as
-# the run user. Nothing runs with /etc/teaport's environment.
+# SAFE AGAINST THE RUN USER. The unit runs before anything of the run user's can (its
+# services, its user manager, cron, at, sshd). Root empties the run user's home through
+# directory descriptors opened without following links (_empty_dir), so nothing planted
+# there -- a link, a directory without write permission -- stops it or leads it
+# elsewhere; the copy is then unpacked AS the run user (setpriv). Values read from
+# brain.env (where recordings are) are used only as the run user, and only for a
+# directory that user owns. Nothing runs with /etc/teaport's environment.
 #
-# INTERRUPTED. The in-progress marker is written before the first removal; a boot that
-# finds it finishes the reset without asking again, so a power cut mid-way never leaves a
-# half-reset box that looks set up.
+# INTERRUPTED. The in-progress marker is written before the first removal, with what the
+# reset read from the old settings; a boot that finds it finishes the reset without
+# asking again, so a power cut mid-way never leaves a half-reset box that looks set up.
+# The login's pending marker is written right after the login goes, so a box that cannot
+# finish still offers "Create your login".
 #
 # Run by its unit as /usr/bin/python3 /usr/lib/teaport/factory_reset.py console, on the
 # SYSTEM python (the package's root-owned copy). Standard library only. Tests run Reset
@@ -94,7 +99,6 @@ BASELINE_DIR = "/var/lib/teaport-reset"
 IN_PROGRESS = BASELINE_DIR + "/in-progress"
 ETC = "/etc/teaport"
 ENV_NAMES = ("brain.env", "engine.env", "bridge.env", "local-audio.env")
-HOME_TREES = (".openclaw", ".config/teaport", ".local/state/teaport")
 USERNAME = "teaport"                                   # login_apply.USERNAME
 LOGIN_PENDING = "/var/lib/teaport-owner/pending"       # login_apply.PENDING_PATH
 LICENSE_PENDING = "/var/lib/teaport-owner/license-pending"   # license_accept.GATE_PATH
@@ -105,16 +109,21 @@ LICENSE_OWNER_FILES = ("eula-accepted.json", "eula-queued.json", "license-link.j
                        ".eula-accept.lock")
 HANDOVER = STATE + "/license-handover"                 # license_link.HANDOVER_PATH
 HANDOVER_UNIT = "teaport-license-owner.service"
-CADDY_PKI = "/var/lib/caddy/.local/share/caddy/pki"
-CADDY_CA_DIRS = ("authorities/local", "certificates/local")
+HANDOVER_SECS = 60
+# Caddy's data (install.sh's CADDY_PKI and CADDY_LEAVES): the CA, and the leaf
+# certificates it signed, which would otherwise be served on, chained to the old CA.
+CADDY_DATA = "/var/lib/caddy/.local/share/caddy"
+CADDY_CA_DIRS = ("pki/authorities/local", "certificates/local")
 BRAIN_UNIT = "teaport-brain.service"
 # What runs as the run user or reads its files; stopped before anything is removed (at
 # boot the unit runs before them, so this matters only to a resumed or a manual run).
 RUN_UNITS = ("teaport-brain.service", "teaport-local-audio.service", "teaport-sip.service",
              "teaport-discord-bridge.service", "teaport-engine.service",
              "teaport-wifi-setup.service", "teaport-oled-avatar.service", "caddy.service")
-RECORDINGS_DEFAULT = "teaport-recordings"   # config_schema TEAPORT_CALL_RECORDING_DIR
-ENGINE_LOG = "teaport-engine.log"           # config_schema ENGINE_LOG
+# Settings naming a directory of the owner's data, which may be outside the home.
+DATA_DIRS = ("TEAPORT_CALL_RECORDING_DIR", "TEAPORT_AUDIO_DUMP")
+# OpenClaw's gateway unit, where its own token may also be set (Environment=).
+OPENCLAW_UNIT = ".config/systemd/user/openclaw-gateway.service"
 TOOL_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 TOOL_SECS = 120
 # The console.
@@ -127,7 +136,7 @@ _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 
 
 class Refused(Exception):
-    """A reset this box cannot do; said on the console, nothing removed."""
+    """A reset this box cannot do, or a step it could not take; said on the console."""
 
 
 def run_tool(argv: list[str], stdin: bytes | None = None) -> int:
@@ -170,8 +179,10 @@ def set_env_value(text: str, key: str, value: str) -> str:
 # Run as the run user: OpenClaw's config gets the new tokens. The file is OpenClaw's own
 # JSON; one that does not parse is left alone (and said so: exit 3).
 _SET_TOKENS = r"""
-import json, os, sys
-path, talk, gw, tokfile = sys.argv[1:5]
+import json, os, re, sys
+path, talk, gw, tokfile, unit = sys.argv[1:6]
+if not os.path.exists(path):
+    sys.exit(0)          # no host OpenClaw on this box: nothing to give a token
 try:
     with open(path) as f:
         cfg = json.load(f)
@@ -181,13 +192,21 @@ cfg.setdefault("gateway", {}).setdefault("auth", {})["token"] = gw
 prov = cfg.get("talk", {}).get("realtime", {}).get("providers", {}).get("teaport")
 if isinstance(prov, dict):
     prov["token"] = talk
-tmp = path + ".reset-tmp"
-with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-    json.dump(cfg, f, indent=2)
-os.replace(tmp, path)
+def put(p, text):
+    tmp = p + ".reset-tmp"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(text)
+    os.replace(tmp, p)
+put(path, json.dumps(cfg, indent=2))
 os.makedirs(os.path.dirname(tokfile), mode=0o700, exist_ok=True)
-with open(os.open(tokfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-    f.write(gw)
+put(tokfile, gw)
+try:
+    with open(unit) as f:
+        text = f.read()
+except OSError:
+    text = None
+if text is not None and "OPENCLAW_GATEWAY_TOKEN=" in text:
+    put(unit, re.sub(r"OPENCLAW_GATEWAY_TOKEN=[^\s\"]*", "OPENCLAW_GATEWAY_TOKEN=" + gw, text))
 """
 
 
@@ -234,6 +253,9 @@ class Ops:
     def log(self, text: str) -> None:
         run_tool(["logger", "-t", "teaport-factory-reset", text])
 
+    def sleep(self, secs: float) -> None:
+        time.sleep(secs)
+
     def chown(self, path: str, uid: int, gid: int) -> None:
         os.chown(path, uid, gid)
 
@@ -241,6 +263,7 @@ class Ops:
 class Reset:
     def __init__(self, ops: Ops, say=print):
         self.ops, self.say = ops, say
+        self.started = False   # the in-progress marker is written: the box is part-way
 
     # -- what the box has -----------------------------------------------------------
     def baseline(self) -> dict:
@@ -277,13 +300,23 @@ class Reset:
     def run(self) -> None:
         base = self.baseline()
         user = base["user"]
-        self.settle_handover()
         marker = self.ops.path(IN_PROGRESS)
-        with open(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-            f.write(time.strftime("%Y-%m-%dT%H:%M:%S%z") + "\n")
-        steps = (("Stopping teaport", self.stop_units),
+        if os.path.exists(marker):
+            try:
+                with open(marker) as f:
+                    extra = [p for p in json.load(f).get("extra", []) if isinstance(p, str)]
+            except (OSError, ValueError, AttributeError):
+                extra = []
+        else:
+            self.settle_handover()
+            extra = self.data_dirs(user)
+            with open(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+                json.dump({"started": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "extra": extra}, f)
+        self.started = True
+        steps = (("Stopping teaport", lambda: self.stop_units(user)),
                  ("Removing the owner's login", self.remove_login),
-                 ("Erasing recordings and logs", lambda: self.erase_extras(user)),
+                 ("Opening setup for the next owner", self.reopen_setup),
+                 ("Erasing recordings", lambda: self.erase_dirs(user, extra)),
                  ("Restoring the agent and teaport as the factory left them",
                   lambda: self.restore_home(base)),
                  ("Restoring the settings", lambda: self.restore_etc(base)),
@@ -291,8 +324,7 @@ class Reset:
                  ("Clearing the license acceptance", self.clear_license),
                  ("Forgetting Wi-Fi networks", self.forget_wifi),
                  ("Removing the front door's certificates", self.remove_ca),
-                 ("Removing SSH keys", lambda: self.remove_ssh_keys(user)),
-                 ("Opening setup for the next owner", self.reopen_setup),
+                 ("Removing SSH keys", self.remove_ssh_keys),
                  ("Emptying the journal", self.empty_journal))
         for text, step in steps:
             self.say(f"  {text}...")
@@ -301,19 +333,48 @@ class Reset:
         self.ops.log("factory reset done")
 
     def settle_handover(self) -> None:
+        """A license handover part-way (license_link.py) is finished first: its unit is
+        started without waiting on it (it may be ordered after this one), then watched
+        for HANDOVER_SECS."""
         h = self.ops.path(HANDOVER)
         if not os.path.lexists(h):
             return
-        self.ops.tool(["systemctl", "start", HANDOVER_UNIT])
-        if os.path.lexists(h):
-            raise Refused("the license link is in the middle of a change: connect the box "
-                          "to the internet, restart it, and try again")
+        self.ops.tool(["systemctl", "start", "--no-block", HANDOVER_UNIT])
+        for _ in range(HANDOVER_SECS):
+            if not os.path.lexists(h):
+                return
+            self.ops.sleep(1)
+        raise Refused("the license link is in the middle of a change: connect the box "
+                      "to the internet, restart it, and try again")
 
-    def stop_units(self) -> None:
+    def data_dirs(self, user) -> list[str]:
+        """The owner's data directories the settings name outside the run user's home
+        (inside it, the home's own reset takes them): only a real directory the run user
+        owns, never the root directory, read before the settings are put back."""
+        brain = _read(self.ops.path(ETC + "/brain.env"))
+        home = os.path.normpath(user.pw_dir)
+        out = []
+        for key in DATA_DIRS:
+            v = env_value(brain, key)
+            if v == "~" or v.startswith("~/"):
+                v = home + v[1:]
+            if not os.path.isabs(v):
+                continue
+            v = os.path.normpath(v)
+            if v == "/" or v == home or v.startswith(home + "/"):
+                continue
+            try:
+                st = os.lstat(self.ops.path(v))
+            except OSError:
+                continue
+            if stat.S_ISDIR(st.st_mode) and st.st_uid == user.pw_uid:
+                out.append(v)
+        return out
+
+    def stop_units(self, user) -> None:
         self.ops.tool(["systemctl", "stop", *RUN_UNITS])
-        user = self.ops.account(self.ops.run_user())
-        if user is not None:
-            self.ops.tool(["systemctl", "stop", f"user@{user.pw_uid}.service"])
+        self.ops.tool(["systemctl", "stop", f"user@{user.pw_uid}.service"])
+        self.ops.tool(["crontab", "-r", "-u", user.pw_name])
 
     def remove_login(self) -> None:
         if self.ops.account(USERNAME) is not None:
@@ -327,33 +388,26 @@ class Reset:
                   "/var/spool/mail/" + USERNAME):
             _remove(self.ops.path(p))
 
-    def erase_extras(self, user) -> None:
-        brain = _read(self.ops.path(ETC + "/brain.env"))
-        home = user.pw_dir
-        targets = [os.path.join(home, RECORDINGS_DEFAULT), os.path.join(home, ENGINE_LOG)]
-        for key in ("TEAPORT_CALL_RECORDING_DIR", "TEAPORT_AUDIO_DUMP"):
-            v = env_value(brain, key)
-            # only a directory of its own inside the run user's home, never the home or
-            # one of the trees restored next
-            if v and os.path.isabs(v):
-                v = os.path.normpath(v)
-                rel = os.path.relpath(v, home)
-                if not rel.startswith("..") and rel != "." and not rel.startswith("."):
-                    targets.append(v)
-        self.ops.as_user(user, ["rm", "-rf", "--one-file-system", "--", *targets])
+    def erase_dirs(self, user, dirs: list[str]) -> None:
+        if dirs:
+            self.ops.as_user(user, ["rm", "-rf", "--one-file-system", "--",
+                                    *(self.ops.path(d) for d in dirs)])
         _remove(self.ops.path("/tmp/teaport-consult-last.err"))
 
     def restore_home(self, base) -> None:
         user = base["user"]
-        home = user.pw_dir
-        rc = self.ops.as_user(user, ["rm", "-rf", "--one-file-system", "--",
-                                     *(os.path.join(home, t) for t in HOME_TREES)])
-        if rc != 0:
-            raise Refused("the run user's state could not be removed")
         with open(os.path.join(base["dir"], "home.tar"), "rb") as f:
             data = f.read()
         _check_tar(data)
-        if self.ops.as_user(user, ["tar", "-x", "--no-same-owner", "-C", home, "-f", "-"],
+        fd = os.open(user.pw_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if os.geteuid() == 0:
+                os.fchown(fd, user.pw_uid, user.pw_gid)
+            os.fchmod(fd, 0o750)
+            _empty_dir(fd)
+        finally:
+            os.close(fd)
+        if self.ops.as_user(user, ["tar", "-x", "--no-same-owner", "-C", user.pw_dir, "-f", "-"],
                             data) != 0:
             raise Refused("the factory copy could not be restored")
 
@@ -379,22 +433,28 @@ class Reset:
     def new_tokens(self, user) -> None:
         talk = secrets.token_hex(18)   # install.sh's resolve_gateway_token: 18 bytes, hex
         gw = secrets.token_hex(24)
-        for name, key in (("brain.env", "GATEWAY_TOKEN"), ("bridge.env", "BRIDGE_GATEWAY_TOKEN")):
+        for name, key in (("brain.env", "GATEWAY_TOKEN"), ("bridge.env", "BRIDGE_GATEWAY_TOKEN"),
+                          ("brain.env", "OPENCLAW_GATEWAY_TOKEN")):
             p = self.ops.path(f"{ETC}/{name}")
-            if os.path.isfile(p):
+            text = _read(p)
+            if os.path.isfile(p) and (key != "OPENCLAW_GATEWAY_TOKEN" or env_value(text, key)):
                 st = os.stat(p)
                 tmp = p + ".reset-tmp"
                 with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-                    f.write(set_env_value(_read(p), key, talk))
+                    f.write(set_env_value(text, key, gw if key == "OPENCLAW_GATEWAY_TOKEN" else talk))
                 os.chmod(tmp, stat.S_IMODE(st.st_mode))
                 self.ops.chown(tmp, st.st_uid, st.st_gid)
                 os.replace(tmp, p)
         home = user.pw_dir
         rc = self.ops.as_user(user, ["/usr/bin/python3", "-I", "-c", _SET_TOKENS,
                                      os.path.join(home, ".openclaw/openclaw.json"), talk, gw,
-                                     os.path.join(home, ".config/teaport/openclaw_token")])
+                                     os.path.join(home, ".config/teaport/openclaw_token"),
+                                     os.path.join(home, OPENCLAW_UNIT)])
         if rc != 0:
-            raise Refused("OpenClaw's config could not take the new tokens")
+            # not a reason to stop: a box that cannot finish is worse than an agent to pair
+            # again (teaport's install repairs it)
+            self.say("  (OpenClaw's config did not take its new token: run the installer "
+                     "again after setup)")
 
     def clear_license(self) -> None:
         for name in LICENSE_OWNER_FILES:
@@ -406,11 +466,10 @@ class Reset:
 
     def remove_ca(self) -> None:
         for d in CADDY_CA_DIRS:
-            _remove(self.ops.path(f"{CADDY_PKI}/{d}"))
+            _remove(self.ops.path(f"{CADDY_DATA}/{d}"))
 
-    def remove_ssh_keys(self, user) -> None:
+    def remove_ssh_keys(self) -> None:   # the run user's went with its home
         _remove(self.ops.path("/root/.ssh/authorized_keys"))
-        self.ops.as_user(user, ["rm", "-f", "--", os.path.join(user.pw_dir, ".ssh/authorized_keys")])
 
     def reopen_setup(self) -> None:
         for p in (LOGIN_PENDING, LICENSE_PENDING):
@@ -448,9 +507,28 @@ def _remove(path: str) -> None:
         os.unlink(path)
 
 
+def _empty_dir(fd: int) -> None:
+    """Everything in the directory open at `fd` gone, as root, through descriptors: a link
+    is removed as a link, never followed; a directory is opened with O_NOFOLLOW and given
+    its owner's write permission first, so a mode set to stop the removal does not."""
+    for name in os.listdir(fd):
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if stat.S_ISDIR(st.st_mode):
+            sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            try:
+                os.fchmod(sub, 0o700)
+                _empty_dir(sub)
+            finally:
+                os.close(sub)
+            os.rmdir(name, dir_fd=fd)
+        else:
+            os.unlink(name, dir_fd=fd)
+
+
 def _check_tar(data: bytes) -> None:
-    """The baseline's home copy holds only HOME_TREES, as relative paths, and no device
-    or link that leaves them (tar runs as the run user, so this is a sanity check)."""
+    """The baseline's home copy: a tar archive of relative paths that stay inside the
+    home, with no device or pipe. tar runs as the run user, so a link in it reaches
+    nothing that user could not already; this is a sanity check."""
     import io
     try:
         with tarfile.open(fileobj=io.BytesIO(data)) as t:
@@ -459,10 +537,8 @@ def _check_tar(data: bytes) -> None:
         raise Refused("the factory copy is not a tar archive") from None
     for m in members:
         name = os.path.normpath(m.name)
-        if name.startswith(("/", "..")) or not any(
-                name == t or name.startswith(t + "/") or t.startswith(name + "/") or t == name
-                for t in HOME_TREES):
-            raise Refused("the factory copy holds something outside its trees")
+        if name.startswith("/") or name == ".." or name.startswith("../"):
+            raise Refused("the factory copy holds a path outside the home")
         if m.isdev() or m.isfifo():
             raise Refused("the factory copy holds a device")
 
@@ -572,14 +648,15 @@ def console(fd: int = 0, ops: Ops | None = None, sysroot: str = "/sys",
 def _go(reset: Reset, out, ops: Ops, reboot: bool) -> int:
     try:
         reset.run()
-    except Refused as e:
-        print(f"\nThe factory reset did not go ahead: {e}.", file=out)
-        time.sleep(10)
-        return 1
     except Exception as e:   # noqa: BLE001 -- said by its type alone; the next boot resumes
-        print(f"\nThe factory reset stopped part-way ({type(e).__name__}). Restart the box "
-              "to finish it.", file=out)
-        time.sleep(10)
+        why = str(e) if isinstance(e, Refused) else type(e).__name__
+        if reset.started:
+            print(f"\nThe factory reset stopped part-way ({why}). Restart the box to "
+                  "finish it.", file=out)
+        else:
+            print(f"\nThe factory reset did not go ahead: {why}. Nothing was erased.",
+                  file=out)
+        ops.sleep(10)
         return 1
     print("\nDone. The box restarts now, ready to be set up.", file=out)
     if reboot:

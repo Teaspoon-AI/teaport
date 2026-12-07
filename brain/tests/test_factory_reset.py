@@ -5,15 +5,19 @@
 #     and only while a USB keyboard is attached (a USB audio device's buttons are not one);
 #   - at the console, R and then the word RESET, exactly, start it; anything else leaves
 #     the box as it was;
-#   - a reset removes the owner's login, recordings and logs, the run user's teaport and
-#     OpenClaw state (the baseline's copy takes its place), the settings files' owner edits
+#   - a reset removes the owner's login, the run user's whole home and crontab (the
+#     baseline's copy takes the home's place), a data directory the owner set outside it,
+#     the settings files' owner edits
 #     and backups, the owner's license records, the saved Wi-Fi networks, the front door's
 #     CA and every authorized_keys; it keeps the engine's license files and the link
 #     secret; it writes both pending markers again, root's alone; and it makes new tokens,
 #     the same GATEWAY_TOKEN in brain.env, bridge.env and OpenClaw's talk provider, and
 #     OpenClaw's gateway token in openclaw_token;
+#   - nothing the run user planted stops the reset or leads it elsewhere: a directory
+#     without write permission, a link out of the home, a recordings path from brain.env;
 #   - a license handover that does not settle refuses the reset before anything goes;
-#   - a reset cut short is finished at the next boot without asking again;
+#   - a reset cut short says so, still offers "Create your login", and is finished at the
+#     next boot without asking again;
 #   - the journal is emptied, and the one line logged says only that a reset happened;
 #   - the package ships the helper and its unit (enabled, root's, no environment file),
 #     and no sudoers line names it.
@@ -76,7 +80,7 @@ class FakeOps(fr.Ops):
             self.groups.discard(argv[-1])
         if argv[:2] == ["nmcli", "connection"] and argv[2] == "delete":
             self.wifi.remove(argv[3])
-        if argv == ["systemctl", "start", fr.HANDOVER_UNIT] and self.handover_clears:
+        if argv == ["systemctl", "start", "--no-block", fr.HANDOVER_UNIT] and self.handover_clears:
             os.unlink(self.path(fr.HANDOVER))
         return 0
 
@@ -89,6 +93,9 @@ class FakeOps(fr.Ops):
 
     def log(self, text):
         self.logs.append(text)
+
+    def sleep(self, secs):
+        self.calls.append(["sleep", secs])
 
     def chown(self, path, uid, gid):
         assert (uid, gid) == (0, 0) or uid == os.getuid()
@@ -131,7 +138,9 @@ def make_box(tmp_path, baseline=True, **kw):
     write(home / "dumps/a.wav", "audio")
     write(home / "teaport-engine.log", "words")
     write(home / ".ssh/authorized_keys", "ssh-ed25519 AAAA owner")
-    write(home / "keep.txt", "not ours")
+    write(home / "keep.txt", "the agent's")
+    write(home / ".bashrc", "agent's start-up\n")
+    write(home / ".config/systemd/user/agent.service", "[Service]\nExecStart=/bin/true\n")
     write(root / "home/teaport/notes", "owner's own")
     etc = root / "etc/teaport"
     write(etc / "brain.env", f"GATEWAY_TOKEN={OLD_TALK}\nOWNER_EDIT=1\n"
@@ -148,7 +157,7 @@ def make_box(tmp_path, baseline=True, **kw):
     write(state / "license-key.json", "box's")
     write(state / "engine.release", "release")
     for d in fr.CADDY_CA_DIRS:
-        write(root / fr.CADDY_PKI.lstrip("/") / d / "root.key", "ca")
+        write(root / fr.CADDY_DATA.lstrip("/") / d / "x", "ca")
     write(root / "root/.ssh/authorized_keys", "ssh-ed25519 AAAA owner")
     write(root / "var/lib/sudo/lectured/teaport", "")
     if baseline:
@@ -157,10 +166,13 @@ def make_box(tmp_path, baseline=True, **kw):
         b.chmod(0o700)
         write(b / "baseline.json", json.dumps({"format": 1, "run_user": RUN}))
         (b / "home.tar").write_bytes(home_tar({
-            ".openclaw/openclaw.json": json.dumps(SEALED_OPENCLAW),
-            ".config/teaport/llm_key": "starter-key-000",
-            ".config/teaport/openclaw_token": OLD_GW,
-            ".local/state/teaport/starter_key_sha256": "abc"}))
+            "./.openclaw/openclaw.json": json.dumps(SEALED_OPENCLAW),
+            "./.config/teaport/llm_key": "starter-key-000",
+            "./.config/teaport/openclaw_token": OLD_GW,
+            "./.config/systemd/user/openclaw-gateway.service":
+                f"[Service]\nEnvironment=OPENCLAW_GATEWAY_TOKEN={OLD_GW}\n",
+            "./.local/state/teaport/starter_key_sha256": "abc",
+            "./.bashrc": "factory\n"}))
         write(b / "etc/brain.env", f"GATEWAY_TOKEN={OLD_TALK}\nTEAPORT_SETUP_ON_FIRST_BOOT=1\n",
               0o640)
         write(b / "etc/engine.env", "ENGINE=factory\n")
@@ -183,9 +195,12 @@ def test_a_reset_erases_the_owner_and_restores_the_factory_state(tmp_path):
     assert not (home / ".config/teaport/teaport-sip.conf").exists()
     assert not (home / ".local/state/teaport/setup-done").exists()
     assert (home / ".local/state/teaport/starter_key_sha256").exists()
-    for gone in ("teaport-recordings", "dumps", "teaport-engine.log", ".ssh/authorized_keys"):
+    for gone in ("teaport-recordings", "dumps", "teaport-engine.log", ".ssh/authorized_keys",
+                 "keep.txt", ".config/systemd/user/agent.service"):
         assert not (home / gone).exists(), gone
-    assert (home / "keep.txt").exists()
+    assert (home / ".bashrc").read_text() == "factory\n"
+    assert ["crontab", "-r", "-u", RUN] in ops.calls
+    unit = (home / ".config/systemd/user/openclaw-gateway.service").read_text()
     # settings: the baseline's, the backups and an env file it has not gone
     etc = root / "etc/teaport"
     assert sorted(p.name for p in etc.iterdir()) == sorted(
@@ -202,6 +217,7 @@ def test_a_reset_erases_the_owner_and_restores_the_factory_state(tmp_path):
     assert talk and talk != OLD_TALK and gw and gw != OLD_GW
     assert cfg["talk"]["realtime"]["providers"]["teaport"]["token"] == talk
     assert (home / ".config/teaport/openclaw_token").read_text() == gw
+    assert unit == f"[Service]\nEnvironment=OPENCLAW_GATEWAY_TOKEN={gw}\n"
     assert "owner" not in cfg
     # the license: the owner's records gone, the engine's files kept
     state = root / "var/lib/teaport"
@@ -213,7 +229,7 @@ def test_a_reset_erases_the_owner_and_restores_the_factory_state(tmp_path):
     # Wi-Fi, the CA, root's keys
     assert ops.wifi == []
     for d in fr.CADDY_CA_DIRS:
-        assert not (root / fr.CADDY_PKI.lstrip("/") / d).exists()
+        assert not (root / fr.CADDY_DATA.lstrip("/") / d).exists()
     assert not (root / "root/.ssh/authorized_keys").exists()
     # setup again: both markers, root's alone
     for p in (fr.LOGIN_PENDING, fr.LICENSE_PENDING):
@@ -259,10 +275,10 @@ def test_a_baseline_it_cannot_trust_is_none(tmp_path, spoil):
     assert not fr.Reset(ops).offered()
 
 
-def test_a_baseline_copy_with_paths_outside_its_trees_is_refused(tmp_path):
+def test_a_baseline_copy_with_paths_outside_the_home_is_refused(tmp_path):
     root, ops = make_box(tmp_path)
     (root / fr.BASELINE_DIR.lstrip("/") / "home.tar").write_bytes(
-        home_tar({".openclaw/x": "", ".bashrc": "evil"}))
+        home_tar({".openclaw/x": "", "../evil": "x"}))
     with pytest.raises(fr.Refused):
         fr.Reset(ops, say=lambda t: None).run()
 
@@ -272,7 +288,8 @@ def test_an_unsettled_license_handover_refuses_before_anything_goes(tmp_path):
     write(root / fr.HANDOVER.lstrip("/"), "")
     with pytest.raises(fr.Refused):
         fr.Reset(ops, say=lambda t: None).run()
-    assert ["systemctl", "start", fr.HANDOVER_UNIT] in ops.calls
+    assert ["systemctl", "start", "--no-block", fr.HANDOVER_UNIT] in ops.calls
+    assert ops.calls.count(["sleep", 1]) == fr.HANDOVER_SECS
     assert fr.USERNAME in ops.users and (root / "home/teaport/notes").exists()
     assert not (root / fr.IN_PROGRESS.lstrip("/")).exists()
 
@@ -284,36 +301,82 @@ def test_a_handover_that_settles_lets_the_reset_go_ahead(tmp_path):
     assert fr.USERNAME not in ops.users
 
 
-@pytest.mark.parametrize("value", ["{home}", "{home}/.openclaw", "/etc", "{home}/../x", "rel"])
-def test_a_recordings_path_from_brain_env_never_reaches_beyond_its_own_directory(tmp_path, value):
+def test_a_data_directory_outside_the_home_goes_only_if_it_is_the_run_users(tmp_path):
     root, ops = make_box(tmp_path)
     home = root / "home" / RUN
-    write(root / "etc/teaport/brain.env", f"TEAPORT_CALL_RECORDING_DIR={value.format(home=home)}\n")
-    fr.Reset(ops, say=lambda t: None).erase_extras(ops.account(RUN))
-    rm = [c for c in ops.calls if c[:2] == ["as_user", "rm"]][0]
-    targets = rm[rm.index("--") + 1:]
-    assert sorted(targets) == sorted([str(home / "teaport-recordings"),
-                                      str(home / "teaport-engine.log")])
+    mine = root / "media/usb/calls"
+    write(mine / "a.wav", "audio")
+    other = root / "srv/shared"
+    other.mkdir(parents=True)
+    os.symlink(str(other), str(root / "media/link"))
+    user = ops.account(RUN)
+    for value, want in (("/media/usb/calls", ["/media/usb/calls"]), ("/", []), (str(home), []),
+                        ("~/calls", []), (str(home / "x"), []), ("rel/x", []),
+                        ("/media/link", []), ("/nowhere", [])):
+        write(root / "etc/teaport/brain.env", f"TEAPORT_CALL_RECORDING_DIR={value}\n")
+        assert fr.Reset(ops).data_dirs(user) == want, value
+    write(root / "etc/teaport/brain.env", "TEAPORT_AUDIO_DUMP=/media/usb/calls\n")
+    fr.Reset(ops, say=lambda t: None).run()
+    assert not mine.exists() and other.exists()
+    st = os.lstat(other)
+    assert st.st_uid == os.getuid()   # owned, but a link to it is not followed
 
 
-def test_a_reset_cut_short_is_finished_at_the_next_boot_without_asking(tmp_path):
+def test_nothing_planted_in_the_home_stops_the_reset_or_leads_it_out(tmp_path):
+    root, ops = make_box(tmp_path)
+    home = root / "home" / RUN
+    outside = tmp_path / "outside"
+    write(outside / "precious", "keep")
+    write(home / ".openclaw/a/b/f", "x")
+    (home / ".openclaw/a/b").chmod(0o500)
+    (home / ".openclaw/a").chmod(0o500)
+    os.symlink(str(outside), str(home / "out"))
+    fr.Reset(ops, say=lambda t: None).run()
+    assert (outside / "precious").read_text() == "keep"
+    assert not (home / "out").exists() and not (home / ".openclaw/a").exists()
+
+
+def test_without_openclaw_the_reset_still_finishes(tmp_path):
+    root, ops = make_box(tmp_path)
+    b = root / fr.BASELINE_DIR.lstrip("/")
+    (b / "home.tar").write_bytes(home_tar({"./.config/teaport/llm_key": "starter"}))
+    fr.Reset(ops, say=lambda t: None).run()
+    assert not (root / fr.IN_PROGRESS.lstrip("/")).exists()
+    assert not (root / "home" / RUN / ".openclaw").exists()
+
+
+def test_the_real_ops_drop_to_the_run_user_with_a_clean_environment(monkeypatch):
+    seen = []
+    monkeypatch.setattr(fr, "run_tool", lambda argv, stdin=None: seen.append(argv) or 0)
+    user = pwd.struct_passwd((RUN, "x", 1001, 1002, "", "/home/runner", "/bin/bash"))
+    fr.Ops().as_user(user, ["tar", "-x"])
+    assert seen == [["setpriv", "--reuid=1001", "--regid=1002", "--init-groups", "--",
+                     "env", "-i", "HOME=/home/runner", f"USER={RUN}", f"LOGNAME={RUN}",
+                     "PATH=/usr/bin:/bin", "tar", "-x"]]
+
+
+def test_a_reset_cut_short_says_so_offers_the_login_and_finishes_at_the_next_boot(tmp_path):
     root, ops = make_box(tmp_path)
     boom = fr.Reset.clear_license
     fr.Reset.clear_license = lambda self: (_ for _ in ()).throw(OSError("cut"))
     try:
-        with pytest.raises(OSError):
-            fr.Reset(ops, say=lambda t: None).run()
+        rc, _, _, text = drive_ops(tmp_path, ops, ["r", "RESET\n"])
     finally:
         fr.Reset.clear_license = boom
+    assert rc == 1 and "stopped part-way" in text and "Nothing was erased" not in text
     assert (root / fr.IN_PROGRESS.lstrip("/")).exists()
-    master, slave = os.openpty()
-    try:
-        assert fr.console(slave, ops, sysroot=str(tmp_path / "nosys"), reboot=False) == 0
-    finally:
-        os.close(master)
-        os.close(slave)
+    assert login_apply.Marker(str(root / fr.LOGIN_PENDING.lstrip("/")), owner=os.getuid()).present()
+    rc, _, _, text = drive_ops(tmp_path, ops, [], keyboard=False)
+    assert rc == 0 and "interrupted" in text and "press R" not in text
     assert not (root / fr.IN_PROGRESS.lstrip("/")).exists()
     assert not (root / "var/lib/teaport/eula-accepted.json").exists()
+
+
+def test_a_refusal_before_the_marker_says_nothing_was_erased(tmp_path):
+    root, ops = make_box(tmp_path, handover_clears=False)
+    write(root / fr.HANDOVER.lstrip("/"), "")
+    rc, _, _, text = drive_ops(tmp_path, ops, ["r", "RESET\n"])
+    assert rc == 1 and "Nothing was erased" in text and fr.USERNAME in ops.users
 
 
 # -- the keyboard and the console -----------------------------------------------------------
@@ -340,11 +403,16 @@ def test_only_a_usb_keyboard_counts(tmp_path):
 
 
 def drive(tmp_path, typed, keyboard=True, **kw):
+    root, ops = make_box(tmp_path, **kw)
+    return drive_ops(tmp_path, ops, typed, keyboard)
+
+
+def drive_ops(tmp_path, ops, typed, keyboard=True):
     """The console on a pty; `typed`: what is typed, R at the prompt and the rest at the
     warning."""
-    root, ops = make_box(tmp_path, **kw)
-    sysroot = tmp_path / "sys"
-    if keyboard:
+    root = pathlib.Path(ops.root)
+    sysroot = tmp_path / ("sys" if keyboard else "nosys")
+    if keyboard and not sysroot.exists():
         fake_input(sysroot, 0, usb=True, keys=list(range(1, 100)))
     master, slave = os.openpty()
     out, todo = [], list(typed)
@@ -405,7 +473,10 @@ def test_the_package_ships_it_root_only_and_enabled_with_no_sudo_way_in():
     unit = (ROOT / "packaging/deb/teaport-factory-reset.service").read_text()
     assert "ExecStart=/usr/bin/python3 /usr/lib/teaport/factory_reset.py console" in unit
     assert not re.search(r"^\s*(EnvironmentFile|User|Group)=", unit, re.M)
-    assert re.search(r"^Before=.*systemd-user-sessions\.service", unit, re.M)
+    before = " ".join(re.findall(r"^Before=(.*)$", unit, re.M)).split()
+    for u in ("systemd-user-sessions.service", "getty@tty1.service", "cron.service",
+              "atd.service", "ssh.service", "ssh.socket", "teaport-brain.service"):
+        assert u in before, u
     assert "TTYPath=/dev/tty1" in unit
     for f in ("packaging/deb/sudoers-sync", "install.sh", "cli/teaport"):
         assert "factory_reset" not in (ROOT / f).read_text(), f

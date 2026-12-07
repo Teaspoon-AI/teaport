@@ -902,7 +902,7 @@ software that was compromised before you typed your password could also have rea
 The reset erases:
 
 - the login and its files;
-- the conversations, the recordings and the agent's memory;
+- the conversations, the recordings, the agent's memory, and everything else the agent saved on the device;
 - your AI account's key and the paired phones;
 - the saved Wi-Fi networks;
 - the phone line and Discord settings, and every setting you changed;
@@ -912,11 +912,11 @@ The device then has the included trial credit again, with what was left of it. T
 
 The reset keeps the installed release, the device's name, and the setup password that came with the device. It doesn't undo changes you made as an administrator, with `sudo`, outside teaport. For those, the device must be installed again.
 
-<!-- source: brain/teaport_brain/factory_reset.py:548-570#4561c323; brain/teaport_brain/factory_reset.py:534-546#b8b1f9a3; brain/teaport_brain/factory_reset.py:277-301#a12d632d; packaging/deb/teaport-factory-reset.service:10-25#5bbc1852 -->
+<!-- source: brain/teaport_brain/factory_reset.py:624-646#4561c323; brain/teaport_brain/factory_reset.py:610-622#b8b1f9a3; brain/teaport_brain/factory_reset.py:300-333#8da89774; packaging/deb/teaport-factory-reset.service:10-26#7d1bc644 -->
 
 Only a Teaspoon AI device offers the reset. A device you installed yourself doesn't.
 
-<!-- source: brain/teaport_brain/factory_reset.py:246-268#5c083ee9 -->
+<!-- source: brain/teaport_brain/factory_reset.py:269-290#e81e3cfb -->
 
 ### Sign in at the device itself
 
