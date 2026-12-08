@@ -2249,6 +2249,37 @@ def echo_control() -> "xvf_echo.EchoSuppression | None":
     return echo
 
 
+def _alsa_card_name(device: str) -> str | None:
+    """The `amixer -c` name for DEVICE ('hw:CARD=Array,DEV=0' -> 'Array').
+
+    None for anything the regex can't name a card by: the pin below is worth
+    exactly one guess, never a wrong card's controls.
+    """
+    m = re.search(r"CARD=([^,]+)", device or "")
+    return m.group(1) if m else None
+
+
+async def ensure_hardware_pcm_max(card: str | None) -> None:
+    """Pin the card's hardware playback to true max (teaport#507).
+
+    A fresh XVF3800 boots PCM at 40/60, -20 dB: the bridge's own volume is
+    software gain ON TOP of that, so the owner's 100% was quiet by 20 dB on
+    every fresh image. Idempotent; re-run on card reopen; a missing card or
+    a failed amixer is a log line, never a bridge death (the box must come
+    up talking even mid-reflash).
+    """
+    if not card:
+        return
+    for ctrl in ("PCM,0", "PCM,1"):
+        try:
+            p = await _spawn("amixer", "-c", card, "sset", ctrl, "100%")
+            await p.wait()
+        except Exception as exc:  # noqa: BLE001 - volume is best effort
+            logger.warning(f"hardware volume: could not pin {ctrl} on {card}: {exc}")
+            return
+    logger.info(f"hardware volume: {card} PCM pinned to 100% (0 dB)")
+
+
 async def run_bridge() -> None:
     """Open the card, dial, and after every session wait for a voice (or, with wake
     words, hold an asleep session: run_wake_sessions); forever."""
@@ -2256,6 +2287,10 @@ async def run_bridge() -> None:
     face.state("idle")
     volume = Volume()
     logger.info(f"volume: {volume.percent}%")
+    # The card's own playback level is a separate lever from the software gain
+    # above: pin it to true max once, and again on every reopen (teaport#507).
+    pcm_card = _alsa_card_name(DEVICE)
+    await ensure_hardware_pcm_max(pcm_card)
     # Outlives a card reopen: what it knows of the chip is the chip's, not the card's.
     echo = echo_control()
     connect_now = True  # the first session dials at once (and is greeted)
@@ -2280,6 +2315,7 @@ async def run_bridge() -> None:
     try:
         while True:
             card = Card(face, volume=volume, echo=echo)
+            await ensure_hardware_pcm_max(pcm_card)  # a reopen re-pins (#507)
             try:
                 await card.open()
                 logger.info(f"card ready: {card.device}")
