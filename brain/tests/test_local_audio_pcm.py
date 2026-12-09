@@ -4,6 +4,8 @@ pin the card to true max at bridge start (and re-pin on card reopen), so the
 percent the owner sets means what it says (teaport#507)."""
 import asyncio
 
+import pytest
+
 from teaport_brain import local_audio as la
 
 
@@ -40,23 +42,49 @@ def test_bridge_pins_both_pcm_channels_to_100_percent(monkeypatch):
     ]
 
 
-def test_a_missing_card_never_dies_the_bridge(monkeypatch):
-    async def boom(*argv, **kw):
-        raise FileNotFoundError("no such card")
+def _recorder(rc=0):
+    seen = []
 
+    async def spawn(*argv, **kw):
+        seen.append([str(a) for a in argv])
+
+        class P:
+            async def wait(self):
+                return rc
+
+        return P()
+
+    return seen, spawn
+
+
+def test_a_missing_card_never_dies_the_bridge(monkeypatch):
     calls = []
 
     async def spawn(*argv, **kw):
         calls.append(argv)
-        if len(calls) == 1:
-            raise FileNotFoundError("no such card")
-        raise RuntimeError("amdied")
+        raise FileNotFoundError("no such card")
 
     monkeypatch.setattr(la, "_spawn", spawn)
     # The bridge starts on boxes mid-reflash, cards absent: a failed pin is a
-    # log line, not a crash.
+    # log line, not a crash, and the second channel isn't tried after the first fails.
     asyncio.run(la.ensure_hardware_pcm_max("Array"))
+    assert len(calls) == 1
+
+
+def test_a_failing_amixer_stops_at_the_first_control(monkeypatch):
+    seen, spawn = _recorder(rc=1)
+    monkeypatch.setattr(la, "_spawn", spawn)
+    asyncio.run(la.ensure_hardware_pcm_max("Array"))
+    assert seen == [["amixer", "-c", "Array", "sset", "PCM,0", "100%"]]
+
+
+def test_no_card_name_spawns_nothing(monkeypatch):
     # No CARD= in the env at all: plain skip, no amixer, no error.
-    seen = []
+    seen, spawn = _recorder()
+    monkeypatch.setattr(la, "_spawn", spawn)
     asyncio.run(la.ensure_hardware_pcm_max(None))
-    assert seen == [] or True  # the None path returns before any spawn
+    assert seen == []
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

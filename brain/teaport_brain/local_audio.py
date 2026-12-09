@@ -2272,10 +2272,15 @@ async def ensure_hardware_pcm_max(card: str | None) -> None:
         return
     for ctrl in ("PCM,0", "PCM,1"):
         try:
-            p = await _spawn("amixer", "-c", card, "sset", ctrl, "100%")
-            await p.wait()
+            p = await _spawn("amixer", "-c", card, "sset", ctrl, "100%",
+                             stdout=asyncio.subprocess.DEVNULL,
+                             stderr=asyncio.subprocess.DEVNULL)
+            rc = await p.wait()
         except Exception as exc:  # noqa: BLE001 - volume is best effort
             logger.warning(f"hardware volume: could not pin {ctrl} on {card}: {exc}")
+            return
+        if rc != 0:
+            logger.warning(f"hardware volume: amixer could not pin {ctrl} on {card} (exit {rc})")
             return
     logger.info(f"hardware volume: {card} PCM pinned to 100% (0 dB)")
 
