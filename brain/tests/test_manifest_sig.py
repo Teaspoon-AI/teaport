@@ -1822,8 +1822,8 @@ def test_the_build_backend_is_pinned_by_hash():
     assert 'export UV_CACHE_DIR="$UVCACHE"' in script and 'rm -rf "$UVCACHE"' in script
 
 
-def test_ci_prints_the_release_debs_sha256_for_the_signing_station():
-    # The signing station cross-checks a manifest's brain.deb with the sha256 release-deb.yml
+def test_ci_prints_the_release_debs_sha256_for_the_signer():
+    # The signer cross-checks a manifest's brain.deb with the sha256 release-deb.yml
     # printed for the tag (a check-run annotation, read anonymously through the API, from that
     # workflow file only). That workflow runs on brain-v* tags alone, and holds only the build
     # and the hash: no permissions at the top, contents: read for the build (checkout without

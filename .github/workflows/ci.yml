@@ -147,7 +147,7 @@ jobs:
 
   brain-deb-check:
     # The package itself, installed and run (the brain's code, as root too). A release's
-    # .deb, its hash for the signing laptop and the same checks of it are release-deb.yml's.
+    # .deb, its hash for the signer and the same checks of it are release-deb.yml's.
     needs: brain-deb
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
