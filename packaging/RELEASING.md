@@ -591,9 +591,16 @@ with once boxes trust it, and a lost or leaked main key is replaced through the 
      bootstrap's signature to the keys the published one carries, which the old backup is
      one of.
 
-   Update the fingerprints page (`<KEY-FINGERPRINTS-PAGE>`) to the new two keys when the PR
-   merges. Then release a brain package with it, and sign that release's manifest with the
-   old backup (now the main).
+   The fingerprints page, https://www.teaspoon.tech/release-keys/, is in the `Teaspoon-AI/marketing-site`
+   repository, not this one. During a rotation it lists both sets of keys, so a reader finds
+   the keys of whichever guide they see:
+   - before this PR merges, add the new keys to the page, labelled "new, from <date>", and
+     label the old keys "replaced on <date>";
+   - once the merged guide is live on docs.teaspoon.tech, take the old keys off the page and
+     keep one line saying when they were replaced.
+
+   Then release a brain package with this PR's keys, and sign that release's manifest with
+   the old backup (now the main).
    Boxes take the package and stop trusting the old key. Until a box has updated, it still
    trusts a leaked key: release the rotation promptly.
 
@@ -699,10 +706,10 @@ installs as root. It does not cover:
   keys on the page, and the page is built from `main`: whoever can push to `main` can change
   the keys it shows along with the script's (a `publish` run then refuses a script signed by
   a key the published one does not carry, but the page is built on its own). So that path
-  trusts GitHub write access to `main`, not only the keys. Publish the two keys'
-  fingerprints somewhere not built from this repository (`<KEY-FINGERPRINTS-PAGE>`: fill in
-  where), and the guide tells readers to compare the page's keys with them; checked that
-  way, the path trusts only the keys.
+  trusts GitHub write access to `main`, not only the keys. The two keys'
+  fingerprints are published at https://www.teaspoon.tech/release-keys/, which is built from the
+  `Teaspoon-AI/marketing-site` repository, not this one, and the guide tells readers to
+  compare the page's keys with them; checked that way, the path trusts only the keys.
 - **`TEAPORT_REF`.** The bootstrap's developer path installs a branch or tag as GitHub has it,
   with no signature behind it; it says so when it runs.
 - **The packages themselves.** A signature vouches for the sha256 of a `.deb` that CI built;
@@ -760,9 +767,9 @@ Then, in order:
    `.pub` files come to the development machine through the station's drop folder. Their lines go into this PR: `manifest/allowed_signers` (the placeholder paragraph
    goes), the same file in `install-bootstrap.sh`'s `trusted_signers` block, and the two
    lines in the installation guide. Publish the keys' fingerprints
-   (`cut -d' ' -f3,4 manifest/allowed_signers | ssh-keygen -lf -`) somewhere not built from
-   this repository, and put its address in place of `<KEY-FINGERPRINTS-PAGE>` in the guide
-   and in "What signing does not cover". In the guide, delete the sentence "Until the release
+   (`cut -d' ' -f3,4 manifest/allowed_signers | ssh-keygen -lf -`) on https://www.teaspoon.tech/release-keys/
+   (the `Teaspoon-AI/marketing-site` repository, not built from this one), the page the guide
+   and "What signing does not cover" name. In the guide, delete the sentence "Until the release
    keys are published, these two lines are placeholders, and the checks in the next steps
    fail." The shorter signers file and bootstrap move lines the docs cite: run
    `cd docs && node docs-work/lint.mjs --fix-sources`, read each item it lists as one it

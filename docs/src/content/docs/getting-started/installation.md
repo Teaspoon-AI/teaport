@@ -165,7 +165,7 @@ that comparison, the path trusts only the keys.
 
    <!-- source: manifest/allowed_signers:10-13#42af18ed -->
 
-3. Compare the keys' fingerprints with the ones published at `<KEY-FINGERPRINTS-PAGE>`:
+3. Compare the keys' fingerprints with the ones published at [https://www.teaspoon.tech/release-keys/](https://www.teaspoon.tech/release-keys/):
 
    ```bash
    cut -d' ' -f3,4 teaport-signers | ssh-keygen -lf -
