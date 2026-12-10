@@ -781,10 +781,12 @@ runs it is the review.
 - **`LICENSE_SIGNING_KEY`** is the online license key, `prod-online-2026-12`
   (teaport#474): `POST /api/license` signs the engine's personal and appliance license
   keys with it (an SSH signature, namespace `teaport-license`). Commercial keys are never
-  signed with it: the offline key on the signing laptop signs those. It has to be in
-  Cloudflare, so the product owner makes it in their own terminal on the desktop, not on
-  the laptop, and keeps the only other copy in Bitwarden. Never in git, R2, a GitHub
-  secret or variable, or a box; the Worker's tests make throwaway keys of their own.
+  signed with it: the offline license key signs those. It has to be in Cloudflare, so
+  the product owner makes it, and keeps the only other copy in the owner's password
+  manager. Where and how the
+  keys are kept is in the signing runbook in the private `Teaspoon-AI/teaport-factory`
+  repository, `signing/`. Never in git, R2, a GitHub secret or variable, or a box; the
+  Worker's tests make throwaway keys of their own.
   - **Making it**, and its OpenSSH public line (`ssh-keygen -y` cannot read openssl's
     PKCS#8 file, so the line is built from the raw key: the `printf` is the key blob's
     header, the string `ssh-ed25519` and the length 32, and the raw key is the last 32
@@ -799,8 +801,8 @@ runs it is the review.
     ssh-keygen -l -f license-online.pub     # 256 SHA256:… prod-online-2026-12 (ED25519)
     ```
 
-    Save `license-online.pem` (a secure note: the whole file) and the line in
-    `license-online.pub` in Bitwarden.
+    Keep `license-online.pem` (the whole file) and the line in `license-online.pub` in
+    the owner's password manager.
   - **Putting it on the Worker:** `wrangler secret put LICENSE_SIGNING_KEY <
     license-online.pem`. The public line goes, by pull request, into `LICENSE_PUBKEY` in
     `worker/wrangler.toml` (deployed by `worker-deploy`; its label must equal
@@ -810,7 +812,8 @@ runs it is the review.
     `docs/LICENSE_KEYS.md`, "Trusted keys"). Until the secret and `LICENSE_PUBKEY`
     are both there and are one key pair, `/api/license` answers 503
     `license_unavailable` and records nothing, so either may come first. Then, once the
-    Bitwarden copy opens: `shred -u license-online.pem`. The `.pub` file is public.
+    kept copy is checked to open: `shred -u license-online.pem`. The `.pub` file is
+    public.
   - **What a leak exposes:** whoever holds it can sign personal and appliance keys for any
     device, for every engine release that trusts `prod-online-2026-12`; not commercial
     ones (the engine's key list gives it no such capability). Every key the Worker signed
