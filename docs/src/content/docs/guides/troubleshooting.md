@@ -977,14 +977,20 @@ software that was compromised before you typed your password could also have rea
 
 ### You forgot the login's password
 
-**Cause** The **Your login** card in the settings changes the password only when you type the current one, so that nobody who reaches the settings can take over the login. The device has no reset for a forgotten password.
+**Cause** The **Your login** card in the settings changes the password only when you type the current one, so that nobody who reaches the settings can take over the login.
 
 <!-- source: brain/teaport_brain/login_apply.py:398-419#7ddc2ad9 -->
 
 **Fix**
 
 - If you saved the password in a password manager, look for it under the device's name, for example `teaport.local`, or under the username `teaport`.
-- On a Teaspoon AI device, ask the seller of the device.
+- If you can't find it, [reset the device to its factory state](/guides/factory-reset/). The reset erases everything on the device, and you then set it up again.
+
+### Reset the device to its factory state
+
+**Cause** You forgot the login's password, or the device is in a state you can't repair.
+
+**Fix** Reset the device to its factory state, at the device itself, with a USB keyboard and a display. The reset erases everything on the device, and you then set it up again. The steps are in [Reset the device to its factory state](/guides/factory-reset/).
 
 ### Sign in at the device itself
 
@@ -994,7 +1000,8 @@ it from a computer.
 **Fix**
 
 1. Connect a USB keyboard and a display to the device. The device starts to a text
-   console, with a sign-in prompt.
+   console, with a sign-in prompt. On a Teaspoon AI device, the display first offers a
+   factory reset for 10 seconds: don't press any key until the sign-in prompt appears.
 2. Sign in as `teaport` with your login's password. On a device you installed yourself,
    sign in as the user you installed teaport as.
 3. Run `teaport status` to see what is wrong. Administrator commands, such as

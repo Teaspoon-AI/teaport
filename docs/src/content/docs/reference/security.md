@@ -89,10 +89,21 @@ password that has `sudo`. The helper checks the current password itself, as `roo
 against the account's entry in `/etc/shadow`. A wrong one takes 3 seconds, and the
 helper takes one create or change at a time, so the settings can't be used to try
 passwords quickly. A
-locked account stays locked: the helper refuses to change its password. There is no
-reset for a forgotten password.
+locked account stays locked: the helper refuses to change its password.
 
 <!-- source: brain/teaport_brain/login_apply.py:16-25#55979e7b; brain/teaport_brain/login_apply.py:398-422#f34e5f0d; brain/teaport_brain/login_apply.py:490-491#f0abf2ea -->
+
+A forgotten password needs the factory reset, at the device's text console. The screen,
+the speaker and the microphone are driven by the brain, the engine and the avatar, which
+run as the run user. A code that the device shows or says is readable by the run user, so
+it proves nothing. Settings and the network belong to the run user too. The reset runs as
+`root`, from its own unit at boot, before the sign-in prompt. It reads its answer from
+`tty1`, which the run user can't reach. No `sudoers` line names it. The device offers it
+only while a USB keyboard is attached, and only when the factory seal left a copy of the
+device's factory state, readable by `root` alone. The reset erases the owner's login and
+data, puts back that copy, and makes new tokens, which also ends every settings session.
+
+<!-- source: brain/teaport_brain/factory_reset.py:279-305#45083226; brain/teaport_brain/factory_reset.py:368-381#b7cff85e; brain/teaport_brain/factory_reset.py:663-684#45a651be; packaging/deb/teaport-factory-reset.service:10-26#7d1bc644 -->
 
 The helper finishes what it starts. It blocks every signal it can, and it runs a
 create or a change in a process of its own session, apart from the one that `sudo` started. `sudo`

@@ -135,6 +135,7 @@ export default defineConfig({
 						{ label: 'Use a microphone on the device', slug: 'guides/local-audio' },
 						{ label: 'Connect the device to Wi-Fi', slug: 'guides/wifi-setup' },
 						{ label: 'Update teaport', slug: 'guides/updating' },
+						{ label: 'Reset the device', slug: 'guides/factory-reset' },
 						{ label: 'Troubleshooting', slug: 'guides/troubleshooting' },
 						{ label: 'FAQ', slug: 'guides/faq' },
 					],
