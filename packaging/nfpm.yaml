@@ -146,6 +146,26 @@ contents:
     dst: /usr/lib/systemd/system/timers.target.wants/teaport-license-owner.timer
     type: symlink
 
+  # The factory reset at the console (factory_reset.py, #511): root's alone, run only by
+  # its own unit at boot, never through sudo. The unit is enabled by its wants link here.
+  - src: brain/teaport_brain/factory_reset.py
+    dst: /usr/lib/teaport/factory_reset.py
+    file_info:
+      mode: 0o755
+      owner: root
+      group: root
+
+  - src: packaging/deb/teaport-factory-reset.service
+    dst: /usr/lib/systemd/system/teaport-factory-reset.service
+    file_info:
+      mode: 0o644
+      owner: root
+      group: root
+
+  - src: /usr/lib/systemd/system/teaport-factory-reset.service
+    dst: /usr/lib/systemd/system/multi-user.target.wants/teaport-factory-reset.service
+    type: symlink
+
   # The Wi-Fi setup polkit rule's template: sudoers-sync rewrites a rule an earlier
   # install rendered (which granted more) from it, with no install.sh run needed.
   - src: packaging/wifi-setup/50-teaport-wifi-setup.rules.in
