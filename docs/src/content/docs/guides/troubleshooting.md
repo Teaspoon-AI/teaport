@@ -485,7 +485,7 @@ rhythm is wrong.
    That is safer than a device that runs and sounds wrong.
 
 :::caution[Older engines ignore this setting]
-Engines before 1.6 do not know `VOX_REQUIRE_DICT_G2P`. On them the setting
+Engines before 1.4 do not know `VOX_REQUIRE_DICT_G2P`. On them the setting
 does nothing: the engine starts, and it sounds robotic. Use the journal
 command in step 1 to check.
 :::
