@@ -47,6 +47,12 @@ The engine serves a single speech-to-text session at a time, and the brain holds
 
 <!-- source: brain/teaport_brain/session_arbiter.py:5-33#76be4da1 -->
 
+## What if I forget my login's password?
+
+The settings change the login's password only when you type the current one. If you forgot it, reset the device to its factory state, at the device itself, with a USB keyboard and a display. The reset erases everything on the device, and you then set it up again. See [Reset the device to its factory state](/guides/factory-reset/).
+
+<!-- source: brain/teaport_brain/factory_reset.py:663-684#45a651be -->
+
 ## How do updates work?
 
 The brain updates on its own, without a new engine download. Run the installer again with `--only brain`, and it installs the brain package, restarts `teaport-brain`, and checks that the brain comes back. The restart drops a Talk session in progress; a phone call stays up, and the restarted brain picks it up again. If the new package does not come up healthy, the previous package comes back by itself. An engine release has its own path too: `--only engine` updates the engine alone, and puts the previous engine back by itself when the new one doesn't come up healthy. The `teaport update --check` command compares the installation with the release manifest; the details are in [Update teaport](/guides/updating/).
