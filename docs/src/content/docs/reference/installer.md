@@ -27,7 +27,7 @@ That URL serves a bootstrap script. A piped script arrives as a single file, and
 
 When a check fails, the bootstrap stops and runs nothing it downloaded. All the checks come before it fetches the repository except two: that the fetched tag is at the commit, and that the checkout is. It needs `git`, `curl`, `ssh-keygen` (the `openssh-client` package), and `python3`; without one, it prints the `apt-get` command to run and stops. The bootstrap is signed too: [Install teaport](/getting-started/installation/#check-the-installer-before-you-run-it) shows how to check it before you run it.
 
-<!-- source: install-bootstrap.sh:7-24#fc65da45; install-bootstrap.sh:73-81,97-197#374ac4e9 -->
+<!-- source: install-bootstrap.sh:7-24#fc65da45; install-bootstrap.sh:68-76,92-192#374ac4e9 -->
 
 These environment variables apply only to the one-line form:
 
@@ -38,7 +38,7 @@ These environment variables apply only to the one-line form:
 | `TEAPORT_REPO` | `https://github.com/` followed by the manifest's `brain.repo` | The Git URL to clone, such as a mirror. The clone must still be at the manifest's commit. |
 | `TEAPORT_REF` | None | For development only: install this branch or tag as the server has it, with no release signature checked. The bootstrap prints a warning when it is set. |
 
-<!-- source: install-bootstrap.sh:26-40#caae6919; install-bootstrap.sh:83-95#564f1778 -->
+<!-- source: install-bootstrap.sh:26-40#caae6919; install-bootstrap.sh:78-90#564f1778 -->
 
 Every other argument and environment variable passes through to `install.sh` unchanged:
 
@@ -46,7 +46,7 @@ Every other argument and environment variable passes through to `install.sh` unc
 bash <(curl -fsSL https://get.teaspoon.tech/teaport) --dry-run
 ```
 
-<!-- source: install-bootstrap.sh:34,197#3ac9a34d -->
+<!-- source: install-bootstrap.sh:34,192#3ac9a34d -->
 
 ### From a checkout
 
@@ -58,7 +58,7 @@ cd teaport
 ./install.sh
 ```
 
-<!-- source: install-bootstrap.sh:85#845aa81a -->
+<!-- source: install-bootstrap.sh:80#845aa81a -->
 
 The checkout is the source: the brain, the plugin, and the unit templates come from the tree the script runs in.
 

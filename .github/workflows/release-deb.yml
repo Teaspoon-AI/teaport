@@ -1,6 +1,6 @@
 name: release-deb
 
-# A brain-vX.Y.Z (or brain-vX.Y.Z-rcN) tag's .deb and its sha256, for the signing laptop, in
+# A brain-vX.Y.Z (or brain-vX.Y.Z-rcN) tag's .deb and its sha256, for the signer, in
 # a workflow of its own: no other job shares its run, so nothing else in the repository runs
 # beside the jobs here, and only release-deb-check, after the hash, runs the package's code.
 # release-deb-build builds the package from the tag (packaging/build-deb.sh, whose tools and

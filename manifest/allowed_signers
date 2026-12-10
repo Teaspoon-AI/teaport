@@ -11,10 +11,5 @@
 # elsewhere, which signs only when the main key is lost or leaked (RELEASING.md, rotation).
 # One line each:
 #   <principal> namespaces="teaport-manifest,teaport-bootstrap" ssh-ed25519 <public key>
-#
-# PLACEHOLDER: the release keys do not exist yet. Until the two lines below are real keys,
-# nothing verifies (every manifest is refused), and packaging/build-deb.sh refuses a
-# release build while the word PLACEHOLDER is anywhere in this file. Replace the two lines
-# with the keys' lines and delete this paragraph.
-# PLACEHOLDER release-main namespaces="teaport-manifest,teaport-bootstrap" ssh-ed25519 <main public key>
-# PLACEHOLDER release-backup namespaces="teaport-manifest,teaport-bootstrap" ssh-ed25519 <backup public key>
+release-main namespaces="teaport-manifest,teaport-bootstrap" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILUlqQfwjEurrD+gG0X4Sr4sGtphQ0ZsyxAvsA7V5NCg
+release-backup namespaces="teaport-manifest,teaport-bootstrap" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHiLJ/TxdvljEAHDJLR9kE6MYzMrcesNV/lshL6ssDCu

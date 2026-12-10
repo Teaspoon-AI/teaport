@@ -287,57 +287,13 @@ package ships it as `/usr/lib/teaport/allowed_signers`), and a `stable.json` mus
 can replace a manifest, but cannot make a box install from it.
 
 The signature is an OpenSSH signature, `ssh-keygen -Y sign`, in the namespace
-`teaport-manifest`, made with the **main** release key on a dedicated signing laptop. CI
-never signs and never sees a key; it only checks (`manifest/check.py`).
+`teaport-manifest`, made offline with the **main** release key, by a person. CI never signs
+and never sees a key; it only checks (`manifest/check.py`).
 
-No agent runs on the signing laptop, ever. An agent may help on the development machine
-(preparing the manifest PR, reviewing it with the signing helper's read-only copy there,
-checking the `.sig` that comes back), and a human signs on the laptop. The laptop has one
-login account, the signer's: it owns the keys (on a drive mounted for it, ext4 or LUKS),
-the checkout signed from, and the signing helper's record and archive. The signing helper
-(`sign_manifest.py`, installed root-owned from a reviewed commit, its sha256 compared with
-the development machine's copy) refuses to sign as any other account, or while anything it
-trusts can be written by another account than the signer and root. The laptop reads from
-the network and writes nothing to it, and runs no inbound service: `git fetch` of the PR,
-`git ls-remote` and a fetch of `main` from this repository (the helper holds its record of
-what it signed to GitHub's tags and `main`, from a repository of its own, never through the
-checkout's git config), an anonymous read of GitHub's API (the release `.deb`'s sha256 from
-`release-deb.yml`'s run), an HTTPS download of the `.deb` the manifest names, and an HTTPS
-read of the published manifest and bootstrap (the diff base before there is a record;
-compared with the record after). The key itself is opened only by `ssh-keygen`, from its drive.
+The signing runbook (where the keys are kept and how a signing session runs) is in the
+private Teaspoon-AI/teaport-factory repository, signing/.
 
-The only commands the signer types there (typed, never pasted), every commit a full
-40-character id; nothing else, and never a `;`, `&&`, `|`, `$(`, a backtick, a redirection
-or a `NAME=value` in front:
-
-```sh
-git -C <checkout> fetch -q
-git -C <checkout> checkout -q -f --detach <id>
-lsblk -o NAME,SIZE,MODEL,SERIAL,LABEL
-sudo mkfs.ext4 -F -L teaport-xfer -E root_owner=<uid>:<gid> <the transfer stick's partition>
-udisksctl unlock -b <device>
-udisksctl lock -b <device>
-udisksctl mount -b <device>
-udisksctl unmount -b <device>
-python3 -I /usr/local/lib/teaport-signing/sign_manifest.py sign <path> [--commit <id>] [--base-commit <id>] [--against <file>] [--both-keys-lost]
-python3 -I /usr/local/lib/teaport-signing/sign_manifest.py sign-bootstrap <path> [--commit <id>] [--base-commit <id>] [--both-keys-lost]
-python3 -I /usr/local/lib/teaport-signing/sign_manifest.py keygen main|backup <path on the key drive>
-python3 -I /usr/local/lib/teaport-signing/sign_manifest.py export-sig <the archive name sign printed> <the transfer stick's mount>
-python3 -I /usr/local/lib/teaport-signing/sign_manifest.py trust-diff <old id> <new id>
-```
-
-`-q` keeps git from printing commit subjects (which could carry escape sequences); `-f`
-lets a checkout overwrite a `.sig` left from the last signing, which the helper has already
-archived. The helper prints the command it received before anything else and refuses an
-option it does not take. It shows its view a screenful at a time (long lines in marked
-pieces), including the whole diff of the files that decide trust or run as root, ends it
-with the key facts (the release, the counts, the keys' fingerprints, every flag) and holds
-the last screen before its prompts. The signer compares the fingerprints there with the ones
-`keygen` printed (written down on paper then), never with anything another machine shows.
-
-A `.sig` leaves the laptop one way: the signer locks and removes the key drive, inserts a
-transfer stick, has the helper write that one `.sig` onto it (`export-sig`, below), and
-carries it to the development machine. There, before it is committed, the `.sig` is put beside its file and
+Before a `.sig` is committed, it is put beside its file on a development machine and
 checked:
 
 ```sh
@@ -347,13 +303,10 @@ python3 manifest/check.py --signature-only --base "$base" --boxes-signers manife
 python3 manifest/check.py --base "$base" --boxes-signers --bootstrap install-bootstrap.sh   # a bootstrap's .sig
 ```
 
-Those checks (and CI's, and every box's) are what catch a swapped or wrong `.sig`: the stick
-is not trusted for having come from the laptop. The helper writes the `.sig` to the stick
-itself (`sign_manifest.py export-sig <the archive name sign printed> <the stick's mount>`:
-the `.sig` only, never onto a key drive, never over a file), with the key drive locked and
-removed first.
+Those checks (and CI's, and every box's) are what catch a swapped or wrong `.sig`: nothing
+is trusted for the way it reached the development machine.
 
-What the laptop holds each hash to:
+What the signer holds each hash to:
 
 - `brain.deb`, first by its content: the helper downloads the `.deb` from its url, checks its
   sha256 against the manifest, and reads all of it with a strict ar/tar reader, as dpkg
@@ -392,7 +345,7 @@ What the laptop holds each hash to:
   content check above does not depend on it. Nor is the build itself: `release-deb-build` runs code
   from every locked wheel (a `.pth` file runs when `--compile-bytecode` starts Python in the
   venv, and the build backend runs on `brain/` and docopt), with the uv and nfpm it fetched
-  by hash and an empty uv cache. That is accepted, because the laptop's own reading of the
+  by hash and an empty uv cache. That is accepted, because the signer's own reading of the
   `.deb` is the gate: every file and script outside the venv must be the commit's, read the
   way dpkg reads it (one tar dialect, the decompression its member name says, and dpkg-deb's
   own streams and listing compared, so no package shows one tar to the check and another to
@@ -403,20 +356,14 @@ What the laptop holds each hash to:
   build (on paper, or on a device the agent cannot reach), or produced by a build outside the
   agent's reach. Whenever one changes, the helper's view says so and asks for exactly that
   record; the signer compares each sha256 with it before signing.
-- The transfer stick is formatted on the laptop before each use, with its root owned by the
-  signer (`sudo mkfs.ext4 -F -L teaport-xfer -E root_owner=<uid>:<gid> <device>`, the
-  signer's ids as `id` prints them, or `export-sig` cannot write to it), and mounted
-  read-only on the development machine (`udisksctl mount -b <device> -o ro`).
 
 Every command block from here to the end of this file is for reading, or for a development
-machine. The ones that sign or verify by hand (`ssh-keygen`, `curl`, a pipe or a
-redirection) are the operation the helper does on the laptop, written out; on the laptop
-they break its command rules, and none of the helper's checks would run. There, only the
-commands listed above are typed.
+machine, except the `ssh-keygen -Y sign` lines: the operation the signing helper does,
+written out, without the helper's checks.
 
 By hand, the signing is this, from a checkout at the PR's last manifest commit (or with the
 exact file handed over; a signature covers every byte, whitespace too). On the signing
-laptop, run no code from the checkout: not `manifest/check.py`, `manifest/last_upload.py` or `install.sh`, no
+machine, run no code from the checkout: not `manifest/check.py`, `manifest/last_upload.py` or `install.sh`, no
 tests. A PR's code is unreviewed until it is signed, and the key is on that machine; only
 git, ssh-keygen and the signing helper (installed root-owned, never from the checkout) run
 there. Every `check.py` command in this file runs on a networked
@@ -441,7 +388,7 @@ ssh-keygen -Y verify -f manifest/allowed_signers -I release-main -n teaport-mani
       only two files. Take `<published brain.commit>` from your own record of the last
       release you signed ([After](#after)), not from the bucket, which whoever can write to
       it can point at another commit; or verify the published manifest with your own copy of
-      the keys first (the laptop's helper does both: its record, compared with the published
+      the keys first (the signing helper does both: its record, compared with the published
       manifest; by hand, on a development machine):
 
       ```sh
@@ -519,7 +466,7 @@ bootstrap's. It carries the release keys (its `trusted_signers` block is
 commit the manifest names. Its own signature is for whoever checks the script before running
 it (the installation guide's verify-first path). Sign it whenever it changes, the key block
 included; `publish` refuses to upload it unsigned and uploads `teaport.sig` before `teaport`.
-On the laptop that is the helper's `sign-bootstrap`; by hand, it is this:
+The signing helper's `sign-bootstrap` does it; by hand, it is this:
 
 ```sh
 git diff --no-ext-diff --no-textconv --text --no-renames \
@@ -551,11 +498,10 @@ python3 manifest/check.py --boxes-signers --bootstrap install-bootstrap.sh  # it
 
 ## The release keys
 
-Two Ed25519 keys, each with a passphrase, both on the signing laptop's side
-only: the **main** key signs every release; the **backup**, kept somewhere else, signs only
-when the main key is lost or leaked. Never `ssh-add` either key: an agent holding it signs
-with no passphrase, for whatever can reach the agent's socket. The public halves go in
-`manifest/allowed_signers`, one line each:
+Two Ed25519 keys, each with a passphrase of its own: the **main** key signs every release;
+the **backup**, kept apart from it, signs only when the main key is lost or leaked. Never
+`ssh-add` either key: an agent holding it signs with no passphrase, for whatever can reach
+the agent's socket. The public halves go in `manifest/allowed_signers`, one line each:
 
 ```sh
 ssh-keygen -t ed25519 -a 128 -C release-main   -f <dir>/teaport-release-main     # asks for a passphrase
@@ -563,6 +509,14 @@ ssh-keygen -t ed25519 -a 128 -C release-backup -f <dir>/teaport-release-backup
 # the signers file's lines (public halves only; never copy the private files anywhere):
 printf 'release-main namespaces="teaport-manifest,teaport-bootstrap" %s\n'   "$(cut -d' ' -f1,2 <dir>/teaport-release-main.pub)"
 printf 'release-backup namespaces="teaport-manifest,teaport-bootstrap" %s\n' "$(cut -d' ' -f1,2 <dir>/teaport-release-backup.pub)"
+```
+
+The keys now, as `ssh-keygen -lf` prints their fingerprints (also published at
+https://www.teaspoon.tech/release-keys/, which a rotation updates as below):
+
+```
+release-main    SHA256:hunVu36ulKqrm8tnsvlhZ6LQE7PiQaTpKu3kfdC4WKA
+release-backup  SHA256:98NFpnIuR3QAnPMzINHRIXS8s5H9LM6HH7OUhGS+cAE
 ```
 
 The same lines go, whole file, into `install-bootstrap.sh`'s `trusted_signers` block, and the
@@ -574,10 +528,9 @@ both namespaces (`teaport-manifest,teaport-bootstrap`): a key is trusted for not
 `packaging/build-deb.sh` refuses a release build while `manifest/allowed_signers` or
 `install-bootstrap.sh` still says `PLACEHOLDER`, or the signers file names fewer than two keys.
 
-The same key ceremony on the signing laptop also makes the engine's two offline license keys,
-`license-offline-<date>` on the main key drive and `license-offline-backup-<date>` on the backup
-drive (teaport#474; the signing helper's SETUP.md). They are separate keys from the release keys
-and sign only licenses (namespace `teaport-license`) and revocation lists
+The engine's two offline license keys, `license-offline-<date>` and
+`license-offline-backup-<date>` (teaport#474), are separate keys from the release keys and
+sign only licenses (namespace `teaport-license`) and revocation lists
 (`teaport-revocations-v1`). Their public halves are compiled into the engine; they never go in
 `manifest/allowed_signers`, and the signing helper stops if it finds one there.
 
@@ -585,7 +538,7 @@ and sign only licenses (namespace `teaport-license`) and revocation lists
 with once boxes trust it, and a lost or leaked main key is replaced through the backup:
 
 1. The backup becomes the main key: sign with it from now on (every box already trusts it).
-2. Generate a new backup key, kept elsewhere again.
+2. Generate a new backup key, kept apart from the main key as the old backup was.
 3. In one PR: `manifest/allowed_signers` drops the old main key's line, names the old
    backup `release-main` and adds the new backup as `release-backup`, and the bootstrap and
    the installation guide get the same lines. In the same PR, with the old backup:
@@ -596,9 +549,16 @@ with once boxes trust it, and a lost or leaked main key is replaced through the 
      bootstrap's signature to the keys the published one carries, which the old backup is
      one of.
 
-   Update the fingerprints page (`<KEY-FINGERPRINTS-PAGE>`) to the new two keys when the PR
-   merges. Then release a brain package with it, and sign that release's manifest with the
-   old backup (now the main).
+   The fingerprints page, https://www.teaspoon.tech/release-keys/, is in the `Teaspoon-AI/marketing-site`
+   repository, not this one. During a rotation it lists both sets of keys, so a reader finds
+   the keys of whichever guide they see:
+   - before this PR merges, add the new keys to the page, labelled "new, from <date>", and
+     label the old keys "replaced on <date>";
+   - once the merged guide is live on docs.teaspoon.tech, take the old keys off the page and
+     keep one line saying when they were replaced.
+
+   Then release a brain package with this PR's keys, and sign that release's manifest with
+   the old backup (now the main).
    Boxes take the package and stop trusting the old key. Until a box has updated, it still
    trusts a leaked key: release the rotation promptly.
 
@@ -704,10 +664,10 @@ installs as root. It does not cover:
   keys on the page, and the page is built from `main`: whoever can push to `main` can change
   the keys it shows along with the script's (a `publish` run then refuses a script signed by
   a key the published one does not carry, but the page is built on its own). So that path
-  trusts GitHub write access to `main`, not only the keys. Publish the two keys'
-  fingerprints somewhere not built from this repository (`<KEY-FINGERPRINTS-PAGE>`: fill in
-  where), and the guide tells readers to compare the page's keys with them; checked that
-  way, the path trusts only the keys.
+  trusts GitHub write access to `main`, not only the keys. The two keys'
+  fingerprints are published at https://www.teaspoon.tech/release-keys/, which is built from the
+  `Teaspoon-AI/marketing-site` repository, not this one, and the guide tells readers to
+  compare the page's keys with them; checked that way, the path trusts only the keys.
 - **`TEAPORT_REF`.** The bootstrap's developer path installs a branch or tag as GitHub has it,
   with no signature behind it; it says so when it runs.
 - **The packages themselves.** A signature vouches for the sha256 of a `.deb` that CI built;
@@ -736,8 +696,8 @@ names one (`check.py` and the signing helper refuse it: no `ACCESS_PROTOCOL=1`).
 From the signing change's merge until the turn-on's last upload, a fresh install through
 the old bootstrap stops at the unsigned manifest, and nothing is installed. Everything that
 can be done before that merge is done before it (step 1), so the window holds: the merge;
-the tag and `release-deb.yml`'s run (about half an hour); the `.deb`'s upload; on the
-laptop, the release's view and the signature, where the view is the whole diff from
+the tag and `release-deb.yml`'s run (about half an hour); the `.deb`'s upload; the
+release's view and its signature, where the view is the whole diff from
 `brain-v0.1.0` and its root and trust code in full: every such change since 0.1.0, the
 long part; the manifest PR's checks (`publish` downloads every artifact, a few minutes, and
 `ci.yml`, about half an hour), once for the PR and once more for its `.sig` commit; the
@@ -758,28 +718,26 @@ and outsiders' workflows out of the `publish` runs:
 
 Then, in order:
 
-1. **Before the merge, in the signing change's own PR.** The keys: on the signing laptop,
-   with the helper's `keygen main` and `keygen backup` (the signing helper's SETUP.md;
-   [The release keys](#the-release-keys) shows the same by hand), each fingerprint written
-   down on paper; the two `.pub` files come to the development machine on the transfer
-   stick. Their lines go into this PR: `manifest/allowed_signers` (the placeholder paragraph
+1. **Before the merge, in the signing change's own PR.** The keys, made as the signing
+   runbook says ([The release keys](#the-release-keys) shows the commands), each
+   fingerprint written down on paper. Their lines go into this PR: `manifest/allowed_signers` (the placeholder paragraph
    goes), the same file in `install-bootstrap.sh`'s `trusted_signers` block, and the two
    lines in the installation guide. Publish the keys' fingerprints
-   (`cut -d' ' -f3,4 manifest/allowed_signers | ssh-keygen -lf -`) somewhere not built from
-   this repository, and put its address in place of `<KEY-FINGERPRINTS-PAGE>` in the guide
-   and in "What signing does not cover". In the guide, delete the sentence "Until the release
+   (`cut -d' ' -f3,4 manifest/allowed_signers | ssh-keygen -lf -`) on https://www.teaspoon.tech/release-keys/
+   (the `Teaspoon-AI/marketing-site` repository, not built from this one), the page the guide
+   and "What signing does not cover" name. In the guide, delete the sentence "Until the release
    keys are published, these two lines are placeholders, and the checks in the next steps
    fail." The shorter signers file and bootstrap move lines the docs cite: run
    `cd docs && node docs-work/lint.mjs --fix-sources`, read each item it lists as one it
    cannot place against the current file, and finish with `node docs-work/lint.mjs` at 0
-   errors. Sign `install-bootstrap.sh` on the laptop
-   ([Sign the bootstrap](#sign-the-bootstrap), `--base-commit <main before the turn-on>`:
-   the bootstrap `main` has carries no keys) and commit its `.sig` as the PR's last commit;
+   errors. Sign `install-bootstrap.sh`
+   ([Sign the bootstrap](#sign-the-bootstrap); with the signing helper, `--base-commit
+   <main before the turn-on>`: the bootstrap `main` has carries no keys) and commit its `.sig` as the PR's last commit;
    check it on the development machine as that section says (`verify-bootstrap`, and
-   `check.py --boxes-signers --bootstrap`). Make the engine and model baseline on the
-   laptop now too (the signing helper's SETUP.md): its paper record is what the first
-   manifest's engine values are compared with. To make step 3's long read a re-read of
-   code you know, read it once now: on the laptop, `sign_manifest.py trust-diff
+   `check.py --boxes-signers --bootstrap`). Make the engine and model baseline now too
+   (the signing runbook): its paper record is what the first manifest's engine values are
+   compared with. To make step 3's long read a re-read of code you know, read it once now:
+   the signing helper's `trust-diff
    38f7fac2558d1e29bd8faca66a2ff316c8e78771 <the PR's head, 40 characters>` pages the whole
    diff of the root and trust files from `brain-v0.1.0` to the PR's head. It is read-only:
    it records nothing, and step 3's view is the same full view whether you ran it or not.
@@ -796,9 +754,9 @@ Then, in order:
    (`release-deb.yml`), and `build-deb.sh` refuses a release build while any key is still
    the placeholder. Upload its `.deb`, and open its manifest PR: `manifest/stable.json` gets
    `brain.tag` `brain-v0.1.1`, `brain.commit` its commit, the `.deb`'s url and sha256, and
-   keeps `access` and the engine and model entries it has. Sign it on the laptop with
+   keeps `access` and the engine and model entries it has. Sign it with
    `--base-commit 38f7fac2558d1e29bd8faca66a2ff316c8e78771` (`brain-v0.1.0`, what boxes run:
-   the laptop has no release in its record yet) and read its whole diff from `38f7fac` as
+   the signer's record has no release in it yet) and read its whole diff from `38f7fac` as
    [Sign the manifest](#sign-the-manifest) says: every file listed, the root and trust code
    in full. This one diff adds the signers file, which
    is expected here and never again outside a rotation, so check that its keys are exactly
