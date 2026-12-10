@@ -412,7 +412,8 @@ ssh-keygen -Y verify -f manifest/allowed_signers -I release-main -n teaport-mani
         <published brain.commit> <new brain.commit> -- manifest/allowed_signers \
         install-bootstrap.sh install.sh .github/ systemd/ packaging/ cli/ \
         brain/teaport_brain/manifest_sig.py brain/teaport_brain/config_apply.py \
-        brain/teaport_brain/wifi_apply.py brain/teaport_brain/login_apply.py docs/src/content/docs/ \
+        brain/teaport_brain/wifi_apply.py brain/teaport_brain/login_apply.py \
+        brain/teaport_brain/factory_reset.py docs/src/content/docs/ \
         plugin/ bridge/ brain/build-requirements.txt \
         ':(glob)**/.gitattributes' ':(glob)**/package.json' ':(glob)**/package-lock.json' \
         ':(glob)**/npm-shrinkwrap.json' ':(glob)**/.npmrc' ':(glob)**/uv.lock' \
