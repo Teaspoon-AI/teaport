@@ -58,7 +58,7 @@ FACTORY_DAILY_MAX = "50"
 # and records nothing. LICENSE_ENGINE_MAJOR: the engine major version new keys are for (a
 # renewal keeps its key's).
 LICENSE_KID = "prod-online-2026-12"
-LICENSE_PUBKEY = ""
+LICENSE_PUBKEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF8l3DkG+C1TZQoiYLuREYfDYZed0fU9ijKm77xkOF3Z prod-online-2026-12"
 LICENSE_ENGINE_MAJOR = "1"
 
 [triggers]
