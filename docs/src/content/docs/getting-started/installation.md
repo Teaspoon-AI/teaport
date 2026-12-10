@@ -135,7 +135,7 @@ Then it runs the installer from that checkout. The installer downloads the engin
 models that the manifest names, and checks each against the checksum in the manifest. When
 one of its own checks fails, the bootstrap stops and runs nothing it downloaded.
 
-<!-- source: install-bootstrap.sh:12-24#e5bfa566; install-bootstrap.sh:123-197#1fa1c5b2 -->
+<!-- source: install-bootstrap.sh:12-24#e5bfa566; install-bootstrap.sh:118-192#1fa1c5b2 -->
 
 This command trusts the download server for one thing: the bootstrap script itself, which
 arrives over HTTPS and runs as it is. From there on, it trusts only the release keys that
@@ -158,13 +158,10 @@ that comparison, the path trusts only the keys.
 
    ```bash
    cat > teaport-signers <<'EOF'
-   # PLACEHOLDER release-main namespaces="teaport-manifest,teaport-bootstrap" ssh-ed25519 <main public key>
-   # PLACEHOLDER release-backup namespaces="teaport-manifest,teaport-bootstrap" ssh-ed25519 <backup public key>
+   release-main namespaces="teaport-manifest,teaport-bootstrap" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILUlqQfwjEurrD+gG0X4Sr4sGtphQ0ZsyxAvsA7V5NCg
+   release-backup namespaces="teaport-manifest,teaport-bootstrap" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHiLJ/TxdvljEAHDJLR9kE6MYzMrcesNV/lshL6ssDCu
    EOF
    ```
-
-   Until the release keys are published, these two lines are placeholders, and the checks
-   in the next steps fail.
 
    <!-- source: manifest/allowed_signers:10-13#42af18ed -->
 

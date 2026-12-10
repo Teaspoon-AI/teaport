@@ -168,7 +168,7 @@ stops the same way, before it downloads the repository, with `the release manife
 signature does not verify`, `the release manifest has no signature`, or, when the release
 tag no longer points at the commit the manifest names, `the tag was moved`.
 
-<!-- source: install.sh:370-418#44445033; brain/teaport_brain/manifest_sig.py:130-276#551854d4; install-bootstrap.sh:125-140,172-177#60c45e71 -->
+<!-- source: install.sh:370-418#44445033; brain/teaport_brain/manifest_sig.py:130-276#551854d4; install-bootstrap.sh:120-135,167-172#60c45e71 -->
 
 **Fix**
 
