@@ -484,11 +484,10 @@ rhythm is wrong.
    An engine that supports this setting refuses to start without the dictionary.
    That is safer than a device that runs and sounds wrong.
 
-:::caution[The published engine ignores this setting]
-The engine that `teaport update` installs today does not know
-`VOX_REQUIRE_DICT_G2P`. The setting does nothing. The engine starts, and it
-sounds robotic. Use the journal command in step 1. Do not rely on the setting
-until a new engine is published.
+:::caution[Older engines ignore this setting]
+Engines before 1.4 do not know `VOX_REQUIRE_DICT_G2P`. On them the setting
+does nothing: the engine starts, and it sounds robotic. Use the journal
+command in step 1 to check.
 :::
 
 :::caution[`teaport doctor` passes without the dictionary]
@@ -556,10 +555,9 @@ watermark`.
    sudo systemctl restart teaport-engine
    ```
 
-:::note[The published engine has no watermark]
-The engine that `teaport update` installs today is 1.6, which has no
-watermark and ignores `VOX_REQUIRE_WATERMARK`. This section applies from engine
-1.7.
+:::note[Engines before 1.7 have no watermark]
+Engine 1.6 and earlier have no watermark and ignore `VOX_REQUIRE_WATERMARK`.
+This section applies from engine 1.7, the published engine.
 :::
 
 ## Speech recognition is slow
