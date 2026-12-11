@@ -71,7 +71,7 @@ bundled plugins.
 
 The installer warns when the OpenClaw on the device is another release.
 
-<!-- source: manifest/stable.json:77-78#3c72090e; install.sh:2620-2645#c117c11e -->
+<!-- source: manifest/stable.json:87-88#3c72090e; install.sh:2620-2645#c117c11e -->
 
 Give OpenClaw a minimal configuration and start its gateway:
 
@@ -249,7 +249,7 @@ The installer does these tasks:
   its Wi-Fi address, the same name as its Wi-Fi setup network.
 - It starts the services and checks the installation.
 
-<!-- source: install.sh:162,962,2273,3210,3224,4729,5054,5060,3373,3946#50e075ca; manifest/stable.json:13-29#db7e6194 -->
+<!-- source: install.sh:162,962,2273,3210,3224,4729,5054,5060,3373,3946#50e075ca; manifest/stable.json:13-29#7ead3b8d -->
 <!-- source: install.sh:3640-3651,3689-3740#8a545f5c; install.sh:3644-3655,3671-3674,3689-3744#b3f0a18e -->
 
 ## Optional components
