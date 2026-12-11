@@ -237,7 +237,7 @@ yourself.
 
 The installer does these tasks:
 
-- It downloads the engine, release 1.6, with its models and the pronunciation dictionary
+- It downloads the engine, release 1.7, with its models and the pronunciation dictionary
   into `/opt/teaport`.
 - It installs the brain: the `teaport-brain` package, which carries the Python 3.12 environment, the `teaport` command, and the helpers that run as root.
 - It installs the plugin into your agent and connects the agent to the brain.
