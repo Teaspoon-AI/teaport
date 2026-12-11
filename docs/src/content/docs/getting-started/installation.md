@@ -71,7 +71,7 @@ bundled plugins.
 
 The installer warns when the OpenClaw on the device is another release.
 
-<!-- source: manifest/stable.json:76-77#3c72090e; install.sh:2401-2426#c117c11e -->
+<!-- source: manifest/stable.json:86-87#3c72090e; install.sh:2401-2426#c117c11e -->
 
 Give OpenClaw a minimal configuration and start its gateway:
 
@@ -131,7 +131,7 @@ The address serves a small bootstrap script. The bootstrap clones the teaport re
 into a temporary directory and runs the installer from that checkout. The installer reads
 the release manifest and downloads the engine and the models that it names.
 
-<!-- source: install.sh:3,5#385cefd4; install-bootstrap.sh:3-13#e316b35f; manifest/stable.json:13-14#02a8861b -->
+<!-- source: install.sh:3,5#385cefd4; install-bootstrap.sh:3-13#e316b35f; manifest/stable.json:13-14#48bae887 -->
 
 The installer asks you:
 
@@ -187,7 +187,7 @@ The installer does these tasks:
   its Wi-Fi address, the same name as its Wi-Fi setup network.
 - It starts the services and checks the installation.
 
-<!-- source: install.sh:138,752,2054,2991,3005,4479,4774,4780,3154,3721#50e075ca; manifest/stable.json:13-29#db7e6194 -->
+<!-- source: install.sh:138,752,2054,2991,3005,4479,4774,4780,3154,3721#50e075ca; manifest/stable.json:13-29#7ead3b8d -->
 <!-- source: install.sh:3415-3426,3464-3515#8a545f5c; install.sh:3419-3430,3446-3449,3464-3519#b3f0a18e -->
 
 ## Optional components

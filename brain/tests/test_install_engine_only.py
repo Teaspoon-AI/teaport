@@ -214,6 +214,14 @@ def test_the_dry_run_shows_the_plan_off_the_appliance_and_touches_nothing():
     pathlib.Path(tmp, "home").mkdir()
     rc, out = _dry_run(tmp)
     assert rc == 0, out
+    # What the published manifest's engine release plans for the AI watermark's weights and
+    # the Mandarin dict: staged from engine 1.7, said to be absent before it.
+    rel = json.loads((REPO / "manifest/stable.json").read_text())["engine"]["release"]
+    from_17 = tuple(int(x) for x in rel.split(".")) >= (1, 7)
+    wm = (f"-o {tmp}/opt/engine.staged/{WM_REL}.part" if from_17
+          else f"engine {rel} predates the AI watermark")
+    zh = (f"-o {tmp}/opt/engine.staged/{ZH_REL}.part" if from_17
+          else f"engine {rel} predates the Mandarin dict")
     for want in ("teaport installer — engine only", "no installed engine here",
                  "not an NVIDIA Jetson", "showing the plan; a real run stops here",
                  "display engine license", "check espeak-ng, libopenblas.so.0 and libcudnn.so.9",
@@ -222,11 +230,10 @@ def test_the_dry_run_shows_the_plan_off_the_appliance_and_touches_nothing():
                  f"-o {tmp}/opt/engine.staged/models/voxtral/consolidated.safetensors.part",   # the models are staged too
                  "nothing to keep for --rollback engine",
                  f"add to {tmp}/etc/engine.env the keys it lacks", "KOKORO_RESERVE_FPT=12", "VOX_REQUIRE_DICT_G2P=1",
-                 "VOX_REQUIRE_WATERMARK=1", "engine 1.6 predates the AI watermark",
-                 "engine 1.6 predates the Mandarin dict",
+                 "VOX_REQUIRE_WATERMARK=1", wm, zh,
                  "render teaport-engine.service.in -> /etc/systemd/system/teaport-engine.service",
                  "restart teaport-engine.service if any of the above changed it",
-                 "put the previous engine back if it does not", "done — engine 1.6",
+                 "put the previous engine back if it does not", f"done — engine {rel}",
                  "undo:    install.sh --rollback engine"):
         assert want in out, (want, out)
     # The engine alone: no brain build, no packages, no other unit, no env file but engine.env.
