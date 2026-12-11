@@ -71,7 +71,7 @@ bundled plugins.
 
 The installer warns when the OpenClaw on the device is another release.
 
-<!-- source: manifest/stable.json:77-78#3c72090e; install.sh:2488-2513#c117c11e -->
+<!-- source: manifest/stable.json:87-88#3c72090e; install.sh:2488-2513#c117c11e -->
 
 Give OpenClaw a minimal configuration and start its gateway:
 
@@ -237,7 +237,7 @@ yourself.
 
 The installer does these tasks:
 
-- It downloads the engine, release 1.6, with its models and the pronunciation dictionary
+- It downloads the engine, release 1.7, with its models and the pronunciation dictionary
   into `/opt/teaport`.
 - It installs the brain: the `teaport-brain` package, which carries the Python 3.12 environment, the `teaport` command, and the helpers that run as root.
 - It installs the plugin into your agent and connects the agent to the brain.
@@ -249,7 +249,7 @@ The installer does these tasks:
   its Wi-Fi address, the same name as its Wi-Fi setup network.
 - It starts the services and checks the installation.
 
-<!-- source: install.sh:138,830,2141,3078,3092,4588,4883,4889,3241,3808#50e075ca; manifest/stable.json:13-29#db7e6194 -->
+<!-- source: install.sh:138,830,2141,3078,3092,4588,4883,4889,3241,3808#50e075ca; manifest/stable.json:13-29#7ead3b8d -->
 <!-- source: install.sh:3502-3513,3551-3602#8a545f5c; install.sh:3506-3517,3533-3536,3551-3606#b3f0a18e -->
 
 ## Optional components
