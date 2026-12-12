@@ -103,6 +103,18 @@ ADMIN_GROUP = "sudo"
 # let alone write there (it asks `status`).
 PENDING_PATH = "/var/lib/teaport-owner/pending"
 LOCK_PATH = "/run/teaport-login-apply/lock"
+# The engine's license files (teaport#474 F1): nothing here writes, renames or removes them,
+# whatever a path above comes to name. The same tuple in every root helper the run user
+# reaches (license_link.PROTECTED is the one list; tests hold the copies to it).
+PROTECTED = ("/etc/teaport/license.json", "/etc/teaport/license-revocations.json",
+             "/etc/teaport/license-link.secret")
+
+
+def protected(path: str) -> bool:
+    """`path` is one of PROTECTED, by name or through a link."""
+    return os.path.abspath(path) in PROTECTED or os.path.realpath(path) in PROTECTED
+
+
 # The brain's unit, whose User= is the run user: the login must not be that account.
 BRAIN_UNIT = "teaport-brain.service"
 # The minimum in characters, as the owner counts; the maximum in UTF-8 bytes, as PAM does
@@ -341,6 +353,8 @@ class Marker:
         return self._roots(directory, stat.S_ISDIR) and self._roots(marker, stat.S_ISREG)
 
     def remove(self) -> None:
+        if protected(self.path):
+            raise Refused(f"{self.path} is the engine's license, which this helper never removes")
         os.unlink(self.path)
 
 
@@ -444,6 +458,8 @@ def handle(ops: Ops, marker: Marker, verb: str, req) -> dict:
 def _lock(path: str = LOCK_PATH) -> int:
     """An exclusive lock on root's own file, held until the process exits: two creates at
     once would each find no user, and the second's undo would remove the first's."""
+    if protected(path):
+        raise Refused(f"{path} is the engine's license, which this helper never writes")
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:

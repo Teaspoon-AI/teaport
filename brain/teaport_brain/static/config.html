@@ -324,6 +324,11 @@
   .account .acct-msg.ok { color: var(--ok-ink); }
   .account .acct-connect { display: grid; gap: 8px; max-width: 560px; margin: 16px 0 0; }
   .account .acct-connect .btn-primary { justify-self: start; }
+  /* The license the owner accepts (#465): its whole text, in a box of its own that scrolls. */
+  .account .eula-text { max-height: 320px; overflow: auto; margin: 16px 0 0; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; border: 1px solid var(--border-strong); border-radius: var(--control-radius); background: var(--surface); font-family: var(--mono); }
+  .account .eula-tick { display: flex; gap: 8px; align-items: flex-start; }
+  .account .eula-use { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .account .eula-use legend { padding: 0; margin: 0 0 4px; }
   .account .banner { margin: 12px 0 0; }
   .account > .group-blurb + .group-blurb { margin-top: 10px; }
   .adv-toggle { margin: 0 0 24px; }
@@ -367,6 +372,7 @@
   <div class="page" id="page" hidden>
     <nav class="index adv" id="index" aria-label="Sections"></nav>
     <div>
+      <section class="account" id="eula" hidden></section>
       <section class="account" id="login" hidden></section>
       <section class="account" id="account" hidden></section>
       <div class="adv-toggle" id="advtoggle" hidden><button class="btn-ghost" type="button" id="advbtn"><span class="btn-label" id="advlabel">Show advanced</span></button></div>
@@ -904,6 +910,65 @@
       h('div', { class: 'group-body' }, form, out));
     sec.hidden = false;
   };
+  // ---- the owner's license (#465): offered while setup is unfinished and nobody has
+  // accepted it here, in the reader's language. The whole text is shown; the email and the
+  // text's SHA-256 go to POST /api/eula, which records the acceptance as root (or queues
+  // it offline). Setup finishes only once it is accepted; the login card waits for it.
+  // Accepted while it may still be replaced: whose (the email masked), and "Not you?
+  // Accept again", which opens the same form with replace.
+  const renderEula = async () => {
+    const sec = $('#eula');
+    let l;
+    try { l = (await api('/api/eula')).body; } catch (e) { sec.hidden = true; return; }
+    const again = !!(l.accepted && l.accepted.replaceable);
+    const T = l.text || {};
+    // The box's secret no longer links its key: said, with who to ask (support's recovery code).
+    if (l.link_lost && !l.offered && !again) {
+      sec.replaceChildren(h('div', { class: 'group-head' }, h('h2', {}, T.title)),
+        h('div', { class: 'group-body' }, h('p', { class: 'acct-msg err' }, T.link_lost)));
+      sec.hidden = false;
+      return;
+    }
+    if (!l.offered && !again) { sec.hidden = true; return; }
+    const head = h('div', { class: 'group-head' }, h('h2', {}, T.title), h('p', { class: 'group-blurb' }, again ? T.accepted_as : T.intro));
+    if (!l.license) {
+      sec.replaceChildren(head, h('div', { class: 'group-body' }, h('p', { class: 'acct-msg err' }, l.why_unavailable || '')));
+      sec.hidden = false;
+      return;
+    }
+    const doc = h('pre', { class: 'eula-text', tabindex: '0', lang: 'en', dir: 'ltr' }, l.license.text);
+    const email = h('input', { type: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: 'false', 'aria-label': T.email, placeholder: T.email });
+    const tick = h('input', { type: 'checkbox' });
+    // What the owner uses the box for: personal or business (recorded with the acceptance).
+    const use = (value, label) => h('label', { class: 'eula-tick' }, h('input', { type: 'radio', name: 'eula_use', value }), h('span', {}, label));
+    const uses = h('fieldset', { class: 'eula-use' }, h('legend', {}, T.use), use('personal', T.use_personal), use('business', T.use_business));
+    const out = h('p', { class: 'acct-msg', 'aria-live': 'polite' });
+    const btn = h('button', { class: 'btn-primary', type: 'submit' }, again ? T.again : T.accept);
+    const form = h('form', { class: 'acct-form', onsubmit: async (e) => {
+      e.preventDefault();
+      if (!email.value.trim()) { email.focus(); return; }
+      btn.disabled = true; out.className = 'acct-msg'; out.textContent = T.accepting;
+      try {
+        const res = await api('/api/eula', { method: 'POST', body: JSON.stringify({ email: email.value, accept: tick.checked, eula_sha256: l.license.sha256, owner_use: (uses.querySelector('input:checked') || {}).value || null, replace: again }) });
+        out.className = 'acct-msg ' + (res.body.ok ? 'ok' : 'err'); out.textContent = res.body.message || res.body.detail || '';
+        // Done, or accepted elsewhere first: the form goes, the message stays. A license
+        // that changed meanwhile: the card again, with the new text.
+        if (res.body.ok || res.body.why === 'accepted' || res.body.why === 'not_offered') { form.remove(); doc.remove(); renderLogin(); }
+        else if (res.body.why === 'changed' || res.body.why === 'dropped') { await renderEula(); $('#eula .group-body').append(out); }
+      } catch (err) { out.className = 'acct-msg err'; out.textContent = err.message; }
+      finally { btn.disabled = false; }
+    } }, email, h('p', { class: 'note' }, T.email_note), uses,
+      h('label', { class: 'eula-tick' }, tick, h('span', {}, T.tick)),
+      h('div', { class: 'acct-actions' }, btn));
+    // "Not you?": the form stays folded until asked for; a pending step shows it at once.
+    if (again) {
+      const open = h('details', { class: 'eula-again' }, h('summary', {}, T.not_you), doc, form);
+      sec.replaceChildren(head, h('div', { class: 'group-body' }, open, out));
+    } else {
+      sec.replaceChildren(head, h('div', { class: 'group-body' }, doc, form, out));
+    }
+    sec.hidden = false;
+  };
   // Back from OpenRouter can bring this page back from the browser's cache, as it was
   // before the sign-in started: read the account step again (the code field, #282).
   window.addEventListener('pageshow', (e) => { if (e.persisted && data) renderAccount(); });
@@ -1144,6 +1209,7 @@
       $('#gate').hidden = true; $('#page').hidden = false; $('#jumpbar').hidden = false;
       render();
       renderWifi();
+      renderEula();
       renderLogin();
       renderAccount();
       if (banner) renderBanners(banner);

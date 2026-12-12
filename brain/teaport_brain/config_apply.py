@@ -68,6 +68,18 @@ UNITS = ("teaport-engine", "teaport-brain", "teaport-sip",
 STOPPABLE = ("teaport-wifi-setup",)
 MAX_BYTES = 64 * 1024
 BACKUPS = 5
+# The engine's license files (teaport#474 F1): nothing here writes, renames or removes them,
+# whatever a path above comes to name. The same tuple in every root helper the run user
+# reaches (license_link.PROTECTED is the one list; tests hold the copies to it).
+PROTECTED = ("/etc/teaport/license.json", "/etc/teaport/license-revocations.json",
+             "/etc/teaport/license-link.secret")
+
+
+def protected(path: str) -> bool:
+    """`path` is one of PROTECTED, by name or through a link."""
+    return os.path.abspath(path) in PROTECTED or os.path.realpath(path) in PROTECTED
+
+
 # Only backups THIS code named are ever pruned. Operators keep their own beside
 # them (brain.env.bak-gptoss, brain.env.bak-20260901-154338-stopsecs on the dev
 # box) and those are not ours to rotate out.
@@ -102,6 +114,8 @@ def write(name: str, content: str) -> str:
     if content and not content.endswith("\n"):
         content += "\n"
     path = os.path.join(ETC, name)
+    if protected(path):
+        raise SystemExit(f"refusing to write {name!r}: it is the engine's license")
     mode, uid, gid = 0o640, 0, int(os.environ.get("SUDO_GID", "0"))
     if os.path.exists(path):
         st = os.stat(path)
@@ -138,7 +152,8 @@ def _backup(path: str, mode: int, uid: int, gid: int) -> None:
     older = sorted(f for f in os.listdir(os.path.dirname(path))
                    if f.startswith(base + ".bak-") and BACKUP_RE.search(f))
     for name in older[:-BACKUPS]:
-        os.unlink(os.path.join(os.path.dirname(path), name))
+        if not protected(os.path.join(os.path.dirname(path), name)):
+            os.unlink(os.path.join(os.path.dirname(path), name))
 
 
 def restart(unit: str) -> None:

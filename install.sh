@@ -67,7 +67,10 @@
 # says who accepts it. A box the factory installed (teaport#464) has a receipt its factory
 # provisioning wrote instead ("method": "factory"): Teaspoon AI's record for installing its own
 # box, no one's acceptance. Its downloads need no prompt while the license server still
-# takes that record; after, the box's owner accepts as above.
+# takes that record; after, the box's owner accepts as above. A factory install keeps the
+# license's text in $STATE all the same, for its owner's setup (teaport#465), which records
+# their acceptance in the same receipt ("method": "setup", brain/teaport_brain/license_accept.py):
+# later runs get their tokens from it, as from an acceptance made here.
 #
 # The agent: a box with OpenClaw (or a NemoClaw sandbox) set up gets Talk, the phone apps,
 # the front door (Caddy, HTTPS, a .local name) and pairing; without one it is voice-only.
@@ -655,6 +658,25 @@ print(json.dumps(d))' "$(mget channel 2>/dev/null || echo stable)" "$2" "$3" "$4
   [ -n "$ACCEPTANCE_ID" ] && [ -n "$DL_TOKEN" ] || die "the license server answered without an acceptance id or download token"
 }
 
+# eula_keep_text <url> <sha256> <version> — a factory install (teaport#464) accepts no
+# license, but keeps its text, checked against the manifest's SHA-256, as
+# $STATE/EULA-v<version>.txt (0644, as an acceptance keeps it): the setup page shows it to the
+# box's owner, who accepts it there (teaport#465), and the setup page has no internet. Best
+# effort: without it, the owner reads it in Settings once the box is online.
+eula_keep_text() {
+  [ "$DRY_RUN" != 1 ] || return 0
+  if [[ -z "$1" || "$1" == *TODO* || -z "$2" || "$2" == TODO ]]; then return 0; fi
+  [ -e "$STATE/EULA-v$3.txt" ] && echo "$2  $STATE/EULA-v$3.txt" | sha256sum -c --status && return 0
+  local txt; txt="$(mktemp)"
+  if curl -q -fsSL --retry 3 -o "$txt" "$1" && echo "$2  $txt" | sha256sum -c --status; then
+    own_dir "$STATE"
+    SUDO install -m 0644 "$txt" "$STATE/EULA-v$3.txt"
+  else
+    warn "could not keep the engine license's text for the owner's setup ($1): they read it in Settings once the box is online"
+  fi
+  rm -f "$txt"
+}
+
 eula_gate() {
   local ver url sha api
   ver="$(mget engine.eula.version 2>/dev/null || echo 1.0)"
@@ -685,6 +707,7 @@ eula_gate() {
       if [ "$mrc" = 0 ] || [ "$mrc" = 2 ]; then
         EULA_API="$api" EULA_ID="$mid" EULA_FACTORY=factory
         log "factory install: the engine's files download under Teaspoon AI's record for this box (its owner accepts engine license v$ver later)"
+        eula_keep_text "$url" "$sha" "$ver"
         return
       fi
     fi

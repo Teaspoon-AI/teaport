@@ -1018,3 +1018,90 @@ msgstr "Teaport가 비밀번호를 바꾸지 못했어요. 다시 시도해 주�
 
 msgid "Save this password now: write it down, or keep it in a password manager. A password your phone suggests on this page may not be saved."
 msgstr "이 비밀번호를 지금 저장해 두세요. 적어 두거나 비밀번호 관리자에 보관하세요. 이 페이지에서 휴대폰이 제안하는 비밀번호는 저장되지 않을 수 있어요."
+# The owner's license (#465): the setup page's step and the Settings card (owner_license.py).
+msgid "Read the license"
+msgstr "라이선스 읽기"
+
+msgid "Teaport's speech engine comes with the Teaport Engine License. Read it, then accept it to finish setting up Teaport."
+msgstr "Teaport의 음성 엔진에는 Teaport Engine License가 함께 제공돼요. 읽고 동의하면 Teaport 설정이 끝나요."
+
+msgid "Your email address"
+msgstr "이메일 주소"
+
+msgid "Teaspoon AI records who accepted the license, with this address."
+msgstr "Teaspoon AI는 이 주소로 라이선스에 동의한 사람을 기록해요."
+
+msgid "I have read the Teaport Engine License and I accept it."
+msgstr "Teaport Engine License를 읽었고 이에 동의합니다."
+
+msgid "I accept"
+msgstr "동의합니다"
+
+msgid "Recording your acceptance…"
+msgstr "동의를 기록하고 있어요…"
+
+msgid "Thank you. Your acceptance of the license is recorded."
+msgstr "감사합니다. 라이선스 동의가 기록됐어요."
+
+msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
+msgstr "감사합니다. Teaport가 온라인이 되면 동의를 Teaspoon AI에 기록해요."
+
+msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "Teaport가 온라인이 되면 설정에서 Teaport Engine License를 읽고 동의하게 돼요."
+
+msgid "Tick the box to accept the license."
+msgstr "라이선스에 동의하려면 상자에 체크해 주세요."
+
+msgid "Enter your email address."
+msgstr "이메일 주소를 입력해 주세요."
+
+msgid "The license is already accepted on this Teaport."
+msgstr "이 Teaport에서는 이미 라이선스에 동의했어요."
+
+msgid "Accepting the license isn't available on this Teaport."
+msgstr "이 Teaport에서는 라이선스에 동의할 수 없어요."
+
+msgid "The license changed while you were reading it. Read it again."
+msgstr "읽는 동안 라이선스가 바뀌었어요. 다시 읽어 주세요."
+
+msgid "Teaport can't show the license right now. Try again once it's online."
+msgstr "Teaport가 지금은 라이선스를 보여 줄 수 없어요. 온라인이 된 뒤 다시 시도해 주세요."
+
+msgid "Teaspoon AI didn't take this acceptance. Read the license again and accept it."
+msgstr "Teaspoon AI가 이 동의를 받지 않았어요. 라이선스를 다시 읽고 동의해 주세요."
+
+msgid "Teaport couldn't record your acceptance. Try again."
+msgstr "Teaport가 동의를 기록하지 못했어요. 다시 시도해 주세요."
+
+msgid "The license is accepted as {email}."
+msgstr "{email}(으)로 라이선스에 동의했어요."
+
+msgid "Not you? Read the license and accept it again with your own email address."
+msgstr "본인이 아닌가요? 라이선스를 읽고 본인 이메일 주소로 다시 동의해 주세요."
+
+msgid "Accept again"
+msgstr "다시 동의하기"
+
+msgid "Accept the license first, then create your login."
+msgstr "먼저 라이선스에 동의한 다음 로그인을 만드세요."
+
+msgid "What will you use Teaport for?"
+msgstr "Teaport를 어디에 사용하시나요?"
+
+msgid "Personal use"
+msgstr "개인 용도"
+
+msgid "A business"
+msgstr "사업 용도"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "Teaport를 개인 용도로 쓸지 사업 용도로 쓸지 선택해 주세요."
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "Teaport가 동의를 기록하는 중이에요. 잠시 후 다시 시도해 주세요."
+
+msgid "This Teaport's license link was lost: its license key was linked with a copy of the Teaport's secret. Contact Teaspoon AI support to get it back."
+msgstr "이 Teaport의 라이선스 연결이 끊겼어요. Teaport 비밀 정보의 복사본으로 라이선스 키가 연결됐어요. 되찾으려면 Teaspoon AI 지원팀에 문의해 주세요."
+
+msgid "This Teaport's license link failed. Contact Teaspoon AI support."
+msgstr "이 Teaport의 라이선스 연결에 실패했어요. Teaspoon AI 지원팀에 문의해 주세요."

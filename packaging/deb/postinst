@@ -112,6 +112,9 @@ if [ -n "$env" ] && [ -f "$env" ] && [ -z "$listen" ] \
   echo "BRAIN_LISTEN=127.0.0.1,172.18.0.1" >> "$env"
   echo "teaport-brain: BRAIN_LISTEN=127.0.0.1,172.18.0.1 added to $env, so the NemoClaw sandbox still reaches the brain" >&2
 fi
+# The owner's license retry (#465): the package enables its timer (timers.target.wants);
+# started now too, or it would wait for the next boot. Never a failure.
+systemctl start teaport-license-owner.timer 2>/dev/null || true
 for unit in teaport-brain.service teaport-local-audio.service teaport-wifi-setup.service; do
   # try-restart: only a unit that is running. The wifi unit is on demand and the audio
   # bridge is optional; a brain that is enabled but stopped is the operator's to start.

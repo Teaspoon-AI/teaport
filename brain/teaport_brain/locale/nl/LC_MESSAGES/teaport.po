@@ -909,3 +909,90 @@ msgstr "Teaport kon je wachtwoord niet wijzigen. Probeer het opnieuw."
 
 msgid "Save this password now: write it down, or keep it in a password manager. A password your phone suggests on this page may not be saved."
 msgstr "Bewaar dit wachtwoord nu: schrijf het op of bewaar het in een wachtwoordbeheerder. Een wachtwoord dat je telefoon op deze pagina voorstelt, wordt misschien niet bewaard."
+# The owner's license (#465): the setup page's step and the Settings card (owner_license.py).
+msgid "Read the license"
+msgstr "Lees de licentie"
+
+msgid "Teaport's speech engine comes with the Teaport Engine License. Read it, then accept it to finish setting up Teaport."
+msgstr "De spraakengine van Teaport wordt geleverd met de Teaport Engine License. Lees die en accepteer die om het instellen van Teaport af te ronden."
+
+msgid "Your email address"
+msgstr "Je e-mailadres"
+
+msgid "Teaspoon AI records who accepted the license, with this address."
+msgstr "Teaspoon AI legt met dit adres vast wie de licentie heeft geaccepteerd."
+
+msgid "I have read the Teaport Engine License and I accept it."
+msgstr "Ik heb de Teaport Engine License gelezen en ga ermee akkoord."
+
+msgid "I accept"
+msgstr "Ik ga akkoord"
+
+msgid "Recording your acceptance…"
+msgstr "Je akkoord wordt vastgelegd…"
+
+msgid "Thank you. Your acceptance of the license is recorded."
+msgstr "Bedankt. Je akkoord met de licentie is vastgelegd."
+
+msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
+msgstr "Bedankt. Teaport legt je akkoord bij Teaspoon AI vast zodra Teaport online is."
+
+msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "Je leest en accepteert de Teaport Engine License in Instellingen zodra Teaport online is."
+
+msgid "Tick the box to accept the license."
+msgstr "Vink het vakje aan om de licentie te accepteren."
+
+msgid "Enter your email address."
+msgstr "Vul je e-mailadres in."
+
+msgid "The license is already accepted on this Teaport."
+msgstr "De licentie is op deze Teaport al geaccepteerd."
+
+msgid "Accepting the license isn't available on this Teaport."
+msgstr "De licentie accepteren is op deze Teaport niet beschikbaar."
+
+msgid "The license changed while you were reading it. Read it again."
+msgstr "De licentie is veranderd terwijl je die las. Lees die opnieuw."
+
+msgid "Teaport can't show the license right now. Try again once it's online."
+msgstr "Teaport kan de licentie nu niet tonen. Probeer het opnieuw zodra Teaport online is."
+
+msgid "Teaspoon AI didn't take this acceptance. Read the license again and accept it."
+msgstr "Teaspoon AI heeft dit akkoord niet aangenomen. Lees de licentie opnieuw en accepteer die."
+
+msgid "Teaport couldn't record your acceptance. Try again."
+msgstr "Teaport kon je akkoord niet vastleggen. Probeer het opnieuw."
+
+msgid "The license is accepted as {email}."
+msgstr "De licentie is geaccepteerd als {email}."
+
+msgid "Not you? Read the license and accept it again with your own email address."
+msgstr "Ben jij dit niet? Lees de licentie en accepteer die opnieuw met je eigen e-mailadres."
+
+msgid "Accept again"
+msgstr "Opnieuw accepteren"
+
+msgid "Accept the license first, then create your login."
+msgstr "Accepteer eerst de licentie en maak daarna je login aan."
+
+msgid "What will you use Teaport for?"
+msgstr "Waarvoor ga je Teaport gebruiken?"
+
+msgid "Personal use"
+msgstr "Persoonlijk gebruik"
+
+msgid "A business"
+msgstr "Een bedrijf"
+
+msgid "Choose whether Teaport is for personal use or for a business."
+msgstr "Kies of Teaport voor persoonlijk gebruik of voor een bedrijf is."
+
+msgid "Teaport is busy recording an acceptance. Try again in a moment."
+msgstr "Teaport legt al een akkoord vast. Probeer het zo opnieuw."
+
+msgid "This Teaport's license link was lost: its license key was linked with a copy of the Teaport's secret. Contact Teaspoon AI support to get it back."
+msgstr "De licentiekoppeling van deze Teaport is kwijt: de licentiesleutel is gekoppeld met een kopie van het geheim van de Teaport. Neem contact op met de support van Teaspoon AI om hem terug te krijgen."
+
+msgid "This Teaport's license link failed. Contact Teaspoon AI support."
+msgstr "De licentiekoppeling van deze Teaport is mislukt. Neem contact op met de support van Teaspoon AI."
