@@ -3,8 +3,9 @@
 #
 # The box's identifier (box_id), the front door's host and its local CA's name
 # (resolve_frontdoor, frontdoor_name_taken), the operator's own certificate
-# (check_own_cert) and the Caddyfile that serves one or the other (write_caddyfile), and
-# the modes of the files Caddy and apt read (write_root, install_caddy_apt: #199).
+# (check_own_cert) and the Caddyfile that serves one or the other (write_caddyfile), the
+# modes of the files Caddy and apt read (write_root, install_caddy_apt: #199), and the
+# box's own host name and /etc/hosts line (set_box_hostname, #507).
 #
 # The functions are taken out of install.sh as they are and run by bash with the commands
 # around them stubbed (sudo runs the command itself, getent and hostname answer from the
@@ -40,7 +41,7 @@ sudo() { "$@"; }
 # as sudo's tee is.
 SUDO() {
   case "$1" in
-    tee) command tee "$2" >/dev/null ;;
+    tee) shift; command tee "$@" >/dev/null ;;
     install)
       printf '%s\n' "$*" >> "$T/installs"
       if [ "${@: -1}" = "${INSTALL_FAILS:-}" ]; then return 1; fi
@@ -55,6 +56,16 @@ timeout() { shift; "$@"; }
 # mDNS: $T/mdns holds the addresses <host> resolves to, one per line; none, it does not.
 getent() { [ -s "$T/mdns" ] || return 2; while read -r a; do printf "%s STREAM %s\n" "$a" "$2"; done < "$T/mdns"; }
 hostname() { printf '192.168.1.105 192.168.1.234 \n'; }
+# hostnamectl: the static name is $T/hostname; set-hostname is logged to $T/hostnamectl
+# and fails when $T/hostnamectl-fails exists.
+HOSTS_FILE="$T/hosts"
+hostnamectl() {
+  case "$1" in
+    --static) cat "$T/hostname" 2>/dev/null || true ;;
+    set-hostname) echo "$2" >> "$T/hostnamectl"; [ ! -e "$T/hostnamectl-fails" ] || return 1
+                  echo "$2" > "$T/hostname" ;;
+  esac
+}
 '''
 
 
@@ -67,7 +78,7 @@ def _fn(name: str) -> str:
 
 
 FNS = ("env_value", "box_id", "frontdoor_name_taken", "resolve_frontdoor", "host_name_ok", "check_own_cert", "write_root",
-       "write_caddyfile", "reissue_short_intermediate", "install_caddy_apt")
+       "write_caddyfile", "reissue_short_intermediate", "install_caddy_apt", "set_box_hostname")
 # The lifetimes, as install.sh sets them.
 LIFETIMES = next(ln for ln in INSTALL.read_text().splitlines() if ln.startswith("LEAF_LIFETIME="))
 LOCAL_TLS = ("    tls {\n        issuer internal {\n            lifetime 365d\n        }\n    }")
@@ -505,6 +516,85 @@ def test_a_short_lived_intermediate_is_reissued_once_and_the_root_kept():
     shutil.copy(pki.parent / "inter.crt", pki / "intermediate.crt")
     rc, out = _run(t, 'date() { return 1; }\n' + run)
     assert rc == 0 and "systemctl" not in out and (pki / "intermediate.crt").exists(), out
+
+
+def _hostname_box(hostname, hosts):
+    t = tempdir()
+    if hostname is not None:
+        pathlib.Path(t, "hostname").write_text(hostname + "\n")
+    pathlib.Path(t, "hosts").write_text(hosts)
+    return t
+
+
+def _set_calls(t):
+    f = pathlib.Path(t, "hostnamectl")
+    return f.read_text().split() if f.exists() else []
+
+
+IMAGE_HOSTS = "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n"
+
+
+def test_an_image_default_host_name_becomes_the_front_doors_and_a_rerun_changes_nothing():
+    # #507: the factory image ships localhost.localdomain, and teaport-<id>.local did not
+    # resolve until the name was set by hand. The 127.0.1.1 line is written too, so sudo
+    # resolves the new name.
+    t = _hostname_box("localhost.localdomain", IMAGE_HOSTS)
+    rc, out = _run(t, "set_box_hostname teaport-9e35\n")
+    assert rc == 0 and "LOG host name: teaport-9e35 (was localhost.localdomain)" in out, out
+    assert pathlib.Path(t, "hostname").read_text() == "teaport-9e35\n"
+    assert pathlib.Path(t, "hosts").read_text() == IMAGE_HOSTS + "127.0.1.1\tteaport-9e35\n"
+    rc, out = _run(t, "set_box_hostname teaport-9e35\n")
+    assert rc == 0 and out == "", out
+    assert _set_calls(t) == ["teaport-9e35"]
+    assert pathlib.Path(t, "hosts").read_text() == IMAGE_HOSTS + "127.0.1.1\tteaport-9e35\n"
+    # No static name at all is the same as the image's.
+    t = _hostname_box(None, IMAGE_HOSTS)
+    rc, out = _run(t, "set_box_hostname teaport-9e35\n")
+    assert rc == 0 and _set_calls(t) == ["teaport-9e35"], out
+
+
+def test_an_old_127_0_1_1_line_is_replaced_not_added_to():
+    t = _hostname_box("localhost", IMAGE_HOSTS + "127.0.1.1\tlocalhost.localdomain\n")
+    rc, out = _run(t, "set_box_hostname teaport-9e35\n")
+    assert rc == 0, out
+    assert pathlib.Path(t, "hosts").read_text() == IMAGE_HOSTS + "127.0.1.1\tteaport-9e35\n"
+    # A box that moved from teaport.local to its own name follows it.
+    t = _hostname_box("teaport", IMAGE_HOSTS + "127.0.1.1\tteaport\n")
+    rc, out = _run(t, "set_box_hostname teaport-9e35\n")
+    assert rc == 0 and _set_calls(t) == ["teaport-9e35"], out
+    assert pathlib.Path(t, "hosts").read_text() == IMAGE_HOSTS + "127.0.1.1\tteaport-9e35\n"
+
+
+def test_a_machine_its_operator_named_keeps_its_name_and_hosts():
+    hosts = IMAGE_HOSTS + "127.0.1.1\tjetson06.lan jetson06\n"
+    for name in ("jetson06", "teaport-dev"):
+        t = _hostname_box(name, hosts)
+        rc, out = _run(t, "set_box_hostname teaport-9e35\n")
+        assert rc == 0 and f"LOG host name: {name} is left as it is" in out, out
+        assert _set_calls(t) == [] and pathlib.Path(t, "hosts").read_text() == hosts
+    # Already the front door's name, with the operator's aliases on its line: left as is.
+    hosts = IMAGE_HOSTS + "127.0.1.1\tmybox.lan mybox\n"
+    t = _hostname_box("mybox", hosts)
+    rc, out = _run(t, "set_box_hostname mybox\n")
+    assert rc == 0 and out == "" and _set_calls(t) == [], out
+    assert pathlib.Path(t, "hosts").read_text() == hosts
+
+
+def test_a_dry_run_sets_nothing_and_a_failed_hostnamectl_is_a_warning():
+    t = _hostname_box("localhost.localdomain", IMAGE_HOSTS)
+    rc, out = _run(t, "DRY_RUN=1; set_box_hostname teaport-9e35\n")
+    assert rc == 0 and "[dry-run] set host name teaport-9e35 (was localhost.localdomain)" in out, out
+    assert _set_calls(t) == [] and pathlib.Path(t, "hosts").read_text() == IMAGE_HOSTS
+    pathlib.Path(t, "hostnamectl-fails").touch()
+    rc, out = _run(t, "set_box_hostname teaport-9e35\n")
+    assert rc == 0 and "WARN could not set the host name to teaport-9e35" in out, out
+
+
+def test_the_front_door_sets_the_host_name_beside_avahis():
+    # phase_frontdoor: a single-label .local front door is avahi's host-name and the box's.
+    text = INSTALL.read_text()
+    assert ('*.local) set_avahi_hostname "${FRONTDOOR_HOST%.local}"; '
+            'set_box_hostname "${FRONTDOOR_HOST%.local}" ;;') in text
 
 
 if __name__ == "__main__":
