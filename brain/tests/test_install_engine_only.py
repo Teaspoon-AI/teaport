@@ -169,7 +169,7 @@ def _install(*args, env=None):
 
 
 def test_the_parser_takes_engine_and_names_it_when_refusing():
-    for args, want in ((["--only", "nope"], "--only: unknown component 'nope' (supported: brain, engine)"),
+    for args, want in ((["--only", "nope"], "--only: unknown component 'nope' (supported: brain, engine, license)"),
                        (["--rollback=nope"], "--rollback: unknown component 'nope' (supported: brain, engine)"),
                        (["--only"], "--only needs a component (brain or engine)"),
                        (["--only="], "--only needs a component (brain or engine)"),
@@ -649,9 +649,9 @@ def test_nothing_changed_is_checked_not_restarted():
 def test_main_engine_only_refuses_a_box_with_no_engine_and_runs_its_steps_in_order():
     stubs = ''.join(f'{f}() {{ echo "STEP {f}"; }}\n' for f in
                     ("check_brain_source", "fetch_manifest", "eula_gate", "l4t_gate", "engine_libs_check",
-                     "phase_engine", "detect_agent", "env_add_missing", "wait_for_idle", "engine_swap",
+                     "phase_engine", "detect_agent", "env_add_missing", "license_key", "wait_for_idle", "engine_swap",
                      "manifest_take", "engine_record"))
-    stubs += 'mget() { echo 1.6; }\nengine_env_lines() { ENGINE_ENV=(A=1); }\nMANIFEST_URL=mf MF="$T/mf.json" HERE="$T/src"\n'
+    stubs += 'mget() { echo 1.6; }\nengine_env_lines() { ENGINE_ENV=(A=1); }\nMANIFEST_URL=mf MF="$T/mf.json" HERE="$T/src"\nlicense_file_check() { :; }\n'
     for installed, dry in ((False, 0), (False, 1), (True, 0)):
         tmp = tempdir("teaport-eng-main-")
         _write(pathlib.Path(tmp, "src/systemd/teaport-engine.service.in"), "x\n")
@@ -665,7 +665,8 @@ def test_main_engine_only_refuses_a_box_with_no_engine_and_runs_its_steps_in_ord
             continue
         assert rc == 0, out
         want = ["check_brain_source", "fetch_manifest", "eula_gate", "l4t_gate", "phase_engine",
-                "detect_agent", "wait_for_idle", "env_add_missing", "engine_swap", "manifest_take", "engine_record"]
+                "detect_agent", "wait_for_idle", "env_add_missing", "license_key", "engine_swap", "manifest_take",
+                "engine_record"]   # the license key before the swap (teaport#474 I1)
         if not dry:
             want.insert(4, "engine_libs_check")   # a dry run only says it would check
         assert steps == want, (installed, dry, out)

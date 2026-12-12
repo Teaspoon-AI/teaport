@@ -21,3 +21,11 @@ ExecStart=/usr/bin/python3 -I /usr/lib/teaport/license_link.py link
 StandardInput=null
 # Each helper's requests have their own limits (20 s each); a run never hangs a boot.
 TimeoutStartSec=180
+# They write the acceptance's record, queue and link state, the link secret (the handover) and
+# setup's marker, nothing else: the rest of the system is read-only to them, homes are hidden,
+# /tmp is their own, and nothing they run gains privileges. A path not there is skipped (-).
+ProtectSystem=strict
+ReadWritePaths=-/etc/teaport -/var/lib/teaport -/var/lib/teaport-owner
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

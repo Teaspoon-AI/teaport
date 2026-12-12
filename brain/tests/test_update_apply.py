@@ -71,6 +71,9 @@ def _helper(state):
     mod.signature_check = lambda: sig
     mod.box_brain = lambda: "0.1.0"   # the brain on the box, in any state: older than the release
     mod.box_engine = lambda: None     # no installed engine record root alone can write
+    # The license key's renewal (step 4): recorded, never a systemctl on the test's machine.
+    mod.renewals = []
+    mod.renew_license_key = lambda: mod.renewals.append(True) or True
     return mod
 
 
@@ -128,6 +131,7 @@ def test_a_run_installs_the_steps_in_order_for_the_brains_user():
     assert st["state"] == "done" and st["message"] == "installed: engine, brain", st
     assert st["steps"] == ["engine", "brain"] and st["channel"] == "stable" and st["finished"], st
     assert [s for s, _ in ran] == ["engine", "brain"], ran
+    assert mod.renewals == [True]   # and the license key's renewal started after them
     env = ran[0][1]
     user = mod.run_user()
     home = __import__("pwd").getpwnam(user).pw_dir
@@ -1273,5 +1277,37 @@ def test_the_package_ships_the_helper_its_unit_and_the_polkit_rule_that_starts_i
         '[ -x "$venv/bin/python" ]', ""), "a venv call outside brain_python"
 
 
+
+def test_the_license_keys_renewal_follows_a_run_that_is_done_and_no_other():
+    # teaport#474 I1: every teaport update renews a personal key, a run with nothing to
+    # install too; a failed run starts nothing more.
+    tmp = tempdir("teaport-apply-")
+    mod = _helper(_state(tmp))
+    mod.read_plan = lambda *a: _plan([])
+    assert mod.main() == 0 and mod.renewals == [True]
+    mod = _helper(_state(tempdir("teaport-apply-")))
+    mod.read_plan = lambda *a: _plan(["engine"])
+    mod.clone = lambda source, into: (os.makedirs(os.path.join(into, "teaport")), os.path.join(into, "teaport"))[1]
+    mod.run_step = lambda *a: (1, "boom")
+    assert mod.main() == 1 and mod.renewals == []
+
+
+def test_the_renewal_is_started_not_waited_for_and_never_raises():
+    mod = _helper(_state(tempdir("teaport-apply-")))
+    real = importlib.util.module_from_spec(importlib.util.spec_from_file_location("ua_real", HELPER))
+    real.__spec__.loader.exec_module(real)
+    seen = []
+    def run(cmd, **kw):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    assert real.renew_license_key(run=run) is True
+    assert seen == [["systemctl", "start", "--no-block", "teaport-license-renew.service"]]
+    def broken(cmd, **kw):
+        raise OSError("no systemctl")
+    assert real.renew_license_key(run=broken) is False
+    del mod
+
+
 if __name__ == "__main__":
     appliance.run_tests([fn for name, fn in list(globals().items()) if name.startswith("test_")])
+

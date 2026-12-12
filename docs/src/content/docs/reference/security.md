@@ -17,7 +17,7 @@ root, in `/usr/lib/teaport/`. It runs on the system Python, never the brain's ow
 environment. The `teaport-brain` package installs the helpers, and
 `/usr/lib/teaport/sudoers-sync` writes their rules into `/etc/sudoers.d/teaport-config`.
 
-<!-- source: packaging/deb/sudoers-sync:5-14#eb622997; packaging/deb/sudoers-sync:87-114#d74ff054; packaging/nfpm.yaml:88,97,106,134,141#a3ce367d -->
+<!-- source: packaging/deb/sudoers-sync:5-14#eb622997; packaging/deb/sudoers-sync:87-118#d7dca2e7; packaging/nfpm.yaml:88,97,106#54fe789f -->
 
 | Helper | What the run user can ask it to do |
 | --- | --- |
@@ -214,6 +214,20 @@ The code links the device one time, and that link gives the device a new secret,
 
 Only when the device can't reach Teaspoon AI's license server does support link it from Teaspoon AI's side, through the sales record and Teaspoon AI's records of installing the device at the factory. A license ID alone proves nothing, because the run user can read the key file. Teaspoon AI staff check every value the requester sends against a strict pattern before it goes into a statement, handle anything else by hand, and write the statements to a file that they run, never the device. `packaging/RELEASING.md` in the teaport repository has the procedure.
 
+## The engine license key's files
+
+Only root writes the engine license key and its link secret, through `license_key.py`: the installer runs it from its checkout, and `teaport-license-renew.service` and `teaport update` run the package's copy. No `sudo` rule names it, so the run user can't run it as root. It sends Teaspoon AI's license server, the same one that the other license helpers have built in, the IDs that a key request needs, and nothing else: no audio, no transcripts, and no conversations.
+
+<!-- source: brain/teaport_brain/license_key.py:1-18#31e795d3; brain/teaport_brain/license_key.py:87-88#3bbe1ada -->
+
+- `/etc/teaport/license.json` is root's, readable by the group of the user that runs the engine, mode 640. The run user, and so the agent, can read it, by design: it holds a license ID, the device ID, dates and a signature, no secret and no personal data, and a copy is useless on other hardware. The run user can't replace, rename, or remove it, because `/etc/teaport` is root's.
+- `/etc/teaport/license-link.secret` is root's, mode 600, from the moment the file exists: the installer creates it with that mode before it writes the secret. The run user can't read it. The helper writes it only with the key's first issue on a device that Teaspoon AI installs. After that, only `license_link.py` replaces it, at every link.
+- The helper writes each file whole, through a new file in the same folder that it renames into place. It never prints the secret, logs it, or puts it in its state files. Its own record, `/var/lib/teaport/license-key.json`, is root's with mode 600; `teaport status` reads a copy without the factory record, `license-key-status.json`.
+- It runs the engine's checks as the user that runs the engine, with that user's groups. The values in `engine.env`, which the run user's configuration page can change, reach only the engine itself, as its environment: no process that runs as root has them in its environment, and no process has them on its command line, which any user can read. `teaport status` and `teaport doctor` run the engine the same way.
+- `teaport-license-renew.service` runs it with the rest of the system read-only, except `/etc/teaport` and `/var/lib/teaport`, with home folders hidden, a private `/tmp`, and no way to gain privileges.
+
+<!-- source: brain/teaport_brain/license_key.py:20-45#dbecb607; brain/teaport_brain/license_key.py:357-442#54484ecf; brain/teaport_brain/license_key.py:219-240#09bd9b08; cli/teaport:317-346#4675915b; packaging/deb/teaport-license-renew.service:21-29#a98de37a -->
+
 ## The known window
 
 The window lasts until the owner creates the login, not only until the device is set
@@ -259,7 +273,7 @@ network the device is on. So a machine on your network that sends its traffic fo
 guards everything there. `/health`, which takes no token, answers the device itself
 only.
 
-<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:3851-3864#623ec6d0; brain/teaport_brain/gateway_server.py:760-771#bdb551ba -->
+<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:3966-3979#623ec6d0; brain/teaport_brain/gateway_server.py:760-771#bdb551ba -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
@@ -268,7 +282,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2537-2561#eaaff6ad; install.sh:2592#c2d70dd9; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4141-4144#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1008-1024#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2646-2670#eaaff6ad; install.sh:2701#c2d70dd9; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4259-4262#6238ca85 -->
 
 ## Related
 

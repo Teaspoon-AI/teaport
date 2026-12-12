@@ -39,6 +39,9 @@
 #      up. TEAPORT_WAIT_IDLE_SECS makes each wait, before its restart, until nobody is
 #      talking (install.sh's wait_for_idle); the downloads come first, while they still are.
 #      A step that fails stops the run; what it installed is already rolled back.
+#   4. Then, after a run that ends done (none to install included), the engine license key's renewal
+#      (teaport-license-renew.service, teaport#474 I1) is started, not waited for: a personal
+#      key renews with every teaport update as well as every day. Its failure fails nothing here.
 #
 # What it leaves, in its own root-owned state directory (the unit's StateDirectory=, never
 # one the run user can write: a symlink there would aim a root write anywhere):
@@ -204,6 +207,22 @@ def signature_check():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+# The engine license key's renewal (step 4): its unit, from the package (teaport#474 I1).
+LICENSE_RENEW_UNIT = "teaport-license-renew.service"
+
+
+def renew_license_key(run=subprocess.run) -> bool:
+    """Start the license key's renewal, not waiting for it (--no-block: it asks the license
+    server and may wait for install.sh's lock); False when it could not be started. Never
+    raises: a renewal that fails leaves the key the box holds, and fails no update."""
+    try:
+        p = run(["systemctl", "start", "--no-block", LICENSE_RENEW_UNIT], capture_output=True,
+                text=True, timeout=30, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
+        return p.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def read_manifest(channel: str, dest: str, fetch=None) -> dict:
@@ -503,6 +522,7 @@ def main() -> int:
             record.set(state="done", step=None, message=(
                 "nothing teaport update installs" + (f"; a full install.sh run would update: "
                                                      f"{', '.join(manual)}" if manual else "")))
+            renew_license_key()
             return 0
         record.set(step="fetch")
         work = tempfile.mkdtemp(prefix="teaport-update-")
@@ -522,6 +542,7 @@ def main() -> int:
                         f"install.sh --only {step} failed" + (f": {why}" if why else f" (exit {rc})")))
                     return 1
         record.set(state="done", step=None, message="installed: " + ", ".join(steps))
+        renew_license_key()
         return 0
     except SystemExit as e:
         record.set(state="failed", message=str(e.code))

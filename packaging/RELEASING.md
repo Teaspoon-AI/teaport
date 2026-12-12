@@ -414,7 +414,8 @@ ssh-keygen -Y verify -f manifest/allowed_signers -I release-main -n teaport-mani
         brain/teaport_brain/manifest_sig.py brain/teaport_brain/config_apply.py \
         brain/teaport_brain/wifi_apply.py brain/teaport_brain/login_apply.py \
         brain/teaport_brain/factory_reset.py brain/teaport_brain/license_accept.py \
-        brain/teaport_brain/license_link.py docs/src/content/docs/ \
+        brain/teaport_brain/license_link.py brain/teaport_brain/license_key.py \
+        docs/src/content/docs/ \
         plugin/ bridge/ brain/build-requirements.txt \
         ':(glob)**/.gitattributes' ':(glob)**/package.json' ':(glob)**/package-lock.json' \
         ':(glob)**/npm-shrinkwrap.json' ':(glob)**/.npmrc' ':(glob)**/uv.lock' \
@@ -1190,9 +1191,9 @@ runs it is the review.
       acceptance is linked to the box's key. A box sealed without it never offers the
       license step. Keep `/etc/teaport/license-link.secret` (root's, 0600) with
       `license.json`.
-    - **What install.sh is to write (teaport#474 I1, #475, not built yet; today nothing on
-      the box writes either file, and the link helper links nothing until both are there,
-      the marker staying):** the answer to the factory's `POST /api/license {maker_id,
+    - **What install.sh writes (teaport#474 I1, `brain/teaport_brain/license_key.py`, run as
+      root after the engine download, and every day by `teaport-license-renew.timer`; the
+      link helper links nothing until both files are there, the marker staying):** the answer to the factory's `POST /api/license {maker_id,
       device}` is `{payload, signature, link_secret}`. `{payload, signature}` alone is to go
       to `/etc/teaport/license.json` (the engine's strict parser refuses any other field);
       `link_secret` (43 base64url characters), with a trailing newline at most, to
@@ -1202,9 +1203,7 @@ runs it is the review.
       (someone asked with the maker id first, or the key was issued before
       migrations/0005) is a failed provisioning, to be provisioned again (the move mints a
       new secret, and unlinks the previous owner), never sealed. A renewal answers none, and
-      leaves the secret file as it is (every link rotates it, and the link helper writes the new one: I1 must never write it but at the first issue or a move). After writing both on a box that already holds an
-      owner's acceptance, I1 is to run `/usr/lib/teaport/license_link.py link` as root (the
-      timer does too, every 15 minutes while the marker is there).
+      leaves the secret file as it is (every link rotates it, and the link helper writes the new one: I1 never writes it but at the first issue or a move). A factory first boot that answers no secret exits 3 (`FATAL`): install.sh dies, nothing is written, and the box is provisioned again. A re-ask of the same maker record (a second install.sh run, or the daily timer, before the seal) is fine only when this box wrote that record's secret for the same key: the binding in `/var/lib/teaport/license-key.json` (root's, 0600: `maker_id`, `secret_for` and the secret's `secret_sha256`), recorded before the secret is written and kept across every outcome after, so a failed day or a crash between the writes never turns a re-ask into a failed provisioning. Any new key is checked by the engine before it goes in, and one it refuses never replaces a key it accepts (`kept_valid`). The owner's acceptance is linked by `license_link.py` and its timer (every 15 minutes while the marker is there), never by I1.
 - **Re-linking an appliance to its owner** (teaport#465, the owner's decision 2026-11-28):
   an appliance whose linked acceptance is not its owner's (someone accepted the license
   on it first, and it was linked, or only `sudo` can change it now) is fixed by hand.

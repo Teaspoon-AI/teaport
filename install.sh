@@ -15,6 +15,10 @@
 #   ./install.sh --dry-run         print what would happen; touch nothing
 #   ./install.sh --accept-eula=<version> --email <email> [--license-id <id>]
 #                                  accept the engine license without a terminal (see below)
+#   ./install.sh --license-file PATH  install the engine license key Teaspoon AI sent you (a
+#                                  commercial key), checked by the engine first (see below)
+#   ./install.sh --only license    ask for (or renew) this box's engine license key, or with
+#                                  --license-file install that one; nothing else is touched
 #   ./install.sh --help
 #
 # --only brain is how a brain change reaches an appliance that is already installed. The
@@ -72,6 +76,18 @@
 # their acceptance in the same receipt ("method": "setup", brain/teaport_brain/license_accept.py):
 # later runs get their tokens from it, as from an acceptance made here.
 #
+# The engine license key (teaport#474): /etc/teaport/license.json, a signed file bound to this
+# box's device id (`voxtral --device-id`), which the engine checks at start and once a day
+# (VOX_LICENSE_MODE: off, warn or on; the engine's build default is warn). After the engine
+# download, a full run and --only engine ask the license server for it with ids only: the
+# acceptance id (a personal key) or, on a factory box, the maker record (an appliance key,
+# with its link secret, /etc/teaport/license-link.secret); a box that holds one renews it.
+# brain/teaport_brain/license_key.py does the asking and the writing, as root. No key yet
+# (the server cannot issue them yet, or refuses this box): the run goes on, says why, and the
+# daily teaport-license-renew.timer asks again. --license-file PATH installs a key Teaspoon AI
+# signed by hand instead, once the engine has checked it on this box (--license-status), and
+# no server is asked. The key files are never the package's: upgrades and removal keep them.
+#
 # The agent: a box with OpenClaw (or a NemoClaw sandbox) set up gets Talk, the phone apps,
 # the front door (Caddy, HTTPS, a .local name) and pairing; without one it is voice-only.
 # The installer finds an agent, it does not install one -- unless --install-agent (or
@@ -94,6 +110,11 @@
 #                          --accept-eula=<version>, the version its title names
 #   TEAPORT_EMAIL / TEAPORT_LICENSE_ID  who accepts it (--email, --license-id); asked on
 #                          a terminal when not given
+#   TEAPORT_LICENSE_FILE   as --license-file
+#   TEAPORT_LICENSE_MODE   off, warn or on, exactly: written to engine.env as VOX_LICENSE_MODE
+#                          by a full run (unset: engine.env keeps what it has, the build default
+#                          when nothing); --only engine adds it only when engine.env has none
+#                          (env_add_missing), --only license never writes it
 #   TEAPORT_INSTALL_AGENT=openclaw  as --install-agent
 #   TEAPORT_ALLOW_NON_JETSON=1   skip the Jetson/L4T gate (dev only; no real install)
 #   TEAPORT_ENABLE_BRIDGE=1      install + enable the opt-in Discord voice bridge
@@ -156,6 +177,8 @@ BRAIN_DEB_SRC="${TEAPORT_BRAIN_DEB:-}"
 PLUGIN_SRC="${TEAPORT_PLUGIN_SRC:-}"
 BRIDGE_SRC="${TEAPORT_BRIDGE_SRC:-}"
 ALLOW_STALE_SOURCE="${TEAPORT_ALLOW_STALE_SOURCE:-0}"
+LICENSE_FILE="${TEAPORT_LICENSE_FILE:-}"   # a license key file to install (--license-file)
+LICENSE_MODE="${TEAPORT_LICENSE_MODE:-}"   # VOX_LICENSE_MODE to write: off, warn or on, or nothing
 INSTALL_AGENT="${TEAPORT_INSTALL_AGENT:-}"   # openclaw: install the agent when there is none (install_agent)
 DRY_RUN=0
 ONLY=""       # --only <component>: "" = the whole appliance
@@ -171,9 +194,10 @@ while [ $# -gt 0 ]; do
     --install-agent) INSTALL_AGENT=openclaw ;;
     --accept-eula) usage_err "--accept-eula needs the license's version: --accept-eula=<version>, the version its title names" ;;
     --accept-eula=*) ACCEPT_EULA="${1#*=}"; [ -n "$ACCEPT_EULA" ] || usage_err "--accept-eula needs the license's version: --accept-eula=<version>" ;;
-    --email|--license-id)
+    --email|--license-id|--license-file)
       [ $# -ge 2 ] && [ -n "$2" ] || usage_err "$1 needs a value"
-      case "$1" in --email) ACCEPT_EMAIL="$2" ;; *) ACCEPT_LICENSE_ID="$2" ;; esac; shift ;;
+      case "$1" in --email) ACCEPT_EMAIL="$2" ;; --license-id) ACCEPT_LICENSE_ID="$2" ;; *) LICENSE_FILE="$2" ;; esac; shift ;;
+    --license-file=*) LICENSE_FILE="${1#*=}"; [ -n "$LICENSE_FILE" ] || usage_err "--license-file needs a path" ;;
     # No name is recorded any more. Scripts written for the installers that asked for one
     # still pass it: take it and drop it (noted once: installer_lock runs us twice).
     --name) [ $# -ge 2 ] && shift; [ -n "${TEAPORT_INSTALL_LOCKED:-}" ] || printf 'note: --name is no longer used; ignored\n' >&2 ;;
@@ -190,10 +214,21 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-# brain and engine are the components with an incremental path so far; name the rest when they get one.
-case "$ONLY" in ''|brain|engine) ;; *) usage_err "--only: unknown component '$ONLY' (supported: brain, engine)" ;; esac
+# brain and engine are the components with an incremental path so far, and the license key;
+# name the rest when they get one.
+case "$ONLY" in ''|brain|engine|license) ;; *) usage_err "--only: unknown component '$ONLY' (supported: brain, engine, license)" ;; esac
 case "$ROLLBACK" in ''|brain|engine) ;; *) usage_err "--rollback: unknown component '$ROLLBACK' (supported: brain, engine)" ;; esac
 [ -z "$ONLY" ] || [ -z "$ROLLBACK" ] || usage_err "--only and --rollback are separate runs"
+# The engine reads VOX_LICENSE_MODE as off, warn or on, exactly; anything else fails closed (on),
+# so nothing else is ever written.
+case "$LICENSE_MODE" in ''|off|warn|on) ;; *) usage_err "TEAPORT_LICENSE_MODE: off, warn or on, exactly (not '$LICENSE_MODE')" ;; esac
+# A license file is installed where the engine is: with a full run, --only engine or --only license.
+if [ -n "$LICENSE_FILE" ]; then
+  [ "$ONLY" != brain ] && [ -z "$ROLLBACK" ] || usage_err "--license-file goes with a full run, --only engine or --only license"
+  # Checked before anything is downloaded, and made absolute: the run goes on in other directories.
+  [ -f "$LICENSE_FILE" ] || usage_err "--license-file: no such file: $LICENSE_FILE"
+  LICENSE_FILE="$(CDPATH='' cd -- "$(dirname -- "$LICENSE_FILE")" && pwd -P)/$(basename -- "$LICENSE_FILE")"
+fi
 case "$INSTALL_AGENT" in ''|openclaw) ;; *) usage_err "TEAPORT_INSTALL_AGENT: unknown agent '$INSTALL_AGENT' (supported: openclaw)" ;; esac
 [ -z "$INSTALL_AGENT" ] || [ -z "$ONLY$ROLLBACK" ] || usage_err "--install-agent is part of a full run, not --only or --rollback"
 # The run user's name goes into units, sudoers and polkit rules: a plain login name only.
@@ -795,6 +830,80 @@ print(json.dumps(d))' "$ver" "$actual_sha" "$(date -Is)" "$RUN_USER" "$method" "
   SUDO install -m 0600 /dev/null "$EULA_RECEIPT"
   printf '%s\n' "$rec" | SUDO tee "$EULA_RECEIPT" >/dev/null
   log "engine license v$ver accepted (recorded in $EULA_RECEIPT${api:+ and with Teaspoon AI})"
+}
+
+# --- the engine license key (teaport#474 I1) ------------------------------------
+# license_key <engine binary> — after the engine download: this box's license key asked for
+# (or renewed), or with --license-file the customer's installed, by license_key.py as root
+# (its header says what it sends and writes). <engine binary> is the one that will run: it
+# computes the device id (as RUN_USER, with engine.env) and checks a license file. The
+# helper prints one JSON object: what it did, and why. Only a factory box's failed
+# provisioning stops the run (exit 3: its key came without its link secret, so its owner
+# could never be linked); every other outcome is said and the run goes on, the engine
+# running without a key under its build default (warn).
+LICENSE_KEY_PY="$HERE/brain/teaport_brain/license_key.py"
+license_key() {
+  local bin="$1" out rc=0 state msg contact problem
+  local args=(--run-user "$RUN_USER" --engine "$bin" --engine-env "$ETC/engine.env" --state "$STATE")
+  if [ "$DRY_RUN" = 1 ]; then
+    if [ -n "$LICENSE_FILE" ]; then
+      printf '  [dry-run] check %s with %s --license-status as %s, then install it as /etc/teaport/license.json (root, its group %s, 0640)\n' \
+        "$LICENSE_FILE" "$bin" "$RUN_USER" "$RUN_USER"
+    else
+      printf '  [dry-run] ask the license server for this device'"'"'s engine license key, or renew it (ids only: the acceptance or factory record, %s --device-id), into /etc/teaport/license.json\n' "$bin"
+    fi
+    return 0
+  fi
+  [ -f "$LICENSE_KEY_PY" ] || die "missing $LICENSE_KEY_PY (an incomplete checkout?)"
+  if [ -n "$LICENSE_FILE" ]; then
+    out="$(SUDO python3 -I "$LICENSE_KEY_PY" install --file "$LICENSE_FILE" "${args[@]}")" || rc=$?
+    msg="$(license_field "$out" message)"
+    [ "$rc" = 0 ] || die "the license file was not installed: ${msg:-license_key.py failed (exit $rc)}"
+    log "engine license key: $msg"
+    return 0
+  fi
+  out="$(SUDO python3 -I "$LICENSE_KEY_PY" fetch "${args[@]}")" || rc=$?
+  state="$(license_field "$out" state)"; msg="$(license_field "$out" message)"
+  contact="$(license_field "$out" contact)"; problem="$(license_field "$out" mode_problem)"
+  if [ -n "$problem" ]; then warn "$ETC/engine.env: $problem — write off, warn or on (or remove it)"; fi
+  if [ "$rc" = 3 ]; then die "engine license key: $msg"; fi
+  case "$state" in
+    issued|renewed) log "engine license key $(license_field "$out" license_id) ($(license_field "$out" tier)): $msg" ;;
+    kept) log "engine license key: $msg" ;;
+    refused|eula_changed)
+      warn "engine license key: $msg${contact:+ (licensing: $contact)} — the engine runs without a new key under its default (warn)" ;;
+    *) warn "engine license key: ${msg:-license_key.py failed (exit $rc)} — the engine runs without a new key under its default (warn)" ;;
+  esac
+}
+# license_file_check <engine binary> [--now] — --license-file's file checked by that engine,
+# before the run changes anything; nothing is written. A file the engine refuses stops the
+# run there. An engine that cannot check one (none yet, or one before license keys) returns
+# 1, and the run checks again with the engine it downloads; with --now, it stops instead.
+LICENSE_FILE_CHECKED=0
+license_file_check() {
+  [ -n "$LICENSE_FILE" ] && [ "$LICENSE_FILE_CHECKED" = 0 ] || return 0
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '  [dry-run] check %s with %s --license-status before anything changes\n' "$LICENSE_FILE" "$1"
+    return 0
+  fi
+  [ -f "$LICENSE_KEY_PY" ] || die "missing $LICENSE_KEY_PY (an incomplete checkout?)"
+  local out rc=0 msg
+  out="$(SUDO python3 -I "$LICENSE_KEY_PY" check --file "$LICENSE_FILE" --run-user "$RUN_USER" --engine "$1" \
+           --engine-env "$ETC/engine.env" --state "$STATE")" || rc=$?
+  msg="$(license_field "$out" message)"
+  case "$rc" in
+    0) LICENSE_FILE_CHECKED=1; log "license file $LICENSE_FILE: $msg" ;;
+    5) if [ "${2:-}" = --now ]; then die "the license file cannot be checked, nothing was changed: $msg"; fi
+       return 1 ;;
+    *) die "the license file is refused, nothing was changed: ${msg:-license_key.py failed (exit $rc)}" ;;
+  esac
+}
+# license_field <json> <field> — a string field of license_key.py's reply, "" when absent.
+license_field() {
+  python3 -I -c 'import json,sys
+try: v = json.loads(sys.argv[1]).get(sys.argv[2])
+except Exception: v = None
+print(v if isinstance(v, str) else "")' "$1" "$2"
 }
 
 # --- phases ------------------------------------------------------------------
@@ -3516,6 +3625,12 @@ engine_env_lines() {
   # before 1.7 ignore it.
   ENGINE_ENV=("KOKORO_RESERVE_FPT=$fpt" "ENGINE_PORT=$ENGINE_PORT" "ENGINE_DELAY=480" "TTS_CTX=192"
               "VOX_REQUIRE_DICT_G2P=1" "VOX_REQUIRE_WATERMARK=1")
+  # VOX_LICENSE_MODE only when TEAPORT_LICENSE_MODE asks for it, and only as off, warn or on
+  # (checked when the arguments are read): the engine fails closed (on) on any other value.
+  # Unset, engine.env keeps whatever it holds (teaport doctor checks it).
+  if [ -n "${LICENSE_MODE:-}" ]; then
+    ENGINE_ENV+=("VOX_LICENSE_MODE=$LICENSE_MODE")
+  fi
 }
 
 # box_id — four hex digits that tell boxes apart: the end of the Wi-Fi MAC, the same digits
@@ -3880,6 +3995,9 @@ phase_services() {
 
   engine_env_lines
   write_env "$ETC/engine.env" "${ENGINE_ENV[@]}"
+  # The license key, before the engine restarts below: the engine is live (phase_engine),
+  # engine.env is written, so the device id is the one the unit will see.
+  license_key "$PREFIX/bin/voxtral"
   # TEAPORT_AGENT tells the brain what this fork already knows: with a gateway (host
   # OpenClaw or the sandbox) it advertises the gateway tools, runs memory recall and takes
   # OpenClaw's voice context (identity and profile); voice-only it advertises the local
@@ -4800,6 +4918,7 @@ main_engine_only() {
   # Before anything is downloaded: render_unit would only find it missing after the swap.
   [ -f "$HERE/systemd/teaport-engine.service.in" ] || die "missing unit template: $HERE/systemd/teaport-engine.service.in"
   check_brain_source   # this checkout's freshness, in what --only engine installs (ENGINE_ONLY_PATHS)
+  license_file_check "$PREFIX/bin/voxtral" || true   # before anything changes (as a full run)
   fetch_manifest
   eula_gate
   l4t_gate --plan
@@ -4813,6 +4932,10 @@ main_engine_only() {
   local freegb; freegb="$(df -Pk "$PREFIX" 2>/dev/null | awk 'NR==2{print int($4/1048576)}')" || true
   [ -n "$freegb" ] && [ "$freegb" -lt 10 ] && warn "only ${freegb}GB free at $PREFIX (a new model stages beside the live one, ~4.4GB for Voxtral; an old copy in $ENGINE_ROLLBACKS can go to make room)"
   phase_engine
+  # The binary that will run: the staged one when it is new (its license checks below too).
+  local next="$PREFIX/bin/voxtral"
+  if contains " bin/voxtral " "$ENGINE_CHANGED "; then next="$ENGINE_STAGE/bin/voxtral"; LICENSE_FILE_CHECKED=0; fi
+  license_file_check "$next" --now
   # engine.env before the swap: a key added now changes nothing for the engine that is
   # running (it read its environment when it started), and a file that cannot be read stops
   # the run before anything has moved. The value for a missing KOKORO_RESERVE_FPT depends
@@ -4823,12 +4946,30 @@ main_engine_only() {
   wait_for_idle
   log "engine.env: only the keys it lacks are added; a value already there stays"
   env_add_missing "$ETC/engine.env" "${ENGINE_ENV[@]}"
+  # The key before the swap, so an engine that enforces it starts with it: computed and checked
+  # by the binary that will run.
+  license_key "$next"
   engine_swap
   manifest_take "$MF" engine models
   engine_record "$(mget engine.release)"
   log "done — engine $(mget engine.release 2>/dev/null || echo '?') from $MANIFEST_URL$([ "$DRY_RUN" = 1 ] && echo ' (dry-run: nothing changed)')"
   if [ -n "$ENGINE_KEPT" ] || [ "$DRY_RUN" = 1 ]; then printf '  undo:    install.sh --rollback engine\n'; fi
   printf '  check:   teaport doctor\n'
+}
+
+# --only license: the license key alone (license_key), for the installed engine: asked for or
+# renewed, or with --license-file the customer's installed. No manifest, no download, no
+# restart: a running engine reads a replaced license.json at its next connection.
+main_license_only() {
+  log "teaport installer — engine license key  (prefix=$PREFIX$([ "$DRY_RUN" = 1 ] && echo ', DRY-RUN'))"
+  if [ ! -f "$PREFIX/bin/voxtral" ]; then
+    local msg="no installed engine here ($PREFIX/bin/voxtral) — run install.sh without --only first"
+    if [ "$DRY_RUN" = 1 ]; then warn "$msg"; else die "$msg"; fi
+  fi
+  if [ "$DRY_RUN" != 1 ]; then sudo_ready "install the engine license key"; fi
+  license_key "$PREFIX/bin/voxtral"
+  log "done$([ "$DRY_RUN" = 1 ] && echo ' (dry-run: nothing changed)')"
+  printf '  check:   teaport status\n'
 }
 
 # --rollback engine: the newest engine kept in $ENGINE_ROLLBACKS goes live again, with the
@@ -4879,7 +5020,11 @@ main() {
   if [ "$ROLLBACK" = engine ]; then main_rollback_engine; return; fi
   if [ "$ONLY" = brain ]; then main_brain_only; return; fi
   if [ "$ONLY" = engine ]; then main_engine_only; return; fi
+  if [ "$ONLY" = license ]; then main_license_only; return; fi
   log "teaport installer  (prefix=$PREFIX, manifest=$MANIFEST_URL$([ "$DRY_RUN" = 1 ] && echo ', DRY-RUN'))"
+  # A --license-file the installed engine refuses stops the run before anything changes; with
+  # no engine yet (or one before license keys) the one phase_engine downloads checks it.
+  if [ -f "$PREFIX/bin/voxtral" ]; then license_file_check "$PREFIX/bin/voxtral" || true; fi
   # The manifest pins the license version/text, so fetch it first; the gate
   # still runs before any phase touches the system.
   fetch_manifest
@@ -4896,6 +5041,9 @@ main() {
   elif [ -n "$TLS_CERT" ]; then warn "TEAPORT_TLS_CERT is ignored: a voice-only install has no front door"; fi
   phase_sysdeps
   phase_engine
+  # A new engine checks the license file again, whatever the old one said of it.
+  if contains " bin/voxtral " "$ENGINE_CHANGED "; then LICENSE_FILE_CHECKED=0; fi
+  license_file_check "$PREFIX/bin/voxtral" --now
   phase_brain
   install_busy_lamp
   install_dns_resilience

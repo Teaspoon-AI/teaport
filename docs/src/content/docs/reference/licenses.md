@@ -25,7 +25,7 @@ The brain package installs these files. The table lists where each one is and wh
 | The `.dist-info` directory of each Python package, under `/opt/teaport/brain/lib/python3.12/site-packages/` | That package's own license files. |
 | `THIRD_PARTY_NOTICES.txt` in the install root, `/opt/teaport` by default | The attributions for the components the engine is built from. The installer downloads it with the engine. |
 
-<!-- source: packaging/nfpm.yaml:71-76,197-211#f61e6e53; packaging/deb/copyright:6-36#cbeddc17; THIRD_PARTY_LICENSES.md:81-86#6d99e3e2; install.sh:141,1048,1453#12015c61; packaging/nfpm.yaml:71-76,197-212#873f7aec; brain/pyproject.toml:119-120#e59aebe7; brain/teaport_brain/licenses.py:22-32#c3bc2c75; packaging/build-deb.sh:38#636d2d54; THIRD_PARTY_LICENSES.md:121-139#490bc890; brain/teaport_brain/config_ui.py:492-507#baf6f752; brain/teaport_brain/static/licenses.html:13#2e66ca6d -->
+<!-- source: packaging/nfpm.yaml:71-76,226-240#f61e6e53; packaging/deb/copyright:6-36#cbeddc17; THIRD_PARTY_LICENSES.md:81-86#6d99e3e2; install.sh:162,1157,1562#12015c61; packaging/nfpm.yaml:71-76,226-241#873f7aec -->
 
 ## See the licenses on the device
 
@@ -43,11 +43,15 @@ The installer records your acceptance with Teaspoon AI, together with the licens
 
 To accept without the prompt, name the version you read: `--accept-eula=<version>`, with the version the license's title names, and give `--email`, plus `--license-id` for licensed use. A bare `--accept-eula`, or another version, stops the installer.
 
-<!-- source: THIRD_PARTY_LICENSES.md:3-5#1e314cfb; install.sh:143,172-182,555-587,680-798#64675b6e; worker/src/index.js:311-317,397-402#6632aab6; install.sh:628-639#bffd8d4a -->
+<!-- source: THIRD_PARTY_LICENSES.md:3-5#1e314cfb; install.sh:164,195-206,590-622,715-833#9e17cc7a; worker/src/index.js:311-317,397-402#6632aab6; install.sh:663-674#bffd8d4a -->
 
 On a device that ships ready to set up, such as a Teaspoon AI device, Teaspoon AI installs the engine before the device ships, and you accept the engine license during setup instead, on the setup page or in the settings (see [Accept the license](/guides/wifi-setup/#accept-the-license)). The device records your acceptance with Teaspoon AI: your email address, whether the device is for personal use or for a business, the license version and the exact text you accepted, and a hash of the device's serial number, the same one Teaspoon AI recorded when it installed the device. The acceptance itself names no license key: the device links it to its license key afterwards, with a secret that only the device holds, and that link is what records you as the device's owner. The device keeps the same record in `eula-accepted.json`, so a later installer run or `teaport update` doesn't ask again. Until you accept, only setup waits; the engine works under the device's license key.
 
-<!-- source: brain/teaport_brain/license_accept.py:31-36,54-66#1fb65c32; brain/teaport_brain/license_link.py:1-15#f5c3a39b; install.sh:67-74#0a20eb5f -->
+<!-- source: brain/teaport_brain/license_accept.py:31-36,54-66#1fb65c32; brain/teaport_brain/license_link.py:1-15#f5c3a39b; install.sh:71-78#0a20eb5f -->
+
+After the engine download, the installer also asks Teaspoon AI for the engine license key, a file signed for your device that the engine checks: for personal use a key that lasts a year, which the device renews, and on a device that ships ready to set up, the key that comes with its Commercial License. The request carries IDs only. [The engine license key](/reference/installer/#the-engine-license-key) describes it.
+
+<!-- source: brain/teaport_brain/license_key.py:11-18#333ddc7f -->
 
 ## The LGPL libraries
 
