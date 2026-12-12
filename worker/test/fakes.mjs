@@ -1,0 +1,56 @@
+// The fakes of the download gate's bindings the tests share: R2 buckets in memory, and D1 as
+// a real SQLite database (node:sqlite, Node 22.13+) built from migrations/, so the schema
+// and every query run as written. Not a test file itself (the tests are *.test.mjs).
+import { readFileSync, readdirSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+
+export const MIGRATIONS = new URL("../migrations/", import.meta.url);
+export const SHA = "33334d85d3f087da738131fcfe5ee6f862859c8130c4bbdd0aad441aff34effb";
+
+export function bucket(objects) {
+  const meta = (key, o) => ({
+    key, size: o.bytes.length, httpEtag: `"etag-${key}"`,
+    writeHttpMetadata(h) {   // as R2's: the object's stored HTTP metadata
+      h.set("content-type", o.type ?? "application/octet-stream");
+      if (o.cacheControl) h.set("cache-control", o.cacheControl);
+    },
+  });
+  return {
+    objects,
+    async head(key) { const o = objects.get(key); return o ? meta(key, o) : null; },
+    async get(key, opts) {
+      const o = objects.get(key);
+      if (!o) return null;
+      const r = opts?.range;
+      const bytes = r ? o.bytes.slice(r.offset, r.offset + r.length) : o.bytes;
+      return { ...meta(key, o), range: r, body: bytes,
+               async json() { return JSON.parse(new TextDecoder().decode(o.bytes)); } };
+    },
+  };
+}
+
+export function d1() {
+  const db = new DatabaseSync(":memory:");
+  for (const f of readdirSync(MIGRATIONS).filter((n) => n.endsWith(".sql")).sort()) {
+    db.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
+  }
+  return {
+    db,
+    prepare(sql) {
+      let args = [];
+      const stmt = {
+        bind(...a) { args = a; return stmt; },
+        async run() {   // as D1's: meta.changes, the rows written
+          const r = db.prepare(sql).run(...args);
+          return { success: true, meta: { changes: Number(r.changes) } };
+        },
+        async first() { return db.prepare(sql).get(...args) ?? null; },
+      };
+      return stmt;
+    },
+  };
+}
+
+export function manifest(version = "1.0", sha = SHA) {
+  return { bytes: new TextEncoder().encode(JSON.stringify({ engine: { eula: { version, sha256: sha } } })) };
+}
