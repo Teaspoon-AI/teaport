@@ -25,7 +25,7 @@ The brain package installs these files. The table lists where each one is and wh
 | The `.dist-info` directory of each Python package, under `/opt/teaport/brain/lib/python3.12/site-packages/` | That package's own license files. |
 | `THIRD_PARTY_NOTICES.txt` in the install root, `/opt/teaport` by default | The attributions for the components the engine is built from. The installer downloads it with the engine. |
 
-<!-- source: packaging/nfpm.yaml:69-74,139-153#f61e6e53; packaging/deb/copyright:6-36#cbeddc17; THIRD_PARTY_LICENSES.md:81-86#6d99e3e2; install.sh:135,924,1326#12015c61; packaging/nfpm.yaml:69-74,139-154#873f7aec; brain/pyproject.toml:119-120#e59aebe7; brain/teaport_brain/licenses.py:22-32#c3bc2c75; packaging/build-deb.sh:38#636d2d54; THIRD_PARTY_LICENSES.md:121-139#490bc890; brain/teaport_brain/config_ui.py:488-503#baf6f752; brain/teaport_brain/static/licenses.html:13#2e66ca6d -->
+<!-- source: packaging/nfpm.yaml:71-76,158-172#f61e6e53; packaging/deb/copyright:6-36#cbeddc17; THIRD_PARTY_LICENSES.md:81-86#6d99e3e2; install.sh:138,1025,1430#12015c61; packaging/nfpm.yaml:71-76,158-173#873f7aec; brain/pyproject.toml:119-120#e59aebe7; brain/teaport_brain/licenses.py:22-32#c3bc2c75; packaging/build-deb.sh:38#636d2d54; THIRD_PARTY_LICENSES.md:121-139#490bc890; brain/teaport_brain/config_ui.py:488-503#baf6f752; brain/teaport_brain/static/licenses.html:13#2e66ca6d -->
 
 ## See the licenses on the device
 
@@ -43,7 +43,7 @@ The installer records your acceptance with Teaspoon AI, together with the licens
 
 To accept without the prompt, name the version you read: `--accept-eula=<version>`, with the version the license's title names, and give `--email`, plus `--license-id` for licensed use. A bare `--accept-eula`, or another version, stops the installer.
 
-<!-- source: THIRD_PARTY_LICENSES.md:3-5#1e314cfb; install.sh:137,166-176,453-485,559-674#6e62d947; worker/src/index.js:258-264,310-315#290d30f9; install.sh:526-537#bffd8d4a -->
+<!-- source: THIRD_PARTY_LICENSES.md:3-5#1e314cfb; install.sh:140,169-179,552-584,658-775#482ec862; worker/src/index.js:258-264,310-315#290d30f9; install.sh:625-636#bffd8d4a -->
 
 ## The LGPL libraries
 
