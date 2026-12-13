@@ -164,12 +164,27 @@ async def invoke_ok(tool: str, args: dict, *, timeout: float = 2.0) -> tuple[boo
     Returns (ok, details). ok=False means the call itself failed — transport error,
     timeout, or a not-ok envelope (e.g. the search provider is down / bot-blocked) —
     which callers MUST tell apart from a genuine empty result (ok=True, empty
-    details). invoke_details is the ok-discarding shorthand."""
+    details). invoke_details is the ok-discarding shorthand.
+
+    A tool can also fail inside an ok envelope: OpenClaw 2026.10.5's web_search answers a
+    provider failure (bot-blocked, misconfigured) with ok true and details
+    {"kind": "error", "provider": ..., "error": "provider_error", "message": ...}, and a
+    provider plugin without its key with {"error": "missing_<provider>_api_key", ...}
+    (no kind). Either is a failure (#530): taken as details, it read as zero results, and
+    the voice said nothing was found instead of that search is unavailable. Only the
+    provider and error code are logged; the message is the provider's text, external
+    content."""
     env = await invoke_tool(tool, args, timeout=timeout)
     if not env or not env.get("ok"):
         return False, {}
     result = env.get("result") or {}
-    return True, (result.get("details") or env.get("details") or {})
+    details = result.get("details") or env.get("details") or {}
+    if isinstance(details, dict) and (details.get("kind") == "error"
+                                      or isinstance(details.get("error"), str)):
+        logger.debug("openclaw_client: '{}' failed in an ok envelope: provider={} error={}",
+                     tool, details.get("provider"), details.get("error"))
+        return False, {}
+    return True, details
 
 
 async def invoke_details(tool: str, args: dict, *, timeout: float = 2.0) -> dict:
