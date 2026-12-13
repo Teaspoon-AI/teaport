@@ -125,7 +125,8 @@ def test_a_real_empty_search_is_still_no_results():
 
 
 def test_results_pass_through():
-    hit = {"title": "Ford Motor Company", "snippet": "Founded in 1903.", "siteName": "ford.com"}
+    hit = {"title": "Ford Motor Company", "url": "https://ford.com/", "snippet": "Founded in 1903.",
+           "siteName": "ford.com"}
     with _Envelope(_ok({"kind": "results", "provider": "duckduckgo", "results": [hit]})):
         assert asyncio.run(oc.web_search("ford")) == [
             {"title": "Ford Motor Company", "snippet": "Founded in 1903.", "site": "ford.com"}]
