@@ -172,16 +172,19 @@ async def invoke_ok(tool: str, args: dict, *, timeout: float = 2.0) -> tuple[boo
     folds each into one shape) with ok true and details {"kind": "error", "provider": ...,
     "error": "provider_error", "message": ...}. That is a failure too (#530): taken as
     details, it read as zero results, and the voice said nothing was found instead of
-    that search is unavailable. Only the provider and the error code are logged; the
-    message is the provider's text, external content."""
+    that search is unavailable. The rule is the envelope's, for every tool; in 2026.10.5
+    only web_search uses it. Logged: the provider and, when the message gives one, the
+    HTTP status (it tells a bot-block from a missing key or a rate limit; the error code
+    is always "provider_error"), never the message, which can be the provider's own text."""
     env = await invoke_tool(tool, args, timeout=timeout)
     if not env or not env.get("ok"):
         return False, {}
     result = env.get("result") or {}
     details = result.get("details") or env.get("details") or {}
     if isinstance(details, dict) and details.get("kind") == "error":
-        logger.debug("openclaw_client: '{}' failed in an ok envelope: provider={} error={}",
-                     tool, details.get("provider"), details.get("error"))
+        status = re.search(r"\bHTTP (\d{3})\b", str(details.get("message", "")))
+        logger.debug("openclaw_client: '{}' failed in an ok envelope: provider={} http={}",
+                     tool, details.get("provider"), status.group(1) if status else "-")
         return False, {}
     return True, details
 
