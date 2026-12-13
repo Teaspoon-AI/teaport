@@ -285,43 +285,76 @@ def _clean(text: str) -> str:
 # gets the answer as prose: no markup or markers, no offer the agent could not keep,
 # cut at a sentence end.
 ANSWER_MAX_CHARS = 900
-_CITE = re.compile(r"\s*\[\d+\](?:\s*\[\d+\])*")
-_MARKUP = re.compile(r"\*\*|__|`|(?<!\w)\*(?=\S)|(?<=\S)\*(?!\w)")
-_LIST_ITEM = re.compile(r"(?m)^\s*(?:[-*\u2022]|\d+[.)])\s+")
-# The last sentence, when it offers more: "If you want, I can ...", "Would you like ...",
-# "Let me know if ...", "I can also ...". Not any sentence that starts "If you want": "If
-# you want a single figure, the closing price is the one to use." answers. From the offer
-# to the end, when that is short: an abbreviation's stop ("vs.") is not its end.
-_OFFER = re.compile(r"(?:^|(?<=[.!?]))\s*(?:If you(?:'d| would)? (?:want|like)\b[^.!?]*?"
-                    r"\bI (?:can|could)\b|Would you like\b|Let me know if\b|I can also\b)"
-                    r"[^\n]{0,240}$", re.IGNORECASE)  # to the end ("vs." and "e.g." have stops)
+_CITE = re.compile(r"\s*\[\d{1,3}\](?:\s*\[\d{1,3}\])*")          # [1][12], not [2024]
+_LINK = re.compile(r"\[([^\]\n]+)\]\((?:https?://)[^)\s]+\)")      # [text](url) -> text
+_MARKUP = re.compile(r"\*\*|`|(?<!\w)\*(?=\S)|(?<=\S)\*(?!\w)")  # **bold**, *it*, `code`; not __: Perplexity bolds with **, and __init__ is a name
+# A list item or heading opens its own line; a number that starts a line is an item's
+# only up to two digits ("2023. was ..." is a year).
+_LIST_ITEM = re.compile(r"(?m)^\s*(?:[-*\u2022]|\d{1,2}[.)]|#{1,6})\s+")
+_ENDS = ".!?:;,\u3002\uff01\uff1f\uff1b\uff0c"                   # incl. 。！？；，
+_STOPS = (". ", "! ", "? ", "\u3002", "\uff01", "\uff1f")
+# An offer of more, which the agent behind the answer could not keep: "If you want, I
+# can also ...", "If you'd like, I could ...", "Would you like ...?", "Let me know if
+# you'd like ...". English only: Perplexity answers in the query's language, and in
+# another an offer stays (the voice model sums the answer up rather than reading it).
+_OFFER = re.compile(r"\s*(?:If you(?:'d| would)? (?:want|like)\b[^.!?]*?\bI (?:can|could)\b(?!'t|n't| ?not)"
+                    r"|Would you like\b|Let me know if you(?:'d| would)? (?:want|like)\b)",
+                    re.IGNORECASE)
+
+
+def _offer_dropped(lines: list[str]) -> list[str]:
+    """`lines` without a closing offer: the last line when it is one (a line of its own,
+    so "vs." inside it is no matter), an offer line ending ":" with the short list after
+    it, else the last line's last sentence when that is one. Never every line: an
+    answer that is all offer stays as it is."""
+    if len(lines) > 1 and _OFFER.match(lines[-1]) and len(lines[-1]) <= 300:
+        return lines[:-1]
+    # an offer that lists what it offers: "If you want, I can also give you:" and its
+    # items, the answer's last lines
+    for k in range(len(lines) - 2, 0, -1):
+        if lines[k].endswith(":") and _OFFER.match(lines[k]):
+            if sum(len(ln) for ln in lines[k:]) <= 400:
+                return lines[:k]
+            break
+    last = lines[-1]
+    for i in range(len(last) - 1, 0, -1):
+        if last[i - 1] in ".!?" and last[i] == " ":
+            if _OFFER.match(last[i:]) and not re.search(r"[.!?]\s+\S", last[i + 1:].rstrip(".!? ")):
+                return lines[:-1] + [last[:i]]
+            break
+    return lines
 
 
 def _spoken_answer(text: str, cap: int = ANSWER_MAX_CHARS) -> str:
     """A provider's Markdown answer as prose for the voice model (the note above)."""
     text = _UNTRUSTED.sub(" ", text or "")
-    text = re.sub(r"(?m)^\s*Source:.*$", " ", text).replace("---", " ")
-    text = _CITE.sub("", text)
-    # a list's items become sentences: a break before each, and a stop after one
-    # that has none, so the joined text does not run them together.
-    text = _LIST_ITEM.sub("\n", text)
-    text = _MARKUP.sub("", text)
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    text = " ".join(ln if ln[-1] in ".!?:;," else ln + "." for ln in lines)
-    text = " ".join(text.split())
-    while True:
-        cut = _OFFER.sub("", text).strip()
-        if cut == text:
-            break
-        text = cut
+    text = re.sub(r"(?m)^\s*Source: Web Search\s*$", " ", text).replace("\n---\n", "\n")
+    text = _CITE.sub("", _LINK.sub(r"\1", text))
+    # a list's items become sentences: a line each, and a stop after one that has none,
+    # so the joined text does not run them together.
+    text = _MARKUP.sub("", _LIST_ITEM.sub("\n", text))
+    lines = [" ".join(ln.split()) for ln in text.splitlines()]
+    lines = [ln for ln in lines if ln]
+    if not lines:
+        return ""
+    lines = _offer_dropped(lines)
+    text = " ".join(ln if ln[-1] in _ENDS else ln + "." for ln in lines)
     if len(text) > cap:
         head = text[:cap]
-        end = max(head.rfind(". "), head.rfind("! "), head.rfind("? "))
-        text = head[:end + 1] if end > cap // 3 else head.rsplit(" ", 1)[0] + " ..."
+        # the last sentence end within the cap: the stop's own position
+        end = max(head.rfind(stop) for stop in _STOPS)
+        if end > cap // 3:
+            text = head[:end + 1].rstrip()
+        else:
+            head = text[:cap - 4]
+            text = (head.rsplit(" ", 1)[0] if " " in head[cap // 2:] else head) + " ..."
     return text
 
 
-def _site(url) -> str:
+def _site(citation) -> str:
+    """A citation's site: OpenClaw gives {"url": ...} (the plugin's own payload, plain
+    URLs)."""
+    url = citation.get("url") if isinstance(citation, dict) else citation
     host = urllib.parse.urlsplit(url).hostname if isinstance(url, str) else None
     return (host or "").removeprefix("www.")
 
