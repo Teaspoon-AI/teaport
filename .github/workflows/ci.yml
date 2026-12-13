@@ -216,8 +216,12 @@ jobs:
     # already passed (PRs read main's caches) -- finds it and reports success without
     # running TLC, so the job still answers by name for branch protection. A failed or
     # cancelled run saves nothing; an evicted marker (7 days unused) means one full run.
-    # Anything new that a verdict depends on goes in the key. To force a run at an
-    # unchanged key: gh cache delete <key> (the key is printed in the lookup step).
+    # The key also carries check.sh's arguments (FORMAL_CHECK_ARGS) and every TLC_*
+    # setting it reads, so a stricter run (--full, a new limit) is not answered by an
+    # old default-run pass, and the runner image, so an image update (new bash, sed,
+    # coreutils under check.sh's verdict parsing) re-runs once. Anything new that a
+    # verdict depends on goes in the key. To force a run at an unchanged key:
+    # gh cache delete <key> (the key is printed in the lookup step).
     runs-on: ubuntu-latest
     # The rows take ~20 min here; 40 leaves room for one hung row to reach check.sh's own
     # per-row limit (TLC_ROW_TIMEOUT, 600 s) and be reported by name before the job dies.
@@ -225,6 +229,7 @@ jobs:
     env:
       TLA_TAG: v1.7.4
       TLA_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+      FORMAL_CHECK_ARGS: "" # check.sh's arguments; set them here, not on the run line
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -232,14 +237,30 @@ jobs:
         with:
           distribution: temurin
           java-version: "11" # TLC needs 11+; matches the desktop the suite was verified on
+      - name: Key the verdict on what it depends on
+        id: key
+        env:
+          JAVA_VERSION: ${{ steps.java.outputs.version }} # resolved, not the floating "11"
+        # git ls-files -s lists mode, blob hash and path, so a rename changes the key
+        # (hashFiles hashes contents only). Every tracked file under brain/formal but
+        # the prose, which TLC never reads.
+        run: |
+          inputs=$(
+            echo "image ${ImageOS:-?} ${ImageVersion:-?} ${RUNNER_ARCH}"
+            echo "java ${JAVA_VERSION}"
+            echo "jar ${TLA_SHA256}"
+            echo "args ${FORMAL_CHECK_ARGS}"
+            { env | grep '^TLC_' || true; } | sort  # none set today: no match is not an error
+            git ls-files -s brain/formal ':(exclude)brain/formal/**.md'
+          )
+          echo "key=formal-passed-$(sha256sum <<<"$inputs" | cut -c1-40)" >> "$GITHUB_OUTPUT"
+          head -n 5 <<<"$inputs"
       - name: Have these exact models already passed?
         id: passed
         uses: actions/cache/restore@v5
         with:
           path: .formal-passed
-          # The exact JVM (setup-java's resolved version, not the floating "11"), the
-          # jar by checksum, and every file under brain/formal but the prose.
-          key: formal-passed-${{ runner.os }}-${{ runner.arch }}-java${{ steps.java.outputs.version }}-${{ env.TLA_SHA256 }}-${{ hashFiles('brain/formal/**', '!brain/formal/**/*.md') }}
+          key: ${{ steps.key.outputs.key }}
           lookup-only: true
       - name: Cache tla2tools.jar
         if: steps.passed.outputs.cache-hit != 'true'
@@ -258,7 +279,8 @@ jobs:
         run: echo "${TLA_SHA256}  tla2tools.jar" | sha256sum -c
       - name: Model-check every row
         if: steps.passed.outputs.cache-hit != 'true'
-        run: TLA_TOOLS="$PWD/tla2tools.jar" brain/formal/check.sh
+        # Unquoted on purpose: FORMAL_CHECK_ARGS may hold several words, or none.
+        run: TLA_TOOLS="$PWD/tla2tools.jar" brain/formal/check.sh $FORMAL_CHECK_ARGS
       - name: Already passed at this key, not re-run
         if: steps.passed.outputs.cache-hit == 'true'
         run: |
@@ -273,7 +295,7 @@ jobs:
         uses: actions/cache/save@v5
         with:
           path: .formal-passed
-          key: ${{ steps.passed.outputs.cache-primary-key }}
+          key: ${{ steps.key.outputs.key }}
 
   installer:
     runs-on: ubuntu-latest
