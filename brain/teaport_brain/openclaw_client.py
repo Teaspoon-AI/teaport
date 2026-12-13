@@ -171,8 +171,8 @@ async def invoke_ok(tool: str, args: dict, *, timeout: float = 2.0) -> tuple[boo
     folds each into one shape) with ok true and details {"kind": "error", "provider": ...,
     "error": "provider_error", "message": ...}. That is a failure too (#530): taken as
     details, it read as zero results, and the voice said nothing was found instead of
-    that search is unavailable. Only the provider and the error code are logged; the message is the
-    provider's text, external content."""
+    that search is unavailable. Only the provider and the error code are logged; the
+    message is the provider's text, external content."""
     env = await invoke_tool(tool, args, timeout=timeout)
     if not env or not env.get("ok"):
         return False, {}
