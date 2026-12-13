@@ -125,9 +125,10 @@ def test_the_vault_gets_our_pages_and_keeps_everyone_elses():
     assert theirs.exists() and other.exists()
 
 
-def _run(tmp, *args, status=None, compile_rc=0, docs=None, record=None, env_oc=True):
+def _run(tmp, *args, status=None, compile_rc=0, docs=None, record=None, env_oc=True, agent=None):
     """Run the script with a stub openclaw. status None = `wiki status` fails (plugin off).
-    record: the text of ~/.config/teaport/openclaw-cli; env_oc False: no $OPENCLAW."""
+    record: the text of ~/.config/teaport/openclaw-cli; env_oc False: no $OPENCLAW; agent:
+    $OPENCLAW_AGENT_ID."""
     tmp = pathlib.Path(tmp)
     calls = tmp / "calls"
     oc = tmp / "openclaw"
@@ -141,7 +142,7 @@ def _run(tmp, *args, status=None, compile_rc=0, docs=None, record=None, env_oc=T
                   f'if [ "$1 $2" = "wiki status" ]; then [ -n {json.dumps(st)} ] || exit 1; printf "%s\\n" {json.dumps(st)}; exit 0; fi\n'
                   f'if [ "$1 $2" = "config get" ]; then [ -f "{tmp}/hint" ] && {{ cat "{tmp}/hint"; exit 0; }}; exit 1; fi\n'
                   f'if [ "$1 $2" = "config patch" ]; then cat "$4" > "{tmp}/hint.patch"; echo true > "{tmp}/hint"; exit 0; fi\n'
-                  f'if [ "$1 $2" = "wiki compile" ]; then echo "STATE=$OPENCLAW_STATE_DIR" >> "{calls}.env"; exit {compile_rc}; fi\n'
+                  f'if [ "$1 $2" = "wiki compile" ]; then echo "STATE=$OPENCLAW_STATE_DIR DEBUG=$OPENCLAW_DEBUG" >> "{calls}.env"; exit {compile_rc}; fi\n'
                   "exit 0\n")
     oc.chmod(0o755)
     argv = [sys.executable, "-I", str(SCRIPT), *args]
@@ -151,6 +152,8 @@ def _run(tmp, *args, status=None, compile_rc=0, docs=None, record=None, env_oc=T
     env.update({"PATH": "/usr/bin:/bin", "HOME": str(home)})
     if env_oc:
         env["OPENCLAW"] = str(oc)
+    if agent is not None:
+        env["OPENCLAW_AGENT_ID"] = agent
     p = subprocess.run(argv, capture_output=True, text=True, env=env)
     # The wiki calls; the docs hint's config calls are test_the_hint_is_turned_on_once_the_docs_are_in's.
     wiki = [c for c in (calls.read_text().splitlines() if calls.exists() else []) if not c.startswith("config ")]
@@ -166,11 +169,11 @@ def test_the_cli_writes_the_pages_and_compiles_only_on_a_change():
     docs = _docs(tmp, {"guides/widget.md": PAGE})
     sources = _vault(tmp)
     rc, out, calls = _run(tmp, status=_status(sources.parent), docs=docs)
-    assert rc == 0 and calls == ["wiki status --json", "wiki compile"], (out, calls)
+    assert rc == 0 and calls == ["wiki status --json --agent main", "wiki compile --agent main"], (out, calls)
     assert len(list(sources.glob("teaport-docs-*.md"))) == 4
     pathlib.Path(tmp, "calls").unlink()
     rc, out, calls = _run(tmp, status=_status(sources.parent), docs=docs)
-    assert rc == 0 and calls == ["wiki status --json"], (out, calls)   # nothing changed
+    assert rc == 0 and calls == ["wiki status --json --agent main"], (out, calls)   # nothing changed
     # A compile that fails is a failure.
     (docs / "guides/widget.md").write_text(PAGE + "\n## More\n\nNew.\n")
     rc, out, _ = _run(tmp, status=_status(sources.parent), compile_rc=1, docs=docs)
@@ -186,10 +189,10 @@ def test_a_failed_compile_is_retried_on_the_next_run():
     # The pages are on disk and match, but the vault was never compiled with them.
     pathlib.Path(tmp, "calls").unlink()
     rc, out, calls = _run(tmp, "--if-present", status=_status(sources.parent), docs=docs)
-    assert rc == 0 and calls[-1] == "wiki compile" and "0 changed" in out, (out, calls)
+    assert rc == 0 and calls[-1] == "wiki compile --agent main" and "0 changed" in out, (out, calls)
     pathlib.Path(tmp, "calls").unlink()
     rc, out, calls = _run(tmp, "--if-present", status=_status(sources.parent), docs=docs)
-    assert rc == 0 and calls == ["wiki status --json"], (out, calls)   # now compiled: nothing
+    assert rc == 0 and calls == ["wiki status --json --agent main"], (out, calls)   # now compiled: nothing
 
 
 def test_the_openclaw_install_sh_recorded_is_found_without_path_or_env():
@@ -199,8 +202,8 @@ def test_the_openclaw_install_sh_recorded_is_found_without_path_or_env():
     sources = _vault(tmp)
     rec = "cli={oc}\npath=/opt/node/bin\nOPENCLAW_STATE_DIR=/srv/oc-state\n"
     rc, out, calls = _run(tmp, status=_status(sources.parent), docs=docs, record=rec, env_oc=False)
-    assert rc == 0 and calls == ["wiki status --json", "wiki compile"], (out, calls)
-    assert pathlib.Path(tmp, "calls.env").read_text() == "STATE=/srv/oc-state\n"
+    assert rc == 0 and calls == ["wiki status --json --agent main", "wiki compile --agent main"], (out, calls)
+    assert pathlib.Path(tmp, "calls.env").read_text() == "STATE=/srv/oc-state DEBUG=1\n"
     # A recorded CLI that is gone is said, and the search goes on (here: nothing found).
     pathlib.Path(tmp, "calls").unlink()
     rc, out, calls = _run(tmp, "--if-present", status=_status(sources.parent), docs=docs,
@@ -241,7 +244,7 @@ def test_if_present_only_refreshes_what_an_install_put_there():
     assert _run(tmp, status=_status(sources.parent), docs=docs)[0] == 0
     (docs / "guides/widget.md").write_text(PAGE.replace("Run the check.", "Run the new check."))
     rc, out, calls = _run(tmp, "--if-present", status=_status(sources.parent), docs=docs)
-    assert rc == 0 and calls[-1] == "wiki compile", (out, calls)
+    assert rc == 0 and calls[-1] == "wiki compile --agent main", (out, calls)
     assert "Run the new check." in (sources / "teaport-docs-guides-widget-check-it.md").read_text()
 
 
@@ -254,6 +257,31 @@ def test_one_vault_per_agent_is_left_to_the_owner():
     rc, out, _ = _run(tmp, "--if-present", status=_status(sources.parent, scope="agent"), docs=docs)
     assert rc == 0, out
     assert not list(sources.glob("teaport-*"))
+
+
+def test_the_wiki_commands_name_the_brains_agent():
+    # OpenClaw 2026.10.5's memory-wiki refuses to pick a default agent from a config that
+    # lists none: every wiki command names one. $OPENCLAW_AGENT_ID (install.sh's), else the
+    # one install.sh recorded (postinst), else main.
+    tmp = tempdir()
+    docs = _docs(tmp, {"guides/widget.md": PAGE})
+    sources = _vault(tmp)
+    rc, out, calls = _run(tmp, status=_status(sources.parent), docs=docs, agent="helper")
+    assert rc == 0 and calls == ["wiki status --json --agent helper", "wiki compile --agent helper"], (out, calls)
+    pathlib.Path(tmp, "calls").unlink()
+    (docs / "guides/widget.md").write_text(PAGE.replace("Run the check.", "Run the new check."))
+    rc, out, calls = _run(tmp, "--if-present", status=_status(sources.parent), docs=docs, env_oc=False,
+                          record="cli={oc}\npath=/opt/node/bin\nagent=helper\n")
+    assert rc == 0 and calls == ["wiki status --json --agent helper", "wiki compile --agent helper"], (out, calls)
+
+
+def test_a_failed_status_says_why_unless_if_present():
+    tmp = tempdir()
+    docs = _docs(tmp, {"guides/widget.md": PAGE})
+    rc, out, _ = _run(tmp, status=None, docs=docs)
+    assert rc == 1 and "not available" in out, out
+    rc, out, _ = _run(tmp, "--if-present", status=None, docs=docs)
+    assert rc == 0 and out == "", out
 
 
 if __name__ == "__main__":

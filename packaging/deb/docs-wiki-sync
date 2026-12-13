@@ -231,13 +231,24 @@ def openclaw():
 
 
 def cli(oc, *args):
-    return subprocess.run([oc, *args], capture_output=True, text=True, timeout=CLI_TIMEOUT, stdin=subprocess.DEVNULL)
+    # OPENCLAW_DEBUG=1: a failure says why (without it, only "The CLI command failed").
+    return subprocess.run([oc, *args], capture_output=True, text=True, timeout=CLI_TIMEOUT, stdin=subprocess.DEVNULL,
+                          env={**os.environ, "OPENCLAW_DEBUG": "1"})
+
+
+def agent():
+    """The agent the wiki commands are run for: $OPENCLAW_AGENT_ID (install.sh passes the
+    brain's), else the one install.sh recorded, else main -- the brain's own rule. OpenClaw
+    2026.10.5's memory-wiki needs one named when the config lists no agents ("No default
+    memory-wiki agent is configured"); the vault is the global one whichever is named."""
+    return os.environ.get("OPENCLAW_AGENT_ID") or cli_record().get("agent") or "main"
 
 
 def wiki_status(oc):
     """`openclaw wiki status --json`, or None when the wiki is not there (plugin off, no CLI)."""
-    p = cli(oc, "wiki", "status", "--json")
+    p = cli(oc, "wiki", "status", "--json", "--agent", agent())
     if p.returncode != 0:
+        wiki_status.why = (p.stderr or p.stdout).strip()[-400:]
         return None
     out = p.stdout
     try:
@@ -280,7 +291,9 @@ def main(argv):
     status = wiki_status(oc)
     if status is None:
         if not if_present:
-            say("the memory wiki is not available (openclaw plugins enable memory-wiki)")
+            why = getattr(wiki_status, "why", "")
+            say("the memory wiki is not available (openclaw plugins enable memory-wiki)"
+                + (f": openclaw wiki status said {why}" if why else ""))
         return 0 if if_present else 1
     if status.get("vaultScope") != "global":
         # One vault per agent: which agents should hold the docs is the owner's choice.
@@ -302,7 +315,7 @@ def main(argv):
     except OSError:
         compiled = False
     if changed or not compiled:
-        p = cli(oc, "wiki", "compile")
+        p = cli(oc, "wiki", "compile", "--agent", agent())
         if p.returncode != 0:
             say(f"openclaw wiki compile failed: {(p.stderr or p.stdout).strip()[-400:]}")
             return 1
