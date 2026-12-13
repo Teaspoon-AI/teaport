@@ -94,6 +94,12 @@ def test_a_list_becomes_sentences():
     assert got == "Two ways across: By ferry from the quay. By bus, every half hour. A third, on foot.", got
     got = oc._spoken_answer("Pick one:\n- the early ferry, or\n- the late bus")
     assert got == "Pick one: the early ferry, or the late bus.", got
+    got = oc._spoken_answer("Puede ir:\n- en el ferry temprano, o\n- en el autobús")
+    assert got == "Puede ir: en el ferry temprano, o en el autobús.", got
+    got = oc._spoken_answer("Si va:\n- col traghetto delle 9, e\n- col bus")
+    assert got == "Si va: col traghetto delle 9, e col bus.", got
+    got = oc._spoken_answer("\u5f00\u653e\u65f6\u95f4\uff1a\n- \u5468\u4e00 9\u70b9")
+    assert got == "\u5f00\u653e\u65f6\u95f4\uff1a \u5468\u4e00 9\u70b9.", got
 
 
 def test_nothing_is_cut_for_its_words():
@@ -114,10 +120,16 @@ def test_nothing_is_cut_for_its_words():
 
 
 def test_numbers_years_and_names_survive():
-    got = oc._spoken_answer("1998. was a dry year\nsee the [2031] survey on __main__ and "
+    got = oc._spoken_answer("1998. was a dry year\nsee the [2031] survey and "
                             "6*7 = 42, about $12.5K at 7:30 a.m., e.g. today, -4 °C.[3]")
-    assert got == ("1998. was a dry year. see the [2031] survey on __main__ and 6*7 = 42, "
+    assert got == ("1998. was a dry year. see the [2031] survey and 6*7 = 42, "
                    "about $12.5K at 7:30 a.m., e.g. today, -4 °C."), got
+
+
+def test_web_addresses_are_not_spoken():
+    # owed.clean_outcome's rule: an address read aloud is noise.
+    got = oc._spoken_answer("Tickets are on https://tickets.example.org/larkfield today.")
+    assert "http" not in got and "example.org" not in got and got.startswith("Tickets are on"), got
 
 
 def test_headings_links_tables_and_rules_are_plain_text():
@@ -131,6 +143,18 @@ def test_a_long_answer_is_cut_at_a_sentence_end():
     sentence = "This is one sentence of a long roundup about many things. "
     got = oc._spoken_answer(sentence * 30)
     assert len(got) <= oc.ANSWER_MAX_CHARS and got.endswith("things."), got
+
+
+def test_an_abbreviation_is_not_where_it_is_cut():
+    # "U.S." / "vs." / "Dec." end no sentence: cut there, the text would read whole.
+    filler = "Filler words go here for a while. " * 25
+    for tail in ("Prices in the U.S. rose by four percent this year and more after that.",
+                 "The town proper vs. the wider county differ by a lot in every count.",
+                 "The newest item is from Dec. 3 and covers the upgrade in full detail."):
+        got = oc._spoken_answer(filler + tail * 3)
+        assert got.endswith("for a while.") or got.endswith("after that.") or \
+            got.endswith("every count.") or got.endswith("full detail."), got[-60:]
+        assert len(got) <= oc.ANSWER_MAX_CHARS
 
 
 def test_a_stop_too_early_is_not_where_it_is_cut():

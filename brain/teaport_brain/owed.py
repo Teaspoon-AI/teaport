@@ -472,7 +472,8 @@ def failure_core(outcome: str) -> str:
 # ------------------------------------------------------------------ the outcome, cleaned
 
 _DETAILS = re.compile(r"<details\b.*?</details>", re.I | re.S)
-_MD_LINK = re.compile(r"\[([^\]\n]+)\]\((?:[^)\s]+)\)")
+# [text](url) -> text; a URL may hold one level of parentheses (Wikipedia's "_(city)")
+_MD_LINK = re.compile(r"\[([^\]\n]+)\]\((?:[^()\s]|\([^()\s]*\))+\)")
 # A bare bracketed address ("a link straight to [tesla.com/roadster]").
 _BRACKET_ADDR = re.compile(r"\s*\[[^\]\s]*\.[a-z]{2,}[^\]\s]*\]", re.I)
 # OpenClaw's trailing meta-notes: "*Recollect note:* per USER.md ...".

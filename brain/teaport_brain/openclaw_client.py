@@ -274,35 +274,57 @@ def _clean(text: str) -> str:
 # OpenRouter key, #533) gives details {"kind": "answer", "content": <answer>,
 # "citations": [{"url": ...}, ...]}: Markdown with [n] citation markers, sometimes a
 # list or a table, 100-1600 characters measured on the bench box. The voice model is to
-# say it in a sentence or two, so it gets the answer as prose: no markup or markers, cut
-# at a sentence end. Nothing else is cut: an answer can end with an offer of more ("If
-# you want, I can also give you the hour-by-hour forecast."), which the agent behind it
-# could not keep, and ANSWER_NOTE asks the voice model not to pass it on. Telling an
-# offer from an answer by its words lost answers (an offer and a warning on one line).
+# say it in a sentence or two, so it gets the answer as prose: links and web addresses
+# out as owed.clean_outcome takes them (its _MD_LINK, _BRACKET_ADDR and
+# tts_text.strip_urls_for_speech; not the rest of it, which drops a line that ends ":",
+# a list's lead-in here), markup, headings, citation markers and tables out, list items
+# as sentences, cut at a sentence end. Nothing is cut for its words: an
+# answer can end with an offer of more ("If you want, I can also give you the
+# hour-by-hour forecast."), and ANSWER_NOTE asks the voice model not to repeat it.
+# Telling an offer from an answer by its words lost answers (an offer and a warning on
+# one line).
 ANSWER_MAX_CHARS = 900
-ANSWER_NOTE = ("Sum this answer up in a sentence or two in your own words. Do not pass "
-               "on any offer of more it makes: you cannot keep it.")
+ANSWER_NOTE = ("Sum this answer up in a sentence or two in your own words. Do not repeat "
+               "its own offers of more; offer only what you can do yourself.")
 _CITE = re.compile(r"\s*\[\d{1,3}\](?:\s*\[\d{1,3}\])*")          # [1][12], not [2024]
-# [text](url) -> text; a URL may hold one level of parentheses (Wikipedia's "_(city)")
-_LINK = re.compile(r"\[([^\]\n]+)\]\(https?://(?:[^()\s]|\([^()\s]*\))+\)")
 # **bold**, *it*, `code`; not __: Perplexity bolds with **, and __init__ is a name
 _MARKUP = re.compile(r"\*\*|`|(?<!\w)\*(?=\S)|(?<=\S)\*(?!\w)")
 # A list item or heading opens its own line; a number that starts a line is an item's
 # only up to two digits ("2023. was ..." is a year).
-_LIST_ITEM = re.compile(r"(?m)^\s*(?:[-*\u2022]|\d{1,2}[.)]|#{1,6})\s+")
+_LIST_ITEM = re.compile(r"(?m)^\s*(?:[-*+\u2022]|\d{1,2}[.)]|#{1,6})\s+")
 _RULE = re.compile(r"^[-_*=]{3,}$")                        # ---, ___, ***
 _TABLE_RULE = re.compile(r":?-+:?")                         # a separator row's cell: ---, :-:
-_ENDS = ".!?:;,\u3002\uff01\uff1f\uff1b\uff0c"                   # incl. 。！？；，
-_STOPS = (". ", "! ", "? ", "\u3002", "\uff01", "\uff1f")
+_ENDS = ".!?:;,\u3002\uff01\uff1f\uff1b\uff0c\uff1a"         # incl. 。！？；，：
+# A list item that runs on into the next takes no stop: "..., or" (and es/it: o, y, e)
+_RUNS_ON = re.compile(r"\b(?:or|and|o|u|y|e|ed|oppure)$", re.IGNORECASE)
+# Where a sentence ends: a stop and a space, or a Chinese stop. Not an abbreviation's
+# stop ("U.S.", "vs.", "Dec. 3", "St."): cut there, the text reads whole and is not.
+_STOP = re.compile(r"(\S*)[.!?](?= )|[\u3002\uff01\uff1f]")
+_ABBREVIATIONS = {"vs", "etc", "approx", "incl", "no", "st", "mr", "mrs", "ms", "dr"}
+
+
+def _sentence_end(head: str) -> int:
+    """The index of the last sentence-ending stop in `head`, or -1 (_STOP)."""
+    end = -1
+    for m in _STOP.finditer(head):
+        word = m.group(1) or ""
+        bare = word.strip("([\"'")
+        if (m.group(0)[-1:] == "." and bare
+                and ("." in bare or bare.lower() in _ABBREVIATIONS
+                     or (bare.isalpha() and len(bare) <= 3 and bare[0].isupper()))):
+            continue
+        end = m.end() - 1
+    return end
 
 
 def _spoken_answer(text: str, cap: int = ANSWER_MAX_CHARS) -> str:
     """A provider's Markdown answer as prose for the voice model (the note above)."""
+    from teaport_brain.owed import _BRACKET_ADDR, _MD_LINK   # owed is heavy; answers only
+    from teaport_brain.tts_text import strip_urls_for_speech
+
     text = _UNTRUSTED.sub(" ", text or "")
     text = re.sub(r"(?m)^\s*Source: Web Search\s*$", " ", text)
-    text = _CITE.sub("", _LINK.sub(r"\1", text))
-    # a list's items become sentences: a line each, and a stop after one that has none,
-    # so the joined text does not run them together.
+    text = _BRACKET_ADDR.sub("", strip_urls_for_speech(_MD_LINK.sub(r"\1", _CITE.sub("", text))))
     text = _MARKUP.sub("", _LIST_ITEM.sub("\n", text))
     lines = []
     for ln in text.splitlines():
@@ -315,13 +337,12 @@ def _spoken_answer(text: str, cap: int = ANSWER_MAX_CHARS) -> str:
                 continue
             ln = ", ".join(cells)
         if ln:
-            # an item that runs on into the next ("..., or") takes no stop
-            lines.append(ln if ln[-1] in _ENDS or re.search(r"\b(?:or|and)$", ln) else ln + ".")
+            # a stop after a line that has none, so the joined text does not run on
+            lines.append(ln if ln[-1] in _ENDS or _RUNS_ON.search(ln) else ln + ".")
     text = " ".join(lines)
     if len(text) > cap:
         head = text[:cap]
-        # the last sentence end within the cap: the stop's own position
-        end = max(head.rfind(stop) for stop in _STOPS)
+        end = _sentence_end(head)
         if end > cap // 3:
             text = head[:end + 1].rstrip()
         else:
@@ -331,8 +352,8 @@ def _spoken_answer(text: str, cap: int = ANSWER_MAX_CHARS) -> str:
 
 
 def _site(citation) -> str:
-    """A citation's site: OpenClaw gives {"url": ...} (the plugin's own payload, plain
-    URLs)."""
+    """A citation's site. OpenClaw 2026.10.5 gives {"url": ...}; a plain URL (a gateway
+    that passes the plugin's own payload on) is read too."""
     url = citation.get("url") if isinstance(citation, dict) else citation
     host = urllib.parse.urlsplit(url).hostname if isinstance(url, str) else None
     return (host or "").removeprefix("www.")

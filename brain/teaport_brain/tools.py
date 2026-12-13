@@ -129,8 +129,8 @@ WEB_SEARCH = FunctionSchema(
     description=(
         "Search the web for current or factual information you don't already know — "
         "news, weather, sports, prices, recent events, definitions, or anything you're "
-        "unsure about. Use it instead of guessing. Returns a few top results to "
-        "summarize aloud in one or two sentences."
+        "unsure about. Use it instead of guessing. Returns a few top results, or an "
+        "answer with its sources, to summarize aloud in one or two sentences."
     ),
     properties={"query": {"type": "string", "description": "What to search for"}},
     required=["query"],
