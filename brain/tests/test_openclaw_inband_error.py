@@ -81,23 +81,16 @@ def test_results_pass_through():
             {"title": "Ford Motor Company", "snippet": "Founded in 1903.", "site": "ford.com"}]
 
 
-def test_web_fetch_error_in_an_ok_envelope_is_a_failure():
-    with _Envelope(_ok({"kind": "error", "error": "fetch_failed"})):
+def test_any_tool_failing_in_an_ok_envelope_is_a_failure():
+    # invoke_ok serves every tool, so the rule is the envelope's, not web_search's. (A
+    # real web_fetch failure is a not-ok envelope: OpenClaw's web_fetch throws.)
+    with _Envelope(_ok({"kind": "error", "error": "provider_error"})):
         assert asyncio.run(oc.web_fetch("https://example.com/")) is None
 
 
-def test_a_missing_key_error_without_kind_is_a_failure():
-    # A provider plugin with no key configured (OpenClaw's perplexity plugin's shape).
-    missing = {"error": "missing_perplexity_api_key",
-               "message": "web_search (perplexity) needs an API key.",
-               "docs": "https://docs.openclaw.ai/tools/web"}
-    with _Envelope(_ok(missing)):
-        assert asyncio.run(oc.web_search("ford motor company founded")) is None
-
-
 def test_an_error_field_of_a_success_is_not_a_failure():
-    # Only kind "error" and the missing-key code count: another tool's success may
-    # carry an "error" field of its own (invoke_ok serves every tool).
+    # Only kind "error" counts: another tool's answer may carry an "error" field of its
+    # own (memory_search's "memory search unavailable"), which stays as it was.
     with _Envelope(_ok({"running": False, "error": "no page open"})):
         assert asyncio.run(oc.invoke_ok("browser", {"action": "status"})) == (
             True, {"running": False, "error": "no page open"})
