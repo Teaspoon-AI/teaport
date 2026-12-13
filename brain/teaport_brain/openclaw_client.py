@@ -277,10 +277,11 @@ def _clean(text: str) -> str:
 # list or a table, 100-1600 characters measured on the bench box. The voice model is to
 # say it in a sentence or two, so it gets the answer as prose: links and web addresses
 # out as owed.clean_outcome takes them (its _MD_LINK, _BRACKET_ADDR and
-# tts_text.strip_urls_for_speech, so an address with http or www; not the rest of it,
-# which drops a line that ends ":", a list's lead-in here), markup, headings, citation
-# markers and tables out, list items as sentences, and a long answer cut, marked " ...". Nothing is cut for its words: an
-# answer can end with an offer of more ("If you'd like, I can also list the late
+# tts_text.strip_urls_for_speech, so an address with http or www; and on a line that
+# lost one, its emptied label or dangling dash, by owed's rules: not on others, where a
+# line ending ":" is a list's lead-in), markup, headings, citation markers and tables
+# out, list items as sentences, and a long answer cut, marked " ...". Nothing is cut
+# for its words: an answer can end with an offer of more ("If you'd like, I can also list the late
 # openings."), and ANSWER_NOTE asks the voice model not to repeat it.
 # Telling an offer from an answer by its words lost answers (an offer and a warning on
 # one line).
@@ -325,16 +326,21 @@ def _sentence_end(head: str) -> int:
 
 def _spoken_answer(text: str, cap: int = ANSWER_MAX_CHARS) -> str:
     """A provider's Markdown answer as prose for the voice model (the note above)."""
-    from teaport_brain.owed import _BRACKET_ADDR, _MD_LINK   # owed is heavy; answers only
+    # owed is heavy; only answers need it
+    from teaport_brain.owed import _BRACKET_ADDR, _DANGLING, _EMPTY_LABEL, _MD_LINK
     from teaport_brain.tts_text import strip_urls_for_speech
 
     text = _UNTRUSTED.sub(" ", text or "")
     text = re.sub(r"(?m)^\s*Source: Web Search\s*$", " ", text)
-    text = _BRACKET_ADDR.sub("", strip_urls_for_speech(_MD_LINK.sub(r"\1", _CITE.sub("", text))))
-    text = _MARKUP.sub("", _LIST_ITEM.sub("\n", text))
+    text = _MARKUP.sub("", _LIST_ITEM.sub("\n", _MD_LINK.sub(r"\1", _CITE.sub("", text))))
     lines = []
     for ln in text.splitlines():
-        ln = " ".join(ln.split())
+        bare = _BRACKET_ADDR.sub("", strip_urls_for_speech(ln))
+        if bare != ln:                  # an address went: so do a label or dash it left
+            bare = _DANGLING.sub("", bare.rstrip())
+            if _EMPTY_LABEL.match(bare.strip()):
+                continue
+        ln = " ".join(bare.split())
         if not ln or _RULE.match(ln):
             continue
         if ln.startswith("|") and ln.endswith("|"):        # a table row: its cells, listed

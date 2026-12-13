@@ -156,6 +156,10 @@ def test_web_addresses_are_not_spoken():
     assert "http" not in got and "example.org" not in got and got.startswith("Tickets are on"), got
     got = oc._spoken_answer("Tickets are sold at [tickets.example.org] from Monday.")
     assert got == "Tickets are sold at from Monday.", got
+    # a label or dash an address leaves goes with it; a lead-in with no address stays
+    got = oc._spoken_answer("Phone: 555-0100\nWebsite: https://larkfield.example.org\n"
+                            "**Larkfield Hall** \u2014 https://hall.example.org\nHours:\n- 9 to 5")
+    assert got == "Phone: 555-0100. Larkfield Hall. Hours: 9 to 5.", got
 
 
 def test_headings_links_tables_and_rules_are_plain_text():
@@ -187,10 +191,12 @@ def test_an_abbreviation_is_not_where_it_is_cut():
                  "The town proper vs. the wider county differ by a lot in every count.",
                  "The newest item is from Dec. 3 and covers the upgrade in full detail.",
                  "It reopens on Sept. 14 with a new wing and a cafe on the top floor.",
-                 "El museo abre aprox. a las 10 y cierra a las 18 todos los martes."):
+                 "El museo abre aprox. a las 10 y cierra a las 18 todos los martes.",
+                 "The desk is staffed (approx. 9 to 5) on most weekdays of the year."):
         got = oc._spoken_answer(filler + tail * 3)
         assert got.endswith(". ..."), got[-60:]
-        for abbreviation in ("U.S. ...", "vs. ...", "Dec. ...", "Sept. ...", "aprox. ..."):
+        for abbreviation in ("U.S. ...", "vs. ...", "Dec. ...", "Sept. ...", "aprox. ...",
+                             "approx. ..."):
             assert not got.endswith(abbreviation), got[-60:]
         assert len(got) <= oc.ANSWER_MAX_CHARS
 
@@ -201,6 +207,14 @@ def test_a_stop_too_early_is_not_where_it_is_cut():
     got = oc._spoken_answer(text)
     assert len(got) > oc.ANSWER_MAX_CHARS // 2 and got.endswith("word ..."), got[-20:]
     assert len(got) <= oc.ANSWER_MAX_CHARS
+
+
+def test_a_whole_line_is_preferred_to_a_sentence_end():
+    # Each item holds a stop that looks like a sentence end and is not ("U.S."): the cut
+    # is after the last whole item, not inside one.
+    got = oc._spoken_answer("\n".join("- Item %d is a fine thing made by the old works in "
+                                      "the U.S." % i for i in range(30)))
+    assert got.endswith("in the U.S. ...") and len(got) <= oc.ANSWER_MAX_CHARS, got[-40:]
 
 
 def test_short_whole_lines_give_way_to_a_sentence_end():
@@ -224,6 +238,11 @@ def test_a_line_one_over_the_room_is_not_kept():
 def test_a_long_answer_with_no_stop_is_cut_at_a_word():
     got = oc._spoken_answer("word " * 400)
     assert len(got) <= oc.ANSWER_MAX_CHARS and got.endswith("word ..."), got[-20:]
+
+
+def test_a_space_only_near_the_start_is_not_where_it_is_cut():
+    got = oc._spoken_answer("word " + "x" * 1000)
+    assert len(got) == oc.ANSWER_MAX_CHARS and got.endswith("x ..."), (len(got), got[:12])
 
 
 def test_a_long_answer_with_no_stop_or_space_stays_within_the_cap():

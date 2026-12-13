@@ -3363,6 +3363,9 @@ def test_clean_outcome_takes_a_link_whose_address_holds_parentheses():
     # "_(village)" page) leaves the text, no stray ")".
     got = clean_outcome("See [Larkfield](https://example.org/wiki/Larkfield_(village)) for more.")
     assert got == "See Larkfield for more.", repr(got)
+    # an unbalanced "(" (a cut-off address): to the first ")", as before
+    got = clean_outcome("See [Larkfield](https://example.org/a(b) now.")
+    assert got == "See Larkfield now.", repr(got)
 
 
 def main():
