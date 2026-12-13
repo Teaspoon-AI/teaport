@@ -1,10 +1,9 @@
-"""web_search with a provider that answers rather than lists, and other providers'
-result fields (teaport#533).
+"""web_search with a provider that answers rather than lists (teaport#533).
 
-OpenClaw's perplexity plugin on an OpenRouter key gives details {"content", "citations"}:
-a Markdown answer with [n] citation markers, not results[]. Read as results it was zero
-results, and the voice said nothing was found. Exa, Brave and Perplexity's structured
-search put a result's excerpt in "description", not DuckDuckGo's "snippet".
+OpenClaw's perplexity plugin on an OpenRouter key gives details {"kind": "answer",
+"content", "citations"}: a Markdown answer with [n] citation markers, not results[]. Read
+as results it was zero results, and the voice said nothing was found. All text here is
+invented: places, figures and wording (no captured web text in the repo).
 """
 import asyncio
 import os
@@ -45,156 +44,133 @@ class _Params:
 
 
 def _wrapped(text):
-    # The gateway's wrapping of external content, as the plugin's payload carries it.
+    # OpenClaw's wrapping of external content (normalizeWebSearchOutput).
     return ('\n<<<EXTERNAL_UNTRUSTED_CONTENT id="0123abcd">>>\nSource: Web Search\n---\n'
             f'{text}\n<<<END_EXTERNAL_UNTRUSTED_CONTENT id="0123abcd">>>')
 
 
-def _answer(content, citations=()):
-    # OpenClaw's payload gives each citation as {"url": ...}.
-    return {"query": "q", "provider": "perplexity", "model": "perplexity/sonar", "kind": "answer",
-            "tookMs": 900, "content": _wrapped(content),
-            "citations": [{"url": u} for u in citations],
+def _answer(content, urls=()):
+    # The gateway's answer shape: each citation {"url": ...}.
+    return {"kind": "answer", "query": "q", "provider": "perplexity", "tookMs": 900,
+            "content": _wrapped(content), "citations": [{"url": u} for u in urls],
             "externalContent": {"untrusted": True, "source": "web_search", "wrapped": True}}
 
 
-def test_an_answer_is_one_answer_with_its_sources():
-    a = _answer("The town library opened in **1921**.[1][2]",
+def test_an_answer_is_one_answer_with_its_sources_and_the_note():
+    a = _answer("The Larkfield footbridge opened in **1911**.[1][2]",
                 ["https://www.example.org/history", "https://example.org/about",
                  "https://news.example.com/a", "https://b.example.net/", "https://c.example.net/"])
     with _Details(a):
-        got = asyncio.run(oc.web_search("when did the town library open"))
-    assert got == [{"answer": "The town library opened in 1921.",
-                    "sources": ["example.org", "news.example.com", "b.example.net"]}], got
+        got = asyncio.run(oc.web_search("when did the larkfield footbridge open"))
+    assert got == [{"answer": "The Larkfield footbridge opened in 1911.",
+                    "sources": ["example.org", "news.example.com", "b.example.net"],
+                    "note": oc.ANSWER_NOTE}], got
 
 
 def test_plain_url_citations_are_read_too():
-    a = _answer("Paris.")
+    a = _answer("Quillbury.")
     a["citations"] = ["https://www.example.org/x", {"url": "https://news.example.com/y"}, 7, None]
     with _Details(a):
-        got = asyncio.run(oc.web_search("capital of France"))
+        got = asyncio.run(oc.web_search("capital of the made-up land"))
     assert got[0]["sources"] == ["example.org", "news.example.com"], got
 
 
 def test_the_voice_model_gets_the_answer_not_no_results():
-    with _Details(_answer("Paris is the capital of France.[1]", ["https://example.org/"])):
-        p = _Params({"query": "capital of France"})
+    with _Details(_answer("Quillbury is the capital of Norvale.[1]", ["https://example.org/"])):
+        p = _Params({"query": "capital of Norvale"})
         asyncio.run(tools._web_search(p))
-    assert p.result == {"answer": "Paris is the capital of France.",
-                        "sources": ["example.org"]}, p.result
+    assert p.result == {"answer": "Quillbury is the capital of Norvale.",
+                        "sources": ["example.org"], "note": oc.ANSWER_NOTE}, p.result
 
 
 def test_markup_and_citation_markers_are_not_spoken():
-    got = oc._spoken_answer("It is **cool and sunny**, with a *light* `north` wind.[5][6] [11]")
-    assert got == "It is cool and sunny, with a light north wind.", got
+    got = oc._spoken_answer("It will be **mild and dry**, with a *gentle* `east` breeze.[5][6] [11]")
+    assert got == "It will be mild and dry, with a gentle east breeze.", got
 
 
 def test_a_list_becomes_sentences():
-    got = oc._spoken_answer("Two ways to get there:\n- **By bus** from the station[1]\n"
-                            "- By train, every hour.[2]\n1. A third, on foot")
-    assert got == "Two ways to get there: By bus from the station. By train, every hour. A third, on foot.", got
+    got = oc._spoken_answer("Two ways across:\n- **By ferry** from the quay[1]\n"
+                            "- By bus, every half hour.[2]\n1. A third, on foot")
+    assert got == "Two ways across: By ferry from the quay. By bus, every half hour. A third, on foot.", got
 
 
-def test_an_offer_at_the_end_is_dropped():
-    got = oc._spoken_answer("The museum opens at 10 am.[1] If you want, I can also give "
-                            "you the **holiday hours**.")
-    assert got == "The museum opens at 10 am.", got
-    got = oc._spoken_answer("It is 9.2 million people. Would you like the metro figure?")
-    assert got == "It is 9.2 million people.", got
-    # a line of its own, so the stop in "vs." does not hide it
-    got = oc._spoken_answer("- City proper: 9.2 million\n- Metro area: 21.8 million\n\n"
-                            "If you want, I can also break it down into city vs. metro area.")
-    assert got == "City proper: 9.2 million. Metro area: 21.8 million.", got
-
-
-def test_an_offer_with_its_own_list_is_dropped():
-    got = oc._spoken_answer("Top stories: a new compiler, a space probe.\n\nIf you want, I "
-                            "can also give you:\n- the top 10 with points, or\n- the stories "
-                            "sorted by comments.")
-    assert got == "Top stories: a new compiler, a space probe.", got
-
-
-def test_what_follows_an_offer_is_kept():
-    # Only the closing offer goes: an answer after one, or an opener that answers, stays.
-    for text in (
-            "Tomorrow will be sunny with a high of 30. If you'd like, I can give the hourly "
-            "forecast. A storm warning is in effect from 6 pm.",
-            "The museum opens at 10. Would you like to know more? It closes at 6 on Sundays.",
-            "Rome is the capital. I can also confirm that it has 2.8 million people.",
-            "It is sunny. Let me know if you plan to go out: take sunscreen, the UV index is 9.",
-            "The stock fell. If you want to buy, I can't advise; consult a broker."):
-        assert oc._spoken_answer(text) == text, (text, oc._spoken_answer(text))
-
-
-def test_an_answer_that_is_all_offer_is_not_emptied():
-    text = "If you want the short version, I can sum it up: Canberra is the capital."
-    assert oc._spoken_answer(text) == text
-    with _Details(_answer(text)):
-        assert asyncio.run(oc.web_search("capital of Australia"))[0]["answer"] == text
-
-
-def test_a_last_sentence_that_answers_is_kept():
-    got = oc._spoken_answer("Quotes range from $47,704 to $48,609. If you want a single "
-                            "figure, the exchange's closing price is the one to use")
-    assert got.endswith("the one to use."), got
+def test_nothing_is_cut_for_its_words():
+    # An offer, a sentence after one, an opener that answers: all kept. ANSWER_NOTE asks
+    # the voice model not to pass an offer on; telling one from an answer by its words
+    # lost answers.
+    for text in ("The gallery opens at 11. If you’d like, I can also list the late openings.",
+                 "Mostly dry, highs of 14.\n\nIf you'd like, I can give the hourly forecast. "
+                 "A flood warning is in effect from 6 pm.",
+                 "Here is what I found.\nIf you want the short version, I can sum it up:\n"
+                 "Quillbury is the capital.",
+                 "Shares fell 3%. If you want to buy, I can’t advise; ask a broker."):
+        got = oc._spoken_answer(text)
+        for part in ("list the late openings", "flood warning", "Quillbury is the capital",
+                     "ask a broker"):
+            if part in text:
+                assert part in got, (text, got)
 
 
 def test_numbers_years_and_names_survive():
-    got = oc._spoken_answer("2023. was a good year\nsee the [2024] report on __init__ and "
-                            "5*3 = 15, about $47.7K at 9:00 a.m., e.g. today.[3]")
-    assert got == ("2023. was a good year. see the [2024] report on __init__ and 5*3 = 15, "
-                   "about $47.7K at 9:00 a.m., e.g. today."), got
+    got = oc._spoken_answer("1998. was a dry year\nsee the [2031] survey on __main__ and "
+                            "6*7 = 42, about $12.5K at 7:30 a.m., e.g. today, -4 °C.[3]")
+    assert got == ("1998. was a dry year. see the [2031] survey on __main__ and 6*7 = 42, "
+                   "about $12.5K at 7:30 a.m., e.g. today, -4 °C."), got
 
 
-def test_headings_and_links_are_plain_text():
-    got = oc._spoken_answer("## Opening hours\nSee [the library site](https://example.org/h) "
-                            "for holidays.")
-    assert got == "Opening hours. See the library site for holidays.", got
+def test_headings_links_tables_and_rules_are_plain_text():
+    got = oc._spoken_answer("## Opening times\nSee [the town page](https://example.org/h) "
+                            "or [Larkfield](https://example.org/wiki/Larkfield_(village)).\n\n"
+                            "| Day | Open |\n|---|:--:|\n| Mon | 9-5 |\n___\nEnd")
+    assert got == ("Opening times. See the town page or Larkfield. Day, Open. Mon, 9-5. End."), got
 
 
 def test_a_long_answer_is_cut_at_a_sentence_end():
-    sentence = "This is one sentence of a long news roundup about many things. "
+    sentence = "This is one sentence of a long roundup about many things. "
     got = oc._spoken_answer(sentence * 30)
     assert len(got) <= oc.ANSWER_MAX_CHARS and got.endswith("things."), got
 
 
-def test_a_long_mandarin_answer_is_cut_at_its_full_stop_within_the_cap():
-    text = "\u5e93\u5e03\u5170\u662f\u6fb3\u5927\u5229\u4e9a\u7684\u9996\u90fd\u3002" * 100
+def test_a_stop_too_early_is_not_where_it_is_cut():
+    # The only stop in the first third: cut at a word instead, not after two words.
+    text = "Short one. " + "word " * 400
     got = oc._spoken_answer(text)
-    assert len(got) <= oc.ANSWER_MAX_CHARS and got.endswith("\u3002"), got[-10:]
-    assert not got.endswith("\u3002."), got[-10:]
+    assert len(got) > oc.ANSWER_MAX_CHARS // 2 and got.endswith("word ..."), got[-20:]
+    assert len(got) <= oc.ANSWER_MAX_CHARS
+
+
+def test_a_long_answer_with_no_stop_is_cut_at_a_word():
+    got = oc._spoken_answer("word " * 400)
+    assert len(got) <= oc.ANSWER_MAX_CHARS and got.endswith("word ..."), got[-20:]
 
 
 def test_a_long_answer_with_no_stop_or_space_stays_within_the_cap():
     got = oc._spoken_answer("x" * 2000)
-    assert len(got) <= oc.ANSWER_MAX_CHARS and got.endswith(" ..."), len(got)
+    assert len(got) == oc.ANSWER_MAX_CHARS and got.endswith("x ..."), len(got)
+
+
+def test_a_long_mandarin_answer_is_cut_at_its_full_stop_within_the_cap():
+    text = "库布兰是小镇的名字。" * 100
+    got = oc._spoken_answer(text)
+    assert len(got) <= oc.ANSWER_MAX_CHARS and got.endswith("。"), got[-10:]
+    assert not got.endswith("。."), got[-10:]
 
 
 def test_an_empty_answer_is_no_results():
     with _Details(_answer("   [1]")):
-        assert asyncio.run(oc.web_search("nothing")) == []
+        assert asyncio.run(oc.web_search("nothing at all")) == []
 
 
-def test_a_description_is_the_snippet():
-    # Exa's shape (fields abridged): the excerpt in "description".
-    exa = {"provider": "exa", "results": [
-        {"title": "Library hours", "url": "https://example.org/hours",
-         "description": "Open Monday to Saturday, 9 to 5.", "siteName": "example.org"}]}
-    with _Details(exa):
-        got = asyncio.run(oc.web_search("library hours"))
-    assert got == [{"title": "Library hours", "snippet": "Open Monday to Saturday, 9 to 5.",
-                    "site": "example.org"}], got
-
-
-def test_duckduckgo_results_are_unchanged():
-    ddg = {"provider": "duckduckgo", "results": [
-        {"title": "Library hours", "url": "https://example.org/hours",
-         "snippet": "Open daily.", "siteName": "example.org"}]}
-    with _Details(ddg):
-        got = asyncio.run(oc.web_search("library hours"))
-        p = _Params({"query": "library hours"})
+def test_results_rows_are_unwrapped():
+    # Every provider's rows as OpenClaw gives them: title, snippet and siteName wrapped.
+    rows = {"kind": "results", "provider": "duckduckgo", "results": [
+        {"title": _wrapped("Gallery hours"), "url": "https://example.org/hours",
+         "snippet": _wrapped("Open daily."), "siteName": _wrapped("example.org")}]}
+    with _Details(rows):
+        got = asyncio.run(oc.web_search("gallery hours"))
+        p = _Params({"query": "gallery hours"})
         asyncio.run(tools._web_search(p))
-    assert got == [{"title": "Library hours", "snippet": "Open daily.", "site": "example.org"}]
+    assert got == [{"title": "Gallery hours", "snippet": "Open daily.", "site": "example.org"}], got
     assert p.result == {"results": got}, p.result
 
 

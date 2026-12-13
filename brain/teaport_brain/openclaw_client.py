@@ -271,67 +271,52 @@ def _clean(text: str) -> str:
 
 
 # A search provider that answers rather than lists (OpenClaw's perplexity plugin on an
-# OpenRouter key, #533) gives details {"content": <answer>, "citations": [<url>, ...]}:
-# Markdown, with [n] citation markers, sometimes a list, sometimes an offer at the end
-# ("If you want, I can also give you the hour-by-hour forecast."), 100-1600 characters
-# measured on the bench box. The voice model is to say it in a sentence or two, so it
-# gets the answer as prose: no markup or markers, no offer the agent could not keep,
-# cut at a sentence end.
+# OpenRouter key, #533) gives details {"kind": "answer", "content": <answer>,
+# "citations": [{"url": ...}, ...]}: Markdown with [n] citation markers, sometimes a
+# list or a table, 100-1600 characters measured on the bench box. The voice model is to
+# say it in a sentence or two, so it gets the answer as prose: no markup or markers, cut
+# at a sentence end. Nothing else is cut: an answer can end with an offer of more ("If
+# you want, I can also give you the hour-by-hour forecast."), which the agent behind it
+# could not keep, and ANSWER_NOTE asks the voice model not to pass it on. Telling an
+# offer from an answer by its words lost answers (an offer and a warning on one line).
 ANSWER_MAX_CHARS = 900
+ANSWER_NOTE = ("Sum this answer up in a sentence or two in your own words. Do not pass "
+               "on any offer of more it makes: you cannot keep it.")
 _CITE = re.compile(r"\s*\[\d{1,3}\](?:\s*\[\d{1,3}\])*")          # [1][12], not [2024]
-_LINK = re.compile(r"\[([^\]\n]+)\]\((?:https?://)[^)\s]+\)")      # [text](url) -> text
-_MARKUP = re.compile(r"\*\*|`|(?<!\w)\*(?=\S)|(?<=\S)\*(?!\w)")  # **bold**, *it*, `code`; not __: Perplexity bolds with **, and __init__ is a name
+# [text](url) -> text; a URL may hold one level of parentheses (Wikipedia's "_(city)")
+_LINK = re.compile(r"\[([^\]\n]+)\]\(https?://(?:[^()\s]|\([^()\s]*\))+\)")
+# **bold**, *it*, `code`; not __: Perplexity bolds with **, and __init__ is a name
+_MARKUP = re.compile(r"\*\*|`|(?<!\w)\*(?=\S)|(?<=\S)\*(?!\w)")
 # A list item or heading opens its own line; a number that starts a line is an item's
 # only up to two digits ("2023. was ..." is a year).
 _LIST_ITEM = re.compile(r"(?m)^\s*(?:[-*\u2022]|\d{1,2}[.)]|#{1,6})\s+")
+_RULE = re.compile(r"^[-_*=]{3,}$")                        # ---, ___, ***
+_TABLE_RULE = re.compile(r":?-+:?")                         # a separator row's cell: ---, :-:
 _ENDS = ".!?:;,\u3002\uff01\uff1f\uff1b\uff0c"                   # incl. 。！？；，
 _STOPS = (". ", "! ", "? ", "\u3002", "\uff01", "\uff1f")
-# An offer of more, which the agent behind the answer could not keep: "If you want, I
-# can also ...", "If you'd like, I could ...", "Would you like ...?", "Let me know if
-# you'd like ...". English only: Perplexity answers in the query's language, and in
-# another an offer stays (the voice model sums the answer up rather than reading it).
-_OFFER = re.compile(r"\s*(?:If you(?:'d| would)? (?:want|like)\b[^.!?]*?\bI (?:can|could)\b(?!'t|n't| ?not)"
-                    r"|Would you like\b|Let me know if you(?:'d| would)? (?:want|like)\b)",
-                    re.IGNORECASE)
-
-
-def _offer_dropped(lines: list[str]) -> list[str]:
-    """`lines` without a closing offer: the last line when it is one (a line of its own,
-    so "vs." inside it is no matter), an offer line ending ":" with the short list after
-    it, else the last line's last sentence when that is one. Never every line: an
-    answer that is all offer stays as it is."""
-    if len(lines) > 1 and _OFFER.match(lines[-1]) and len(lines[-1]) <= 300:
-        return lines[:-1]
-    # an offer that lists what it offers: "If you want, I can also give you:" and its
-    # items, the answer's last lines
-    for k in range(len(lines) - 2, 0, -1):
-        if lines[k].endswith(":") and _OFFER.match(lines[k]):
-            if sum(len(ln) for ln in lines[k:]) <= 400:
-                return lines[:k]
-            break
-    last = lines[-1]
-    for i in range(len(last) - 1, 0, -1):
-        if last[i - 1] in ".!?" and last[i] == " ":
-            if _OFFER.match(last[i:]) and not re.search(r"[.!?]\s+\S", last[i + 1:].rstrip(".!? ")):
-                return lines[:-1] + [last[:i]]
-            break
-    return lines
 
 
 def _spoken_answer(text: str, cap: int = ANSWER_MAX_CHARS) -> str:
     """A provider's Markdown answer as prose for the voice model (the note above)."""
     text = _UNTRUSTED.sub(" ", text or "")
-    text = re.sub(r"(?m)^\s*Source: Web Search\s*$", " ", text).replace("\n---\n", "\n")
+    text = re.sub(r"(?m)^\s*Source: Web Search\s*$", " ", text)
     text = _CITE.sub("", _LINK.sub(r"\1", text))
     # a list's items become sentences: a line each, and a stop after one that has none,
     # so the joined text does not run them together.
     text = _MARKUP.sub("", _LIST_ITEM.sub("\n", text))
-    lines = [" ".join(ln.split()) for ln in text.splitlines()]
-    lines = [ln for ln in lines if ln]
-    if not lines:
-        return ""
-    lines = _offer_dropped(lines)
-    text = " ".join(ln if ln[-1] in _ENDS else ln + "." for ln in lines)
+    lines = []
+    for ln in text.splitlines():
+        ln = " ".join(ln.split())
+        if not ln or _RULE.match(ln):
+            continue
+        if ln.startswith("|") and ln.endswith("|"):        # a table row: its cells, listed
+            cells = [c.strip() for c in ln.strip("|").split("|") if c.strip()]
+            if all(_TABLE_RULE.fullmatch(c) for c in cells):   # |---|:--:|
+                continue
+            ln = ", ".join(cells)
+        if ln:
+            lines.append(ln if ln[-1] in _ENDS else ln + ".")
+    text = " ".join(lines)
     if len(text) > cap:
         head = text[:cap]
         # the last sentence end within the cap: the stop's own position
@@ -355,10 +340,10 @@ def _site(citation) -> str:
 async def web_search(query: str, *, max_results: int = 4, timeout: float = 8.0) -> list[dict] | None:
     """Web search via the gateway's configured provider. Returns up to `max_results`
     {title, snippet, site} dicts (cleaned), or for a provider that answers (the note
-    above) one {answer, sources} dict: the answer as prose and up to three of its
-    sources' sites; [] if the search RAN but found nothing; or None if the search
-    itself FAILED (provider down / bot-blocked / timeout), so the caller can surface
-    'search unavailable' rather than a false 'no results'."""
+    above) one {answer, sources, note} dict: the answer as prose, up to three of its
+    sources' sites, and ANSWER_NOTE; [] if the search RAN but found nothing; or None if
+    the search itself FAILED (provider down / bot-blocked / timeout), so the caller can
+    surface 'search unavailable' rather than a false 'no results'."""
     query = (query or "").strip()
     if len(query) < 2:
         return []
@@ -375,17 +360,18 @@ async def web_search(query: str, *, max_results: int = 4, timeout: float = 8.0) 
             site = _site(url)
             if site and site not in sources:
                 sources.append(site)
-        return [{"answer": answer, "sources": sources[:3]}]
+        return [{"answer": answer, "sources": sources[:3], "note": ANSWER_NOTE}]
     out = []
     for r in (results or [])[:max_results]:
         if not isinstance(r, dict):
             continue
-        # snippet: DuckDuckGo's field; description: Exa's, Brave's and Perplexity's
-        # structured search.
+        # OpenClaw's normalizeWebSearchOutput gives every provider's rows as {title, url,
+        # snippet, siteName} (a provider's "description" is its snippet), each wrapped
+        # as external content.
         out.append({
             "title": _clean(r.get("title", ""))[:140],
-            "snippet": _clean(r.get("snippet") or r.get("description") or "")[:320],
-            "site": r.get("siteName", ""),
+            "snippet": _clean(r.get("snippet", ""))[:320],
+            "site": _clean(r.get("siteName", ""))[:80],
         })
     return out
 
