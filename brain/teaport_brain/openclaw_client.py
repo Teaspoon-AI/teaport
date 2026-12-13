@@ -159,6 +159,14 @@ async def invoke_tool(tool: str, args: dict, *, timeout: float = 2.0) -> dict | 
         return None
 
 
+# A provider plugin's answer when it has no API key (OpenClaw 2026.10.5's perplexity, exa,
+# brave, ... plugins): {"error": "missing_<provider>_api_key", "message": ...}, no "kind".
+# Only this error code counts, not any "error" string: invoke_ok serves every tool
+# (web_fetch, memory_search, browser, sessions_list), and a success of one of them may
+# carry an "error" field of its own.
+_MISSING_KEY = re.compile(r"missing_[a-z0-9_]+_api_key")
+
+
 async def invoke_ok(tool: str, args: dict, *, timeout: float = 2.0) -> tuple[bool, dict]:
     """invoke_tool + envelope unwrap, ALSO reporting whether the call succeeded.
     Returns (ok, details). ok=False means the call itself failed — transport error,
@@ -170,7 +178,7 @@ async def invoke_ok(tool: str, args: dict, *, timeout: float = 2.0) -> tuple[boo
     provider failure (bot-blocked, misconfigured) with ok true and details
     {"kind": "error", "provider": ..., "error": "provider_error", "message": ...}, and a
     provider plugin without its key with {"error": "missing_<provider>_api_key", ...}
-    (no kind). Either is a failure (#530): taken as details, it read as zero results, and
+    (no kind, _MISSING_KEY). Either is a failure (#530): taken as details, it read as zero results, and
     the voice said nothing was found instead of that search is unavailable. Only the
     provider and error code are logged; the message is the provider's text, external
     content."""
@@ -180,7 +188,7 @@ async def invoke_ok(tool: str, args: dict, *, timeout: float = 2.0) -> tuple[boo
     result = env.get("result") or {}
     details = result.get("details") or env.get("details") or {}
     if isinstance(details, dict) and (details.get("kind") == "error"
-                                      or isinstance(details.get("error"), str)):
+                                      or _MISSING_KEY.fullmatch(str(details.get("error", "")))):
         logger.debug("openclaw_client: '{}' failed in an ok envelope: provider={} error={}",
                      tool, details.get("provider"), details.get("error"))
         return False, {}

@@ -95,6 +95,35 @@ def test_a_missing_key_error_without_kind_is_a_failure():
         assert asyncio.run(oc.web_search("ford motor company founded")) is None
 
 
+def test_an_error_field_of_a_success_is_not_a_failure():
+    # Only kind "error" and the missing-key code count: another tool's success may
+    # carry an "error" field of its own (invoke_ok serves every tool).
+    with _Envelope(_ok({"running": False, "error": "no page open"})):
+        assert asyncio.run(oc.invoke_ok("browser", {"action": "status"})) == (
+            True, {"running": False, "error": "no page open"})
+
+
+def test_a_web_fetch_success_still_passes():
+    # The shape OpenClaw 2026.10.5's web_fetch gave for a page (fields abridged).
+    page = {"url": "https://example.com/", "finalUrl": "https://example.com/",
+            "contentType": "text/html", "status": 200, "title": "Example Domain",
+            "extractMode": "markdown", "extractor": "readability",
+            "text": "Example Domain. This domain is for use in examples.",
+            "externalContent": {"untrusted": True, "source": "web_fetch", "wrapped": True},
+            "truncated": False}
+    with _Envelope(_ok(page)):
+        assert asyncio.run(oc.web_fetch("https://example.com/")).startswith("Example Domain")
+
+
+def test_a_memory_search_success_still_passes():
+    # The shape OpenClaw 2026.10.5's memory_search gave (fields abridged).
+    found = {"results": [{"path": "memory/notes.md", "snippet": "Buy oat milk.",
+                          "score": 0.7, "source": "memory", "startLine": 1, "endLine": 2}],
+             "provider": "openai-compatible", "model": "baai/bge-m3", "citations": "auto"}
+    with _Envelope(_ok(found)):
+        assert asyncio.run(oc.invoke_details("memory_search", {"query": "milk"})) == found
+
+
 def test_details_without_kind_are_unchanged():
     with _Envelope(_ok({"sessions": [{"key": "a"}]})):
         assert asyncio.run(oc.invoke_ok("sessions_list", {})) == (True, {"sessions": [{"key": "a"}]})
