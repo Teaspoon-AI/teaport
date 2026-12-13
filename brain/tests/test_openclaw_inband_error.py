@@ -69,6 +69,28 @@ def test_the_voice_hears_search_is_unavailable_not_no_results():
     assert "results" not in p.result, p.result
 
 
+def test_the_log_gives_the_http_status_and_never_the_message():
+    # OpenClaw's message for a provider that failed with an HTTP status (WebSearchProvider
+    # Error.toResult): the status is logged, the provider's text is not.
+    from loguru import logger
+    lines = []
+    sink = logger.add(lambda m: lines.append(str(m)), level="DEBUG", format="{message}")
+    failed = dict(PROVIDER_ERROR, message='\n<<<EXTERNAL_UNTRUSTED_CONTENT id="0123abcd">>>\n'
+                  "Source: Web Search\n---\nprovider_error: Search failed (HTTP 403). Check "
+                  "this search provider's credentials SECRET-WORDS\n"
+                  '<<<END_EXTERNAL_UNTRUSTED_CONTENT id="0123abcd">>>')
+    try:
+        with _Envelope(_ok(failed)):
+            assert asyncio.run(oc.web_search("anything here")) is None
+        with _Envelope(_ok(PROVIDER_ERROR)):
+            asyncio.run(oc.web_search("anything here"))
+    finally:
+        logger.remove(sink)
+    said = [ln for ln in lines if "failed in an ok envelope" in ln]
+    assert len(said) == 2 and "http=403" in said[0] and "http=-" in said[1], said
+    assert not any("SECRET-WORDS" in ln or "credentials" in ln for ln in lines), lines
+
+
 def test_a_real_empty_search_is_still_no_results():
     with _Envelope(_ok({"results": []})):
         assert asyncio.run(oc.web_search("zzqx nothing matches")) == []

@@ -173,9 +173,10 @@ async def invoke_ok(tool: str, args: dict, *, timeout: float = 2.0) -> tuple[boo
     "error": "provider_error", "message": ...}. That is a failure too (#530): taken as
     details, it read as zero results, and the voice said nothing was found instead of
     that search is unavailable. The rule is the envelope's, for every tool; in 2026.10.5
-    only web_search uses it. Logged: the provider and, when the message gives one, the
-    HTTP status (it tells a bot-block from a missing key or a rate limit; the error code
-    is always "provider_error"), never the message, which can be the provider's own text."""
+    only web_search uses it. Logged: the provider and the HTTP status when the provider
+    failed with one (a 401/403 from a 429; "-" is a bot challenge, a missing key or a
+    misconfiguration alike, and the error code is always "provider_error"), never the
+    message, which can be the provider's own text."""
     env = await invoke_tool(tool, args, timeout=timeout)
     if not env or not env.get("ok"):
         return False, {}
