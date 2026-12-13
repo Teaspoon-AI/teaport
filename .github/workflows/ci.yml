@@ -207,6 +207,21 @@ jobs:
     # a few hundred rows -- to confirm it first). Job name is plain
     # `formal` (no matrix) so a future branch-protection rule can name it directly,
     # same as the `brain (<runner>)` note above.
+    #
+    # Skipped when these exact models have already passed. Every module EXTENDS only
+    # standard modules and none reads the brain's code, so a verdict is a function of
+    # brain/formal (the .tla, the .cfg, check.sh), the pinned jar and the JVM: the key
+    # below. A run that passes saves a marker under that key; a later run with the same
+    # key -- a rerun, a commit that does not touch brain/formal, a PR at a model main
+    # already passed (PRs read main's caches) -- finds it and reports success without
+    # running TLC, so the job still answers by name for branch protection. A failed or
+    # cancelled run saves nothing; an evicted marker (7 days unused) means one full run.
+    # The key (.github/scripts/formal-key.sh) also carries check.sh's arguments
+    # (FORMAL_CHECK_ARGS) and every TLC_* setting, so a stricter run (--full, a new
+    # limit) is not answered by an old default-run pass, and the runner image, so an
+    # image update (new bash, sed, coreutils under check.sh's verdict parsing) re-runs
+    # once. To force a run at an unchanged key: gh cache delete <key> (printed by the
+    # lookup step).
     runs-on: ubuntu-latest
     # The rows take ~20 min here; 40 leaves room for one hung row to reach check.sh's own
     # per-row limit (TLC_ROW_TIMEOUT, 600 s) and be reported by name before the job dies.
@@ -214,27 +229,76 @@ jobs:
     env:
       TLA_TAG: v1.7.4
       TLA_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+      FORMAL_CHECK_ARGS: "" # check.sh's arguments; set them here, not on the run line
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
+        id: java
         with:
           distribution: temurin
           java-version: "11" # TLC needs 11+; matches the desktop the suite was verified on
+      - name: Key the verdict on what it depends on
+        id: key
+        env:
+          JAVA_VERSION: ${{ steps.java.outputs.version }} # resolved, not the floating "11"
+        # Assigned first: inside the echo, a failing script would still write "key=".
+        run: |
+          key=$(.github/scripts/formal-key.sh)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Have these exact models already passed?
+        id: passed
+        uses: actions/cache/restore@v5
+        with:
+          path: .formal-passed
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
       - name: Cache tla2tools.jar
+        if: steps.passed.outputs.cache-hit != 'true'
         id: cache-tla
         uses: actions/cache@v5
         with:
           path: tla2tools.jar
           key: tla2tools-${{ env.TLA_TAG }}
       - name: Download tla2tools.jar (pinned)
-        if: steps.cache-tla.outputs.cache-hit != 'true'
+        if: steps.passed.outputs.cache-hit != 'true' && steps.cache-tla.outputs.cache-hit != 'true'
         run: |
           curl -fsSL --retry 3 --retry-connrefused -C - -o tla2tools.jar \
             "https://github.com/tlaplus/tlaplus/releases/download/${TLA_TAG}/tla2tools.jar"
       - name: Verify tla2tools.jar checksum
+        if: steps.passed.outputs.cache-hit != 'true'
         run: echo "${TLA_SHA256}  tla2tools.jar" | sha256sum -c
       - name: Model-check every row
-        run: TLA_TOOLS="$PWD/tla2tools.jar" brain/formal/check.sh
+        if: steps.passed.outputs.cache-hit != 'true'
+        env:
+          JAVA_VERSION: ${{ steps.java.outputs.version }}
+          KEY: ${{ steps.key.outputs.key }}
+        # The key again, as this step sees its environment: a setting that reached check.sh
+        # but not the lookup would record a pass under a key that does not describe it.
+        # check.sh takes its arguments from FORMAL_CHECK_ARGS only (unquoted on purpose:
+        # several words, or none) -- never type them on this line, the key cannot see it.
+        run: |
+          now=$(.github/scripts/formal-key.sh)
+          if [ "$now" != "$KEY" ]; then
+            echo "::error::the formal key changed after the lookup ($KEY -> $now): set TLC_* and FORMAL_CHECK_ARGS in the job's env"
+            exit 1
+          fi
+          # shellcheck disable=SC2086
+          TLA_TOOLS="$PWD/tla2tools.jar" brain/formal/check.sh $FORMAL_CHECK_ARGS
+      - name: Already passed at this key, not re-run
+        if: steps.passed.outputs.cache-hit == 'true'
+        run: |
+          echo "formal: skipped, these models passed before (${{ steps.passed.outputs.cache-matched-key }})"
+      # Reached only when every step above succeeded (an `if:` without a status
+      # function implies success()), so only a pass is ever recorded.
+      - name: Record the pass
+        if: steps.passed.outputs.cache-hit != 'true'
+        run: echo "passed ${{ github.sha }}" > .formal-passed
+      - name: Save the pass marker
+        if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: .formal-passed
+          key: ${{ steps.key.outputs.key }}
 
   installer:
     runs-on: ubuntu-latest
