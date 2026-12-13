@@ -92,6 +92,8 @@ def test_a_list_becomes_sentences():
     got = oc._spoken_answer("Two ways across:\n- **By ferry** from the quay[1]\n"
                             "- By bus, every half hour.[2]\n1. A third, on foot")
     assert got == "Two ways across: By ferry from the quay. By bus, every half hour. A third, on foot.", got
+    got = oc._spoken_answer("Pick one:\n- the early ferry, or\n- the late bus")
+    assert got == "Pick one: the early ferry, or the late bus.", got
 
 
 def test_nothing_is_cut_for_its_words():

@@ -315,7 +315,8 @@ def _spoken_answer(text: str, cap: int = ANSWER_MAX_CHARS) -> str:
                 continue
             ln = ", ".join(cells)
         if ln:
-            lines.append(ln if ln[-1] in _ENDS else ln + ".")
+            # an item that runs on into the next ("..., or") takes no stop
+            lines.append(ln if ln[-1] in _ENDS or re.search(r"\b(?:or|and)$", ln) else ln + ".")
     text = " ".join(lines)
     if len(text) > cap:
         head = text[:cap]
