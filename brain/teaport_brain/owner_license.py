@@ -47,8 +47,9 @@ TEXT = {
     "recorded": N_("Thank you. Your acceptance of the license is recorded."),
     "queued": N_("Thank you. Teaport records your acceptance with Teaspoon AI once it's online."),
     # The setup page, offline, on a box that has no copy of the license yet.
-    "later": N_("You'll read and accept the Teaport Engine License in Settings once Teaport "
-                "is online."),
+    # Setup finishes only once it is accepted (license_link.py), so the line says so.
+    "later": N_("To finish setting up Teaport, read and accept the Teaport Engine License in "
+                "Settings once Teaport is online."),
     # The acceptance on the box, its email masked (license_accept.mask), while it may still be
     # replaced: an agent could have accepted first (license_accept.py's module comment).
     "accepted_as": N_("The license is accepted as {email}."),

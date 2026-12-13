@@ -57,8 +57,10 @@
 #      AI once the box is online (license_accept.py's queue, sent as root), so it is taken
 #      as the form arrives, before the join; one the helper refuses brings the page back
 #      with the reason and no join. A box with no copy of the license to show (and no
-#      internet to fetch one) says the license comes in Settings once it is online, and
-#      joins without it. Only setup waits: the engine runs all the while.
+#      internet to fetch one) says setup finishes once the license is accepted in
+#      Settings, online, and joins without it: the join is how the box gets online to
+#      fetch it, and setup stays unfinished until then (license_link.py). Only setup
+#      waits: the engine runs all the while.
 #   5. ten minutes without success, or the unit stopped (a spoken "cancel", SIGTERM):
 #      the access point goes down, a half-done join is undone, and the connection the
 #      box had before is brought back up.
@@ -402,9 +404,10 @@ def render_eula(t: i18n.T, doc: dict | None, accepted: dict | None = None) -> st
     """The "Read the license" step (#465): the license's whole text (`doc`, {version,
     sha256, text}: as published, in English), the owner's email and the box to tick, all
     required, and the text's SHA-256, so the acceptance is of what was shown. With no `doc`
-    (no copy on the box, no internet), the line that it comes in Settings later. With
-    `accepted` ({email: masked}: an acceptance on the box that may still be replaced), whose
-    it is and "Not you?": the same fields, none required, to accept again in its place."""
+    (no copy on the box, no internet), the line that setup finishes once it is accepted
+    in Settings. With `accepted` ({email: masked}: an acceptance on the box that may still
+    be replaced), whose it is and "Not you?": the same fields, none required, to accept
+    again in its place."""
     def say(key, **fill):
         return html.escape(owner_license.say(t, owner_license.TEXT[key], **fill))
     if doc is None:
