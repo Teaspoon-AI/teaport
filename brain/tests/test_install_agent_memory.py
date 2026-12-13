@@ -444,5 +444,18 @@ def test_the_index_runs_with_no_terminal_and_a_failure_shows_why():
     assert 'openclaw_quiet "$log" timeout --kill-after=30 900 "$OPENCLAW" memory index --force' in text
 
 
+def test_what_openclaw_said_never_shows_a_key():
+    # Defensive: OpenClaw's debug output names no key today, but a later one may.
+    t = pathlib.Path(tempdir())
+    (t / "log").write_text("Reason: HTTP 401 for sk-or-v1-CANARY0123_ab-cd\n"
+                           'headers: {"authorization": "Bearer sk-CANARY-token", "x": 1}\n'
+                           "AUTHORIZATION: bearer CANARYTOKEN2 more\n")
+    script = "set -euo pipefail\n" + _fn("openclaw_said") + f'openclaw_said "{t}/log"\n'
+    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert p.returncode == 0 and "CANARY" not in p.stderr, p.stderr
+    assert "    Reason: HTTP 401 for sk-or-<hidden>" in p.stderr, p.stderr
+    assert '"Bearer <hidden>"' in p.stderr and "bearer <hidden> more" in p.stderr, p.stderr
+
+
 if __name__ == "__main__":
     appliance.run_tests([fn for name, fn in list(globals().items()) if name.startswith("test_")])

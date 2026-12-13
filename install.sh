@@ -2726,9 +2726,13 @@ openclaw_quiet() {
   OPENCLAW_DEBUG=1 "$@" </dev/null >"$log" 2>&1
 }
 
-# openclaw_said <log> — the end of a failed OpenClaw command's output, for the warning.
+# openclaw_said <log> — the end of a failed OpenClaw command's output, for the warning. Any
+# OpenRouter key and Bearer token in it are masked: 2026.10.5's debug output names neither
+# (a failed `memory index` with a canary key, 2026-12-13), but a later OpenClaw may.
 openclaw_said() {
-  tail -n 15 "$1" 2>/dev/null | sed 's/^/    /' >&2 || true
+  tail -n 15 "$1" 2>/dev/null \
+    | sed -E -e 's/sk-or-[A-Za-z0-9_-]+/sk-or-<hidden>/g' -e 's/([Bb][Ee][Aa][Rr][Ee][Rr]) [^ "]+/\1 <hidden>/g' \
+           -e 's/^/    /' >&2 || true
 }
 
 # openclaw_agent — the OpenClaw agent the box consults: OPENCLAW_AGENT_ID in brain.env, else
