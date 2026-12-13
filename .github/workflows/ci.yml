@@ -241,7 +241,10 @@ jobs:
         id: key
         env:
           JAVA_VERSION: ${{ steps.java.outputs.version }} # resolved, not the floating "11"
-        run: echo "key=$(.github/scripts/formal-key.sh)" >> "$GITHUB_OUTPUT"
+        # Assigned first: inside the echo, a failing script would still write "key=".
+        run: |
+          key=$(.github/scripts/formal-key.sh)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
       - name: Have these exact models already passed?
         id: passed
         uses: actions/cache/restore@v5

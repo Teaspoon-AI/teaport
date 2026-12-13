@@ -16,8 +16,11 @@ set -euo pipefail
   { env | grep '^TLC_' || true; } | sort  # none set today: no match is not an error
   # Path and the content on disk (what TLC reads; a rename changes the key, where
   # hashFiles hashes contents only) of every tracked file under brain/formal but the
-  # prose, which TLC never reads. -r: no file at all is an error, not an empty list.
-  git ls-files -z brain/formal ':(exclude)brain/formal/**.md' | xargs -0r sha256sum --
+  # prose, which TLC never reads. An empty list (run outside the checkout) is an error,
+  # not a key: grep -c counts the NUL-separated names, and fails at zero.
+  git ls-files -z brain/formal ':(exclude)brain/formal/**.md' | tr '\0' '\n' | grep -c . >/dev/null \
+    || { echo "formal-key.sh: no tracked files under brain/formal" >&2; exit 1; }
+  git ls-files -z brain/formal ':(exclude)brain/formal/**.md' | xargs -0 sha256sum --
 } > "${RUNNER_TEMP:-/tmp}/formal-key-inputs"
 head -n 5 "${RUNNER_TEMP:-/tmp}/formal-key-inputs" >&2
 sum=$(sha256sum < "${RUNNER_TEMP:-/tmp}/formal-key-inputs")
