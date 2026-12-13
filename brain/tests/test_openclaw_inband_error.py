@@ -88,11 +88,36 @@ def test_the_log_gives_the_http_status_and_never_the_message():
         logger.remove(sink)
     said = [ln for ln in lines if "failed in an ok envelope" in ln]
     assert len(said) == 2 and "http=403" in said[0] and "http=-" in said[1], said
+    assert all("provider=duckduckgo" in ln for ln in said), said
     assert not any("SECRET-WORDS" in ln or "credentials" in ln for ln in lines), lines
 
 
+def test_only_a_three_digit_ascii_status_is_logged():
+    # A provider's own text can reach the message (OpenClaw folds "<error>: <message>"):
+    # nothing of it is logged but an ASCII three-digit status.
+    from loguru import logger
+    lines = []
+    sink = logger.add(lambda m: lines.append(str(m)), level="DEBUG", format="{message}")
+    try:
+        for message in ("HTTP SECRET", "HTTP 4031 here", "(HTTP \u0664\u0660\u0663)"):
+            with _Envelope(_ok(dict(PROVIDER_ERROR, message=message))):
+                asyncio.run(oc.web_search("anything here"))
+    finally:
+        logger.remove(sink)
+    said = [ln for ln in lines if "failed in an ok envelope" in ln]
+    assert len(said) == 3 and all(ln.rstrip().endswith("http=-") for ln in said), said
+
+
+def test_an_answer_is_not_a_failure():
+    # OpenClaw 2026.10.5's answer shape (a provider that answers): kind "answer".
+    answer = {"kind": "answer", "provider": "perplexity", "content": "Quillbury.",
+              "citations": [{"url": "https://example.org/"}]}
+    with _Envelope(_ok(answer)):
+        assert asyncio.run(oc.invoke_ok("web_search", {"query": "x"})) == (True, answer)
+
+
 def test_a_real_empty_search_is_still_no_results():
-    with _Envelope(_ok({"results": []})):
+    with _Envelope(_ok({"kind": "results", "provider": "duckduckgo", "results": []})):
         assert asyncio.run(oc.web_search("zzqx nothing matches")) == []
         p = _Params({"query": "zzqx nothing matches"})
         asyncio.run(tools._web_search(p))
@@ -101,7 +126,7 @@ def test_a_real_empty_search_is_still_no_results():
 
 def test_results_pass_through():
     hit = {"title": "Ford Motor Company", "snippet": "Founded in 1903.", "siteName": "ford.com"}
-    with _Envelope(_ok({"results": [hit]})):
+    with _Envelope(_ok({"kind": "results", "provider": "duckduckgo", "results": [hit]})):
         assert asyncio.run(oc.web_search("ford")) == [
             {"title": "Ford Motor Company", "snippet": "Founded in 1903.", "site": "ford.com"}]
 

@@ -183,7 +183,7 @@ async def invoke_ok(tool: str, args: dict, *, timeout: float = 2.0) -> tuple[boo
     result = env.get("result") or {}
     details = result.get("details") or env.get("details") or {}
     if isinstance(details, dict) and details.get("kind") == "error":
-        status = re.search(r"\bHTTP (\d{3})\b", str(details.get("message", "")))
+        status = re.search(r"\bHTTP ([0-9]{3})\b", str(details.get("message", "")))
         logger.debug("openclaw_client: '{}' failed in an ok envelope: provider={} http={}",
                      tool, details.get("provider"), status.group(1) if status else "-")
         return False, {}
