@@ -296,7 +296,7 @@ _MARKUP = re.compile(r"\*\*|`|(?<!\w)\*(?=\S)|(?<=\S)\*(?!\w)")
 _LIST_ITEM = re.compile(r"(?m)^\s*(?:[-*+\u2022]|\d{1,2}[.)]|#{1,6})\s+")
 _RULE = re.compile(r"^[-_*=]{3,}$")                        # ---, ___, ***
 _TABLE_RULE = re.compile(r":?-+:?")                         # a separator row's cell: ---, :-:
-_ENDS = ".!?:;,\u3002\uff01\uff1f\uff1b\uff0c\uff1a"         # incl. 。！？；，：
+_ENDS = ".!?:;,\u2026\u3002\uff01\uff1f\uff1b\uff0c\uff1a"   # incl. …。！？；，：
 # A list item that runs on into the next takes no stop: "..., or" (and es/it: o, y, e).
 # After a comma only, and a one-letter conjunction in lower case: "Vitamin E" and
 # "vitamins A, C, E" end their items.
@@ -338,7 +338,11 @@ def _spoken_answer(text: str, cap: int = ANSWER_MAX_CHARS) -> str:
         bare = _BRACKET_ADDR.sub("", strip_urls_for_speech(ln))
         if bare != ln:                  # an address went: so do a label or dash it left
             bare = _DANGLING.sub("", bare.rstrip())
-            if _EMPTY_LABEL.match(bare.strip()):
+            label, colon, value = ln.partition(":")
+            # the address was the label's value ("Website: https://..."), not inside a
+            # lead-in ("The library (www.example.org) hours:")
+            if (_EMPTY_LABEL.match(bare.strip()) and colon and value.strip()
+                    and not strip_urls_for_speech(_BRACKET_ADDR.sub("", value)).strip()):
                 continue
         ln = " ".join(bare.split())
         if not ln or _RULE.match(ln):
@@ -377,7 +381,10 @@ def _site(citation) -> str:
     """A citation's site. OpenClaw 2026.10.5 gives {"url": ...}; a plain URL (a gateway
     that passes the plugin's own payload on) is read too."""
     url = citation.get("url") if isinstance(citation, dict) else citation
-    host = urllib.parse.urlsplit(url).hostname if isinstance(url, str) else None
+    try:
+        host = urllib.parse.urlsplit(url).hostname if isinstance(url, str) else None
+    except ValueError:                  # "http://[::1": no site
+        host = None
     return (host or "").removeprefix("www.")
 
 

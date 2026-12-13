@@ -87,7 +87,8 @@ def test_a_marker_out_of_range_names_no_source():
 
 def test_plain_url_citations_are_read_too():
     a = _answer("Quillbury.")
-    a["citations"] = ["https://www.example.org/x", {"url": "https://news.example.com/y"}, 7, None]
+    a["citations"] = ["https://www.example.org/x", {"url": "https://news.example.com/y"}, 7, None,
+                      "http://[::1"]
     with _Details(a):
         got = asyncio.run(oc.web_search("capital of the made-up land"))
     assert got[0]["sources"] == ["example.org", "news.example.com"], got
@@ -122,6 +123,11 @@ def test_a_list_becomes_sentences():
     assert got == "Rich in vitamins A, C, E. Types A, B, O. Low in salt.", got
     got = oc._spoken_answer("- il treno, ed\n- il bus, oppure\n- a piedi")
     assert got == "il treno, ed il bus, oppure a piedi.", got
+    # without a comma, a last word "or" / "e" ends its item
+    got = oc._spoken_answer("- Trade or\n- Lago di Como e\n- Fine")
+    assert got == "Trade or. Lago di Como e. Fine.", got
+    got = oc._spoken_answer("- It may rain\u2026\n- or not")
+    assert got == "It may rain\u2026 or not.", got
     got = oc._spoken_answer("\u5f00\u653e\u65f6\u95f4\uff1a\n- \u5468\u4e00 9\u70b9")
     assert got == "\u5f00\u653e\u65f6\u95f4\uff1a \u5468\u4e00 9\u70b9.", got
 
@@ -160,6 +166,9 @@ def test_web_addresses_are_not_spoken():
     got = oc._spoken_answer("Phone: 555-0100\nWebsite: https://larkfield.example.org\n"
                             "**Larkfield Hall** \u2014 https://hall.example.org\nHours:\n- 9 to 5")
     assert got == "Phone: 555-0100. Larkfield Hall. Hours: 9 to 5.", got
+    # an address inside a lead-in: the lead-in stays
+    got = oc._spoken_answer("Larkfield Library (www.larkfield.example.org) hours:\n- Mon: 9-5")
+    assert got == "Larkfield Library hours: Mon: 9-5.", got
 
 
 def test_headings_links_tables_and_rules_are_plain_text():
@@ -223,6 +232,12 @@ def test_short_whole_lines_give_way_to_a_sentence_end():
     text = "Intro.\n" + "This long paragraph goes on and on about many things. " * 40
     got = oc._spoken_answer(text)
     assert got.endswith("many things. ...") and len(got) > oc.ANSWER_MAX_CHARS // 2, got[-30:]
+
+
+def test_many_short_lines_stay_within_the_cap():
+    # Each joining space counts: 120 short items come to more than the cap.
+    got = oc._spoken_answer("\n".join("- Item abc" for _ in range(120)))
+    assert len(got) <= oc.ANSWER_MAX_CHARS and got.endswith("Item abc. ..."), (len(got), got[-20:])
 
 
 def test_a_line_one_over_the_room_is_not_kept():
