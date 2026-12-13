@@ -76,6 +76,15 @@ def test_the_sources_are_the_cited_ones_first():
     assert got[0]["sources"] == ["three.example", "one.example", "two.example"], got
 
 
+def test_a_marker_out_of_range_names_no_source():
+    # [0] and [9] name no citation: [0] is not the last one.
+    a = _answer("Quillbury[0] is on the river[1][9].",
+                ["https://one.example/", "https://two.example/", "https://three.example/"])
+    with _Details(a):
+        got = asyncio.run(oc.web_search("capital of Norvale"))
+    assert got[0]["sources"] == ["one.example", "two.example", "three.example"], got
+
+
 def test_plain_url_citations_are_read_too():
     a = _answer("Quillbury.")
     a["citations"] = ["https://www.example.org/x", {"url": "https://news.example.com/y"}, 7, None]
@@ -109,6 +118,10 @@ def test_a_list_becomes_sentences():
     assert got == "Si va: col traghetto delle 9, e col bus.", got
     got = oc._spoken_answer("- Vitamin C\n- Vitamin E\n- Type O")
     assert got == "Vitamin C. Vitamin E. Type O.", got
+    got = oc._spoken_answer("- Rich in vitamins A, C, E\n- Types A, B, O\n- Low in salt")
+    assert got == "Rich in vitamins A, C, E. Types A, B, O. Low in salt.", got
+    got = oc._spoken_answer("- il treno, ed\n- il bus, oppure\n- a piedi")
+    assert got == "il treno, ed il bus, oppure a piedi.", got
     got = oc._spoken_answer("\u5f00\u653e\u65f6\u95f4\uff1a\n- \u5468\u4e00 9\u70b9")
     assert got == "\u5f00\u653e\u65f6\u95f4\uff1a \u5468\u4e00 9\u70b9.", got
 
@@ -148,7 +161,7 @@ def test_web_addresses_are_not_spoken():
 def test_headings_links_tables_and_rules_are_plain_text():
     got = oc._spoken_answer("## Opening times\nSee [the town page](https://example.org/h) "
                             "or [Larkfield](https://example.org/wiki/Larkfield_(village)).\n\n"
-                            "| Day | Open |\n|---|:--:|\n| Mon | 9-5 |\n___\nEnd")
+                            "| Day | Open |\n|---|:--:|\n| Mon | 9-5 |\n___\n===\nEnd")
     assert got == ("Opening times. See the town page or Larkfield. Day, Open. Mon, 9-5. End."), got
 
 
@@ -188,6 +201,24 @@ def test_a_stop_too_early_is_not_where_it_is_cut():
     got = oc._spoken_answer(text)
     assert len(got) > oc.ANSWER_MAX_CHARS // 2 and got.endswith("word ..."), got[-20:]
     assert len(got) <= oc.ANSWER_MAX_CHARS
+
+
+def test_short_whole_lines_give_way_to_a_sentence_end():
+    # Whole lines that fit come to under a third of the cap: cut at a sentence end in the
+    # long line after them instead, not after a few words.
+    text = "Intro.\n" + "This long paragraph goes on and on about many things. " * 40
+    got = oc._spoken_answer(text)
+    assert got.endswith("many things. ...") and len(got) > oc.ANSWER_MAX_CHARS // 2, got[-30:]
+
+
+def test_a_line_one_over_the_room_is_not_kept():
+    # The second line would fit but for the space that joins it: it is not kept, and the
+    # answer stays within the cap.
+    room = oc.ANSWER_MAX_CHARS - len(" ...")
+    first = "a" * 399 + "."
+    second = "b" * (room - len(first) - 1) + "."        # one over, with the joining space
+    got = oc._spoken_answer(first + "\n" + second + "\n" + "c" * 50)
+    assert got == first + " ...", (len(got), got[-10:])
 
 
 def test_a_long_answer_with_no_stop_is_cut_at_a_word():

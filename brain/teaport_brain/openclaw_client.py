@@ -297,8 +297,9 @@ _RULE = re.compile(r"^[-_*=]{3,}$")                        # ---, ___, ***
 _TABLE_RULE = re.compile(r":?-+:?")                         # a separator row's cell: ---, :-:
 _ENDS = ".!?:;,\u3002\uff01\uff1f\uff1b\uff0c\uff1a"         # incl. 。！？；，：
 # A list item that runs on into the next takes no stop: "..., or" (and es/it: o, y, e).
-# After a comma only: "Vitamin E" and "Type O" end their items.
-_RUNS_ON = re.compile(r",\s*(?:or|and|o|u|y|e|ed|oppure)$", re.IGNORECASE)
+# After a comma only, and a one-letter conjunction in lower case: "Vitamin E" and
+# "vitamins A, C, E" end their items.
+_RUNS_ON = re.compile(r",\s*(?:(?i:or|and|ed|oppure)|o|u|y|e)$")
 # Where a sentence ends: a stop and a space, or a Chinese stop. Not one that looks like
 # an abbreviation's ("U.S.", "vs.", "Dec. 3"): there the text would read whole. A guess
 # (a list cannot hold every language's), so a cut prefers a line's end, and is marked.
