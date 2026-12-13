@@ -3382,6 +3382,7 @@ CADDY_LEAVES="${CADDY_PKI%/pki/authorities/local}/certificates/local"
 # The local CA's certificate lifetimes (write_caddyfile says why they are long).
 LEAF_LIFETIME=365d INTERMEDIATE_LIFETIME=1095d
 CADDYFILE=/etc/caddy/Caddyfile   # ours (write_caddyfile); resolve_frontdoor reads it back
+HOSTS_FILE=/etc/hosts            # its 127.0.1.1 line names the box (set_box_hostname)
 # The operator's own certificate for the front door (#249), in place of 'tls internal'.
 # Unset on a re-run, the one the Caddyfile already serves stays (resolve_frontdoor); set
 # but empty, the front door goes back to the box's own.
@@ -3954,6 +3955,39 @@ set_avahi_hostname() {
   fi
 }
 
+# set_box_hostname <name> — the machine's own host name, to the name avahi publishes (#507).
+# The factory image ships localhost.localdomain, and a box whose own name is not the one its
+# pages, QR codes and certificate use was the bench's dead end at the setup flow's account
+# step: teaport-<id>.local unresolved until the name was set by hand. Only a name nobody
+# chose is replaced (empty, localhost[.*]) or one of ours (teaport, teaport-<4 hex>): a
+# machine its operator named keeps that name, and its front door is published by avahi
+# all the same. /etc/hosts gets its 127.0.1.1 line first, so nothing (sudo among them)
+# meets a host name that does not resolve. A hostnamectl that fails is a warning.
+set_box_hostname() {
+  local name="$1" cur
+  cur="$(hostnamectl --static 2>/dev/null || cat /etc/hostname 2>/dev/null || true)"
+  case "$cur" in
+    ''|localhost|localhost.*|teaport|teaport-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+    "$name")
+      # Already the box's name, and its 127.0.1.1 line names it: nothing to do, and an
+      # operator's aliases on that line stay.
+      if grep -qE "^127\.0\.1\.1[[:space:]](.*[[:space:]])?$name([[:space:]]|\$)" "$HOSTS_FILE"; then return 0; fi ;;
+    *) log "host name: $cur is left as it is (the front door is still $name.local over mDNS)"; return 0 ;;
+  esac
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '  [dry-run] set host name %s (was %s) and its 127.0.1.1 line in %s\n' "$name" "${cur:-unset}" "$HOSTS_FILE"; return
+  fi
+  if grep -qE '^127\.0\.1\.1[[:space:]]' "$HOSTS_FILE"; then
+    SUDO sed -i -E "s|^127\.0\.1\.1[[:space:]].*|127.0.1.1\t$name|" "$HOSTS_FILE"
+  else
+    printf '127.0.1.1\t%s\n' "$name" | SUDO tee -a "$HOSTS_FILE" >/dev/null
+  fi
+  if [ "$cur" != "$name" ]; then
+    SUDO hostnamectl set-hostname "$name" || { warn "could not set the host name to $name — the front door is still $name.local over mDNS"; return 0; }
+    log "host name: $name (was ${cur:-unset})"
+  fi
+}
+
 # TTS pacing (#83): what the appliance runs. Synthesis keeps a lead over playout instead of
 # running ahead of it (lead), and the next clause synthesizes eagerly only while the queued
 # audio is shorter than it takes to make (low_lead). A barge-in then throws away 3-5 s of
@@ -4151,7 +4185,7 @@ phase_frontdoor() {
   # does not start): any other name is the operator's DNS to resolve.
   case "$FRONTDOOR_HOST" in
     .local|*.*.local|*..*) warn "$FRONTDOOR_HOST is not a name mDNS can publish — make your DNS resolve it to this box" ;;
-    *.local) set_avahi_hostname "${FRONTDOOR_HOST%.local}" ;;
+    *.local) set_avahi_hostname "${FRONTDOOR_HOST%.local}"; set_box_hostname "${FRONTDOOR_HOST%.local}" ;;
     *) log "front door name $FRONTDOOR_HOST is not .local: your DNS must resolve it to this box" ;;
   esac
   SUDO systemctl enable --now avahi-daemon caddy.service
