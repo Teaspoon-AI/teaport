@@ -937,8 +937,8 @@ msgstr "Bedankt. Je akkoord met de licentie is vastgelegd."
 msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
 msgstr "Bedankt. Teaport legt je akkoord bij Teaspoon AI vast zodra Teaport online is."
 
-msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
-msgstr "Je leest en accepteert de Teaport Engine License in Instellingen zodra Teaport online is."
+msgid "To finish setting up Teaport, read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "Om het instellen van Teaport af te ronden, lees en accepteer je de Teaport Engine License in Instellingen zodra Teaport online is."
 
 msgid "Tick the box to accept the license."
 msgstr "Vink het vakje aan om de licentie te accepteren."

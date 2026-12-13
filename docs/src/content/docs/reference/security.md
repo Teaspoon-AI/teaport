@@ -103,7 +103,7 @@ only while a USB keyboard is attached, and only when the factory seal left a cop
 device's factory state, readable by `root` alone. The reset erases the owner's login and
 data, puts back that copy, and makes new tokens, which also ends every settings session.
 
-<!-- source: brain/teaport_brain/factory_reset.py:279-305#45083226; brain/teaport_brain/factory_reset.py:368-381#b7cff85e; brain/teaport_brain/factory_reset.py:663-684#45a651be; packaging/deb/teaport-factory-reset.service:10-26#7d1bc644 -->
+<!-- source: brain/teaport_brain/factory_reset.py:279-305#45083226; brain/teaport_brain/factory_reset.py:368-381#b7cff85e; brain/teaport_brain/factory_reset.py:663-684#45a651be; packaging/deb/teaport-factory-reset.service:16-32#e07c444b -->
 
 The helper finishes what it starts. It blocks every signal it can, and it runs a
 create or a change in a process of its own session, apart from the one that `sudo` started. `sudo`
@@ -140,7 +140,7 @@ origin is accepted. One whose origin is `null`, which some captive browsers send
 does a sandboxed frame on any site, is accepted only when the browser also says the post
 comes from the page itself.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:771-786#362b2378; brain/teaport_brain/wifi_setup.py:860-868#b08542fe -->
+<!-- source: brain/teaport_brain/wifi_setup.py:774-789#362b2378; brain/teaport_brain/wifi_setup.py:863-871#b08542fe -->
 
 The setup page answers only devices on the setup network itself, whose addresses are in
 its subnet (`10.42.0.0/24`). Listening on the setup address alone isn't enough: a device
@@ -150,7 +150,7 @@ mode. The page drops any connection from outside the subnet before it reads anyt
 The rule that sends port 80 to the page doesn't name the setup network's interface,
 because the code picks the Wi-Fi device when setup runs.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:611-630#30298a1c -->
+<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:614-633#30298a1c -->
 
 Teaspoon AI's provisioning, which runs outside this repository when it prepares a
 Teaspoon AI device for shipping, writes the marker, refuses a device that already has a
@@ -245,7 +245,7 @@ Anyone who can reach the setup page or the settings can create the login first, 
 - The setup page is plain HTTP over the setup network's WPA2 password. Someone who knows
   that password and recorded the phone joining the network can read what the phone
   sends, including the login password.
-<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:771-786#362b2378 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:774-789#362b2378 -->
 
 The setup page makes the step required, so on a device set up through that page the
 window ends at setup. The exception is a create that fails because of the device, not

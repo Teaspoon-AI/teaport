@@ -7,7 +7,7 @@ A factory reset erases everything on the device and puts it back the way it came
 
 The device has no reset button. Its factory reset is at the device itself: you need a USB keyboard and a display, and you start it while the device starts. Nobody can start it from the network, from the settings, or by talking to the device.
 
-<!-- source: brain/teaport_brain/factory_reset.py:663-684#45a651be; packaging/deb/teaport-factory-reset.service:10-26#7d1bc644 -->
+<!-- source: brain/teaport_brain/factory_reset.py:663-684#45a651be; packaging/deb/teaport-factory-reset.service:16-32#e07c444b -->
 
 Only a Teaspoon AI device offers the reset. A device you installed yourself doesn't: to start again on it, install teaport again.
 

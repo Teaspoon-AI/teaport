@@ -7,13 +7,19 @@
 #
 # Enabled by the package itself (its multi-user.target.wants link), and no EnvironmentFile=,
 # ever (test_factory_reset.py checks).
+#
+# Before ssh.service, never ssh.socket: a socket starts before basic.target, and this unit
+# comes after NetworkManager.service, which comes after basic.target -- an ordering cycle
+# systemd breaks by dropping sockets.target's start, so the rc11 bench box came up with no
+# SSH at all (2026-12-13). With the socket listening, a connection made during a reset
+# starts ssh.service, which waits for this unit to finish: no remote login meanwhile.
 [Unit]
 Description=teaport factory reset at the console
 After=local-fs.target systemd-udev-trigger.service NetworkManager.service
 Before=systemd-user-sessions.service getty@tty1.service teaport-brain.service
 Before=teaport-engine.service teaport-local-audio.service teaport-sip.service
 Before=teaport-discord-bridge.service teaport-wifi-setup.service caddy.service
-Before=teaport-oled-avatar.service cron.service atd.service ssh.service ssh.socket
+Before=teaport-oled-avatar.service cron.service atd.service ssh.service
 
 [Service]
 Type=oneshot
