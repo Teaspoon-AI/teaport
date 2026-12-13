@@ -26,6 +26,7 @@ import re
 import shutil
 import signal
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass
@@ -276,25 +277,88 @@ def _clean(text: str) -> str:
     return " ".join(text.split()).strip()
 
 
+# A search provider that answers rather than lists (OpenClaw's perplexity plugin on an
+# OpenRouter key, #533) gives details {"content": <answer>, "citations": [<url>, ...]}:
+# Markdown, with [n] citation markers, sometimes a list, sometimes an offer at the end
+# ("If you want, I can also give you the hour-by-hour forecast."), 100-1600 characters
+# measured on the bench box. The voice model is to say it in a sentence or two, so it
+# gets the answer as prose: no markup or markers, no offer the agent could not keep,
+# cut at a sentence end.
+ANSWER_MAX_CHARS = 900
+_CITE = re.compile(r"\s*\[\d+\](?:\s*\[\d+\])*")
+_MARKUP = re.compile(r"\*\*|__|`|(?<!\w)\*(?=\S)|(?<=\S)\*(?!\w)")
+_LIST_ITEM = re.compile(r"(?m)^\s*(?:[-*\u2022]|\d+[.)])\s+")
+# The last sentence, when it offers more: "If you want, I can ...", "Would you like ...",
+# "Let me know if ...", "I can also ...". Not any sentence that starts "If you want": "If
+# you want a single figure, the closing price is the one to use." answers. From the offer
+# to the end, when that is short: an abbreviation's stop ("vs.") is not its end.
+_OFFER = re.compile(r"(?:^|(?<=[.!?]))\s*(?:If you(?:'d| would)? (?:want|like)\b[^.!?]*?"
+                    r"\bI (?:can|could)\b|Would you like\b|Let me know if\b|I can also\b)"
+                    r"[^\n]{0,240}$", re.IGNORECASE)  # to the end ("vs." and "e.g." have stops)
+
+
+def _spoken_answer(text: str, cap: int = ANSWER_MAX_CHARS) -> str:
+    """A provider's Markdown answer as prose for the voice model (the note above)."""
+    text = _UNTRUSTED.sub(" ", text or "")
+    text = re.sub(r"(?m)^\s*Source:.*$", " ", text).replace("---", " ")
+    text = _CITE.sub("", text)
+    # a list's items become sentences: a break before each, and a stop after one
+    # that has none, so the joined text does not run them together.
+    text = _LIST_ITEM.sub("\n", text)
+    text = _MARKUP.sub("", text)
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    text = " ".join(ln if ln[-1] in ".!?:;," else ln + "." for ln in lines)
+    text = " ".join(text.split())
+    while True:
+        cut = _OFFER.sub("", text).strip()
+        if cut == text:
+            break
+        text = cut
+    if len(text) > cap:
+        head = text[:cap]
+        end = max(head.rfind(". "), head.rfind("! "), head.rfind("? "))
+        text = head[:end + 1] if end > cap // 3 else head.rsplit(" ", 1)[0] + " ..."
+    return text
+
+
+def _site(url) -> str:
+    host = urllib.parse.urlsplit(url).hostname if isinstance(url, str) else None
+    return (host or "").removeprefix("www.")
+
+
 async def web_search(query: str, *, max_results: int = 4, timeout: float = 8.0) -> list[dict] | None:
     """Web search via the gateway's configured provider. Returns up to `max_results`
-    {title, snippet, site} dicts (cleaned); [] if the search RAN but found nothing;
-    or None if the search itself FAILED (provider down / bot-blocked / timeout), so
-    the caller can surface 'search unavailable' rather than a false 'no results'."""
+    {title, snippet, site} dicts (cleaned), or for a provider that answers (the note
+    above) one {answer, sources} dict: the answer as prose and up to three of its
+    sources' sites; [] if the search RAN but found nothing; or None if the search
+    itself FAILED (provider down / bot-blocked / timeout), so the caller can surface
+    'search unavailable' rather than a false 'no results'."""
     query = (query or "").strip()
     if len(query) < 2:
         return []
     ok, details = await invoke_ok("web_search", {"query": query}, timeout=timeout)
     if not ok:
         return None
-    results = details.get("results") or []
+    results = details.get("results")
+    if not results and isinstance(details.get("content"), str):
+        answer = _spoken_answer(details["content"])
+        if not answer:
+            return []
+        sources = []
+        for url in details.get("citations") or []:
+            site = _site(url)
+            if site and site not in sources:
+                sources.append(site)
+        return [{"answer": answer, "sources": sources[:3]}]
     out = []
-    for r in results[:max_results]:
+    for r in (results or [])[:max_results]:
         if not isinstance(r, dict):
             continue
+        # snippet: DuckDuckGo's field; description: Exa's, Brave's and Perplexity's
+        # structured search.
         out.append({
             "title": _clean(r.get("title", ""))[:140],
-            "snippet": _clean(r.get("snippet", ""))[:320],
+            "snippet": _clean(r.get("snippet") or r.get("description") or "")[:320],
             "site": r.get("siteName", ""),
         })
     return out
