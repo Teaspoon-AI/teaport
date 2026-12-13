@@ -937,8 +937,8 @@ msgstr "谢谢。你对许可协议的接受已记录。"
 msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
 msgstr "谢谢。Teaport 联网后会将你的接受记录到 Teaspoon AI。"
 
-msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
-msgstr "Teaport 联网后，你可以在设置中阅读并接受 Teaport Engine License。"
+msgid "To finish setting up Teaport, read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "要完成 Teaport 的设置，请在 Teaport 联网后，在设置中阅读并接受 Teaport Engine License。"
 
 msgid "Tick the box to accept the license."
 msgstr "勾选方框以接受许可协议。"

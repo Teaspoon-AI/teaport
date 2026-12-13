@@ -108,7 +108,7 @@ To accept the license in the settings, follow these steps:
 2. In the **Read the license** card, read the license, type your email address, choose **Personal use** or **A business**, and select the checkbox that says you have read the engine license and accept it.
 3. Tap **I accept**. The card says that your acceptance is recorded.
 
-<!-- source: brain/teaport_brain/owner_license.py:33-66#49cf351f; brain/teaport_brain/license_accept.py:10-30#c8bf822f -->
+<!-- source: brain/teaport_brain/owner_license.py:33-67#48c6fb20; brain/teaport_brain/license_accept.py:10-30#c8bf822f -->
 
 Until setup finishes, the card shows whose acceptance is recorded, with part of the email address hidden. If it isn't yours and the device has no login yet, open **Not you?**, and accept the license with your own email address: tap **Accept again**. After the login exists, only the login can replace it, through `sudo`. See [If the license is accepted with someone else's email address](/guides/wifi-setup/#if-the-license-is-accepted-with-someone-elses-email-address).
 

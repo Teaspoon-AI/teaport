@@ -492,8 +492,14 @@ def test_the_package_ships_it_root_only_and_enabled_with_no_sudo_way_in():
     assert not re.search(r"^\s*(EnvironmentFile|User|Group)=", unit, re.M)
     before = " ".join(re.findall(r"^Before=(.*)$", unit, re.M)).split()
     for u in ("systemd-user-sessions.service", "getty@tty1.service", "cron.service",
-              "atd.service", "ssh.service", "ssh.socket", "teaport-brain.service"):
+              "atd.service", "ssh.service", "teaport-brain.service"):
         assert u in before, u
+    # No socket: sockets start before basic.target, and this unit is After= NetworkManager
+    # (after basic.target), so Before=ssh.socket was an ordering cycle that systemd broke by
+    # dropping sockets.target: no SSH after a reboot (the rc11 bench, 2026-12-13).
+    after = " ".join(re.findall(r"^After=(.*)$", unit, re.M)).split()
+    assert "NetworkManager.service" in after
+    assert not [u for u in before if u.endswith(".socket")], before
     assert "TTYPath=/dev/tty1" in unit
     for f in ("packaging/deb/sudoers-sync", "install.sh", "cli/teaport"):
         assert "factory_reset" not in (ROOT / f).read_text(), f
