@@ -13,11 +13,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from teaport_brain import openclaw_client as oc  # noqa: E402
 from teaport_brain import tools  # noqa: E402
 
-# The shape OpenClaw 2026.10.5's duckduckgo provider gave for a bot-blocked search.
+# The shape OpenClaw 2026.10.5's web_search gave for a bot-blocked DuckDuckGo search
+# (normalizeWebSearchOutput: the message wrapped as external content, a docs link).
 PROVIDER_ERROR = {"kind": "error", "provider": "duckduckgo", "error": "provider_error",
-                  "message": "provider_error: Search failed. Check this search "
-                             "provider's configuration and connection, or choose "
-                             "another provider."}
+                  "message": '\n<<<EXTERNAL_UNTRUSTED_CONTENT id="0123abcd">>>\nSource: Web '
+                             "Search\n---\nprovider_error: Search failed. Check this search "
+                             "provider's configuration and connection, or choose another "
+                             'provider.\n<<<END_EXTERNAL_UNTRUSTED_CONTENT id="0123abcd">>>',
+                  "docs": "https://docs.openclaw.ai/tools/web"}
 
 
 class _Envelope:
@@ -88,12 +91,15 @@ def test_any_tool_failing_in_an_ok_envelope_is_a_failure():
         assert asyncio.run(oc.web_fetch("https://example.com/")) is None
 
 
-def test_an_error_field_of_a_success_is_not_a_failure():
-    # Only kind "error" counts: another tool's answer may carry an "error" field of its
-    # own (memory_search's "memory search unavailable"), which stays as it was.
-    with _Envelope(_ok({"running": False, "error": "no page open"})):
-        assert asyncio.run(oc.invoke_ok("browser", {"action": "status"})) == (
-            True, {"running": False, "error": "no page open"})
+def test_an_error_field_without_kind_is_not_a_failure():
+    # Only kind "error" counts: memory_search's unavailable answer (OpenClaw 2026.10.5,
+    # memory-core tools.shared.ts) carries an "error" field but no kind, and reads as an
+    # empty recall, as it did before.
+    unavailable = {"results": [], "disabled": True, "unavailable": True,
+                   "error": "memory search unavailable"}
+    with _Envelope(_ok(unavailable)):
+        assert asyncio.run(oc.invoke_ok("memory_search", {"query": "milk"})) == (True, unavailable)
+        assert asyncio.run(oc.memory_search("where is the milk")) == []
 
 
 def test_a_web_fetch_success_still_passes():
