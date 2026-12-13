@@ -67,6 +67,15 @@ def test_an_answer_is_one_answer_with_its_sources_and_the_note():
                     "note": oc.ANSWER_NOTE}], got
 
 
+def test_the_sources_are_the_cited_ones_first():
+    a = _answer("Quillbury is the capital[3], on the river[1][3].",
+                ["https://one.example/", "https://two.example/", "https://three.example/",
+                 "https://four.example/"])
+    with _Details(a):
+        got = asyncio.run(oc.web_search("capital of Norvale"))
+    assert got[0]["sources"] == ["three.example", "one.example", "two.example"], got
+
+
 def test_plain_url_citations_are_read_too():
     a = _answer("Quillbury.")
     a["citations"] = ["https://www.example.org/x", {"url": "https://news.example.com/y"}, 7, None]
@@ -98,6 +107,8 @@ def test_a_list_becomes_sentences():
     assert got == "Puede ir: en el ferry temprano, o en el autobús.", got
     got = oc._spoken_answer("Si va:\n- col traghetto delle 9, e\n- col bus")
     assert got == "Si va: col traghetto delle 9, e col bus.", got
+    got = oc._spoken_answer("- Vitamin C\n- Vitamin E\n- Type O")
+    assert got == "Vitamin C. Vitamin E. Type O.", got
     got = oc._spoken_answer("\u5f00\u653e\u65f6\u95f4\uff1a\n- \u5468\u4e00 9\u70b9")
     assert got == "\u5f00\u653e\u65f6\u95f4\uff1a \u5468\u4e00 9\u70b9.", got
 
@@ -130,6 +141,8 @@ def test_web_addresses_are_not_spoken():
     # owed.clean_outcome's rule: an address read aloud is noise.
     got = oc._spoken_answer("Tickets are on https://tickets.example.org/larkfield today.")
     assert "http" not in got and "example.org" not in got and got.startswith("Tickets are on"), got
+    got = oc._spoken_answer("Tickets are sold at [tickets.example.org] from Monday.")
+    assert got == "Tickets are sold at from Monday.", got
 
 
 def test_headings_links_tables_and_rules_are_plain_text():
@@ -142,7 +155,16 @@ def test_headings_links_tables_and_rules_are_plain_text():
 def test_a_long_answer_is_cut_at_a_sentence_end():
     sentence = "This is one sentence of a long roundup about many things. "
     got = oc._spoken_answer(sentence * 30)
-    assert len(got) <= oc.ANSWER_MAX_CHARS and got.endswith("things."), got
+    assert len(got) <= oc.ANSWER_MAX_CHARS and got.endswith("things. ..."), got[-30:]
+
+
+def test_a_long_answer_is_cut_after_its_last_whole_line():
+    # A list item or a paragraph is a cut no guess makes: preferred to a stop inside one.
+    lines = ["Item number %d is about one thing, and a second, and a third." % i
+             for i in range(40)]
+    got = oc._spoken_answer("\n".join("- " + ln for ln in lines))
+    assert len(got) <= oc.ANSWER_MAX_CHARS and got.endswith("a third. ..."), got[-30:]
+    assert got.count("Item number") * len(lines[0]) > oc.ANSWER_MAX_CHARS * 0.8
 
 
 def test_an_abbreviation_is_not_where_it_is_cut():
@@ -150,10 +172,13 @@ def test_an_abbreviation_is_not_where_it_is_cut():
     filler = "Filler words go here for a while. " * 25
     for tail in ("Prices in the U.S. rose by four percent this year and more after that.",
                  "The town proper vs. the wider county differ by a lot in every count.",
-                 "The newest item is from Dec. 3 and covers the upgrade in full detail."):
+                 "The newest item is from Dec. 3 and covers the upgrade in full detail.",
+                 "It reopens on Sept. 14 with a new wing and a cafe on the top floor.",
+                 "El museo abre aprox. a las 10 y cierra a las 18 todos los martes."):
         got = oc._spoken_answer(filler + tail * 3)
-        assert got.endswith("for a while.") or got.endswith("after that.") or \
-            got.endswith("every count.") or got.endswith("full detail."), got[-60:]
+        assert got.endswith(". ..."), got[-60:]
+        for abbreviation in ("U.S. ...", "vs. ...", "Dec. ...", "Sept. ...", "aprox. ..."):
+            assert not got.endswith(abbreviation), got[-60:]
         assert len(got) <= oc.ANSWER_MAX_CHARS
 
 
@@ -178,8 +203,8 @@ def test_a_long_answer_with_no_stop_or_space_stays_within_the_cap():
 def test_a_long_mandarin_answer_is_cut_at_its_full_stop_within_the_cap():
     text = "库布兰是小镇的名字。" * 100
     got = oc._spoken_answer(text)
-    assert len(got) <= oc.ANSWER_MAX_CHARS and got.endswith("。"), got[-10:]
-    assert not got.endswith("。."), got[-10:]
+    assert len(got) <= oc.ANSWER_MAX_CHARS and got.endswith("。 ..."), got[-10:]
+    assert "。." not in got, got[-10:]
 
 
 def test_an_empty_answer_is_no_results():

@@ -3358,6 +3358,13 @@ def test_a_cut_failures_rest_survives_the_rooms_sleep():
     assert got.unheard == rec.unheard and got.heard_quote == CREDIT_CUT
 
 
+def test_clean_outcome_takes_a_link_whose_address_holds_parentheses():
+    # [text](url) with one level of parentheses in the address (an encyclopaedia's
+    # "_(village)" page) leaves the text, no stray ")".
+    got = clean_outcome("See [Larkfield](https://example.org/wiki/Larkfield_(village)) for more.")
+    assert got == "See Larkfield for more.", repr(got)
+
+
 def main():
     sync = [v for k, v in sorted(globals().items())
             if k.startswith("test_") and not asyncio.iscoroutinefunction(v)]

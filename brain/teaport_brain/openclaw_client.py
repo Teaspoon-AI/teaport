@@ -277,11 +277,11 @@ def _clean(text: str) -> str:
 # list or a table, 100-1600 characters measured on the bench box. The voice model is to
 # say it in a sentence or two, so it gets the answer as prose: links and web addresses
 # out as owed.clean_outcome takes them (its _MD_LINK, _BRACKET_ADDR and
-# tts_text.strip_urls_for_speech; not the rest of it, which drops a line that ends ":",
-# a list's lead-in here), markup, headings, citation markers and tables out, list items
-# as sentences, cut at a sentence end. Nothing is cut for its words: an
-# answer can end with an offer of more ("If you want, I can also give you the
-# hour-by-hour forecast."), and ANSWER_NOTE asks the voice model not to repeat it.
+# tts_text.strip_urls_for_speech, so an address with http or www; not the rest of it,
+# which drops a line that ends ":", a list's lead-in here), markup, headings, citation
+# markers and tables out, list items as sentences, and a long answer cut, marked " ...". Nothing is cut for its words: an
+# answer can end with an offer of more ("If you'd like, I can also list the late
+# openings."), and ANSWER_NOTE asks the voice model not to repeat it.
 # Telling an offer from an answer by its words lost answers (an offer and a warning on
 # one line).
 ANSWER_MAX_CHARS = 900
@@ -296,12 +296,16 @@ _LIST_ITEM = re.compile(r"(?m)^\s*(?:[-*+\u2022]|\d{1,2}[.)]|#{1,6})\s+")
 _RULE = re.compile(r"^[-_*=]{3,}$")                        # ---, ___, ***
 _TABLE_RULE = re.compile(r":?-+:?")                         # a separator row's cell: ---, :-:
 _ENDS = ".!?:;,\u3002\uff01\uff1f\uff1b\uff0c\uff1a"         # incl. 。！？；，：
-# A list item that runs on into the next takes no stop: "..., or" (and es/it: o, y, e)
-_RUNS_ON = re.compile(r"\b(?:or|and|o|u|y|e|ed|oppure)$", re.IGNORECASE)
-# Where a sentence ends: a stop and a space, or a Chinese stop. Not an abbreviation's
-# stop ("U.S.", "vs.", "Dec. 3", "St."): cut there, the text reads whole and is not.
+# A list item that runs on into the next takes no stop: "..., or" (and es/it: o, y, e).
+# After a comma only: "Vitamin E" and "Type O" end their items.
+_RUNS_ON = re.compile(r",\s*(?:or|and|o|u|y|e|ed|oppure)$", re.IGNORECASE)
+# Where a sentence ends: a stop and a space, or a Chinese stop. Not one that looks like
+# an abbreviation's ("U.S.", "vs.", "Dec. 3"): there the text would read whole. A guess
+# (a list cannot hold every language's), so a cut prefers a line's end, and is marked.
 _STOP = re.compile(r"(\S*)[.!?](?= )|[\u3002\uff01\uff1f]")
-_ABBREVIATIONS = {"vs", "etc", "approx", "incl", "no", "st", "mr", "mrs", "ms", "dr"}
+_ABBREVIATIONS = {"vs", "etc", "approx", "aprox", "incl", "no", "st", "mr", "mrs", "ms",
+                  "dr", "sept", "corp", "prof", "ca", "tel"}
+_CUT = " ..."
 
 
 def _sentence_end(head: str) -> int:
@@ -341,15 +345,25 @@ def _spoken_answer(text: str, cap: int = ANSWER_MAX_CHARS) -> str:
             # a stop after a line that has none, so the joined text does not run on
             lines.append(ln if ln[-1] in _ENDS or _RUNS_ON.search(ln) else ln + ".")
     text = " ".join(lines)
-    if len(text) > cap:
-        head = text[:cap]
-        end = _sentence_end(head)
-        if end > cap // 3:
-            text = head[:end + 1].rstrip()
-        else:
-            head = text[:cap - 4]
-            text = (head.rsplit(" ", 1)[0] if " " in head[cap // 2:] else head) + " ..."
-    return text
+    if len(text) <= cap:
+        return text
+    # Cut: after the last whole line (a list item, a paragraph) that fits, else at the
+    # last sentence end, else at a word; past the first third. Marked, so the voice
+    # model knows it has not got all of it.
+    room = cap - len(_CUT)
+    kept, size = [], 0
+    for ln in lines:
+        if size + len(ln) + (1 if kept else 0) > room:
+            break
+        kept.append(ln)
+        size += len(ln) + (1 if len(kept) > 1 else 0)
+    if size > cap // 3:
+        return " ".join(kept) + _CUT
+    head = text[:room]
+    end = _sentence_end(head)
+    if end > cap // 3:
+        return head[:end + 1].rstrip() + _CUT
+    return (head.rsplit(" ", 1)[0] if " " in head[cap // 2:] else head) + _CUT
 
 
 def _site(citation) -> str:
@@ -378,9 +392,15 @@ async def web_search(query: str, *, max_results: int = 4, timeout: float = 8.0) 
         answer = _spoken_answer(details["content"])
         if not answer:
             return []
+        # the citations the answer cites, in the order it first cites them, then the
+        # rest: a voice model that names a source names one the answer rests on
+        citations = details.get("citations") or []
+        order = [int(n) - 1 for n in re.findall(r"\[(\d{1,3})\]", details["content"])]
+        order = list(dict.fromkeys(i for i in order if 0 <= i < len(citations)))
+        order += [i for i in range(len(citations)) if i not in order]
         sources = []
-        for url in details.get("citations") or []:
-            site = _site(url)
+        for i in order:
+            site = _site(citations[i])
             if site and site not in sources:
                 sources.append(site)
         return [{"answer": answer, "sources": sources[:3], "note": ANSWER_NOTE}]
