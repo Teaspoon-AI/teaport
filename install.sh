@@ -2714,6 +2714,38 @@ JSON
 TEAPORT_DOCS_DIR=/usr/share/teaport/docs
 DOCS_WIKI_SYNC=/usr/lib/teaport/docs-wiki-sync
 
+# openclaw_quiet <log> <command...> — an OpenClaw command with no terminal: stdin from
+# /dev/null and all its output in <log>. Run from a terminal, OpenClaw's progress spinner
+# touches the tty; under timeout, which puts it in a process group of its own, that stops it
+# (SIGTTOU) for good, and timeout cannot end a stopped process: the rc11 bench sat 37 minutes
+# in `memory index` (#507 bench, 2026-12-13). OPENCLAW_DEBUG=1 makes a failure say why: without
+# it OpenClaw prints only "The CLI command failed". The caller shows <log> when it fails
+# (openclaw_said).
+openclaw_quiet() {
+  local log="$1"; shift
+  OPENCLAW_DEBUG=1 "$@" </dev/null >"$log" 2>&1
+}
+
+# openclaw_said <log> — the end of a failed OpenClaw command's output, for the warning. Any
+# OpenRouter key and Bearer token in it are masked: 2026.10.5's debug output names neither
+# (a failed `memory index` with a canary key, 2026-12-13), but a later OpenClaw may.
+openclaw_said() {
+  tail -n 15 "$1" 2>/dev/null \
+    | sed -E -e 's/sk-or-[A-Za-z0-9_-]+/sk-or-<hidden>/g' -e 's/([Bb][Ee][Aa][Rr][Ee][Rr]) [^ "]+/\1 <hidden>/g' \
+           -e 's/^/    /' >&2 || true
+}
+
+# openclaw_agent — the OpenClaw agent the box consults: OPENCLAW_AGENT_ID in brain.env, else
+# main, the brain's own rule (openclaw_client.cli_agent). OpenClaw 2026.10.5's memory-wiki
+# commands need one named when the config lists no agents (a config from before its agent
+# roster: "No default memory-wiki agent is configured"), and the vault is the global one
+# whichever is named (vault.scope "global", the plugin's default: ~/.openclaw/wiki/main).
+openclaw_agent() {
+  local id
+  id="$(env_value "$(read_env_file "$ETC/brain.env" --lenient)" OPENCLAW_AGENT_ID)"
+  printf '%s\n' "${id:-main}"
+}
+
 # add_docs_to_openclaw_wiki — enable the bundled memory-wiki plugin, create its vault when
 # there is none, and write the docs into it. Before the gateway (re)start that follows in
 # agent_openclaw, which loads the plugin. Enabling an enabled plugin and initialising an
@@ -2725,17 +2757,19 @@ add_docs_to_openclaw_wiki() {
     printf '  [dry-run] openclaw config patch: plugins.teaport-realtime config.docsInWiki=<whether the docs went in> (docs hint)\n'
     return 0
   fi
-  local ok=false
+  local ok=false log agent; log="$(mktemp)"; agent="$(openclaw_agent)"
   if [ ! -d "$TEAPORT_DOCS_DIR" ] || [ ! -x "$DOCS_WIKI_SYNC" ]; then
     warn "no teaport docs at $TEAPORT_DOCS_DIR (a brain package from before they shipped): the agent will not have them"
   # An owner who turned the wiki off keeps it off (unset reads as a failure: not false).
   elif [ "$("$OPENCLAW" config get plugins.entries.memory-wiki.enabled --json 2>/dev/null || true)" = false ]; then
     log "OpenClaw's memory wiki is turned off: the teaport docs were not added (openclaw plugins enable memory-wiki, then reinstall)"
-  elif ! "$OPENCLAW" plugins enable memory-wiki >/dev/null || ! "$OPENCLAW" wiki init >/dev/null; then
-    warn "could not set up OpenClaw's memory wiki: the teaport docs were not added"
+  elif ! openclaw_quiet "$log" "$OPENCLAW" plugins enable memory-wiki \
+       || ! openclaw_quiet "$log" "$OPENCLAW" wiki init --agent "$agent"; then
+    openclaw_said "$log"
+    warn "could not set up OpenClaw's memory wiki (OpenClaw said the above): the teaport docs were not added"
   else
     write_openclaw_cli_record
-    if OPENCLAW="$OPENCLAW" "$DOCS_WIKI_SYNC" --docs "$TEAPORT_DOCS_DIR"; then
+    if OPENCLAW="$OPENCLAW" OPENCLAW_AGENT_ID="$agent" "$DOCS_WIKI_SYNC" --docs "$TEAPORT_DOCS_DIR" </dev/null; then
       ok=true
     else
       warn "the teaport docs were not written into OpenClaw's memory wiki ($DOCS_WIKI_SYNC)"
@@ -2747,7 +2781,7 @@ add_docs_to_openclaw_wiki() {
   printf '{ "plugins": { "entries": { "teaport-realtime": { "config": { "docsInWiki": %s } } } } }\n' "$ok" > "$patch"
   "$OPENCLAW" config patch --file "$patch" >/dev/null \
     || warn "could not tell the teaport plugin whether the docs are in the wiki: its docs hint stays as it was"
-  rm -f "$patch"
+  rm -f "$patch" "$log"
 }
 
 # write_openclaw_cli_record — the openclaw this install used, for the package's postinst: it
@@ -2763,7 +2797,7 @@ write_openclaw_cli_record() {
   [ -n "$node" ] && [ "$(dirname "$node")" != "$dirs" ] && dirs="$dirs:$(dirname "$node")"
   dir="$(dirname "$OPENCLAW_CLI_RECORD")"
   { mkdir -p "$dir" && chmod 700 "$dir" && {
-      printf 'cli=%s\npath=%s\n' "$OPENCLAW" "$dirs"
+      printf 'cli=%s\npath=%s\nagent=%s\n' "$OPENCLAW" "$dirs" "$(openclaw_agent)"
       if [ -n "${OPENCLAW_STATE_DIR:-}" ]; then printf 'OPENCLAW_STATE_DIR=%s\n' "$OPENCLAW_STATE_DIR"; fi
       if [ -n "${OPENCLAW_CONFIG_PATH:-}" ]; then printf 'OPENCLAW_CONFIG_PATH=%s\n' "$OPENCLAW_CONFIG_PATH"; fi
     } > "$OPENCLAW_CLI_RECORD"; } \
@@ -2914,7 +2948,10 @@ openclaw_memory_embeddings() {
   else
     log "OpenClaw memory search embeds with $MEMORY_EMBED_MODEL via $pid; rebuilding its index"
   fi
-  if timeout 900 "$OPENCLAW" memory index --force >/dev/null; then
+  local log; log="$(mktemp)"
+  # --kill-after: a command that ignores the TERM is killed 30 s later.
+  if openclaw_quiet "$log" timeout --kill-after=30 900 "$OPENCLAW" memory index --force; then
+    rm -f "$log"
     # The record that this setting, and the key in it, are the installer's (not the key).
     if [ -n "$keyhash" ]; then
       ( umask 077; printf '%s\n' "$keyhash" > "$MEMORY_EMBED_RECORD" ) \
@@ -2924,6 +2961,7 @@ openclaw_memory_embeddings() {
     fi
     return 0
   fi
+  openclaw_said "$log"; rm -f "$log"
   rm -f "$MEMORY_EMBED_RECORD"
   # The embedding provider fails closed: left set, a key or account that cannot embed would
   # make every memory_search fail, not fall back. So it goes again, and memory search stays
@@ -2932,7 +2970,7 @@ openclaw_memory_embeddings() {
   printf '{ "memory": { "search": { "provider": null, "model": null, "remote": null } } }\n' > "$patch"
   "$OPENCLAW" config patch --file "$patch" >/dev/null || true
   rm -f "$patch"
-  warn "OpenClaw's memory index could not be built with $MEMORY_EMBED_MODEL (the reason is above): memory search stays keyword-only. Check the OpenRouter key and credit, then run the installer again"
+  warn "OpenClaw's memory index could not be built with $MEMORY_EMBED_MODEL (OpenClaw said the above): memory search stays keyword-only. Check the OpenRouter key and credit, then run the installer again"
 }
 
 # The published plugin, when there is no local source to pack.

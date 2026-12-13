@@ -56,7 +56,7 @@ def test_the_talk_patch_lets_the_teaport_plugin_add_its_docs_hint():
     assert entries["device-pair"]["enabled"] is True
 
 
-def _add_docs(enabled_get="", fail=(), docs=True, sync_rc=0):
+def _add_docs(enabled_get="", fail=(), docs=True, sync_rc=0, agent=None, said=""):
     """Run add_docs_to_openclaw_wiki against a stub openclaw and a stub docs-wiki-sync.
     Returns (rc, log, openclaw calls, sync calls, openclaw path, config patches, tmp dir)."""
     t = pathlib.Path(tempdir())
@@ -67,19 +67,25 @@ def _add_docs(enabled_get="", fail=(), docs=True, sync_rc=0):
     fails = " ".join(f'"{f}"' for f in fail)
     oc.write_text("#!/bin/bash\n"
                   f'echo "$*" >> "{calls}"\n'
-                  f'for f in {fails}; do [ "$1 $2" = "$f" ] && exit 1; done\n'
+                  f'[ -t 0 ] && echo "stdin is a terminal" >> "{calls}"\n'
+                  f'for f in {fails}; do [ "$1 $2" = "$f" ] && {{ echo {json.dumps(said)} >&2; exit 1; }}; done\n'
                   f'if [ "$1 $2" = "config get" ]; then [ -n {json.dumps(enabled_get)} ] && {{ printf %s {json.dumps(enabled_get)}; exit 0; }}; exit 1; fi\n'
                   f'if [ "$1 $2" = "config patch" ]; then cat "$4" >> "{patches}"; fi\n'
                   "exit 0\n")
     sync = t / "docs-wiki-sync"
-    sync.write_text(f'#!/bin/bash\necho "OPENCLAW=$OPENCLAW $*" >> "{synced}"\nexit {sync_rc}\n')
+    sync.write_text(f'#!/bin/bash\necho "OPENCLAW=$OPENCLAW AGENT=$OPENCLAW_AGENT_ID $*" >> "{synced}"\nexit {sync_rc}\n')
+    (t / "etc").mkdir()
+    if agent is not None:
+        (t / "etc/brain.env").write_text(f"OPENCLAW_AGENT_ID='{agent}'\n")
     for f in (oc, sync):
         f.chmod(0o755)
     script = ("set -euo pipefail\nDRY_RUN=0\n"
               + "".join(ln + "\n" for ln in INSTALL.read_text().splitlines()
                         if ln.startswith(("log() ", "warn() ")))
+              + 'read_env_file() { cat "$1" 2>/dev/null || true; }\n'
+              + _fn("env_value") + _fn("openclaw_quiet") + _fn("openclaw_said") + _fn("openclaw_agent")
               + _fn("add_docs_to_openclaw_wiki") + _fn("write_openclaw_cli_record")
-              + f'TEAPORT_DOCS_DIR="{t}/docs" DOCS_WIKI_SYNC="{sync}" OPENCLAW="{oc}" SECRETS="{t}/secrets"\n'
+              + f'TEAPORT_DOCS_DIR="{t}/docs" DOCS_WIKI_SYNC="{sync}" OPENCLAW="{oc}" SECRETS="{t}/secrets" ETC="{t}/etc"\n'
               + "".join(ln + "\n" for ln in INSTALL.read_text().splitlines() if ln.startswith("OPENCLAW_CLI_RECORD="))
                     .replace("$RUN_HOME", f"{t}/home")
               + "add_docs_to_openclaw_wiki\n")
@@ -96,8 +102,8 @@ def test_the_install_enables_the_wiki_and_writes_the_docs_into_it():
     assert rc == 0, log
     docs = str(pathlib.Path(oc).parent / "docs")
     assert calls[:3] == ["config get plugins.entries.memory-wiki.enabled --json",
-                         "plugins enable memory-wiki", "wiki init"], calls
-    assert synced == [f"OPENCLAW={oc} --docs {docs}"], synced   # install.sh's openclaw and docs
+                         "plugins enable memory-wiki", "wiki init --agent main"], calls
+    assert synced == [f"OPENCLAW={oc} AGENT=main --docs {docs}"], synced   # install.sh's openclaw, agent, docs
     assert hint == [True], hint   # the plugin's docs hint goes on
     assert not [f for f in t.iterdir() if f.name.startswith("tmp")], "the patch file was left behind"
     rc, log, calls, synced, *_ = _add_docs(enabled_get="true")
@@ -111,7 +117,7 @@ def test_the_openclaw_it_used_is_recorded_for_the_package_upgrades():
     # In ~/.config/teaport, where docs-wiki-sync reads it, whatever TEAPORT_SECRETS_DIR says.
     rec = (t / "home/.config/teaport/openclaw-cli").read_text().splitlines()
     assert not (t / "secrets/openclaw-cli").exists()
-    assert rec[0] == f"cli={oc}" and rec[1].startswith(f"path={t}"), rec
+    assert rec[0] == f"cli={oc}" and rec[1].startswith(f"path={t}") and rec[2] == "agent=main", rec
     assert "OPENCLAW_STATE_DIR=/srv/oc-state" in rec, rec
     assert oct((t / "home/.config/teaport").stat().st_mode & 0o777) == "0o700"
     assert 'OPENCLAW_CLI_RECORD="$RUN_HOME/.config/teaport/openclaw-cli"' in INSTALL.read_text()
@@ -176,6 +182,23 @@ def test_the_brain_package_ships_the_docs_and_the_script_install_sh_runs():
     postinst = (root / "packaging/deb/postinst").read_text()
     assert "/usr/lib/teaport/docs-wiki-sync --if-present" in postinst
     assert postinst.rstrip().endswith("exit 0")
+
+
+def test_the_wiki_is_set_up_for_the_brains_agent_with_no_terminal():
+    # OpenClaw 2026.10.5's memory-wiki will not pick a default agent from a config that
+    # lists none ("No default memory-wiki agent is configured"): init names the brain's
+    # (OPENCLAW_AGENT_ID, as systemd reads brain.env), and docs-wiki-sync gets it too.
+    rc, log, calls, synced, oc, hint, t = _add_docs(agent="helper")
+    assert rc == 0 and "wiki init --agent helper" in calls, (log, calls)
+    assert synced[0].startswith(f"OPENCLAW={oc} AGENT=helper "), synced
+    assert "agent=helper" in (t / "home/.config/teaport/openclaw-cli").read_text().splitlines()
+    assert "stdin is a terminal" not in calls   # never a tty (openclaw_quiet)
+
+
+def test_a_wiki_failure_shows_what_openclaw_said():
+    rc, log, *_ = _add_docs(fail=("wiki init",), said="Reason: No default memory-wiki agent is configured.")
+    assert rc == 0 and "    Reason: No default memory-wiki agent is configured." in log, log
+    assert "could not set up OpenClaw's memory wiki (OpenClaw said the above)" in log, log
 
 
 if __name__ == "__main__":

@@ -159,7 +159,8 @@ def _phase(current="", fail=(), providers='{"openrouter": {"baseUrl": "%s"}}' % 
     fails = " ".join(f'"{f}"' for f in fail)
     oc.write_text("#!/bin/bash\n"
                   f'echo "$*" >> "{calls}"\n'
-                  f'for f in {fails}; do [ "$1 $2" = "$f" ] && exit 1; done\n'
+                  f'[ -t 0 ] && echo "stdin is a terminal" >> "{calls}"\n'
+                  f'for f in {fails}; do [ "$1 $2" = "$f" ] && {{ echo "Reason: the embeddings provider said 402" >&2; exit 1; }}; done\n'
                   f'if [ "$*" = "config get memory.search --json" ]; then [ -n {json.dumps(current)} ] && {{ printf %s {json.dumps(current)}; exit 0; }}; exit 1; fi\n'
                   f'if [ "$*" = "config get models.providers --json" ]; then printf %s {json.dumps(providers)}; exit 0; fi\n'
                   + (f'if [ "$*" = "config file" ]; then echo "Config file:"; echo "{cfg}"; exit 0; fi\n' if config_file else "")
@@ -167,7 +168,7 @@ def _phase(current="", fail=(), providers='{"openrouter": {"baseUrl": "%s"}}' % 
                   "exit 0\n")
     oc.chmod(0o755)
     script = ("set -euo pipefail\nDRY_RUN=0\n" + _helpers() + _fn("write_memory_embed_patch")
-              + _fn("openclaw_memory_embeddings")
+              + _fn("openclaw_quiet") + _fn("openclaw_said") + _fn("openclaw_memory_embeddings")
               + f'OPENCLAW="{oc}" LLM_BASE_URL={OR_URL} SECRETS="{t}" RUN_HOME="{t}" MEMORY_EMBED_RECORD="{t}/openclaw-memory-embeddings"\n'
               + "openclaw_memory_embeddings\n")
     env = {k: v for k, v in os.environ.items() if k != "OPENCLAW_CONFIG_PATH"}
@@ -428,6 +429,32 @@ def test_user_manager_enables_linger_and_finds_the_manager():
     other = "root" if os.getuid() != 0 else "nobody"
     rc, log, sudo = _user_manager(other)
     assert rc == 0 and sudo == [f"loginctl enable-linger {other}"] and "XDG_RUNTIME_DIR=<unset>" in log, (sudo, log)
+
+
+def test_the_index_runs_with_no_terminal_and_a_failure_shows_why():
+    # Run from a terminal under timeout, OpenClaw's spinner got the index stopped (SIGTTOU)
+    # for good (the rc11 bench, 37 minutes): it never sees a terminal now, and a failure
+    # prints what OpenClaw said, its output being captured.
+    rc, log, calls, patches, _ = _phase()
+    assert rc == 0 and calls[-1] == "memory index --force" and "stdin is a terminal" not in calls, (log, calls)
+    rc, log, calls, patches, _ = _phase(fail=("memory index",))
+    assert rc == 0 and "    Reason: the embeddings provider said 402" in log, log
+    assert "(OpenClaw said the above)" in log, log
+    text = INSTALL.read_text()
+    assert 'openclaw_quiet "$log" timeout --kill-after=30 900 "$OPENCLAW" memory index --force' in text
+
+
+def test_what_openclaw_said_never_shows_a_key():
+    # Defensive: OpenClaw's debug output names no key today, but a later one may.
+    t = pathlib.Path(tempdir())
+    (t / "log").write_text("Reason: HTTP 401 for sk-or-v1-CANARY0123_ab-cd\n"
+                           'headers: {"authorization": "Bearer sk-CANARY-token", "x": 1}\n'
+                           "AUTHORIZATION: bearer CANARYTOKEN2 more\n")
+    script = "set -euo pipefail\n" + _fn("openclaw_said") + f'openclaw_said "{t}/log"\n'
+    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert p.returncode == 0 and "CANARY" not in p.stderr, p.stderr
+    assert "    Reason: HTTP 401 for sk-or-<hidden>" in p.stderr, p.stderr
+    assert '"Bearer <hidden>"' in p.stderr and "bearer <hidden> more" in p.stderr, p.stderr
 
 
 if __name__ == "__main__":
