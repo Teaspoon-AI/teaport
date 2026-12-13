@@ -117,6 +117,8 @@ def test_a_list_becomes_sentences():
     assert got == "Puede ir: en el ferry temprano, o en el autobús.", got
     got = oc._spoken_answer("Si va:\n- col traghetto delle 9, e\n- col bus")
     assert got == "Si va: col traghetto delle 9, e col bus.", got
+    got = oc._spoken_answer("- \u4e00\uff0c\n- \u4e8c")
+    assert got == "\u4e00\uff0c \u4e8c.", got
     got = oc._spoken_answer("- Vitamin C\n- Vitamin E\n- Type O")
     assert got == "Vitamin C. Vitamin E. Type O.", got
     got = oc._spoken_answer("- Rich in vitamins A, C, E\n- Types A, B, O\n- Low in salt")
@@ -169,6 +171,10 @@ def test_web_addresses_are_not_spoken():
     # an address inside a lead-in: the lead-in stays
     got = oc._spoken_answer("Larkfield Library (www.larkfield.example.org) hours:\n- Mon: 9-5")
     assert got == "Larkfield Library hours: Mon: 9-5.", got
+    got = oc._spoken_answer("Opening hours (https://lark.example.org/hours):\n- Mon: 9-5")
+    assert got == "Opening hours: Mon: 9-5.", got
+    got = oc._spoken_answer("Site: [larkfield.example.org]\nOpen daily.")
+    assert got == "Open daily.", got
 
 
 def test_headings_links_tables_and_rules_are_plain_text():
@@ -224,6 +230,13 @@ def test_a_whole_line_is_preferred_to_a_sentence_end():
     got = oc._spoken_answer("\n".join("- Item %d is a fine thing made by the old works in "
                                       "the U.S." % i for i in range(30)))
     assert got.endswith("in the U.S. ...") and len(got) <= oc.ANSWER_MAX_CHARS, got[-40:]
+
+
+def test_whole_lines_just_over_a_third_are_kept():
+    # Whole lines past a third of the cap are where it is cut, not a later stop.
+    first = "Alpha " * 52 + "end."                  # 316 characters, just over a third
+    got = oc._spoken_answer(first + "\n" + "This long paragraph goes on. " * 40)
+    assert got == first + " ...", (len(got), got[-30:])
 
 
 def test_short_whole_lines_give_way_to_a_sentence_end():

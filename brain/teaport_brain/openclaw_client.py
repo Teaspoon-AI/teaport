@@ -278,8 +278,9 @@ def _clean(text: str) -> str:
 # say it in a sentence or two, so it gets the answer as prose: links and web addresses
 # out as owed.clean_outcome takes them (its _MD_LINK, _BRACKET_ADDR and
 # tts_text.strip_urls_for_speech, so an address with http or www; and on a line that
-# lost one, its emptied label or dangling dash, by owed's rules: not on others, where a
-# line ending ":" is a list's lead-in), markup, headings, citation markers and tables
+# lost one as its label's value, the emptied label or a dangling dash, with owed's
+# _EMPTY_LABEL and _DANGLING but stricter than owed: a line ending ":" is otherwise a
+# list's lead-in, and stays), markup, headings, citation markers and tables
 # out, list items as sentences, and a long answer cut, marked " ...". Nothing is cut
 # for its words: an answer can end with an offer of more ("If you'd like, I can also list the late
 # openings."), and ANSWER_NOTE asks the voice model not to repeat it.
