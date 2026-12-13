@@ -1046,8 +1046,8 @@ msgstr "감사합니다. 라이선스 동의가 기록됐어요."
 msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
 msgstr "감사합니다. Teaport가 온라인이 되면 동의를 Teaspoon AI에 기록해요."
 
-msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
-msgstr "Teaport가 온라인이 되면 설정에서 Teaport Engine License를 읽고 동의하게 돼요."
+msgid "To finish setting up Teaport, read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "Teaport 설정을 마치려면 Teaport가 온라인이 된 뒤 설정에서 Teaport Engine License를 읽고 동의해 주세요."
 
 msgid "Tick the box to accept the license."
 msgstr "라이선스에 동의하려면 상자에 체크해 주세요."

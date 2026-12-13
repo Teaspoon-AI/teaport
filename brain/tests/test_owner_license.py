@@ -96,10 +96,12 @@ def test_the_step_shows_the_whole_license_and_requires_the_email_and_the_tick():
     assert 'name="eula_use" value="personal" required' in page and 'name="eula_use" value="business"' in page
     assert "What will you use Teaport for?" in plain and "A business" in plain
     assert "I have read the Teaport Engine License and I accept it." in plain
-    # Not offered: no step. Offered with no copy to show: the line that it comes later.
+    # Not offered: no step. Offered with no copy to show: the line that setup finishes
+    # once it is accepted in Settings (EULA v2.0 §1.2: setup cannot finish until it is).
     assert 'name="eula_email"' not in ws.render_page([], "", EN)
     later = html.unescape(ws.render_page([], "", EN, eula=None))
-    assert "in Settings once Teaport is online" in later and 'name="eula_email"' not in later
+    assert ("To finish setting up Teaport, read and accept the Teaport Engine License in Settings"
+            " once Teaport is online.") in later and 'name="eula_email"' not in later
     ja = ws.render_page([], "", i18n.get("ja"), eula={"version": "2.0", "sha256": SHA, "text": TEXT})
     assert owner_license.say(i18n.get("ja"), owner_license.TEXT["title"]) in ja and "Read the license" not in ja
     assert TEXT.splitlines()[0] in ja   # the license itself as published
@@ -182,13 +184,16 @@ def test_the_license_and_the_login_on_one_page_both_come_before_the_join(tmp_pat
     assert tools.users["teaport"] == GOOD
 
 
-def test_without_a_copy_offline_the_page_says_it_comes_later_and_joins(tmp_path):
+def test_without_a_copy_offline_the_page_joins_and_setup_stays_unfinished(tmp_path):
+    # The join is how the box gets online to fetch the text, so it is not held; setup
+    # finishes only once the license is accepted (provisioning's marker stays until then).
     lic, box, server, _ = _license(tmp_path, online=False, text_kept=False)
     nm, pages = FakeNM([(True, "", "home")]), []
     rc, _ = _run_setup(nm, license=lic, pages=pages, post=[{"ssid": "home", "password": "homepass1"}])
-    assert rc == 0 and "in Settings once Teaport is online" in html.unescape(pages[0])
+    assert rc == 0 and "To finish setting up Teaport, read and accept" in html.unescape(pages[0])
     assert 'name="eula_email"' not in pages[0] and not os.path.exists(box.queue)
     assert lic.state() == owner_license.PENDING   # still to accept, in Settings
+    assert (tmp_path / "accept" / "owner" / "license-pending").exists()   # setup is unfinished
 
 
 def test_without_setup_to_finish_the_page_has_no_step(tmp_path):

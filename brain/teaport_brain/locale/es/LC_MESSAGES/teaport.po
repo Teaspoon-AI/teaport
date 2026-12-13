@@ -939,8 +939,8 @@ msgstr "Gracias. Tu aceptación de la licencia está registrada."
 msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
 msgstr "Gracias. Teaport registrará tu aceptación con Teaspoon AI cuando esté en línea."
 
-msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
-msgstr "Leerás y aceptarás la Teaport Engine License en Ajustes cuando Teaport esté en línea."
+msgid "To finish setting up Teaport, read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "Para terminar de configurar Teaport, lee y acepta la Teaport Engine License en Ajustes cuando Teaport esté en línea."
 
 msgid "Tick the box to accept the license."
 msgstr "Marca la casilla para aceptar la licencia."

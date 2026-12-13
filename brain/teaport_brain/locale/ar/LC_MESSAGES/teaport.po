@@ -948,8 +948,8 @@ msgstr "شكرًا. تم تسجيل موافقتك على الترخيص."
 msgid "Thank you. Teaport records your acceptance with Teaspoon AI once it's online."
 msgstr "شكرًا. سيسجّل Teaport موافقتك لدى Teaspoon AI بمجرد اتصاله بالإنترنت."
 
-msgid "You'll read and accept the Teaport Engine License in Settings once Teaport is online."
-msgstr "ستقرأ ترخيص Teaport Engine License وتوافق عليه في الإعدادات بعد اتصال Teaport بالإنترنت."
+msgid "To finish setting up Teaport, read and accept the Teaport Engine License in Settings once Teaport is online."
+msgstr "لإكمال إعداد Teaport، اقرأ ترخيص Teaport Engine License ووافق عليه في الإعدادات بعد اتصال Teaport بالإنترنت."
 
 msgid "Tick the box to accept the license."
 msgstr "ضع علامة في المربع للموافقة على الترخيص."
