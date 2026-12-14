@@ -76,8 +76,8 @@ const FINALS_KEPT = 40;
  * session, and refuses every other client while a conversation is live. A Kokoro
  * voice's prefix implies its language, so voice alone usually suffices; language is
  * an optional phonemizer override. Voice and language come from
- * talk.realtime.providers.teaport.*; token from the same config or the
- * TEAPORT_GATEWAY_TOKEN env (must match the gateway's GATEWAY_TOKEN).
+ * talk.realtime.providers.teaport.*; the token from the same config (brainToken) or the
+ * TEAPORT_GATEWAY_TOKEN env (must match the brain's GATEWAY_TOKEN).
  */
 export function withVoiceParams(url, cfg) {
   if (!url) return url;
@@ -431,6 +431,21 @@ export class TalkTranscriptAdapter {
 }
 
 /**
+ * The brain's /talk token for a session: talk.realtime.providers.teaport.apiKey, the
+ * field OpenClaw resolves a SecretRef in before the plugin sees the config (its secret
+ * targets include talk.realtime.providers.*.apiKey; the teaport installer writes a file
+ * reference there), else the plain `token` of a hand-written config, else the plugin
+ * default, else TEAPORT_GATEWAY_TOKEN. Only a string counts: a reference OpenClaw did not
+ * resolve is an object, and never goes into the URL.
+ */
+export function brainToken(cfg, defaults = {}) {
+  for (const v of [cfg?.apiKey, cfg?.token, defaults.token, process.env.TEAPORT_GATEWAY_TOKEN]) {
+    if (typeof v === "string" && v !== "") return v;
+  }
+  return undefined;
+}
+
+/**
  * Build the RealtimeVoiceProviderPlugin object OpenClaw registers.
  * @param {{url?: string, voice?: string, language?: string, token?: string,
  *   assistantTranscripts?: string, hostVersion?: string | (() => string | undefined),
@@ -500,7 +515,7 @@ export function buildTeaportRealtimeProvider(defaults = {}) {
       const url = withVoiceParams(base, {
         voice: cfg.voice || defaults.voice,
         language: cfg.language || defaults.language,
-        token: cfg.token || defaults.token || process.env.TEAPORT_GATEWAY_TOKEN,
+        token: brainToken(cfg, defaults),
         client,
         // Only a session whose tool calls reach the relay (the tool_call branch in
         // _onMessage needs onToolCall) says it has one. The brain also infers a relay from

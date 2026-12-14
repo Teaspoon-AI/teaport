@@ -79,7 +79,7 @@ def _run(provider=None, installed=None, version="2026.10.5", key=KEY, url=OR_URL
     script = (f"set -euo pipefail\nDRY_RUN={1 if dry else 0}\n" + _helpers()
               + "".join(_fn(n) for n in ("llm_is_openrouter", "openclaw_quiet", "openclaw_said",
                                          "write_web_search_patch", "installed_plugin_version",
-                                         "web_search_setup", "read_env_file", "env_value",
+                                         "web_search_setup", "read_env_file", "env_value", "put_openclaw_secret",
                                          "openclaw_web_search"))
               + 'plugin_consent_flag() { echo --accept-capabilities; }\n'
               + f'OPENCLAW="{oc}" LLM_BASE_URL={url} SECRETS="{secrets}" RUN_USER="{run_user or '$(id -un)'}" ETC="{t}/etc"\n'

@@ -30,16 +30,20 @@ Configure in `~/.openclaw/openclaw.json`:
     "providers": { "teaport": {
       "url": "ws://127.0.0.1:7861/talk",    // the teaport brain's /talk WS
       "voice": "af_heart",                   // optional: a voice id the engine provides
-      "token": "…"                           // optional: must match the brain's GATEWAY_TOKEN
+      "apiKey": { "source": "file", "provider": "teaport-talk-token", "id": "value" }
+                                             // the brain's GATEWAY_TOKEN: a SecretRef or text
     } }
   }
 }
 ```
 
-The plugin appends `voice`, `language`, and `token` to the brain WebSocket URL
-as query parameters for each session. The `token` value can also come from the
-`TEAPORT_GATEWAY_TOKEN` environment variable. It also appends `captions=2`, the
-caption protocol it speaks (see below), `session_config=1` (see
+The brain admits no session without its token, which goes in `apiKey`: OpenClaw resolves a
+SecretRef there before the plugin sees the config, so the token need not be in
+`openclaw.json` (the teaport installer writes a file reference, its provider a
+`secrets.providers` entry for a private file). A plain `token` string is read too, and the
+`TEAPORT_GATEWAY_TOKEN` environment variable last. The plugin appends `voice`, `language`,
+and the token to the brain WebSocket URL as query parameters for each session. It also
+appends `captions=2`, the caption protocol it speaks (see below), `session_config=1` (see
 [What OpenClaw tells the voice](#what-openclaw-tells-the-voice)), `run_control=1`
 (see [Spoken run control](#spoken-run-control)), and, when OpenClaw gave the session an
 `onToolCall`, `features=relay`: it hands `openclaw_agent_consult` calls to the relay. A

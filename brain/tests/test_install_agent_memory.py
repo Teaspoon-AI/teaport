@@ -273,7 +273,8 @@ def _agent(state, fail="", start_then_fail=False, extra_env=""):
     oc.chmod(0o755)
     stubs = "".join(f'{fn}() {{ echo "{fn}" >> "{calls}"; }}\n' for fn in (
         "resolve_gateway_token", "write_talk_patch", "add_docs_to_openclaw_wiki",
-        "openclaw_memory_embeddings", "openclaw_web_search", "user_manager"))
+        "openclaw_memory_embeddings", "openclaw_web_search", "user_manager", "openclaw_token_refs",
+        "openclaw_token_copies"))
     stubs += ('plugin_tgz() { :; }\nplugin_consent_flag() { echo --accept-capabilities; }\n'
               'cap_openclaw_heap() { return 1; }\nas_user() { "$@"; }\ncontains() { case "$2" in *"$1"*) return 0;; esac; return 1; }\n')
     script = ("set -euo pipefail\nDRY_RUN=0\n" + _helpers()
@@ -281,7 +282,7 @@ def _agent(state, fail="", start_then_fail=False, extra_env=""):
               + _fn("agent_openclaw") + _fn("llm_is_openrouter") + stubs
               + f'OPENCLAW="{oc}" BRAIN_PORT=7861 GATEWAY_PORT=18789 FRONTDOOR_HOST=x.local '
               + f'PLUGIN_NPM_SPEC=p RUN_USER=u RUN_HOME="{t}" SECRETS="{t}/s" OPENCLAW_HEAP_MIB=1536 '
-              + 'AGENT_MODEL=deepseek/deepseek-v4.1-flash '
+              + 'AGENT_MODEL=deepseek/deepseek-v4.1-flash TALK_TOKEN_FIELDS= '
               + f"{extra_env}\n"
               + "export OC_MODEL\n"  # what the stub's `config get` prints, when set
               + "agent_openclaw\n")
@@ -301,7 +302,8 @@ def test_a_running_gateway_is_stopped_for_the_changes_and_started_once():
         # OpenClaw's own start: it repairs a unit whose --port no longer matches gateway.port.
         stop, start = i("systemctl --user stop openclaw-gateway.service"), i("openclaw gateway start")
         for change in ("openclaw plugins install", "openclaw plugins enable", "openclaw config patch",
-                       "add_docs_to_openclaw_wiki", "openclaw_memory_embeddings", "openclaw_web_search"):
+                       "add_docs_to_openclaw_wiki", "openclaw_memory_embeddings", "openclaw_web_search",
+                       "openclaw_token_refs"):
             assert stop < i(change) < start, (state, change, calls)
         assert not [c for c in calls if "gateway restart" in c or c.startswith("systemctl --user start")], calls
     # Not running: nothing stopped, and the unit is restarted as before.

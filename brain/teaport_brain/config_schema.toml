@@ -1292,7 +1292,7 @@ file = "~/.config/teaport/openclaw_token"
 read = "session"
 tier = "setup"
 help = "Bearer token for that gateway."
-note = "Prefer the file; the env var, if set, wins over it."
+note = "Prefer the file; the env var, if set, wins over it. A host OpenClaw that teaport installed reads its own token from the same file, so a new token there is the gateway's from its next start."
 
 [[settings]]
 name = "OPENCLAW_AGENT_ID"

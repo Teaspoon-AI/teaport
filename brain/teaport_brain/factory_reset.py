@@ -36,8 +36,9 @@
 #     are the baseline's again, and the Settings backups of them (*.bak-*) go;
 #   * new tokens: GATEWAY_TOKEN, which also ends every Settings session (they are keyed
 #     on it, settings_access.py), and OpenClaw's own gateway.auth.token, written
-#     everywhere the installer writes them (brain.env, bridge.env, openclaw.json,
-#     ~/.config/teaport/openclaw_token);
+#     everywhere the installer writes them (brain.env, bridge.env, and OpenClaw's token
+#     files ~/.config/teaport/openclaw_token and openclaw-talk-token, which openclaw.json
+#     refers to);
 #   * the license (#465): the owner's acceptance, a queued one and the link state go, and
 #     the license step's pending marker is written again. The box's engine key and its
 #     link secret stay (the server moves the link to the next owner's acceptance). A
@@ -185,11 +186,15 @@ def set_env_value(text: str, key: str, value: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-# Run as the run user: OpenClaw's config gets the new tokens. The file is OpenClaw's own
-# JSON; one that does not parse is left alone (and said so: exit 3).
+# Run as the run user: OpenClaw's config gets the new tokens, the way install.sh writes them
+# (openclaw_token_refs, #544): each in a private file of its own, openclaw.json holding a
+# file reference to it, never the token. The files first, so no reference ever points at
+# a missing one. The providers' names are install.sh's (GATEWAY_TOKEN_SECRET,
+# TALK_TOKEN_SECRET), so a later install sees the references as its own. The file is
+# OpenClaw's own JSON; one that does not parse is left alone (and said so: exit 3).
 _SET_TOKENS = r"""
 import json, os, re, sys
-path, talk, gw, tokfile, unit = sys.argv[1:6]
+path, talk, gw, tokfile, unit, talkfile = sys.argv[1:7]
 if not os.path.exists(path):
     sys.exit(0)          # no host OpenClaw on this box: nothing to give a token
 try:
@@ -197,18 +202,25 @@ try:
         cfg = json.load(f)
 except (OSError, ValueError):
     sys.exit(3)
-cfg.setdefault("gateway", {}).setdefault("auth", {})["token"] = gw
-prov = cfg.get("talk", {}).get("realtime", {}).get("providers", {}).get("teaport")
-if isinstance(prov, dict):
-    prov["token"] = talk
 def put(p, text):
     tmp = p + ".reset-tmp"
     with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         f.write(text)
     os.replace(tmp, p)
+def ref(alias, file):
+    cfg.setdefault("secrets", {}).setdefault("providers", {})[alias] = {
+        "source": "file", "path": file, "mode": "singleValue"}
+    return {"source": "file", "provider": alias, "id": "value"}
+for f in (tokfile, talkfile):
+    os.makedirs(os.path.dirname(f), mode=0o700, exist_ok=True)
+put(tokfile, gw + "\n")
+cfg.setdefault("gateway", {}).setdefault("auth", {})["token"] = ref("teaport-gateway-token", tokfile)
+prov = cfg.get("talk", {}).get("realtime", {}).get("providers", {}).get("teaport")
+if isinstance(prov, dict):
+    put(talkfile, talk + "\n")
+    prov.pop("token", None)
+    prov["apiKey"] = ref("teaport-talk-token", talkfile)
 put(path, json.dumps(cfg, indent=2))
-os.makedirs(os.path.dirname(tokfile), mode=0o700, exist_ok=True)
-put(tokfile, gw)
 try:
     with open(unit) as f:
         text = f.read()
@@ -506,7 +518,8 @@ class Reset:
         rc = self.ops.as_user(user, ["/usr/bin/python3", "-I", "-c", _SET_TOKENS,
                                      os.path.join(home, ".openclaw/openclaw.json"), talk, gw,
                                      os.path.join(home, ".config/teaport/openclaw_token"),
-                                     os.path.join(home, OPENCLAW_UNIT)])
+                                     os.path.join(home, OPENCLAW_UNIT),
+                                     os.path.join(home, ".config/teaport/openclaw-talk-token")])
         if rc != 0:
             # not a reason to stop: a box that cannot finish is worse than an agent to pair
             # again (teaport's install repairs it)

@@ -19,7 +19,8 @@
 //   cp test/note_smoke.mjs ~/.openclaw/extensions/teaport-realtime/ &&
 //     node ~/.openclaw/extensions/teaport-realtime/note_smoke.mjs
 // Env: OPENCLAW_GATEWAY_URL (default ws://127.0.0.1:18789), OPENCLAW_GATEWAY_TOKEN
-// (default: gateway.auth.token from ~/.openclaw/openclaw.json), NOTE, SESSION_KEY.
+// (default: ~/.config/teaport/openclaw_token, the file the installer's gateway.auth.token
+// refers to; else a plain gateway.auth.token in ~/.openclaw/openclaw.json), NOTE, SESSION_KEY.
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -28,9 +29,18 @@ import { join } from "node:path";
 const { GatewayClient } = await import("openclaw/plugin-sdk/gateway-runtime");
 
 const url = process.env.OPENCLAW_GATEWAY_URL || "ws://127.0.0.1:18789";
+const readOr = (f) => {
+  try {
+    return f();
+  } catch {
+    return undefined;
+  }
+};
+const plain = readOr(() => JSON.parse(readFileSync(join(homedir(), ".openclaw", "openclaw.json"), "utf8"))?.gateway?.auth?.token);
 const token =
   process.env.OPENCLAW_GATEWAY_TOKEN ||
-  JSON.parse(readFileSync(join(homedir(), ".openclaw", "openclaw.json"), "utf8"))?.gateway?.auth?.token;
+  readOr(() => readFileSync(join(homedir(), ".config", "teaport", "openclaw_token"), "utf8").trim()) ||
+  (typeof plain === "string" ? plain : undefined);
 const note = process.env.NOTE || "The user tapped the character's left shoulder twice.";
 const sessionKey = process.env.SESSION_KEY || "main";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -219,10 +219,26 @@ def test_a_reset_erases_the_owner_and_restores_the_factory_state(tmp_path):
     # new tokens, the same wherever the installer writes each
     talk = fr.env_value((etc / "brain.env").read_text(), "GATEWAY_TOKEN")
     cfg = json.loads((home / ".openclaw/openclaw.json").read_text())
-    gw = cfg["gateway"]["auth"]["token"]
+    # In files of their own, openclaw.json holding file references to them (#544), named
+    # as install.sh names them, so a later install takes them as its own.
+    tokfile, talkfile = home / ".config/teaport/openclaw_token", home / ".config/teaport/openclaw-talk-token"
+    gw = tokfile.read_text().removesuffix("\n")
     assert talk and talk != OLD_TALK and gw and gw != OLD_GW
-    assert cfg["talk"]["realtime"]["providers"]["teaport"]["token"] == talk
-    assert (home / ".config/teaport/openclaw_token").read_text() == gw
+    assert talkfile.read_text() == talk + "\n"
+    for f in (tokfile, talkfile):
+        assert f.stat().st_mode & 0o777 == 0o600, f
+    assert cfg["gateway"]["auth"]["token"] == {"source": "file", "provider": "teaport-gateway-token", "id": "value"}
+    prov = cfg["talk"]["realtime"]["providers"]["teaport"]
+    assert prov == {"url": "ws://x", "apiKey": {"source": "file", "provider": "teaport-talk-token", "id": "value"}}
+    assert cfg["secrets"]["providers"] == {
+        "teaport-gateway-token": {"source": "file", "path": str(tokfile), "mode": "singleValue"},
+        "teaport-talk-token": {"source": "file", "path": str(talkfile), "mode": "singleValue"}}
+    raw = (home / ".openclaw/openclaw.json").read_text()
+    assert gw not in raw and talk not in raw
+    install = (pathlib.Path(__file__).resolve().parents[2] / "install.sh").read_text()
+    assert '\nGATEWAY_TOKEN_SECRET="teaport-gateway-token"\n' in install
+    assert '\nTALK_TOKEN_SECRET="teaport-talk-token"\n' in install
+    assert '\nTALK_TOKEN_NAME="openclaw-talk-token"\n' in install
     assert unit == f"[Service]\nEnvironment=OPENCLAW_GATEWAY_TOKEN={gw}\n"
     assert "owner" not in cfg
     # the license: the owner's records gone, the engine's files kept

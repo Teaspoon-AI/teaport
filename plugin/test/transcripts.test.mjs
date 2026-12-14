@@ -18,6 +18,7 @@ import {
   pickAssistantTranscripts,
   TalkTranscriptAdapter,
   withVoiceParams,
+  brainToken,
 } from "../provider.js";
 
 const A = "assistant";
@@ -386,6 +387,29 @@ test("the plugin tells the brain it speaks caption protocol 2", () => {
   const provider = buildTeaportRealtimeProvider({ url: "ws://brain/talk", hostVersion: "2026.9.1" });
   const bridge = provider.createBridge({ providerConfig: { voice: "af_heart" } });
   assert.equal(new URL(bridge._url).searchParams.get("captions"), "2");
+});
+
+test("the brain's token comes from apiKey (OpenClaw resolves its SecretRef), else token", () => {
+  // teaport#544: the installer writes the token as a file SecretRef in apiKey, a field
+  // OpenClaw resolves before the plugin sees the config; a hand-written token still works.
+  const saved = process.env.TEAPORT_GATEWAY_TOKEN;
+  delete process.env.TEAPORT_GATEWAY_TOKEN;
+  try {
+    const provider = buildTeaportRealtimeProvider({ url: "ws://brain/talk", hostVersion: "2026.9.1" });
+    const tok = (providerConfig) => new URL(provider.createBridge({ providerConfig })._url).searchParams.get("token");
+    assert.equal(tok({ apiKey: "synthetic-a", token: "synthetic-t" }), "synthetic-a");
+    assert.equal(tok({ token: "synthetic-t" }), "synthetic-t");
+    // An unresolved reference is an object: never sent, and the plain token is used.
+    assert.equal(tok({ apiKey: { source: "file", provider: "p", id: "value" }, token: "synthetic-t" }), "synthetic-t");
+    assert.equal(tok({ apiKey: { source: "file", provider: "p", id: "value" } }), null);
+    assert.equal(tok({ apiKey: "" }), null);
+    process.env.TEAPORT_GATEWAY_TOKEN = "synthetic-env";
+    assert.equal(tok({}), "synthetic-env");
+    assert.equal(brainToken({ apiKey: "synthetic-a" }), "synthetic-a");
+  } finally {
+    if (saved === undefined) delete process.env.TEAPORT_GATEWAY_TOKEN;
+    else process.env.TEAPORT_GATEWAY_TOKEN = saved;
+  }
 });
 
 test("the plugin says it has a relay only when the host gave it onToolCall", () => {
