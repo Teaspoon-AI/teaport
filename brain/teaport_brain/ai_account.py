@@ -44,6 +44,7 @@ import json
 import os
 import re
 import socket
+import sys
 import threading
 import time
 import urllib.error
@@ -55,7 +56,7 @@ from loguru import logger
 
 from teaport_brain import agent_key, conversation_log
 from teaport_brain.i18n import N_
-from teaport_brain.settings import ROWS, secret_file, setting, write_secret
+from teaport_brain.settings import ROWS, parse_env, secret_file, setting, write_secret
 
 WORKS, REFUSED, UNKNOWN = "works", "refused", "unknown"
 CHECK_TIMEOUT_SECS = 10.0
@@ -661,9 +662,10 @@ class Saved:
             sharing = agent_key.skipped(self.openrouter) is None
             if sharing:
                 agent_key.begin(self.prev, self.key)
-            undone = False
+            undone = put_back = False
             try:
                 _put_back(self.prev_file)
+                put_back = True
                 logger.info("ai account: the new key was taken back")
                 if not sharing:
                     return
@@ -681,6 +683,8 @@ class Saved:
                 undone = True
             finally:
                 agent_key.end(saved=undone or not sharing)
+                if put_back:   # the file is the previous key again
+                    follow_soon()
 
     def unfinished(self, why: str, env_copy: bool) -> None:
         """The caller's next step failed and the key could not be taken back either (undo
@@ -772,7 +776,48 @@ async def _save_locked(key: str, openrouter: bool, sharing: bool) -> Saved:
             hook(key)
         except Exception as e:  # noqa: BLE001 -- the save stands
             logger.warning(f"ai account: a hook after the save failed ({e!r})")
+    follow_soon()
     return Saved(key, prev_file, prev, openrouter, gen)
+
+
+# follow_soon's tasks, held so none is collected before it ends.
+_FOLLOWS: set = set()
+
+
+def follow_soon() -> None:
+    """After the key file changed (a save, an undo, or a caller's own step after one:
+    config_ui's brain.env write): web search's key file follows it (agent_key.follow_key)
+    in a task of its own, under the save lock -- so after the save that asked for it --
+    and judged as the Restarter judges it (search_key_target). The save never waits for
+    it: its `openclaw secrets reload` takes seconds, and a save cancelled then would
+    leave its caller's next step undone. A failure is logged; the Restarter's next pass
+    tries again."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(_follow_now())
+    _FOLLOWS.add(task)
+    task.add_done_callback(_FOLLOWS.discard)
+
+
+async def _follow_now() -> None:
+    if not os.path.isfile(agent_key.search_key_path()):
+        return   # web search is not teaport's: nothing to follow, nothing read
+    try:
+        async with agent_key.save_lock():
+            await agent_key.follow_key(*(await search_key_target()))
+    except agent_key.Busy:
+        logger.info("ai account: web search's key file follows at the Restarter's next pass "
+                    "(another key change is running)")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"ai account: web search's key file could not follow the key ({e!r})")
+
+
+async def settle_follows() -> None:
+    """Wait for follow_soon's tasks (a caller about to end its event loop; tests)."""
+    while _FOLLOWS:
+        await asyncio.gather(*list(_FOLLOWS), return_exceptions=True)
 
 
 # Called with the key after every save that went through (save_key), whichever page
@@ -849,6 +894,7 @@ def adopt_blocking(key: str, base_url: str | None, issued: bool = False) -> Chec
         try:
             return await adopt(key, base_url, issued=issued)
         finally:
+            await settle_follows()    # web search's key follows before the loop goes
             await agent_key.settle()  # a stopped CLI's end, before the loop goes
     return asyncio.run(run())
 
@@ -857,6 +903,26 @@ def brain_key() -> tuple[str | None, bool]:
     """The brain's key now, and whether its endpoint (LLM_BASE_URL) is OpenRouter's: what
     agent_key's status and first look are about."""
     return current_key(), is_openrouter(setting("LLM_BASE_URL"))
+
+
+async def search_key_target() -> tuple[str | None, bool]:
+    """The key and endpoint web search's key file follows (agent_key.follow_key, the
+    Restarter): the endpoint as brain.env has it now, as a save on the config page judges
+    it (config_ui.endpoint: brain.env's LLM_BASE_URL, else this process's), not this
+    process's alone, which changes only when the brain restarts. Read alike, the two never
+    undo each other. Read here, not through config_ui: the setup-mode unit and `teaport key
+    set` would pay its web stack (~18 MB) for one line; an unreadable file is the
+    process's endpoint, quietly (the Restarter reads it every pass)."""
+    def read() -> dict[str, str]:
+        cu = sys.modules.get("teaport_brain.config_ui")   # its ETC_DIR where it is loaded
+        path = os.path.join(getattr(cu, "ETC_DIR", "/etc/teaport"), "brain.env")
+        try:
+            with open(path, encoding="utf-8") as f:
+                return parse_env(f.read())
+        except (OSError, ValueError):
+            return {}
+    env = await asyncio.to_thread(read)
+    return current_key(), is_openrouter(env.get("LLM_BASE_URL") or os.getenv("LLM_BASE_URL"))
 
 
 def agent_key_status() -> dict:
