@@ -42,6 +42,19 @@ _NO_TEXT_RESULTS = frozenset({"OpenClaw finished with no text."})
 # OpenClaw's realtime-talk-consult tests), and the iOS client says "OpenClaw realtime
 # tool call timed out". All of them mean time ran out, not that the request broke.
 _TIMEOUT_ERROR = re.compile(r"timed out|timeout", re.IGNORECASE)
+# The errors of a consult whose run could not start because the session it runs in
+# changed while the run was being admitted (#234, #540): OpenClaw's relay stores every
+# Talk final in that session, and a final stored in the start's window fails the run with
+# "Persisted user turn changed before replay admission", or with one of the transcript
+# read fence's errors that say the transcript moved under the read (OpenClaw 2026.10.5,
+# SessionTranscriptReadFenceError). Nothing about the request itself, so its start is
+# worth one retry (tools._consult_and_land). The fence's other errors -- the transcript
+# unavailable, another session key or store, its source deleted -- are not a race, and
+# are not retried.
+_START_RACE_ERROR = re.compile(
+    r"Persisted user turn changed before replay admission"
+    r"|Session transcript changed during (?:context|lifecycle) read"
+    r"|Transcript read cursor has crossed the current-turn admission fence")
 
 
 def create(call_id: str) -> asyncio.Future:
@@ -114,3 +127,10 @@ def classify(result) -> tuple[str | None, str | None, str]:
     if not text or text in _NO_TEXT_RESULTS:
         return None, "empty", text or "no text in the result"
     return text, None, ""
+
+
+def start_raced(failure: str | None, detail: str) -> bool:
+    """Whether a consult outcome (classify's failure and detail) is one whose run failed to
+    start because its session changed during admission (_START_RACE_ERROR): an "error"
+    with one of those messages, and nothing else."""
+    return failure == "error" and bool(_START_RACE_ERROR.search(detail or ""))
