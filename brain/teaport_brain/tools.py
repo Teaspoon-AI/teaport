@@ -2291,7 +2291,10 @@ async def _bubble(llm, text: str) -> None:
 # Tools that are quick as a rule but can be slow: their "working on it" line is said only
 # once the call has run this long with no result, so a quick call stays silent. Memory
 # search embeds remotely since #525: 0.8-1.5 s warm on the device, 2.6-3.6 s cold, and up
-# to TEAPORT_MEMORY_SEARCH_TIMEOUT when the embedder is down (#539).
+# to TEAPORT_MEMORY_SEARCH_TIMEOUT when the embedder is down (#539). The cost: a search
+# that ends while the line still plays (about 1.6-2.4 s in) is answered once it has
+# played, up to ~0.5 s later than with no line (pipecat runs the next completion after the
+# bot stops speaking); warm and cold searches fall outside that window.
 LATE_FILLER_SECS = {"search_memory": 1.6}
 
 
