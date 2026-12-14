@@ -443,6 +443,11 @@ SEARCH_KEY_NAME = "openclaw-search-key"
 # to start a gateway whose web search key resolves empty ("required secrets are
 # unavailable"), and to reload one.
 SEARCH_KEY_OFF = "teaport-search-not-shared"
+OPENROUTER_KEY_PREFIX = "sk-or-"   # install.sh openclaw_web_search copies only such a key
+# A reload that found no gateway, retried by the Restarter's next passes (a gateway that
+# read its secrets before it listened would otherwise keep the old key): tries left.
+RELOAD_RETRIES = 10
+_reload_pending = 0
 
 
 def search_key_path() -> str:
@@ -459,7 +464,10 @@ def _sync_search_key(key: str | None, openrouter: bool) -> bool:
     if not os.path.isfile(path):
         return False
     want = (key or "").strip() if skipped(openrouter) is None else ""
-    want = want or SEARCH_KEY_OFF
+    if not want.startswith(OPENROUTER_KEY_PREFIX):
+        # Not an OpenRouter key -- LLM_BASE_URL moved to OpenRouter before the new key was
+        # saved, say: search, which sends its key to OpenRouter only, gets none.
+        want = SEARCH_KEY_OFF
     try:
         with open(path, encoding="utf-8") as f:
             if f.read().strip() == want:
@@ -471,18 +479,22 @@ def _sync_search_key(key: str | None, openrouter: bool) -> bool:
 
 
 async def follow_key(key: str | None, openrouter: bool) -> None:
-    """After the brain's key changed (a save, one taken back: ai_account) and on every
-    Restarter pass (a changed LLM_BASE_URL, a brain start): web search's key file follows it (_sync_search_key), and
+    """After the brain's key changed (a save, one taken back: ai_account.follow_soon) and on
+    every Restarter pass (a changed LLM_BASE_URL, a brain start): web search's key file
+    follows it (_sync_search_key), and
     when it changed, the gateway reads its file SecretRefs again (`openclaw secrets
     reload`). The gateway reads them only when it starts or on this reload: the paste's
     models.authRefresh re-reads model auth alone (OpenClaw 2026.10.5). Run once a save is
     recorded, so a reload cut short never undoes it. No gateway (stopped, or the setup-mode
     unit's moment) owes nothing: it reads the file when it starts. Any other failure, or a
     reload cut short, owes a restart where the brain restarts OpenClaw (sharing applies);
-    elsewhere it is logged."""
-    if not await asyncio.to_thread(_sync_search_key, key, openrouter):
+    elsewhere it is logged. A reload that found no gateway is tried again on the next
+    calls (RELOAD_RETRIES), the file in step or not."""
+    global _reload_pending
+    if not await asyncio.to_thread(_sync_search_key, key, openrouter) and not _reload_pending:
         return
     if not agent_backend.HAS_AGENT or not cli_installed() or load().get("unshareable"):
+        _reload_pending = 0
         return
     # A restart the Restarter will make: sharing applies, and the state is one it acts on.
     state = load()
@@ -494,10 +506,14 @@ async def follow_key(key: str | None, openrouter: bool) -> None:
             update(restart=True)
         raise
     if ran.rc == 0:
+        _reload_pending = 0
         return
     if _NO_GATEWAY in ran.text or _REFUSED in ran.text:
-        logger.info("agent key: no OpenClaw gateway to reload; it reads the search key when it starts")
+        _reload_pending = _reload_pending - 1 if _reload_pending else RELOAD_RETRIES
+        logger.info("agent key: no OpenClaw gateway to reload; it reads the search key when it "
+                    "starts" + (", and the next passes try again" if _reload_pending else ""))
         return
+    _reload_pending = 0
     why = ran.detail or _last_line(ran.err) or f"rc {ran.rc}"
     if not owe:
         logger.warning(f"agent key: OpenClaw's secrets were not reloaded ({why}): web search "
@@ -768,7 +784,10 @@ class Restarter:
         changed while the brain was down, or LLM_BASE_URL since, as brain.env has it, the
         way a save on the config page judges it (ai_account.search_key_target) -- under the
         save lock, so a save never meets it halfway; a save in progress follows the key
-        itself. Changes nothing (no write, no reload) while the file is in step."""
+        itself. Changes nothing (no write, no reload) while the file is in step, and reads
+        nothing where web search is not teaport's (no file)."""
+        if not os.path.isfile(search_key_path()):
+            return
         try:
             async with save_lock(wait=FOLLOW_WAIT_SECS):
                 await follow_key(*(await search()))

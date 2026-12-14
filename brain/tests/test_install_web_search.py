@@ -143,7 +143,17 @@ def test_the_owners_provider_stays():
 
 NOT_SHARED = ({"url": "https://api.example.com/v1"}, {"key": None}, {"key": ""},
               {"brain_env": "TEAPORT_AGENT_SHARES_KEY=false\n"}, {"brain_env": "TEAPORT_AGENT_SHARES_KEY='Off'\n"},
-              {"brain_env": "TEAPORT_AGENT_SHARES_KEY=1\nTEAPORT_AGENT_SHARES_KEY=0\n"})
+              {"brain_env": "TEAPORT_AGENT_SHARES_KEY=1\nTEAPORT_AGENT_SHARES_KEY=0\n"},
+              {"key": "gsk_" + "9" * 52}, {"key": KEY, "brain_env": "LLM_API_KEY=gsk_" + "9" * 52 + "\n"})
+
+
+def test_the_key_the_brain_uses_brain_envs_copy_first():
+    # A key only in brain.env (LLM_API_KEY): the one the brain uses, so the one search gets.
+    other = "sk-or-v1-fromenv0000"
+    for kw in ({"key": None}, {"key": KEY}):
+        rc, log, calls, patches, t = _run(brain_env=f'LLM_API_KEY="{other}"\n', **kw)
+        assert rc == 0 and patches == [_expected(t / "s")], (kw, log)
+        assert (t / "s" / "openclaw-search-key").read_text() == other + "\n"
 
 
 def test_no_shared_openrouter_key_no_search_setup():

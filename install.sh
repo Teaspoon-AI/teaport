@@ -3083,10 +3083,15 @@ openclaw_web_search() {
   # Only where OpenClaw shares the brain's key; where it no longer does, the installer's own
   # setting is taken out (the provider too while it is Perplexity: one the owner chose since
   # stays).
-  local why="" shares
-  shares="$(env_value "$(read_env_file "$ETC/brain.env" --lenient)" TEAPORT_AGENT_SHARES_KEY)"
+  # The key the brain uses: brain.env's LLM_API_KEY, else its key file (ai_account.current_key).
+  local why="" shares benv key
+  benv="$(read_env_file "$ETC/brain.env" --lenient)"
+  shares="$(env_value "$benv" TEAPORT_AGENT_SHARES_KEY)"
+  key="$(env_value "$benv" LLM_API_KEY)"
+  [ -n "$key" ] || key="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$keyfile" 2>/dev/null | head -n 1 || true)"
   if ! llm_is_openrouter "${LLM_BASE_URL:-}"; then why="the brain's AI service is not OpenRouter"
-  elif ! grep -q "[^[:space:]]" "$keyfile" 2>/dev/null; then why="there is no OpenRouter key"
+  elif [ -z "$key" ]; then why="there is no OpenRouter key"
+  elif [ "${key#sk-or-}" = "$key" ]; then why="the brain's key is not an OpenRouter key"
   else
     case "${shares,,}" in 0|false|no|n|off) why="the brain's key is not shared with OpenClaw (TEAPORT_AGENT_SHARES_KEY)" ;; esac
   fi
@@ -3124,8 +3129,7 @@ openclaw_web_search() {
   fi
   # The search key: the brain's, in a file of its own, private to the gateway's user, which
   # OpenClaw requires of a key file (readSecureFile: owner, no group or other bits, no link).
-  if ! ( umask 077; key="$(cat "$keyfile")" && printf '%s\n' "$key" > "$searchkey.tmp" \
-         && mv -f "$searchkey.tmp" "$searchkey" ); then
+  if ! ( umask 077; printf '%s\n' "$key" > "$searchkey.tmp" && mv -f "$searchkey.tmp" "$searchkey" ); then
     rm -f "$searchkey.tmp"
     warn "could not write $searchkey: web search is not set up"
     return 0

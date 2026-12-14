@@ -683,7 +683,7 @@ class Saved:
             finally:
                 agent_key.end(saved=undone or not sharing)
                 if put_back:   # the file is the previous key again
-                    await _follow(self.prev, self.openrouter)
+                    follow_soon()
 
     def unfinished(self, why: str, env_copy: bool) -> None:
         """The caller's next step failed and the key could not be taken back either (undo
@@ -775,19 +775,46 @@ async def _save_locked(key: str, openrouter: bool, sharing: bool) -> Saved:
             hook(key)
         except Exception as e:  # noqa: BLE001 -- the save stands
             logger.warning(f"ai account: a hook after the save failed ({e!r})")
-    # Recorded: from here a cancellation owes a restart at most, never takes it back.
-    await _follow(key, openrouter)
+    follow_soon()
     return Saved(key, prev_file, prev, openrouter, gen)
 
 
-async def _follow(key: str | None, openrouter: bool) -> None:
-    """agent_key.follow_key after the key file changed: the save (or its undo) stands
-    whatever it meets -- a failure is logged, the Restarter tries again on its next pass;
-    a cancellation goes through."""
+# follow_soon's tasks, held so none is collected before it ends.
+_FOLLOWS: set = set()
+
+
+def follow_soon() -> None:
+    """After the key file changed (a save, an undo, or a caller's own step after one:
+    config_ui's brain.env write): web search's key file follows it (agent_key.follow_key)
+    in a task of its own, under the save lock -- so after the save that asked for it --
+    and judged as the Restarter judges it (search_key_target). The save never waits for
+    it: its `openclaw secrets reload` takes seconds, and a save cancelled then would
+    leave its caller's next step undone. A failure is logged; the Restarter's next pass
+    tries again."""
     try:
-        await agent_key.follow_key(key, openrouter)
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    task = loop.create_task(_follow_now())
+    _FOLLOWS.add(task)
+    task.add_done_callback(_FOLLOWS.discard)
+
+
+async def _follow_now() -> None:
+    try:
+        async with agent_key.save_lock():
+            await agent_key.follow_key(*(await search_key_target()))
+    except agent_key.Busy:
+        logger.info("ai account: web search's key file follows at the Restarter's next pass "
+                    "(another key change is running)")
     except Exception as e:  # noqa: BLE001
         logger.warning(f"ai account: web search's key file could not follow the key ({e!r})")
+
+
+async def settle_follows() -> None:
+    """Wait for follow_soon's tasks (a caller about to end its event loop; tests)."""
+    while _FOLLOWS:
+        await asyncio.gather(*list(_FOLLOWS), return_exceptions=True)
 
 
 # Called with the key after every save that went through (save_key), whichever page
