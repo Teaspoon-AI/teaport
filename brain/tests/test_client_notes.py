@@ -1031,6 +1031,15 @@ async def test_the_hello_says_where_a_face_client_takes_its_mood_from():
                         "face_mood": "tag"}, order
 
 
+async def test_the_hello_says_how_long_a_run_control_answer_is_waited_for():
+    """A plugin that answers run-control questions (?run_control=1) is told how long the
+    brain waits for an answer: it holds the words said while a consult starts only for a
+    brain that waits past that hold (#540). Any other client's hello is unchanged."""
+    order, _ = await _run_talk(query={"run_control": "1"})
+    assert order[0] == {"type": "hello", "features": {
+        "context": {"max_chars": 7}, "run_control": {"claim_wait_ms": 7500}}}, order
+
+
 async def test_talk_never_says_ready_when_the_session_ends():
     """No working STT: greet() plays the can't-hear line and the session ends. Notes
     must not be acked as applied to a session being torn down, so no "ready"."""

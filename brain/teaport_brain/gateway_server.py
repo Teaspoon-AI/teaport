@@ -492,6 +492,12 @@ async def run_relay_bot(websocket: WebSocket):
     # sends no mic audio until it reads this, so a brain that predates wake words --
     # which would greet the room and hear everything -- is never fed the room.
     hello = {"type": "hello", "features": {"context": session.client_notes.limits()}}
+    if run_controlled:
+        # How long this brain waits for a run-control answer: the plugin holds the words
+        # said while a consult starts only for a brain that waits past that hold
+        # (run_control.CLAIM_WAIT_S, plugin/provider.js CONSULT_START_HOLD_MS, #540).
+        hello["features"]["run_control"] = {
+            "claim_wait_ms": int(run_control.CLAIM_WAIT_S * 1000)}
     if gate is not None:
         hello["wake"] = "asleep" if gate.asleep else "awake"
     if "mood" in features:

@@ -32,6 +32,7 @@
 # Run: python test_run_control.py   (hermetic)
 #
 import asyncio
+import time
 import json
 import os
 import sys
@@ -193,6 +194,122 @@ async def test_the_serializer_turns_the_answer_into_a_frame():
     assert (f.request_id, f.claimed) == ("4", False), "only a true claims"
 
 
+async def test_the_serializer_reads_the_classifiers_verdict():
+    s = TeaportGatewaySerializer()
+    for raw, control in ((True, True), (False, False), ("yes", None), (None, None)):
+        msg = {"type": "run_control_result", "id": "r1", "claimed": False}
+        if raw is not None:
+            msg["control"] = raw
+        f = await s.deserialize(json.dumps(msg))
+        assert f.control is control, (raw, f.control)
+    for raw, mode in (("cancel", "cancel"), (3, None), (None, None)):
+        msg = {"type": "run_control_result", "id": "r1", "claimed": False, "control": True}
+        if raw is not None:
+            msg["mode"] = raw
+        assert (await s.deserialize(json.dumps(msg))).mode == mode, raw
+
+
+async def test_every_question_and_its_verdict_go_on_record():
+    """ControlWords (#540): what the plugin said of each final asked about, for a consult
+    whose start failed. A cancel or a steer calls it off; a status question or a follow-up
+    does not; no answer, no verdict or no mode is not knowing, which counts as one."""
+    h = _harness(wait_secs=0.05)
+    words = h.claims.verdicts = run_control.ControlWords()
+    t0 = time.monotonic()
+    await _in(h, _final("thanks"))
+    await _in(h, RunControlResultFrame(request_id="r1", claimed=False, control=False))
+    assert await words.called_off_since(t0, timeout=0.01) is False
+    # "how's it going?" and "also ...": control words that leave the request as asked.
+    for i, (text, mode) in enumerate((("how's it going?", "status"),
+                                      ("also check the ferry", "followup")), start=2):
+        await _in(h, _final(text))
+        await _in(h, RunControlResultFrame(request_id=f"r{i}", claimed=False, control=True,
+                                           mode=mode))
+    assert await words.called_off_since(t0, timeout=0.01) is False
+    # A cancel, still open, is waited for.
+    await _in(h, _final("cancel that"))
+    waiting = asyncio.ensure_future(words.called_off_since(t0, timeout=1.0))
+    await asyncio.sleep(0.01)
+    assert not waiting.done(), "an open question is waited for"
+    await _in(h, RunControlResultFrame(request_id="r4", claimed=False, control=True,
+                                       mode="cancel"))
+    assert await waiting is True
+    assert await words.called_off_since(time.monotonic(), timeout=0.01) is False, "none since"
+    # A steer calls it off too.
+    t1 = time.monotonic()
+    await _in(h, _final("actually make it Sunday"))
+    await _in(h, RunControlResultFrame(request_id="r5", claimed=False, control=True,
+                                       mode="steer"))
+    assert await words.called_off_since(t1, timeout=0.01) is True
+    # Claimed: control words, with the mode the plugin read.
+    t2 = time.monotonic()
+    await _in(h, _final("never mind"))
+    await _in(h, RunControlResultFrame(request_id="r6", claimed=True, mode="cancel"))
+    assert words._asks["r6"].verdict == "cancel", words._asks["r6"]
+    assert words._asks["r6"].acted is True, "claimed: the relay acted on the words"
+    assert await words.called_off_since(t2, timeout=0.01) is True
+    # Not knowing: no answer in time; no verdict; control words with no mode, or a mode
+    # it does not know; a question still open past the wait.
+    for i, frame in ((7, None),
+                     (8, dict(claimed=False)),
+                     (9, dict(claimed=False, control=True)),
+                     (10, dict(claimed=False, control=True, mode="pause")),
+                     (11, "open")):
+        t = time.monotonic()
+        await _in(h, _final(f"words {i}"))
+        if frame is None:
+            await asyncio.sleep(0.1)
+        elif frame != "open":
+            await _in(h, RunControlResultFrame(request_id=f"r{i}", **frame))
+        assert await words.called_off_since(t, timeout=0.01) is True, i
+    assert words._asks["r9"].verdict == "unknown" and words._asks["r10"].verdict == "pause"
+    await _in(h, EndFrame())
+
+
+async def test_the_models_controls_go_on_record_whatever_came_of_them():
+    words = run_control.ControlWords()
+    t = time.monotonic()
+    for mode in ("status", "followup"):
+        words.controlled(mode)
+    assert await words.called_off_since(t, timeout=0.01) is False
+    for mode in ("cancel", "steer", None):
+        t = time.monotonic()
+        words.controlled(mode)
+        assert await words.called_off_since(t, timeout=0.01) is True, mode
+    # The control tool records its call before it is sent.
+    words = run_control.ControlWords()
+    t = time.monotonic()
+    llm = _LLM(answer=lambda msg: {"ok": True, "mode": "cancel", "active": False,
+                                    "aborted": False, "message": "Nothing to cancel."})
+    params, got = _params(llm, {"text": "never mind, don't look that up", "mode": "cancel"})
+    await tools._openclaw_agent_control(params, control_words=words)
+    assert await words.called_off_since(t, timeout=0.01) is True
+    said = words._asks["control-1"]
+    assert said.settled and not said.acted, "nothing in progress: it acted on no run"
+    # One whose result shows it acted on a run is settled as acted: a cancel that aborted
+    # it, or a steer that went through.
+    for answer, args in (
+            ({"ok": True, "mode": "cancel", "active": True, "aborted": True,
+              "message": "Cancelled the active OpenClaw run."}, {"mode": "cancel"}),
+            ({"ok": True, "mode": "steer", "active": True, "message": "Steered."},
+             {"mode": "steer"}),
+            ({"ok": False, "mode": "steer", "active": True, "message": "No."},
+             {"mode": "steer"}),
+            # Aborted is acted, whatever "ok" says.
+            ({"ok": False, "mode": "cancel", "active": True, "aborted": True,
+              "message": "Cancelled."}, {"mode": "cancel"})):
+        llm = _LLM(answer=lambda msg, a=answer: a)
+        params, _ = _params(llm, {"text": "make it shorter", **args})
+        await tools._openclaw_agent_control(params, control_words=words)
+        said = words._asks[f"control-{words._calls}"]
+        assert said.settled and said.acted is (answer["ok"] is True
+                                              or answer.get("aborted") is True), (answer, said)
+    # And the tool is bound with the session's record.
+    ctx = tools.ToolContext(control_words=words, client_features=frozenset({"relay"}))
+    bound = tools.TOOLS_BY_NAME["openclaw_agent_control"].bind(ctx)
+    assert bound.keywords["control_words"] is words
+
+
 async def test_the_session_places_it_below_the_emitter_with_the_closer():
     from teaport_brain.agent_session import build_agent_session
     from test_client_notes import _Transport
@@ -269,13 +386,19 @@ async def test_at_the_sessions_end_a_held_second_final_goes_unasked():
 
 
 def test_the_brain_outwaits_the_plugins_window():
-    """The plugin answers within CONFIRM_MS (2 s, plugin/provider.js) for words the relay
-    might act on; the brain's own wait only bounds a plugin that is gone."""
+    """The plugin answers within CONFIRM_MS (2 s, plugin/provider.js) of the relay reading
+    words it might act on, and words said while a consult starts reach the relay up to
+    CONSULT_START_HOLD_MS after the call (#540); the brain's own wait only bounds a plugin
+    that is gone."""
     src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__)))), "plugin", "provider.js"), encoding="utf-8").read()
-    confirm_ms = int(src.split("export const CONFIRM_MS = ", 1)[1].split(";", 1)[0])
-    assert run_control.CLAIM_WAIT_S * 1000 > confirm_ms + 250, (run_control.CLAIM_WAIT_S,
-                                                                 confirm_ms)
+
+    def const(name):
+        return int(src.split(f"export const {name} = ", 1)[1].split(";", 1)[0])
+
+    confirm_ms, hold_ms = const("CONFIRM_MS"), const("CONSULT_START_HOLD_MS")
+    assert run_control.CLAIM_WAIT_S * 1000 > hold_ms + confirm_ms + 250, (
+        run_control.CLAIM_WAIT_S, hold_ms, confirm_ms)
 
 
 # ---------------------------------------------------------------- the model's control
@@ -457,6 +580,66 @@ async def test_a_control_cancelled_by_a_barge_in_still_tells_what_it_did():
             assert call["call_id"] not in consult_bridge._pending
     finally:
         tools.CONTROL_TIMEOUT_S = saved
+
+
+async def test_a_control_cut_by_a_barge_in_settles_its_record_late_or_lost():
+    """The model's control (with no mode) is on record as it is sent (#540). Cut by a
+    barge-in, its record settles when its late result comes -- acted or not, and with the
+    mode OpenClaw ran it as -- and, when none comes in the call's time, as acted on
+    nothing."""
+    steered = {"ok": True, "mode": "steer", "active": True, "message": "Steered."}
+    none = {"ok": False, "mode": "cancel", "active": False,
+            "message": "There is no active OpenClaw run to cancel."}
+    saved = tools.CONTROL_TIMEOUT_S
+    tools.CONTROL_TIMEOUT_S = 0.3
+    try:
+        for late, settled in ((steered, ("steer", True)), (none, ("cancel", False)),
+                              (None, ("unknown", False))):
+            words, llm = run_control.ControlWords(), _LLM()
+            params, _ = _params(llm, {"text": "hold on, make it the other one"})
+            task = asyncio.ensure_future(tools._openclaw_agent_control(
+                params, control_words=words))
+            await asyncio.sleep(0.05)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            said = words._asks["control-1"]
+            assert not said.settled, "nothing known yet"
+            [call] = llm.messages("tool_call")
+            if late is not None:
+                consult_bridge.resolve(call["call_id"], late)
+            await asyncio.wait_for(asyncio.gather(*llm.tasks), 2)
+            assert said.settled and (said.verdict, said.acted) == settled, (late, said)
+    finally:
+        tools.CONTROL_TIMEOUT_S = saved
+    # A mode the model gave stands over the one its result names; the first word on a
+    # record stands over a later one.
+    words = run_control.ControlWords()
+    key = words.controlled("cancel")
+    words.control_result(key, True, "steer")
+    words.control_result(key, False, "status")
+    assert (words._asks[key].verdict, words._asks[key].acted) == ("cancel", True)
+
+
+async def test_a_control_cut_before_it_was_sent_settles_as_acting_on_nothing():
+    """A barge-in that cancels the model's control before its call goes out: nothing
+    reached the relay, and no result will come (_ask_client's after_lost)."""
+    words = run_control.ControlWords()
+    gate = asyncio.Event()
+
+    class Stuck(_LLM):
+        async def push_frame(self, frame, direction=FrameDirection.DOWNSTREAM):
+            await gate.wait()   # the call never gets out
+
+    llm = Stuck()
+    params, _ = _params(llm, {"text": "hold on, the other one"})
+    task = asyncio.ensure_future(tools._openclaw_agent_control(params, control_words=words))
+    await asyncio.sleep(0.02)
+    said = words._asks["control-1"]
+    assert not said.settled
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert said.settled and not said.acted and said.verdict == "unknown", said
+    assert llm.tasks == [], "nothing waits on a call that never went out"
 
 
 async def test_wrap_sends_no_tool_call_for_any_tool():

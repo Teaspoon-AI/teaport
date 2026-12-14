@@ -99,13 +99,13 @@ What keeps the brain in step:
 - **The brain does not answer the relay's words.** For a final said while it has a
   consult running, the brain asks `{"type": "run_control", "id", "text"}` and holds that
   turn for the answer. The plugin answers `{"type": "run_control_result", "id",
-  "claimed"}`. Not claimed, at once: no consult the relay acknowledged is unanswered,
+  "claimed", "control"}`. Not claimed, at once: no consult the relay acknowledged is unanswered,
   OpenClaw's classifier (`shouldAutoControlRealtimeVoiceAgentText`) does not call the
   words control, or the relay's echo filter would drop them
   (`isLikelyRealtimeVoiceAssistantEchoTranscript` over the finals the plugin forwarded,
   12 s lookback, as the relay keeps them). Otherwise claimed only once the relay acts on
   them (its reply, or a consult's `{"status": "cancelled"}` result), and not claimed if it
-  has not within 2 s: the relay counts a consult's run only once the Talk client's
+  has not within 2 s of reading them: the relay counts a consult's run only once the Talk client's
   `talk.client.toolCall` and `chat.send` are acknowledged, and forgets it just before the
   result, so in those moments it acts on nothing and the model answers instead. A
   claimed turn ends with nothing for the model to answer. A second final said while one
@@ -113,6 +113,47 @@ What keeps the brain in step:
 - **A cancelled consult is owed nothing.** The relay's `{"status": "cancelled"}` result
   closes the consult silently on the brain's side, whichever way it was cancelled. A
   control call's own result is the control's, never read as a consult's.
+- **Words said while a consult starts wait for the start.** The relay stores every final
+  in the session the consult runs in, and the consult's run starts only if that session
+  stays unchanged until the run is admitted. A final stored in that window fails the
+  consult ("Persisted user turn changed before replay admission", or the read fence's
+  "Session transcript changed during context read"). So once the brain sends a consult
+  call, the plugin holds back the transcripts it hands the relay, from the first final
+  on, and sends them in order when every starting consult has its result or the brain
+  cancels it, or 5 s after the first call (`CONSULT_START_HOLD_MS`), whichever comes
+  first. Nothing tells the provider when the run is admitted: the relay acknowledges the
+  call before the Talk client has asked for the run. 5 s covers a start of median length
+  on the box, and it is also the most a "cancel that" said in the start waits before the
+  relay reads it. A question about held words that OpenClaw's classifier calls control
+  waits with them and is answered once the relay has them; other words are answered at
+  once. Every answer carries the classifier's verdict (`"control": true|false`, left out
+  without a classifier) and, for control words, the control they read as (`"mode"`:
+  `cancel`, `steer`, `status` or `followup`, from `classifyRealtimeVoiceAgentControlText`;
+  left out when it cannot say). The plugin holds only for a brain whose hello says it
+  waits long enough for an answer (`"run_control": {"claim_wait_ms": 7500}`), and not
+  while a voice confirmation may be pending at the relay (a consult result asked for one
+  within the last 120 s and no call has carried its `confirmationId` yet): a consult
+  started then waits in the relay for the caller's words, which a hold would stall.
+  A start that still fails with one of those errors within 15 s of the call is started
+  again by the brain, once. Not when, since the consult began, the caller said words the
+  classifier reads as a cancel or a steer, or words it did not judge in time, gave no
+  verdict or no mode for; not when the model called `openclaw_agent_control` to cancel or
+  steer, or with no mode, unless its result shows OpenClaw ran it as a status question
+  or a follow-up; and not when OpenClaw cancelled a run in the session. A status
+  question ("how's it going?") or a follow-up ("also ...") does not stop the retry. A
+  start stopped by the caller's own cancel, one nothing acted on, is closed as cancelled,
+  not told as an error; a cancel that stopped some other run leaves the failure told.
+  The assistant's own words, which the relay's echo filter drops, count as plain. Once
+  the retry has gone out, a cancel stops it, whether the relay claimed the words or the
+  model's control acted, while it is the session's only consult; with another consult
+  open, only a cancel nothing acted on does (one that acted may have been that
+  consult's). The brain has the relay cancel the retried call (`tool_cancel`), and its
+  answer is never told. Words it could not judge stop it too, unless the relay or the
+  model's control acted on them. A steer, a status question or a follow-up does not:
+  once the retried run is counted the relay acts on them itself, and one said during the
+  retry's own start, when the relay acts on nothing, is lost. The voice-confirmation window ends only on a call that carries
+  the pending confirmation's own id; a spoken "no" ends it at the relay unseen, and
+  consults then go unheld for the rest of the 120 s.
 - **A consult the brain gave up on stops.** Past its own wait the brain sends
   `{"type": "tool_cancel", "call_id"}`, and the plugin tells the relay the call was
   cancelled (`tool.call.cancelled`), which aborts the run, so the relay's run control
