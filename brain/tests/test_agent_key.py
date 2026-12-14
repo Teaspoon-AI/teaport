@@ -26,6 +26,7 @@
 # Run: python test_agent_key.py   (or via pytest)
 #
 import asyncio
+import contextlib
 import json
 import os
 import stat
@@ -52,6 +53,16 @@ NEW = "sk-or-v1-" + "2" * 64
 # The fake `openclaw`: one line of $FAKE_OPENCLAW_DIR/modes per run says how it behaves.
 FAKE_CLI = r"""#!/bin/bash
 d="$FAKE_OPENCLAW_DIR"
+# `secrets reload` (after a key went in) answers by $d/reload, not by a mode line.
+if [ "$1 $2" = "secrets reload" ]; then
+  printf '%s\n' "$*" >> "$d/argv"
+  case "$(cat "$d/reload" 2>/dev/null)" in
+    fail) echo "Error: gateway closed (1006)" >&2; exit 1 ;;
+    nogw) echo "Couldn't connect to OpenClaw." >&2; exit 1 ;;
+    refused) echo "Error: connect ECONNREFUSED 127.0.0.1:18789" >&2; echo "Gateway call failed." >&2; exit 1 ;;
+  esac
+  exit 0
+fi
 n=$(( $(cat "$d/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$d/n"
 printf '%s\n' "$*" >> "$d/argv"
 mode=$(sed -n "${n}p" "$d/modes" 2>/dev/null); [ -n "$mode" ] || mode=ok
@@ -77,6 +88,11 @@ class Fake:
         self.home = tempdir("agent-key-home-")
         os.environ["HOME"] = self.home
         os.environ.pop("LLM_API_KEY", None)
+        # The endpoint web search's key follows (ai_account.search_key_target): brain.env's,
+        # else this process's; the box's brain.env is not read here.
+        os.environ["LLM_BASE_URL"] = OPENROUTER
+        from teaport_brain import config_ui
+        config_ui.ETC_DIR = tempdir("agent-key-etc-")
         self.dir = tempdir("agent-key-cli-")
         os.environ["FAKE_OPENCLAW_DIR"] = self.dir
         cli = os.path.join(self.dir, "openclaw")
@@ -93,7 +109,7 @@ class Fake:
     def modes(self, *modes):
         with open(os.path.join(self.dir, "modes"), "w") as f:
             f.write("".join(m + "\n" for m in modes))
-        for name in ("n", "argv", "keys"):
+        for name in ("n", "argv", "keys", "reload"):
             try:
                 os.remove(os.path.join(self.dir, name))
             except FileNotFoundError:
@@ -114,6 +130,22 @@ class Fake:
         return self._lines("keys")
 
 
+def _search_key():
+    """Web search's key file (agent_key.search_key_path): None when there is none."""
+    try:
+        return open(agent_key.search_key_path()).read()
+    except FileNotFoundError:
+        return None
+
+
+def _with_search_key(text="sk-or-v1-installer\n"):
+    """The search key file the installer writes where it set web search up."""
+    path = agent_key.search_key_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
 def _key_file():
     try:
         return open(ai_account.key_path()).read()
@@ -125,8 +157,18 @@ def _status():
     return agent_key.status(ai_account.current_key(), True)
 
 
+def _settled(coro):
+    """Run a save (or an undo) and the web search key follow it starts (follow_soon)."""
+    async def go():
+        try:
+            return await coro
+        finally:
+            await ai_account.settle_follows()
+    return asyncio.run(go())
+
+
 def _save(key):
-    return asyncio.run(ai_account.save_key(key, OPENROUTER))
+    return _settled(ai_account.save_key(key, OPENROUTER))
 
 
 def test_a_save_hands_openclaw_the_key_on_stdin():
@@ -135,6 +177,7 @@ def test_a_save_hands_openclaw_the_key_on_stdin():
     _save(NEW)
     assert _key_file() == NEW + "\n"
     # No agent named here: no --agent, OpenClaw picks its own (its sole agent).
+    # No search key file (the installer did not set search up): nothing reloaded.
     assert box.argv == ["models auth paste-api-key --provider openrouter"], box.argv
     assert box.keys == [NEW]
     assert _status()["state"] == agent_key.SHARED
@@ -149,6 +192,446 @@ def test_a_save_hands_openclaw_the_key_on_stdin():
         assert box.argv == ["models auth paste-api-key --provider openrouter --agent house"]
     finally:
         openclaw_client.AGENT_ID = None
+
+
+def test_a_failed_secrets_reload_leaves_a_restart_owed():
+    """The paste went in but `secrets reload` failed (a gateway busy or down): the save
+    stands, and a restart is owed, which re-reads web search's key file."""
+    box = Fake(["ok"], key_file=OLD)
+    _with_search_key()
+    with open(os.path.join(box.dir, "reload"), "w") as f:
+        f.write("fail\n")
+    pokes = []
+    real_poke = agent_key.RESTARTER.poke
+    agent_key.RESTARTER.poke = lambda: pokes.append(1)
+    try:
+        _save(NEW)
+        assert _key_file() == NEW + "\n" and box.argv[-1] == "secrets reload", box.argv
+        assert _status()["state"] == agent_key.RESTART and pokes, pokes   # owed, and the restarter told
+        # Reloaded: nothing owed.
+        box.modes("ok")
+        _save(OLD)
+        assert _status()["state"] == agent_key.SHARED
+        # No gateway to reload (stopped; the setup-mode unit): it reads the file when it
+        # starts, so nothing is owed.
+        box.modes("ok")
+        with open(os.path.join(box.dir, "reload"), "w") as f:
+            f.write("nogw\n")
+        pokes.clear()
+        _save(NEW)
+        assert _status()["state"] == agent_key.SHARED and not pokes, (_status(), pokes)
+        assert box.argv[-1] == "secrets reload", box.argv
+        box.modes("ok")
+        with open(os.path.join(box.dir, "reload"), "w") as f:
+            f.write("refused\n")
+        _save(OLD)
+        assert _status()["state"] == agent_key.SHARED and not pokes, (_status(), pokes)
+        assert box.argv[-1] == "secrets reload", box.argv
+    finally:
+        agent_key.RESTARTER.poke = real_poke
+
+
+def test_a_reload_that_times_out_owes_a_restart_and_one_cut_short_stays_owed():
+    box = Fake(["ok"], key_file=OLD)
+    _with_search_key()
+    real = agent_key._reload_secrets, agent_key.RESTARTER.poke
+    agent_key.RESTARTER.poke = lambda: None
+    try:
+        async def slow():
+            return agent_key.Ran(None, detail="the openclaw command took too long", timed_out=True)
+        agent_key._reload_secrets = slow
+        _save(NEW)
+        assert _key_file() == NEW + "\n" and _status()["state"] == agent_key.RESTART
+
+        async def cut():
+            raise asyncio.CancelledError
+        agent_key._reload_secrets = cut
+        box.modes("ok")
+        _save(OLD)   # the reload runs after the save, in a task of its own: the save is not cut
+        # The save stands, and the reload cut short (a brain stop) stays owed, in the state:
+        # the next brain's first pass reloads, the file in step or not.
+        assert _key_file() == OLD + "\n" and box.keys[-1] == OLD, box.keys
+        assert agent_key.load().get("search_reload"), agent_key.load()
+    finally:
+        agent_key._reload_secrets, agent_key.RESTARTER.poke = real
+    n = box.argv.count("secrets reload")
+    asyncio.run(agent_key.follow_key(OLD, True))
+    assert box.argv.count("secrets reload") == n + 1 and not agent_key.load().get("search_reload")
+    asyncio.run(agent_key.follow_key(OLD, True))   # done: nothing more
+    assert box.argv.count("secrets reload") == n + 1
+
+
+def test_a_key_taken_back_is_reloaded_too():
+    box = Fake(["ok", "ok"], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    saved = _save(NEW)
+    _settled(saved.undo())
+    assert _key_file() == OLD + "\n" and box.keys == [NEW, OLD], box.keys
+    assert box.argv == ["models auth paste-api-key --provider openrouter", "secrets reload",
+                        "models auth paste-api-key --provider openrouter", "secrets reload"], box.argv
+    assert _search_key() == OLD + "\n"
+
+
+def test_an_undo_that_cannot_put_the_file_back_reloads_nothing():
+    box = Fake(["ok"], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    saved = _save(NEW)
+    n = len(box.argv)
+    real = ai_account._put_back
+
+    def broken(prev):
+        raise OSError(28, "No space left on device")
+    ai_account._put_back = broken
+    try:
+        _settled(saved.undo())
+        raise AssertionError("undone")
+    except OSError:
+        pass
+    finally:
+        ai_account._put_back = real
+    assert box.argv[n:] == [] and _search_key() == NEW + "\n", box.argv[n:]
+
+
+def test_the_search_key_follows_the_brains_key_only_where_openclaw_shares_it():
+    box = Fake(["ok"], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    _save(NEW)
+    assert _search_key() == NEW + "\n" and box.argv[-1] == "secrets reload", box.argv
+    assert oct(os.stat(agent_key.search_key_path()).st_mode)[-3:] == "600"
+    # The same key again: the file is as it should be, nothing reloaded.
+    box.modes("ok")
+    _save(NEW)
+    assert box.argv == ["models auth paste-api-key --provider openrouter"], box.argv
+    # Sharing off, or another service: emptied, so search never spends that key.
+    for off in ("sharing", "endpoint"):
+        box = Fake([], key_file=OLD)
+        _with_search_key(OLD + "\n")
+        if off == "sharing":
+            agent_key.SHARES = False
+            base = OPENROUTER
+        else:   # the brain moved off OpenRouter (brain.env's endpoint, as the config page writes it)
+            base = os.environ["LLM_BASE_URL"] = "https://api.example.com/v1"
+        _settled(ai_account.save_key(NEW, base))
+        assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n", (off, _search_key())
+        assert box.argv == ["secrets reload"], box.argv   # the gateway drops the old one now
+    # LLM_BASE_URL moved to OpenRouter before an OpenRouter key was saved: the key the
+    # brain has is another service's, and search gets none.
+    box = Fake([], key_file="gsk_" + "9" * 52)
+    _with_search_key(OLD + "\n")
+    asyncio.run(agent_key.follow_key("gsk_" + "9" * 52, True))
+    assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n", _search_key()
+    # A gateway on another host (recorded unshareable): the file follows, no reload there.
+    box = Fake(["ok"], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    agent_key.update(unshareable="the gateway is remote")
+    asyncio.run(agent_key.follow_key(NEW, True))
+    assert _search_key() == NEW + "\n" and box.argv == [], box.argv
+    agent_key.update(unshareable=None)
+    # No file: search is not teaport's, and none is made.
+    box = Fake(["ok"], key_file=OLD)
+    _save(NEW)
+    assert _search_key() is None
+
+
+def test_the_restarter_keeps_the_search_key_in_step():
+    """At the brain's start (the key changed while it was down) and after, on each pass (a
+    changed LLM_BASE_URL takes effect with no save): the file follows, a reload only when
+    it changed, and never empty (OpenClaw 2026.10.5 will not start a gateway whose search
+    key resolves empty)."""
+    box = Fake([], key_file=NEW)
+    _with_search_key(OLD + "\n")   # the key changed while the brain was down
+    agent_key.IDLE_SECS, agent_key.POLL_SECS = 100.0, 0.05
+    r = agent_key.Restarter()
+    now = {"brain": (NEW, True)}
+
+    async def search():
+        return now["brain"]
+
+    async def main():
+        task = asyncio.create_task(r.run(lambda: False, search=search))
+        await asyncio.sleep(0.3)
+        assert _search_key() == NEW + "\n" and box.argv.count("secrets reload") == 1, box.argv
+        now["brain"] = (NEW, False)          # LLM_BASE_URL moved off OpenRouter
+        await asyncio.sleep(0.3)
+        assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n", _search_key()
+        now["brain"] = (None, True)          # no key at all: still not empty
+        await asyncio.sleep(0.3)
+        assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n", _search_key()
+        now["brain"] = (NEW, True)
+        await asyncio.sleep(0.3)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    asyncio.run(main())
+    assert _search_key() == NEW + "\n" and box.argv.count("secrets reload") == 3, box.argv
+
+
+def test_the_restarter_judges_the_endpoint_as_a_save_does():
+    """A save on the config page judges the key by brain.env's LLM_BASE_URL as it is now
+    (config_ui.endpoint); this process's changes only when the brain restarts. The
+    Restarter reads it the same way (ai_account.search_key_target), so it never undoes
+    the save: a Groq key saved with a move to Groq never reaches search."""
+    from teaport_brain import config_ui
+    box = Fake([], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    etc = tempdir("agent-key-etc-")
+    with open(os.path.join(etc, "brain.env"), "w") as f:
+        f.write("LLM_BASE_URL=https://api.groq.com/openai/v1\n")
+    real_etc = config_ui.ETC_DIR
+    config_ui.ETC_DIR = etc
+    os.environ["LLM_BASE_URL"] = OPENROUTER          # the process: still OpenRouter
+    groq = "gsk_" + "9" * 52
+    try:
+        _settled(ai_account.save_key(groq, "https://api.groq.com/openai/v1"))
+        assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n", _search_key()
+        assert asyncio.run(ai_account.search_key_target()) == (groq, False)
+        asyncio.run(agent_key.Restarter()._follow(ai_account.search_key_target))
+        assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n", _search_key()
+        # Back to OpenRouter in brain.env with the Groq key still saved: not an OpenRouter
+        # key, so still none; an OpenRouter key saved then follows.
+        with open(os.path.join(etc, "brain.env"), "w") as f:
+            f.write(f"LLM_BASE_URL={OPENROUTER}\n")
+        asyncio.run(agent_key.Restarter()._follow(ai_account.search_key_target))
+        assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n", _search_key()
+        _settled(ai_account.save_key(NEW, OPENROUTER))
+        assert _search_key() == NEW + "\n", _search_key()
+    finally:
+        config_ui.ETC_DIR = real_etc
+        os.environ.pop("LLM_BASE_URL", None)
+
+
+def test_a_restart_the_restarter_will_not_make_is_not_recorded():
+    """A failed reload owes a restart only where the Restarter acts on one (a shared key,
+    recorded, no mismatch); elsewhere it is logged, and the state stays as it was."""
+    box = Fake([], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    with open(os.path.join(box.dir, "reload"), "w") as f:
+        f.write("fail\n")
+    agent_key.update(sha256=None, mismatch=None, restart=False)   # unsynced: never saved here
+    asyncio.run(agent_key.follow_key(NEW, True))
+    assert _search_key() == NEW + "\n" and box.argv == ["secrets reload"], box.argv
+    assert not agent_key.load().get("restart")
+    # Still owed, and tried again (the gateway may take it next time).
+    assert agent_key.load().get("search_reload")
+    asyncio.run(agent_key.follow_key(NEW, True))
+    assert box.argv == ["secrets reload"] * 2, box.argv
+
+
+def test_a_reload_with_no_gateway_is_tried_again():
+    """No gateway (the brain and the gateway starting together): nothing owed, but the
+    next calls reload again, the file in step or not, until one goes through or the tries
+    run out -- a gateway that read its secrets before it listened gets the new key."""
+    box = Fake([], key_file=NEW)
+    _with_search_key(OLD + "\n")
+    with open(os.path.join(box.dir, "reload"), "w") as f:
+        f.write("nogw\n")
+    asyncio.run(agent_key.follow_key(NEW, True))
+    asyncio.run(agent_key.follow_key(NEW, True))   # in step: reloaded again all the same
+    assert box.argv == ["secrets reload"] * 2 and not agent_key.load().get("restart"), box.argv
+    os.remove(os.path.join(box.dir, "reload"))     # the gateway is up
+    asyncio.run(agent_key.follow_key(NEW, True))
+    asyncio.run(agent_key.follow_key(NEW, True))   # done: nothing more
+    assert box.argv == ["secrets reload"] * 3, box.argv
+    # A gateway that never comes: the tries run out.
+    box = Fake([], key_file=NEW)
+    _with_search_key(OLD + "\n")
+    with open(os.path.join(box.dir, "reload"), "w") as f:
+        f.write("nogw\n")
+    for _ in range(agent_key.RELOAD_RETRIES + 5):
+        asyncio.run(agent_key.follow_key(NEW, True))
+    assert box.argv.count("secrets reload") == agent_key.RELOAD_RETRIES + 1, len(box.argv)
+
+
+def test_no_reload_where_openclaw_is_not_there_and_no_restart_on_a_mismatch():
+    box = Fake([], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    agent_backend.HAS_AGENT = False
+    asyncio.run(agent_key.follow_key(NEW, True))
+    # The file follows sharing as skipped() has it: no OpenClaw, nothing shared.
+    assert box.argv == [] and _search_key() == agent_key.SEARCH_KEY_OFF + "\n", box.argv
+    agent_backend.HAS_AGENT = True
+    with open(os.path.join(box.dir, "reload"), "w") as f:
+        f.write("fail\n")
+    agent_key.update(sha256=agent_key.fingerprint(OLD), mismatch="a key change failed halfway", restart=False)
+    asyncio.run(agent_key.follow_key(NEW, True))
+    assert box.argv == ["secrets reload"] and not agent_key.load().get("restart")   # the Restarter would not act
+
+
+def test_the_restarter_reads_nothing_where_search_is_not_teaports():
+    Fake([], key_file=OLD)
+    asked = []
+
+    async def search():
+        asked.append(1)
+        return OLD, True
+    asyncio.run(agent_key.Restarter()._follow(search))
+    assert asked == [] and _search_key() is None
+
+
+def test_the_brain_wires_the_search_key_into_its_restarter():
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "teaport_brain/gateway_server.py").read_text()
+    assert "search=ai_account.search_key_target" in src
+
+
+def test_the_search_key_follows_the_key_the_brain_uses():
+    """An env copy of LLM_API_KEY is what the brain uses (ai_account.current_key), so it is
+    what search follows."""
+    Fake([], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    os.environ["LLM_API_KEY"] = NEW
+    try:
+        assert asyncio.run(ai_account.search_key_target()) == (NEW, True)
+    finally:
+        os.environ.pop("LLM_API_KEY", None)
+
+
+def test_a_config_page_change_of_the_endpoint_alone_reaches_the_search_key():
+    """config_ui.save_values with LLM_BASE_URL only (no key saved): after its brain.env
+    write, the search key follows at once, with no Restarter pass."""
+    box = Fake([], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    with open(os.path.join(config_ui.ETC_DIR, "brain.env"), "w") as f:
+        f.write(f"LLM_BASE_URL={OPENROUTER}\n")
+    real = config_ui._privileged
+
+    async def write(action, target, stdin=None):
+        with open(os.path.join(config_ui.ETC_DIR, target), "w") as f:
+            f.write(stdin)
+    config_ui._privileged = write
+    try:
+        code, body = _settled(config_ui.save_values(
+            None, {"store": "brain_env", "values": {"LLM_BASE_URL": "https://api.example.com/v1"}}))
+    finally:
+        config_ui._privileged = real
+    assert code == 200, body
+    assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n" and box.argv == ["secrets reload"], (_search_key(), box.argv)
+
+
+def test_a_follow_waits_for_a_save_and_the_restarter_skips_one():
+    box = Fake([], key_file=NEW)
+    _with_search_key(OLD + "\n")
+
+    async def main():
+        async with agent_key.save_lock():
+            ai_account.follow_soon()
+            await asyncio.sleep(0.2)
+            assert _search_key() == OLD + "\n", "followed inside another save"
+            # The Restarter's pass does not wait for it either: it skips, after FOLLOW_WAIT_SECS.
+            agent_key.FOLLOW_WAIT_SECS = 0.1
+
+            async def search():
+                return NEW, True
+            await agent_key.Restarter()._follow(search)
+            assert _search_key() == OLD + "\n", "the Restarter wrote inside another save"
+        await ai_account.settle_follows()
+        assert _search_key() == NEW + "\n"
+    try:
+        asyncio.run(main())
+    finally:
+        agent_key.FOLLOW_WAIT_SECS = 1.0
+
+
+def test_an_owed_reload_waits_while_a_conversation_is_live_and_is_spaced():
+    """The Restarter tries an owed reload again only while nothing is live, and not more
+    often than RELOAD_RETRY_SECS (a cold CLI costs seconds on the box); a changed file is
+    reloaded at once."""
+    box = Fake([], key_file=NEW)
+    _with_search_key(NEW + "\n")
+    agent_key.update(search_reload=3)
+    now = {"t": 1000.0, "live": True}
+    r = agent_key.Restarter(clock=lambda: now["t"])
+
+    async def search():
+        return NEW, True
+
+    async def follow():
+        await r._follow(search, live=lambda: now["live"])
+    asyncio.run(follow())
+    assert box.argv == [], "retried while live"
+    now["live"] = False
+    asyncio.run(follow())
+    assert box.argv == ["secrets reload"], box.argv
+    agent_key.update(search_reload=3)                  # owed again
+    now["t"] += agent_key.RELOAD_RETRY_SECS / 2
+    asyncio.run(follow())
+    assert box.argv == ["secrets reload"], "retried too soon"
+    now["t"] += agent_key.RELOAD_RETRY_SECS
+    asyncio.run(follow())
+    assert box.argv == ["secrets reload"] * 2, box.argv
+    # A changed file is reloaded even while live.
+    now["live"] = True
+    _with_search_key(OLD + "\n")
+    asyncio.run(follow())
+    assert _search_key() == NEW + "\n" and box.argv == ["secrets reload"] * 3, box.argv
+
+
+def test_a_follow_reads_nothing_where_search_is_not_teaports():
+    Fake([], key_file=OLD)
+    real = ai_account.search_key_target
+    asked = []
+
+    async def target():
+        asked.append(1)
+        return OLD, True
+    ai_account.search_key_target = target
+    try:
+        _settled(_follow_soon_now())
+    finally:
+        ai_account.search_key_target = real
+    assert asked == [] and _search_key() is None
+
+
+async def _follow_soon_now():
+    ai_account.follow_soon()
+
+
+def test_search_key_target_reads_brain_env_quietly():
+    Fake([], key_file=OLD)
+    with open(os.path.join(config_ui.ETC_DIR, "brain.env"), "w") as f:
+        f.write("LLM_BASE_URL='https://api.example.com/v1'\n")
+    assert asyncio.run(ai_account.search_key_target()) == (OLD, False)
+    os.chmod(os.path.join(config_ui.ETC_DIR, "brain.env"), 0)   # unreadable: the process's
+    try:
+        if os.access(os.path.join(config_ui.ETC_DIR, "brain.env"), os.R_OK):
+            return   # root: nothing to check
+        assert asyncio.run(ai_account.search_key_target()) == (OLD, True)
+    finally:
+        os.chmod(os.path.join(config_ui.ETC_DIR, "brain.env"), 0o600)
+
+
+def test_a_key_set_from_the_command_line_reaches_search_before_it_exits():
+    """adopt_blocking (`teaport key set`, the factory seal's --starter): its event loop ends
+    right after the save, so it waits for the follow (settle_follows) -- else the box keeps
+    the previous search key until the brain's next pass."""
+    box = Fake(["ok"], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    real = ai_account.check_key
+    ai_account.check_key = lambda *a, **k: ai_account.Check(ai_account.WORKS)
+    try:
+        ai_account.adopt_blocking(NEW, OPENROUTER)
+    finally:
+        ai_account.check_key = real
+    assert _key_file() == NEW + "\n" and _search_key() == NEW + "\n", (_key_file(), _search_key())
+    assert box.argv[-1] == "secrets reload", box.argv
+
+
+def test_a_save_stands_when_the_search_key_cannot_follow():
+    box = Fake(["ok"], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    real = agent_key._sync_search_key
+
+    def broken(key, openrouter):
+        raise OSError(28, "No space left on device")
+    agent_key._sync_search_key = broken
+    try:
+        saved = _save(NEW)   # no 500: the save is recorded, the failure logged
+        assert saved.key == NEW and _key_file() == NEW + "\n"
+        assert _status()["state"] == agent_key.SHARED
+        _settled(saved.undo())
+        assert _key_file() == OLD + "\n"
+    finally:
+        agent_key._sync_search_key = real
 
 
 def test_a_cli_that_fails_before_writing_leaves_both_as_they_were():
@@ -226,7 +709,7 @@ def test_nothing_is_run_where_openclaw_does_not_take_the_key():
         assert _key_file() == NEW + "\n" and box.argv == [], box.argv
         assert _status()["state"] == state, _status()
     box = Fake(["fail"], key_file=OLD)
-    asyncio.run(ai_account.save_key(NEW, "https://api.groq.com/openai/v1"))
+    _settled(ai_account.save_key(NEW, "https://api.groq.com/openai/v1"))
     assert box.argv == [] and agent_key.status(NEW, False)["state"] == agent_key.OTHER
     agent_backend.HAS_AGENT = True
     agent_key.SHARES = True
@@ -710,7 +1193,7 @@ def test_a_save_cancelled_or_broken_midway_is_put_back():
 
         real = _patched(paste=paste)
         try:
-            asyncio.run(ai_account.save_key(NEW, OPENROUTER))
+            _settled(ai_account.save_key(NEW, OPENROUTER))
             raise AssertionError("saved")
         except (asyncio.CancelledError, OSError):
             pass
@@ -1056,12 +1539,12 @@ def test_undo_leaves_a_newer_save_of_the_same_key_alone():
     again = _save(NEW)
     assert again.gen == saved.gen + 1
     keys_before = list(box.keys)
-    asyncio.run(saved.undo())
+    _settled(saved.undo())
     assert _key_file() == NEW + "\n" and box.keys == keys_before
     # Its own undo, while nothing else was saved, takes it back to what it replaced (the
     # same key, saved before it) and is a save itself.
     box.modes("ok")
-    asyncio.run(again.undo())
+    _settled(again.undo())
     assert again.prev == NEW and _key_file() == NEW + "\n" and box.keys[-1] == NEW
     assert agent_key.generation() == again.gen + 1
 
@@ -1133,7 +1616,7 @@ def test_a_torn_save_moves_the_generation_on():
     agent_key.begin(A_KEY, NEW)  # a later save that never got to its end
     assert agent_key.settle_torn() is True
     assert agent_key.generation() == saved.gen + 1
-    asyncio.run(saved.undo())
+    _settled(saved.undo())
     assert _key_file() == NEW + "\n"  # the undo stood aside
     assert _status()["state"] == agent_key.MISMATCH
 
@@ -1200,7 +1683,7 @@ def test_undo_leaves_a_key_saved_since_alone():
     saved = _save(NEW)
     _save(A_KEY)  # another save lands before the undo
     keys_before = list(box.keys)
-    asyncio.run(saved.undo())
+    _settled(saved.undo())
     assert _key_file() == A_KEY + "\n" and box.keys == keys_before
     assert _status()["state"] == agent_key.SHARED and not agent_key.load().get("saving")
 
