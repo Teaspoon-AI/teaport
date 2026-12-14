@@ -2892,46 +2892,73 @@ print(n)
 PY
 }
 
-# gateway_unit_token check|strip HOME UNIT... — OPENCLAW_GATEWAY_TOKEN in the gateway's systemd
-# unit, its drop-ins (the UNIT files) and the environment files they name under HOME (and
-# OpenClaw's own, ~/.openclaw/gateway.systemd.env). OpenClaw 2026.10.5's `gateway install`
-# writes the token into the service's environment while gateway.auth.token is plain text
-# (gateway-install-token: none for a reference), and the agent can read the unit there.
-# The token's reference wins over that variable (OpenClaw's own precedence, checked on
-# 2026.10.5), so once it is ours the variable only leaks the token. `strip` takes it out
-# of every assignment, keeping the rest of its line, and prints "unit PATH" or "env PATH"
-# for each file it changed; `check` changes nothing and prints the files that hold it.
-# The brain's factory reset strips it the same way.
+# gateway_unit_token check|strip HOME STATE_DIR UNIT [DROPIN...] — OPENCLAW_GATEWAY_TOKEN in
+# the gateway's systemd service (the shared block's rules, below). OpenClaw 2026.10.5's
+# `gateway install` writes the token into the service's environment while gateway.auth.token
+# is plain text (gateway-install-token: none for a reference), and the agent can read the
+# unit there. The token's reference wins over that variable (OpenClaw's own precedence,
+# checked on 2026.10.5), so once it is ours the variable only leaks the token. `strip`
+# takes it out of every assignment, keeping the rest of its line; `check` changes nothing.
+# Prints "unit PATH" or "env PATH" for each file that holds it (changed, with strip) and
+# "skipped PATH (why)" for one it could not check. The brain's factory reset runs the same
+# block (a test holds the two equal).
 gateway_unit_token() {
   python3 -I - "$@" <<'PY'
 import os, re, shlex, sys
-mode, home, units = sys.argv[1], sys.argv[2], sys.argv[3:]
+# --- gateway unit token: shared by install.sh and the brain's factory reset ---
+# OPENCLAW_GATEWAY_TOKEN out of the gateway's systemd service: its unit, the unit's drop-ins
+# (<unit>.d/*.conf and any the caller names), the unit's backups beside it (<unit>.bak*),
+# the environment files they name, and OpenClaw's own <state dir>/gateway.systemd.env.
+# Only regular files under the home, never a link. Each file on its own: one that cannot be
+# read, written or parsed is reported and the rest go on. Lines as systemd reads them: a
+# line ending in a backslash goes on in the next. An Environment= line with a backslash
+# other than \\ or \" (a C escape systemd reads its own way), or that does not split, is
+# left as it is and reported. Results: (kind, path, why) with kind "unit" or "env" for a
+# file that holds the token (changed, with mode "strip"), and "skipped" for one not checked.
+_glob = __import__("glob")
 KEY = "OPENCLAW_GATEWAY_TOKEN"
-def quote(a):
+def _quote(a):
     return a if re.fullmatch(r"[^\s\"'\\]+", a) else '"' + a.replace("\\", "\\\\").replace('"', '\\"') + '"'
-def strip_unit(text):
-    out, changed, files = [], False, []
-    for line in text.split("\n"):
-        k, eq, v = line.strip().partition("=")
+def _logical(text):
+    lines, cur = [], []
+    for raw in text.split("\n"):
+        cur.append(raw)
+        body = raw.rstrip()
+        if (len(body) - len(body.rstrip("\\"))) % 2 == 1:
+            continue
+        lines.append(cur)
+        cur = []
+    if cur:
+        lines.append(cur)
+    return lines
+def _strip_unit(text):
+    out, changed, files, odd = [], False, [], []
+    for group in _logical(text):
+        joined = " ".join(g.rstrip()[:-1] if i < len(group) - 1 else g for i, g in enumerate(group))
+        k, eq, v = joined.strip().partition("=")
         k = k.strip()
         if eq and k == "EnvironmentFile":
-            files.append(v.strip().lstrip("-"))
+            files.append(v.strip())
         if eq and k == "Environment" and KEY in v:
-            try:
-                parts = shlex.split(v)
-            except ValueError:
-                parts = None
-            if parts is not None:
+            parts = None
+            if not re.search(r'\\(?!")', v.replace("\\\\", "")):
+                try:
+                    parts = shlex.split(v)
+                except ValueError:
+                    parts = None
+            if parts is None:
+                odd.append("an Environment= line this cannot read safely")
+            else:
                 kept = [a for a in parts if a.split("=", 1)[0] != KEY]
                 if len(kept) != len(parts):
                     changed = True
                     if kept:   # never an empty Environment=, which resets the ones before it
-                        lead = line[:len(line) - len(line.lstrip())]
-                        out.append(lead + "Environment=" + " ".join(quote(a) for a in kept))
+                        lead = group[0][:len(group[0]) - len(group[0].lstrip())]
+                        out.append(lead + "Environment=" + " ".join(_quote(a) for a in kept))
                     continue
-        out.append(line)
-    return "\n".join(out), changed, files
-def strip_env(text):
+        out.extend(group)
+    return "\n".join(out), changed, files, odd
+def _strip_env(text):
     out, changed = [], False
     for line in text.split("\n"):
         m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
@@ -2939,41 +2966,62 @@ def strip_env(text):
             changed = True
             continue
         out.append(line)
-    return "\n".join(out), changed, []
-def ours(path):
+    return "\n".join(out), changed, [], []
+def _ours(path, home):
     return (os.path.isfile(path) and not os.path.islink(path)
             and os.path.realpath(path).startswith(os.path.realpath(home) + os.sep))
-def put(path, text):
+def _put_keep(path, text):
     st = os.stat(path)
     tmp = path + ".teaport-tmp"
-    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, st.st_mode & 0o7777), "w") as f:
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, st.st_mode & 0o7777), "w",
+              encoding="utf-8", errors="surrogateescape") as f:
         f.write(text)
     os.replace(tmp, path)
-envs = [os.path.join(os.environ.get("OPENCLAW_STATE_DIR") or os.path.join(home, ".openclaw"),
-                     "gateway.systemd.env")]
-def run(kind, path, fn):
-    with open(path) as f:
-        new, changed, files = fn(f.read())
-    if changed:
-        print(kind, path)
-        if mode == "strip":
-            put(path, new)
-    return files
-for u in dict.fromkeys(units):
-    if ours(u):
-        envs += run("unit", u, strip_unit)
-for e in dict.fromkeys(e.replace("%h", home) for e in envs):
-    if "%" not in e and ours(e):
-        run("env", e, strip_env)
+def gateway_unit_token(mode, home, unit, dropins, state_dir):
+    results = []
+    units = [unit, *sorted(_glob.glob(_glob.escape(unit) + ".d/*.conf")), *dropins,
+             *sorted(_glob.glob(_glob.escape(unit) + ".bak*"))] if unit else list(dropins)
+    envs = [os.path.join(state_dir, "gateway.systemd.env")]
+    def one(kind, path, fn):
+        try:
+            with open(path, encoding="utf-8", errors="surrogateescape") as f:
+                new, changed, files, odd = fn(f.read())
+            for why in odd:
+                results.append(("skipped", path, why))
+            if changed:
+                if mode == "strip":
+                    _put_keep(path, new)
+                results.append((kind, path, ""))
+            return files
+        except (OSError, UnicodeError) as e:
+            results.append(("skipped", path, type(e).__name__))
+            return []
+    for u in dict.fromkeys(p for p in units if p):
+        if _ours(u, home):
+            envs += one("unit", u, _strip_unit)
+    for e in dict.fromkeys(envs):
+        e = e.lstrip("-").replace("%h", home)
+        if "%" in e or any(c in e for c in "*?["):
+            results.append(("skipped", e, "a pattern"))
+        elif _ours(e, home):
+            one("env", e, _strip_env)
+    return results
+# --- end gateway unit token ---
+mode, home, state_dir, unit = sys.argv[1:5]
+for kind, path, why in gateway_unit_token(mode, home, unit, sys.argv[5:], state_dir):
+    print(kind, path + (" (" + why + ")" if why else ""))
 PY
 }
 
-# gateway_unit_files — the gateway unit's file and drop-ins, as its user manager has them.
+# gateway_unit_files — the gateway unit's file, then its drop-ins, as its user manager has
+# them (the unit's usual place when the manager has none loaded).
 gateway_unit_files() {
-  local unit drop
+  local unit drop d
   unit="$(systemctl --user show -p FragmentPath --value openclaw-gateway.service 2>/dev/null || true)"
+  [ -n "$unit" ] || unit="$RUN_HOME/.config/systemd/user/openclaw-gateway.service"
   drop="$(systemctl --user show -p DropInPaths --value openclaw-gateway.service 2>/dev/null || true)"
-  printf '%s\n' $unit $drop
+  printf '%s\n' "$unit"
+  for d in $drop; do printf '%s\n' "$d"; done
 }
 
 # openclaw_unit_token — once gateway.auth.token is this installer's reference, the plain
@@ -2987,15 +3035,21 @@ openclaw_unit_token() {
   fi
   [ "$(id -un)" = "$RUN_USER" ] || return 0
   [ "$(gateway_token_setup < "$RUN_HOME/.openclaw/openclaw.json" 2>/dev/null || true)" = ours ] || return 0
-  local files changed
+  local files out changed skipped
   mapfile -t files < <(gateway_unit_files)
-  changed="$(gateway_unit_token strip "$RUN_HOME" "${files[@]}" 2>/dev/null)" \
-    || { warn "could not check the gateway's systemd unit for a plain token"; return 0; }
-  [ -n "$changed" ] || return 0
-  log "  OPENCLAW_GATEWAY_TOKEN out of the gateway's service: ${changed//$'\n'/, } (the token's reference wins over it)"
+  out="$(gateway_unit_token strip "$RUN_HOME" "${OPENCLAW_STATE_DIR:-$RUN_HOME/.openclaw}" "${files[@]}" 2>/dev/null)" \
+    || warn "could not check all of the gateway's systemd service for a plain token"
+  changed="$(printf '%s\n' "$out" | grep -E '^(unit|env) ' || true)"
+  skipped="$(printf '%s\n' "$out" | grep -E '^skipped ' | sed 's/^skipped //' || true)"
+  if [ -n "$changed" ]; then
+    log "  OPENCLAW_GATEWAY_TOKEN out of the gateway's service: ${changed//$'\n'/, } (the token's reference wins over it)"
+  fi
+  # Reloaded whenever a unit file changed, whatever else failed: OpenClaw reads the loaded
+  # unit back when it rewrites it, and would put the old token back.
   case "$changed" in
     *unit\ *) systemctl --user daemon-reload || warn "systemctl --user daemon-reload failed: the gateway's unit may still carry the old token" ;;
   esac
+  [ -z "$skipped" ] || warn "could not check for OPENCLAW_GATEWAY_TOKEN in: ${skipped//$'\n'/, } (take it out by hand if it is there)"
 }
 
 # openclaw_token_refs PLUGIN — the two tokens into their files and openclaw.json's gateway
@@ -5458,11 +5512,19 @@ openclaw_secrets_audit() {
   fi
   # OpenClaw's audit reads openclaw.json, its stores and ~/.openclaw/.env, never the
   # gateway's systemd unit: a token left there (gateway_unit_token) is said here.
-  local unitfiles held
-  mapfile -t unitfiles < <(gateway_unit_files)
-  held="$(gateway_unit_token check "$RUN_HOME" "${unitfiles[@]}" 2>/dev/null || true)"
-  if [ -n "$held" ]; then
-    warn "the gateway's service holds OPENCLAW_GATEWAY_TOKEN in plain text, which the agent can read and OpenClaw's audit does not check: ${held//$'\n'/, } (run the installer again as $RUN_USER, which takes it out where the token is a reference)"
+  # Only where the token is the installer's reference: with the owner's own ${VAR}, the
+  # variable is where the gateway's token comes from.
+  if [ "$(gateway_token_setup < "$RUN_HOME/.openclaw/openclaw.json" 2>/dev/null || true)" = ours ]; then
+    local unitfiles out held skipped
+    mapfile -t unitfiles < <(gateway_unit_files)
+    out="$(gateway_unit_token check "$RUN_HOME" "${OPENCLAW_STATE_DIR:-$RUN_HOME/.openclaw}" "${unitfiles[@]}" 2>/dev/null)" \
+      || out="skipped the gateway's systemd service (the check failed)"
+    held="$(printf '%s\n' "$out" | grep -E '^(unit|env) ' | sed -E 's/^(unit|env) //' || true)"
+    skipped="$(printf '%s\n' "$out" | grep -E '^skipped ' | sed 's/^skipped //' || true)"
+    if [ -n "$held" ]; then
+      warn "the gateway's service holds OPENCLAW_GATEWAY_TOKEN in plain text, which the agent can read and OpenClaw's audit does not check: ${held//$'\n'/, } (run the installer again as $RUN_USER, which takes it out where the token is a reference)"
+    fi
+    [ -z "$skipped" ] || warn "could not check the gateway's service for OPENCLAW_GATEWAY_TOKEN: ${skipped//$'\n'/, }"
   fi
   out="$(mktemp)"
   timeout --kill-after=10 "$OPENCLAW_AUDIT_SECS" "$OPENCLAW" secrets audit --check --json </dev/null >"$out" 2>/dev/null || rc=$?

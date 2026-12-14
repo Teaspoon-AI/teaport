@@ -7,11 +7,11 @@ A factory reset erases everything on the device and puts it back the way it came
 
 The device has no reset button. Its factory reset is at the device itself: you need a USB keyboard and a display, and you start it while the device starts. Nobody can start it from the network, from the settings, or by talking to the device.
 
-<!-- source: brain/teaport_brain/factory_reset.py:734-755#45a651be; packaging/deb/teaport-factory-reset.service:16-32#e07c444b -->
+<!-- source: brain/teaport_brain/factory_reset.py:785-806#45a651be; packaging/deb/teaport-factory-reset.service:16-32#e07c444b -->
 
 Only a Teaspoon AI device offers the reset. A device you installed yourself doesn't: to start again on it, install teaport again.
 
-<!-- source: brain/teaport_brain/factory_reset.py:348-374#45083226 -->
+<!-- source: brain/teaport_brain/factory_reset.py:399-425#45083226 -->
 
 ## Before you begin
 
@@ -19,7 +19,7 @@ Only a Teaspoon AI device offers the reset. A device you installed yourself does
 - If you still can sign in and want to keep something, such as a call recording, copy it from the device first. The reset can't be undone.
 - Unplug any USB disk from the device. The device doesn't offer the reset while a disk is mounted in the storage the reset erases.
 
-<!-- source: brain/teaport_brain/factory_reset.py:657-686#bea6041d -->
+<!-- source: brain/teaport_brain/factory_reset.py:708-737#bea6041d -->
 
 ## Reset the device
 
@@ -29,7 +29,7 @@ Only a Teaspoon AI device offers the reset. A device you installed yourself does
 4. Read the warning. To go ahead, type `RESET` in capital letters, then press <kbd>Enter</kbd>. Any other answer, or no answer for two minutes, cancels the reset, and nothing is erased.
 5. Wait. The display lists each step as the reset takes it. When it says **Done**, the device restarts by itself.
 
-<!-- source: brain/teaport_brain/factory_reset.py:734-755#45a651be; brain/teaport_brain/factory_reset.py:720-731#ffe51852; brain/teaport_brain/factory_reset.py:396-435#eb799c36 -->
+<!-- source: brain/teaport_brain/factory_reset.py:785-806#45a651be; brain/teaport_brain/factory_reset.py:771-782#ffe51852; brain/teaport_brain/factory_reset.py:447-486#eb799c36 -->
 
 ## What the reset erases and what it keeps
 
@@ -52,7 +52,7 @@ The reset keeps:
 
 The reset doesn't undo changes you made as an administrator, with `sudo`, outside teaport, such as other accounts or programs you installed. For those, the device must be installed again.
 
-<!-- source: brain/teaport_brain/factory_reset.py:396-435#eb799c36 -->
+<!-- source: brain/teaport_brain/factory_reset.py:447-486#eb799c36 -->
 
 ## After the reset
 
@@ -60,7 +60,7 @@ Set the device up again as a new device: connect it to Wi-Fi, create a login, ac
 
 The device makes a new certificate for its address. Each phone and computer that trusted the old one must trust the new one, and you must pair your phones again.
 
-<!-- source: brain/teaport_brain/factory_reset.py:396-435#eb799c36 -->
+<!-- source: brain/teaport_brain/factory_reset.py:447-486#eb799c36 -->
 
 ## If the reset doesn't go ahead
 
@@ -74,4 +74,4 @@ The display says why. Nothing is erased when it says **Nothing was erased**.
 
 If the display never offers the reset, check that the keyboard is a USB keyboard and that it was connected before the device started.
 
-<!-- source: brain/teaport_brain/factory_reset.py:437-450#b7cff85e; brain/teaport_brain/factory_reset.py:348-374#45083226; brain/teaport_brain/factory_reset.py:758-774#8abee8bd -->
+<!-- source: brain/teaport_brain/factory_reset.py:488-501#b7cff85e; brain/teaport_brain/factory_reset.py:399-425#45083226; brain/teaport_brain/factory_reset.py:809-825#8abee8bd -->

@@ -559,7 +559,7 @@ def test_the_footers_hint_follows_where_the_token_is():
     assert f"#token={GW}" in out, out
 
 
-def _audit(rc, findings=None, said=None, secs=None, sleep=0, run_user=None, unit=None):
+def _audit(rc, findings=None, said=None, secs=None, sleep=0, run_user=None, unit=None, cfg=None):
     """openclaw_secrets_audit against a stub: its JSON answer (`findings`, or `said`
     verbatim) and exit code. (log, calls)."""
     t = pathlib.Path(tempdir())
@@ -574,9 +574,11 @@ def _audit(rc, findings=None, said=None, secs=None, sleep=0, run_user=None, unit
     unitfile = home / ".config/systemd/user/openclaw-gateway.service"
     unitfile.parent.mkdir(parents=True)
     unitfile.write_text(unit if unit is not None else "[Service]\nExecStart=/usr/bin/node gw\n")
+    (home / ".openclaw").mkdir(parents=True)
+    (home / ".openclaw/openclaw.json").write_text(json.dumps(cfg if cfg is not None else onboarded(token=GW_REF)))
     _systemctl(t, unitfile)
     script = ("set -euo pipefail\n" + _helpers() + "OPENCLAW_AUDIT_SECS=120\n" + _fn("openclaw_secrets_audit")
-              + _fn("gateway_unit_files") + _fn("gateway_unit_token")
+              + _fn("gateway_unit_files") + _fn("gateway_unit_token") + _fn("gateway_token_setup")
               + f'OPENCLAW="{oc}" RUN_HOME="{home}" RUN_USER="{run_user or "$(id -un)"}"' + (f" OPENCLAW_AUDIT_SECS={secs}" if secs else "")
               + '\nopenclaw_secrets_audit\necho "rc=$?"\n')
     # Something on the installer's stdin: the audit must not read it (</dev/null).
@@ -653,27 +655,39 @@ def test_verify_says_a_token_left_in_the_gateways_unit():
     assert "warn:" in log and "holds OPENCLAW_GATEWAY_TOKEN in plain text" in log, log
     assert GW not in log, log
     log, calls = _audit(0)
-    assert "holds OPENCLAW_GATEWAY_TOKEN" not in log, log
+    assert "holds OPENCLAW_GATEWAY_TOKEN" not in log and "could not check" not in log, log
+    # A line it cannot read safely is said, not passed over.
+    log, calls = _audit(0, unit='[Service]\nEnvironment="OPENCLAW_GATEWAY_TOKEN=a\\tb"\n')
+    assert "could not check the gateway's service" in log, log
+    # With the owner's own ${VAR} token the variable is the gateway's token source: no word.
+    log, calls = _audit(0, unit=f"[Service]\nEnvironment=OPENCLAW_GATEWAY_TOKEN={GW}\n",
+                        cfg=onboarded(token="${OPENCLAW_GATEWAY_TOKEN}"))
+    assert "OPENCLAW_GATEWAY_TOKEN" not in log, log
 
 
-def _systemctl(t, unitfile, dropins=()):
+def _systemctl(t, unitfile, dropins=(), reload_rc=0):
     """A stub systemctl on t/bin: the unit's FragmentPath and DropInPaths, calls recorded."""
     (t / "bin").mkdir(exist_ok=True)
     (t / "bin/systemctl").write_text(
         "#!/bin/bash\n"
         f'echo "systemctl $*" >> "{t}/systemctl.calls"\n'
-        f'case "$*" in *FragmentPath*) echo "{unitfile}";; *DropInPaths*) echo "{" ".join(map(str, dropins))}";; esac\n'
+        f'case "$*" in *FragmentPath*) echo "{unitfile}";; *DropInPaths*) echo "{" ".join(map(str, dropins))}";;'
+        f' *daemon-reload*) exit {reload_rc};; esac\n'
         "exit 0\n")
     (t / "bin/systemctl").chmod(0o755)
 
 
 UNIT = (f"[Unit]\nDescription=OpenClaw Gateway\n\n[Service]\nExecStart=/usr/bin/node /x/openclaw.mjs gateway\n"
         f"Environment=HOME=/h\nEnvironment=OPENCLAW_GATEWAY_TOKEN={GW}\n"
-        f'Environment=PATH=/usr/bin OPENCLAW_GATEWAY_TOKEN={GW} "OPENCLAW_X=a b"\n'
-        "EnvironmentFile=-%h/.openclaw/gateway.systemd.env\nEnvironmentFile=/etc/outside.env\n")
+        f'  Environment=PATH=/usr/bin OPENCLAW_GATEWAY_TOKEN={GW} "OPENCLAW_X=a b" OPENCLAW_GATEWAY_TOKEN_X=keep\n'
+        f"Environment=OPENCLAW_A=1 \\\n  OPENCLAW_GATEWAY_TOKEN={GW}\n"
+        "EnvironmentFile=-%h/.openclaw/gateway.systemd.env\nEnvironmentFile=-%h/.config/extra.env\n"
+        "EnvironmentFile=/etc/outside.env\n")
 UNIT_STRIPPED = ("[Unit]\nDescription=OpenClaw Gateway\n\n[Service]\nExecStart=/usr/bin/node /x/openclaw.mjs gateway\n"
-                 'Environment=HOME=/h\nEnvironment=PATH=/usr/bin "OPENCLAW_X=a b"\n'
-                 "EnvironmentFile=-%h/.openclaw/gateway.systemd.env\nEnvironmentFile=/etc/outside.env\n")
+                 'Environment=HOME=/h\n  Environment=PATH=/usr/bin "OPENCLAW_X=a b" OPENCLAW_GATEWAY_TOKEN_X=keep\n'
+                 "Environment=OPENCLAW_A=1\n"
+                 "EnvironmentFile=-%h/.openclaw/gateway.systemd.env\nEnvironmentFile=-%h/.config/extra.env\n"
+                 "EnvironmentFile=/etc/outside.env\n")
 
 
 def _unit_box(cfg=None):
@@ -686,18 +700,23 @@ def _unit_box(cfg=None):
     drop = home / ".config/systemd/user/openclaw-gateway.service.d/teaport.conf"
     drop.parent.mkdir()
     drop.write_text(f"[Service]\nEnvironment=OPENCLAW_GATEWAY_TOKEN={GW}\n")
+    bak = home / ".config/systemd/user/openclaw-gateway.service.bak"
+    bak.write_text(f"[Service]\nEnvironment=OPENCLAW_GATEWAY_TOKEN={GW}\n")
+    (home / ".openclaw").mkdir(parents=True, exist_ok=True)
     (home / ".openclaw/gateway.systemd.env").write_text(f"OPENCLAW_GATEWAY_TOKEN={GW}\nOPENCLAW_Y=1\n")
-    _systemctl(t, unit, [drop])
+    (home / ".config/extra.env").write_text(f"export OPENCLAW_GATEWAY_TOKEN={GW}\nOPENCLAW_GATEWAY_TOKEN_X=k\n")
+    _systemctl(t, unit)   # the drop-in found beside the unit, not named by the manager
     return t, unit, drop
 
 
-def _unit_token(t, run_user=None, dry=False):
+def _unit_token(t, run_user=None, dry=False, env=None):
     script = (f"set -euo pipefail\nDRY_RUN={1 if dry else 0}\n" + _helpers()
               + "".join(_fn(n) for n in ("gateway_token_setup", "gateway_unit_files", "gateway_unit_token",
                                          "openclaw_unit_token"))
               + f'RUN_HOME="{t}/home" RUN_USER="{run_user or "$(id -un)"}"\nopenclaw_unit_token\n')
+    e = {k: v for k, v in os.environ.items() if k != "OPENCLAW_STATE_DIR"}
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
-                       env={**os.environ, "PATH": f"{t}/bin:{os.environ['PATH']}", "HOME": str(t / "home")})
+                       env={**e, "PATH": f"{t}/bin:{os.environ['PATH']}", "HOME": str(t / "home"), **(env or {})})
     calls = t / "systemctl.calls"
     return p.returncode, p.stdout + p.stderr, calls.read_text().splitlines() if calls.exists() else []
 
@@ -706,14 +725,17 @@ def test_the_gateways_unit_loses_a_plain_token_once_it_is_a_reference():
     # `gateway install` wrote OPENCLAW_GATEWAY_TOKEN into the service while the token was
     # plain text; the reference wins over it, so it only leaks the token to the agent.
     t, unit, drop = _unit_box()
+    home = t / "home"
     rc, log, calls = _unit_token(t)
     assert rc == 0, log
     assert unit.read_text() == UNIT_STRIPPED, unit.read_text()
     assert unit.stat().st_mode & 0o777 == 0o644   # its mode kept
     assert drop.read_text() == "[Service]\n"
-    assert (t / "home/.openclaw/gateway.systemd.env").read_text() == "OPENCLAW_Y=1\n"
+    assert (home / ".config/systemd/user/openclaw-gateway.service.bak").read_text() == "[Service]\n"
+    assert (home / ".openclaw/gateway.systemd.env").read_text() == "OPENCLAW_Y=1\n"
+    assert (home / ".config/extra.env").read_text() == "OPENCLAW_GATEWAY_TOKEN_X=k\n"   # named by the unit
     assert "systemctl --user daemon-reload" in calls, calls   # so OpenClaw reads it back as it is
-    assert GW not in log, log
+    assert GW not in log and "warn:" not in log, log
     rc, log, calls2 = _unit_token(t)   # nothing left: no reload
     assert calls2.count("systemctl --user daemon-reload") == 1, calls2
     # Not while the token is plain text (it is the gateway's then), nor the owner's own, nor
@@ -726,28 +748,99 @@ def test_the_gateways_unit_loses_a_plain_token_once_it_is_a_reference():
         assert "systemctl --user daemon-reload" not in calls, calls
 
 
-def test_the_unit_check_changes_nothing_and_never_leaves_home():
+def test_the_unit_strip_goes_on_past_a_file_it_cannot_change():
+    # A named environment file it cannot read: said, the rest done, the manager reloaded.
     t, unit, drop = _unit_box()
+    extra = t / "home/.config/extra.env"
+    extra.chmod(0)
+    try:
+        rc, log, calls = _unit_token(t)
+    finally:
+        extra.chmod(0o600)
+    if os.geteuid() != 0:
+        assert "could not check for OPENCLAW_GATEWAY_TOKEN in" in log and "extra.env" in log, log
+    assert unit.read_text() == UNIT_STRIPPED and "systemctl --user daemon-reload" in calls, (log, calls)
+    assert (t / "home/.openclaw/gateway.systemd.env").read_text() == "OPENCLAW_Y=1\n"
+    # One with bytes that are not UTF-8: kept as they are, the token out.
+    t, unit, drop = _unit_box()
+    raw = t / "home/.openclaw/gateway.systemd.env"
+    raw.write_bytes(b"OPENCLAW_Z=\xff\xfe\n" + f"OPENCLAW_GATEWAY_TOKEN={GW}\n".encode())
+    rc, log, calls = _unit_token(t)
+    assert raw.read_bytes() == b"OPENCLAW_Z=\xff\xfe\n", raw.read_bytes()
+    # A reload that fails is said.
+    t, unit, drop = _unit_box()
+    _systemctl(t, unit, reload_rc=1)
+    rc, log, calls = _unit_token(t)
+    assert rc == 0 and "daemon-reload failed" in log, log
+
+
+def test_the_unit_strip_reads_lines_as_systemd_does():
+    def strip(text, home):
+        u = home / "u.service"
+        u.write_text(text)
+        script = "set -euo pipefail\n" + _fn("gateway_unit_token") + f'gateway_unit_token strip "{home}" "{home}/none" "{u}"\n'
+        p = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        assert p.returncode == 0, p.stderr
+        return u.read_text(), p.stdout
+    home = pathlib.Path(tempdir())
+    # A C escape in a neighbour, a quote that does not close: left as they are, and said.
+    for line in ('Environment="A=a\\tb" OPENCLAW_GATEWAY_TOKEN=x\n', 'Environment="A=b OPENCLAW_GATEWAY_TOKEN=x\n'):
+        text, out = strip("[Service]\n" + line, home)
+        assert text == "[Service]\n" + line and out.startswith("skipped "), (line, out)
+    # \\ and \" are fine: the neighbour keeps its value.
+    text, out = strip('[Service]\nEnvironment="A=x\\\\y \\"q\\"" OPENCLAW_GATEWAY_TOKEN=x\n', home)
+    assert text == '[Service]\nEnvironment="A=x\\\\y \\"q\\""\n' and out.startswith("unit "), (text, out)
+    # A pattern or another specifier in EnvironmentFile=: not guessed at, said.
+    for ef in ("%h/*.env", "%t/x.env"):
+        text, out = strip(f"[Service]\nEnvironmentFile={ef}\n", home)
+        assert "skipped" in out and "a pattern" in out, (ef, out)
+
+
+def test_the_unit_strip_never_leaves_home_or_follows_a_link():
+    t, unit, drop = _unit_box()
+    home = t / "home"
     outside = t / "outside.env"
     outside.write_text(f"OPENCLAW_GATEWAY_TOKEN={GW}\n")
     unit.write_text(UNIT.replace("/etc/outside.env", str(outside)))
-    script = "set -euo pipefail\n" + _fn("gateway_unit_token") + f'gateway_unit_token check "{t}/home" "{unit}" "{drop}"\n'
+    # A unit under a system directory (not the home), and a linked one: never changed.
+    sysunit = t / "etc-systemd-user/openclaw-gateway.service"
+    sysunit.parent.mkdir()
+    sysunit.write_text(UNIT)
+    linked = home / ".config/systemd/user/linked.service"
+    linked.symlink_to(sysunit)
+    linkenv = home / "linked.env"
+    linkenv.symlink_to(outside)
+    script = ("set -euo pipefail\n" + _fn("gateway_unit_token")
+              + f'gateway_unit_token check "{home}" "{home}/.openclaw" "{unit}"\n')
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
-    assert p.stdout.split("\n")[:3] == [f"unit {unit}", f"unit {drop}", f"env {t}/home/.openclaw/gateway.systemd.env"], p.stdout
-    assert GW in unit.read_text() and GW in drop.read_text()
-    script = script.replace(" check ", " strip ")
-    subprocess.run(["bash", "-c", script], check=True, capture_output=True)
+    lines = p.stdout.splitlines()
+    assert f"unit {unit}" in lines and f"unit {drop}" in lines and f"env {home}/.openclaw/gateway.systemd.env" in lines, lines
+    assert GW in unit.read_text() and GW in drop.read_text()   # check changes nothing
+    for target in (sysunit, linked):
+        script = ("set -euo pipefail\n" + _fn("gateway_unit_token")
+                  + f'gateway_unit_token strip "{home}" "{home}/.openclaw" "{target}" "{linkenv}"\n')
+        subprocess.run(["bash", "-c", script], check=True, capture_output=True)
+    assert sysunit.read_text() == UNIT and outside.read_text() == f"OPENCLAW_GATEWAY_TOKEN={GW}\n"
+    subprocess.run(["bash", "-c", script.replace(f'"{linked}"', f'"{unit}"')], check=True, capture_output=True)
     assert outside.read_text() == f"OPENCLAW_GATEWAY_TOKEN={GW}\n"   # not under the home: not ours
 
 
-def test_the_factory_reset_strips_the_unit_by_the_same_rules():
-    import re as _re
+def test_the_unit_strip_follows_openclaws_state_dir():
+    t, unit, drop = _unit_box()
+    sd = t / "home/oc-state"
+    sd.mkdir()
+    (sd / "gateway.systemd.env").write_text(f"OPENCLAW_GATEWAY_TOKEN={GW}\n")
+    rc, log, calls = _unit_token(t, env={"OPENCLAW_STATE_DIR": str(sd)})
+    assert (sd / "gateway.systemd.env").read_text() == "", log
+
+
+def test_the_factory_reset_strips_the_unit_with_the_same_block():
     reset = (INSTALL.parent / "brain/teaport_brain/factory_reset.py").read_text()
-    def body(text):
-        a = text.index('KEY = "OPENCLAW_GATEWAY_TOKEN"')
-        b = text.index("    return \"\\n\".join(out), changed, []", a)
+    def block(text):
+        a = text.index("# --- gateway unit token: shared by install.sh and the brain's factory reset ---")
+        b = text.index("# --- end gateway unit token ---", a)
         return text[a:b]
-    assert body(INSTALL.read_text()) == body(reset)
+    assert block(INSTALL.read_text()) == block(reset)
 
 
 def test_an_audit_that_fails_with_no_finding_warns():

@@ -199,6 +199,21 @@ def make_box(tmp_path, baseline=True, sealed=SEALED_OPENCLAW, **kw):
     return root, FakeOps(root, **kw)
 
 
+def test_the_reset_keeps_the_units_mode_and_takes_the_tokens_on_stdin(tmp_path):
+    home = tmp_path / "home"
+    unit = home / ".config/systemd/user/openclaw-gateway.service"
+    write(home / ".openclaw/openclaw.json", json.dumps(SEALED_OPENCLAW))
+    write(unit, f"[Service]\nEnvironment=OPENCLAW_GATEWAY_TOKEN={OLD_GW}\nEnvironment=A=1\n")
+    unit.chmod(0o644)
+    p = subprocess.run(["python3", "-I", "-c", fr._SET_TOKENS, str(home / ".openclaw/openclaw.json"),
+                        str(home / ".config/teaport/openclaw_token"), str(unit),
+                        str(home / ".config/teaport/openclaw-talk-token")],
+                       input=b"synthetic-talk-0001\nsynthetic-gw-0001\n", capture_output=True)
+    assert p.returncode == 0, p.stderr
+    assert unit.read_text() == "[Service]\nEnvironment=A=1\n" and unit.stat().st_mode & 0o777 == 0o644
+    assert (home / ".config/teaport/openclaw_token").read_text() == "synthetic-gw-0001\n"
+
+
 def test_a_reset_keeps_a_talk_token_reference(tmp_path):
     # A box whose installer wrote the Talk token as a reference (with the plugin that reads
     # it): the new token goes into its file, and openclaw.json holds no token at all.
@@ -278,6 +293,8 @@ def test_a_reset_erases_the_owner_and_restores_the_factory_state(tmp_path):
     assert unit == ('[Service]\nEnvironment=HOME=/h "OPENCLAW_X=a b"\n'
                     "EnvironmentFile=-%h/.openclaw/gateway.systemd.env\n"), unit
     assert (home / ".config/systemd/user/openclaw-gateway.service.d/override.conf").read_text() == "[Service]\n"
+    # Its mode kept, as install.sh's strip keeps it (the same block).
+    assert (home / ".config/systemd/user/openclaw-gateway.service").stat().st_mode & 0o777 == 0o600
     assert (home / ".openclaw/gateway.systemd.env").read_text() == "OPENCLAW_Y=1\n"
     # And the tokens reached it on stdin, never in a process listing.
     for call in ops.calls:

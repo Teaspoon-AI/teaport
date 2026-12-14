@@ -224,7 +224,7 @@ lost after the install, for example by a hand edit or a restored backup.
 Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
 have the same token, and the installer writes it to all of them.
 
-<!-- source: brain/teaport_brain/gateway_server.py:1009-1025#ea7c84d6; cli/teaport:222-229#3cd7ce00; cli/teaport:603-606#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2256-2265#e0f3e036; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3057#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4930-4933#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1009-1025#ea7c84d6; cli/teaport:222-229#3cd7ce00; cli/teaport:603-606#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2256-2265#e0f3e036; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3111#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4984-4987#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -262,7 +262,7 @@ and some corporate networks block it.
 
    Caddy must listen on port 443, and the gateway on `127.0.0.1:18789`.
 
-<!-- source: install.sh:4005#2ca3ef5a; install.sh:4461-4530#d970b544 -->
+<!-- source: install.sh:4059#2ca3ef5a; install.sh:4515-4584#d970b544 -->
 
 ## The page opens but nothing happens
 
@@ -283,7 +283,7 @@ The dashboard shows no error.
    `openclaw dashboard` does not help here: the gateway's token is a reference to
    that file, and the command leaves it out of the address it prints.
 
-<!-- source: install.sh:5556-5563#f2ecf8b4 -->
+<!-- source: install.sh:5618-5625#f2ecf8b4 -->
 
 :::caution[The token must follow a `#`]
 A `#` makes a fragment, and the browser keeps a fragment. A `?` makes a query:
@@ -294,7 +294,7 @@ Always use `#`.
 The token is also in `~/.config/teaport/openclaw_token`. `~/.openclaw/openclaw.json`
 holds a reference to that file under `gateway.auth.token`, not the token.
 
-<!-- source: install.sh:2727-2729,3009,3073,3083-3084#b7eb0266 -->
+<!-- source: install.sh:2727-2729,3063,3127,3137-3138#b7eb0266 -->
 
 ## The gateway restarts again and again
 
@@ -325,7 +325,7 @@ From then on, use `openclaw gateway restart`. Do not pair `stop` with `start`.
 **Cause** The gateway is a systemd user service. A user service starts when the
 user signs in. A device with no screen never signs in.
 
-<!-- source: install.sh:3667-3668,3677-3680#51486645 -->
+<!-- source: install.sh:3721-3722,3731-3734#51486645 -->
 
 **Fix**
 
@@ -427,7 +427,7 @@ cause.
 Each code carries a token. The token stops after 10 minutes. Every `openclaw qr`
 makes a new code. Do not scan a photograph of an old code.
 
-<!-- source: install.sh:4461-4530#d970b544; install.sh:4327-4378#01140e93; install.sh:4309-4312,4327-4382#4ad6d148 -->
+<!-- source: install.sh:4515-4584#d970b544; install.sh:4381-4432#01140e93; install.sh:4363-4366,4381-4436#4ad6d148 -->
 
 ### The phone pairs, but it has no permissions
 
@@ -471,7 +471,7 @@ door's configuration or `brain.env`.
 [Install teaport](/getting-started/installation/#install-teaport). A re-run repairs
 the installation and keeps your settings. You do this one time.
 
-<!-- source: install.sh:4550-4554#3c1e6011; install.sh:4693-4696#b1e28ef5 -->
+<!-- source: install.sh:4604-4608#3c1e6011; install.sh:4747-4750#b1e28ef5 -->
 
 ## Phone calls go unanswered
 
@@ -538,7 +538,7 @@ read Chinese through the Mandarin dictionary,
 speak without tones. The other voices are not affected. The installer's checks
 report `running WITHOUT the Mandarin dict`.
 
-<!-- source: install.sh:1693-1698#5b5b2217; install.sh:5429-5432#3dd0b60f -->
+<!-- source: install.sh:1693-1698#5b5b2217; install.sh:5483-5486#3dd0b60f -->
 
 **Fix**
 
@@ -568,7 +568,7 @@ when `engine.env` sets `VOX_TTS_WATERMARK=0`. If `engine.env` sets
 watermark, and the installer's checks report `running WITHOUT the AI
 watermark`.
 
-<!-- source: install.sh:1533-1535,4261-4265,5436-5438,1703-1705#41f37ed9 -->
+<!-- source: install.sh:1533-1535,4315-4319,5490-5492,1703-1705#41f37ed9 -->
 
 **Fix**
 
@@ -623,7 +623,7 @@ reads any value other than `off`, `warn`, or `on` as `on`.
    sudo systemctl restart teaport-engine
    ```
 
-<!-- source: install.sh:5721-5731#f16ef6c7; brain/teaport_brain/license_key.py:798-845#9b57e143 -->
+<!-- source: install.sh:5783-5793#f16ef6c7; brain/teaport_brain/license_key.py:798-845#9b57e143 -->
 
 ## The installer can't get a license key
 
@@ -734,7 +734,7 @@ The installer's model question offers the name the endpoint takes:
 `openai/gpt-oss-120b` for OpenRouter, `gpt-oss-120b` for any other endpoint. A
 model you type yourself is written as you typed it.
 
-<!-- source: install.sh:3918-3948,3975-3981#aa77a67d; install.sh:3995-3998#cefd034b -->
+<!-- source: install.sh:3972-4002,4029-4035#aa77a67d; install.sh:4049-4052#cefd034b -->
 
 A re-run that names an endpoint and no model keeps the model the device has while
 the endpoint takes the same kind of name, and writes the new endpoint's name when it
@@ -742,7 +742,7 @@ moves between OpenRouter and any other endpoint. A move between two other endpoi
 Groq and Cerebras for example, keeps a model you chose yourself; if the new endpoint
 doesn't serve that name, give the model too, at the prompt or in `TEAPORT_LLM_MODEL`.
 
-<!-- source: install.sh:3985-3993#b3851890 -->
+<!-- source: install.sh:4039-4047#b3851890 -->
 
 ## teaport says it can't answer questions yet
 
@@ -877,7 +877,7 @@ can't search at the moment, not that nothing was found. It does not try again by
    log level. `http=-` means that the provider sent no status, for example when it
    is blocked or has no key.
 
-<!-- source: install.sh:3550-3568#5b8bea1b; brain/teaport_brain/agent_key.py:113,441-528,786-806#84ea68b6; brain/teaport_brain/ai_account.py:908-925#17680b62; brain/teaport_brain/openclaw_client.py:191-195#410cd2d9 -->
+<!-- source: install.sh:3604-3622#5b8bea1b; brain/teaport_brain/agent_key.py:113,441-528,786-806#84ea68b6; brain/teaport_brain/ai_account.py:908-925#17680b62; brain/teaport_brain/openclaw_client.py:191-195#410cd2d9 -->
 
 ## The gateway does not start: required secrets are unavailable
 
@@ -909,7 +909,7 @@ reads the file right away, and the gateway only when it starts.
 token. It then skips the memory tools, and logs
 `no gateway token; skipping tool`.
 
-<!-- source: brain/teaport_brain/openclaw_client.py:156#d3cc622a; install.sh:2727-2729,3009,3073#a775366c -->
+<!-- source: brain/teaport_brain/openclaw_client.py:156#d3cc622a; install.sh:2727-2729,3063,3127#a775366c -->
 
 **Fix**
 

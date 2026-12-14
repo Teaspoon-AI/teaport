@@ -194,7 +194,7 @@ def set_env_value(text: str, key: str, value: str) -> str:
 # TALK_TOKEN_SECRET), so a later install sees the references as its own. The file is
 # OpenClaw's own JSON; one that does not parse is left alone (and said so: exit 3).
 _SET_TOKENS = r"""
-import json, glob, os, re, shlex, sys
+import json, os, re, shlex, sys
 path, tokfile, unit, talkfile = sys.argv[1:5]
 talk, gw = sys.stdin.read().split("\n")[:2]   # on stdin: never in a process listing
 if not os.path.exists(path):
@@ -231,34 +231,61 @@ if isinstance(prov, dict):
         prov["token"] = talk
 put(path, json.dumps(cfg, indent=2))
 # The gateway's service: OPENCLAW_GATEWAY_TOKEN taken out, never a new plain token put in
-# (the reference wins over it, and the agent can read the unit). The same rules as
-# install.sh's gateway_unit_token, which test_install_token_refs holds equal.
+# (the reference wins over it, and the agent can read the unit). install.sh's block, as it is.
+# --- gateway unit token: shared by install.sh and the brain's factory reset ---
+# OPENCLAW_GATEWAY_TOKEN out of the gateway's systemd service: its unit, the unit's drop-ins
+# (<unit>.d/*.conf and any the caller names), the unit's backups beside it (<unit>.bak*),
+# the environment files they name, and OpenClaw's own <state dir>/gateway.systemd.env.
+# Only regular files under the home, never a link. Each file on its own: one that cannot be
+# read, written or parsed is reported and the rest go on. Lines as systemd reads them: a
+# line ending in a backslash goes on in the next. An Environment= line with a backslash
+# other than \\ or \" (a C escape systemd reads its own way), or that does not split, is
+# left as it is and reported. Results: (kind, path, why) with kind "unit" or "env" for a
+# file that holds the token (changed, with mode "strip"), and "skipped" for one not checked.
+_glob = __import__("glob")
 KEY = "OPENCLAW_GATEWAY_TOKEN"
-def quote(a):
+def _quote(a):
     return a if re.fullmatch(r"[^\s\"'\\]+", a) else '"' + a.replace("\\", "\\\\").replace('"', '\\"') + '"'
-def strip_unit(text):
-    out, changed, files = [], False, []
-    for line in text.split("\n"):
-        k, eq, v = line.strip().partition("=")
+def _logical(text):
+    lines, cur = [], []
+    for raw in text.split("\n"):
+        cur.append(raw)
+        body = raw.rstrip()
+        if (len(body) - len(body.rstrip("\\"))) % 2 == 1:
+            continue
+        lines.append(cur)
+        cur = []
+    if cur:
+        lines.append(cur)
+    return lines
+def _strip_unit(text):
+    out, changed, files, odd = [], False, [], []
+    for group in _logical(text):
+        joined = " ".join(g.rstrip()[:-1] if i < len(group) - 1 else g for i, g in enumerate(group))
+        k, eq, v = joined.strip().partition("=")
         k = k.strip()
         if eq and k == "EnvironmentFile":
-            files.append(v.strip().lstrip("-"))
+            files.append(v.strip())
         if eq and k == "Environment" and KEY in v:
-            try:
-                parts = shlex.split(v)
-            except ValueError:
-                parts = None
-            if parts is not None:
+            parts = None
+            if not re.search(r'\\(?!")', v.replace("\\\\", "")):
+                try:
+                    parts = shlex.split(v)
+                except ValueError:
+                    parts = None
+            if parts is None:
+                odd.append("an Environment= line this cannot read safely")
+            else:
                 kept = [a for a in parts if a.split("=", 1)[0] != KEY]
                 if len(kept) != len(parts):
                     changed = True
                     if kept:   # never an empty Environment=, which resets the ones before it
-                        lead = line[:len(line) - len(line.lstrip())]
-                        out.append(lead + "Environment=" + " ".join(quote(a) for a in kept))
+                        lead = group[0][:len(group[0]) - len(group[0].lstrip())]
+                        out.append(lead + "Environment=" + " ".join(_quote(a) for a in kept))
                     continue
-        out.append(line)
-    return "\n".join(out), changed, files
-def strip_env(text):
+        out.extend(group)
+    return "\n".join(out), changed, files, odd
+def _strip_env(text):
     out, changed = [], False
     for line in text.split("\n"):
         m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
@@ -266,25 +293,49 @@ def strip_env(text):
             changed = True
             continue
         out.append(line)
-    return "\n".join(out), changed, []
+    return "\n".join(out), changed, [], []
+def _ours(path, home):
+    return (os.path.isfile(path) and not os.path.islink(path)
+            and os.path.realpath(path).startswith(os.path.realpath(home) + os.sep))
+def _put_keep(path, text):
+    st = os.stat(path)
+    tmp = path + ".teaport-tmp"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, st.st_mode & 0o7777), "w",
+              encoding="utf-8", errors="surrogateescape") as f:
+        f.write(text)
+    os.replace(tmp, path)
+def gateway_unit_token(mode, home, unit, dropins, state_dir):
+    results = []
+    units = [unit, *sorted(_glob.glob(_glob.escape(unit) + ".d/*.conf")), *dropins,
+             *sorted(_glob.glob(_glob.escape(unit) + ".bak*"))] if unit else list(dropins)
+    envs = [os.path.join(state_dir, "gateway.systemd.env")]
+    def one(kind, path, fn):
+        try:
+            with open(path, encoding="utf-8", errors="surrogateescape") as f:
+                new, changed, files, odd = fn(f.read())
+            for why in odd:
+                results.append(("skipped", path, why))
+            if changed:
+                if mode == "strip":
+                    _put_keep(path, new)
+                results.append((kind, path, ""))
+            return files
+        except (OSError, UnicodeError) as e:
+            results.append(("skipped", path, type(e).__name__))
+            return []
+    for u in dict.fromkeys(p for p in units if p):
+        if _ours(u, home):
+            envs += one("unit", u, _strip_unit)
+    for e in dict.fromkeys(envs):
+        e = e.lstrip("-").replace("%h", home)
+        if "%" in e or any(c in e for c in "*?["):
+            results.append(("skipped", e, "a pattern"))
+        elif _ours(e, home):
+            one("env", e, _strip_env)
+    return results
+# --- end gateway unit token ---
 home = os.path.dirname(os.path.dirname(path))   # path is <home>/.openclaw/openclaw.json
-def mine(p):
-    return (os.path.isfile(p) and not os.path.islink(p)
-            and os.path.realpath(p).startswith(os.path.realpath(home) + os.sep))
-envs = [os.path.join(home, ".openclaw", "gateway.systemd.env")]
-for u in [unit, *sorted(glob.glob(glob.escape(unit) + ".d/*.conf"))]:
-    if mine(u):
-        with open(u) as f:
-            new, changed, files = strip_unit(f.read())
-        envs += files
-        if changed:
-            put(u, new)
-for e in dict.fromkeys(e.replace("%h", home) for e in envs):
-    if "%" not in e and mine(e):
-        with open(e) as f:
-            new, changed, _ = strip_env(f.read())
-        if changed:
-            put(e, new)
+gateway_unit_token("strip", home, unit, [], os.path.join(home, ".openclaw"))
 """
 
 
