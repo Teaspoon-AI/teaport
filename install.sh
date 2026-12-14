@@ -2793,6 +2793,25 @@ sys.exit(0 if isinstance(k, dict) and k.get("provider") == sys.argv[1] else 1)
 ' "$TALK_TOKEN_SECRET"
 }
 
+# talk_token_is_current — whether openclaw.json (on stdin) already gives the teaport Talk
+# provider the right token: this installer's reference as its apiKey, or no apiKey and
+# GATEWAY_TOKEN as its plain token (read from the environment, never an argument).
+talk_token_is_current() {
+  TEAPORT_TALK_TOKEN="$GATEWAY_TOKEN" python3 -I -c '
+import json, os, sys
+try:
+    p = json.load(sys.stdin)["talk"]["realtime"]["providers"]["teaport"]
+except (ValueError, KeyError, TypeError):
+    sys.exit(1)
+if not isinstance(p, dict):
+    sys.exit(1)
+k, t = p.get("apiKey"), os.environ.get("TEAPORT_TALK_TOKEN", "")
+if isinstance(k, dict) and k.get("provider") == sys.argv[1]:
+    sys.exit(0)
+sys.exit(0 if k is None and t and p.get("token") == t else 1)
+' "$TALK_TOKEN_SECRET"
+}
+
 # put_openclaw_secret PATH VALUE — VALUE (never empty) into PATH, one line, private to the
 # gateway's user (umask 077, a temporary file moved over it). 1: not written; 2: written,
 # but the file is not the run user's (so taken away again).
@@ -2908,15 +2927,21 @@ openclaw_token_refs() {
     ours) gwtok="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$gwfile" 2>/dev/null | head -n 1 || true)" ;;
   esac
   # A run for another user (root with TEAPORT_USER) would leave files of its own, which
-  # OpenClaw refuses, and a gateway token it refuses stops the gateway: nothing changes (the
-  # talk patch leaves the token fields out, "-"), and the brain gets a plain token as before.
+  # OpenClaw refuses, and a gateway token it refuses stops the gateway: no file is written,
+  # and the brain gets a plain token as before. The Talk token stays as it is where it is
+  # already right (the installer's reference, or the plain token brain.env has): the talk
+  # patch leaves its fields out ("-"). Anywhere else (no Talk entry yet, a token from before
+  # GATEWAY_TOKEN was made again) it gets the plain token, as before #544.
   if [ "$(id -un)" != "$RUN_USER" ]; then
-    TALK_TOKEN_FIELDS="-"
+    TALK_TOKEN_FIELDS=""
+    if talk_token_is_current < "$cfg" 2>/dev/null; then TALK_TOKEN_FIELDS="-"; fi
     warn "OpenClaw's tokens stay as they are in openclaw.json: their files would not be $RUN_USER's, and OpenClaw reads only the gateway user's own (run the installer as $RUN_USER)"
     if [ "$kind" = plain ]; then
       mkdir -p "$SECRETS"; chmod 700 "$SECRETS"
       ( umask 077; printf '%s' "$gwtok" > "$gwfile" ); chmod 600 "$gwfile"
       log "openclaw gateway token -> $gwfile (memory recall + tools)"
+    elif [ ! -s "$gwfile" ]; then
+      warn "no gateway token for the brain in $gwfile — memory recall and OpenClaw tools will be skipped"
     fi
     return 0
   fi
@@ -5409,8 +5434,13 @@ usage_footer() {
         printf '           you will need the gateway auth token — see: %s %s exec -- openclaw dashboard --no-open\n' "$NEMOCLAW" "$SANDBOX"
       else
         # openclaw dashboard prints no token for a gateway whose token is a reference.
-        printf '           you will need the gateway auth token: open %s/#token=<token>, the token in %s\n' "$url" "$SECRETS/openclaw_token"
-        printf '           (missing or empty, the gateway does not start: run the installer again as %s)\n' "$RUN_USER"
+        # Only where the gateway reads it from that file: an owner's own token is not there.
+        if [ "$(gateway_token_setup < "$RUN_HOME/.openclaw/openclaw.json" 2>/dev/null || true)" = ours ]; then
+          printf '           you will need the gateway auth token: open %s/#token=<token>, the token in %s\n' "$url" "$SECRETS/openclaw_token"
+          printf '           (missing or empty, the gateway does not start: run the installer again as %s)\n' "$RUN_USER"
+        else
+          printf '           you will need the gateway auth token: open %s/#token=<token>, with the token the gateway signs in with\n' "$url"
+        fi
       fi
     fi
     # Phones need saying out loud. The mobile app cannot click through 'tls internal' the way

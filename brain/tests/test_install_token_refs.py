@@ -103,7 +103,7 @@ def _run(t, dry=False, run_user=None, fail=(), gateway_token=TALK, copies=False,
     oc.chmod(0o755)
     script = (f"set -euo pipefail\nDRY_RUN={1 if dry else 0}\n" + _helpers()
               + "".join(_fn(n) for n in ("write_talk_patch", "gateway_token_setup", "put_openclaw_secret",
-                                         "openclaw_token_refs", "openclaw_token_copies", "talk_ref_is_ours"))
+                                         "openclaw_token_refs", "openclaw_token_copies", "talk_ref_is_ours", "talk_token_is_current"))
               + f'OPENCLAW="{oc}" RUN_HOME="{t}/home" SECRETS="{t}/home/.config/teaport" '
               + f'RUN_USER="{run_user or "$(id -un)"}" GATEWAY_TOKEN="{gateway_token}" FRONTDOOR_HOST=teaport.local '
               + 'PLUGIN_NPM_SPEC=@teaspoon-ai/openclaw-teaport-realtime\n'
@@ -289,6 +289,19 @@ def test_a_run_for_another_user_changes_nothing_and_still_gives_the_brain_its_to
     gwfile, talkfile = _files(t)
     assert gwfile.read_text() == GW and not talkfile.exists()
     assert gwfile.stat().st_mode & 0o777 == 0o600, oct(gwfile.stat().st_mode)
+    # A config with no Talk entry yet (a first install run this way) gets the plain token, as
+    # before #544, never an entry with none; so does a token from before GATEWAY_TOKEN was
+    # made again.
+    t = _box(onboarded())
+    rc, log, calls, cfg = _run(t, run_user="someone-else")
+    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": TALK}, cfg["talk"]
+    t = _box(legacy())
+    rc, log, calls, cfg = _run(t, run_user="someone-else", gateway_token="synthetic-talk-token-0006")
+    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": "synthetic-talk-token-0006"}
+    # No gateway token at all: the brain has none, and that is said.
+    t = _box(onboarded(token=None))
+    rc, log, calls, cfg = _run(t, run_user="someone-else")
+    assert rc == 0 and "no gateway token for the brain" in log and not _files(t)[0].exists(), log
     # Private from the moment it is made, not only after a chmod.
     t = _box(legacy())
     rc, log, calls, cfg = _run(t, run_user="someone-else", no_chmod=True)
@@ -470,6 +483,33 @@ MEMORY_KEY = {"code": "PLAINTEXT_FOUND", "severity": "warn", "file": "/h/.opencl
               "provider": None}
 OTHER = {"code": "PLAINTEXT_FOUND", "severity": "warn", "file": "/h/.openclaw/openclaw.json",
          "jsonPath": "channels.discord.token", "message": "channels.discord.token is stored as plaintext."}
+
+
+def _footer(cfg, secrets_token=None):
+    """usage_footer for a host OpenClaw, its token file absent unless given: the output."""
+    t = _box(cfg)
+    sec = t / "home/.config/teaport"
+    if secrets_token is not None:
+        sec.mkdir(parents=True)
+        (sec / "openclaw_token").write_text(secrets_token)
+    script = ("set -euo pipefail\n" + _helpers() + _fn("gateway_token_setup") + _fn("usage_footer")
+              + 'openclaw_spec() { echo openclaw; }\n'
+              + f'DRY_RUN=0 AGENT_MODE=openclaw FRONTDOOR_HOST=teaport.local TLS_CERT= SECRETS="{sec}" '
+              + f'RUN_HOME="{t}/home" RUN_USER=someone FRONTDOOR_CA_NAME=x BRAIN_PORT=7861 NEMOCLAW= SANDBOX=\n'
+              + "usage_footer\n")
+    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    return p.stdout + p.stderr
+
+
+def test_the_footers_hint_follows_where_the_token_is():
+    ref = onboarded(token=GW_REF)
+    out = _footer(ref)   # the file is gone: the gateway does not start, and that is said
+    assert "the token in" in out and "the gateway does not start" in out, out
+    out = _footer(onboarded(token="${OPENCLAW_GATEWAY_TOKEN}"))   # the owner's own
+    assert "with the token the gateway signs in with" in out and "does not start" not in out, out
+    out = _footer(ref, secrets_token=GW)
+    assert f"#token={GW}" in out, out
 
 
 def _audit(rc, findings=None, said=None, secs=None, sleep=0):
