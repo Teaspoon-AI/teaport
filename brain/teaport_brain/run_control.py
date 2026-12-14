@@ -180,6 +180,12 @@ class ControlWords:
         now = self._clock()
         self._asks = {k: v for k, v in self._asks.items() if v[0] >= now - _VERDICTS_KEPT_S}
         self._asks[key] = [now, verdict]
+        if verdict is not None:
+            self._notify()
+
+    def _notify(self) -> None:
+        self._changed.set()
+        self._changed = asyncio.Event()
 
     def asked(self, request_id: str) -> None:
         self._add(request_id, None)
@@ -191,8 +197,7 @@ class ControlWords:
         if entry is None or entry[1] is not None:
             return
         entry[1] = _verdict(control, mode)
-        self._changed.set()
-        self._changed = asyncio.Event()
+        self._notify()
 
     def controlled(self, mode) -> None:
         """The model called openclaw_agent_control with `mode` (None: none given), now,
@@ -209,7 +214,7 @@ class ControlWords:
         deadline = self._clock() + (CLAIM_WAIT_S if timeout is None else timeout)
         while True:
             verdicts = [v for t, v in self._asks.values() if t >= since]
-            if any(v is not None and v != "plain" and v not in LEAVE_MODES for v in verdicts):
+            if self._off(verdicts):
                 return True
             if all(v is not None for v in verdicts):
                 return False
@@ -220,6 +225,20 @@ class ControlWords:
                 await asyncio.wait_for(self._changed.wait(), timeout=left)
             except asyncio.TimeoutError:
                 continue
+
+
+    async def until_called_off(self, since: float) -> None:
+        """Returns once a verdict or a control call at or after `since` calls the consult off
+        (as called_off_since reads them; a question still open is not one yet). For a
+        retried start, while its result is awaited (tools._consult_and_land)."""
+        while True:
+            if self._off(v for t, v in self._asks.values() if t >= since):
+                return
+            await self._changed.wait()
+
+    @staticmethod
+    def _off(verdicts) -> bool:
+        return any(v is not None and v != "plain" and v not in LEAVE_MODES for v in verdicts)
 
 
 def _verdict(control, mode) -> str:

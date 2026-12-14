@@ -82,9 +82,9 @@ const FINALS_KEPT = 40;
 // and a brain that does not say so gets nothing held (_startHold).
 export const CONSULT_START_HOLD_MS = 5000;
 // OpenClaw's voice confirmation (2026.10.5, client-voice-confirmation): a consult's result
-// that asks the caller to confirm a risky action carries this mark, and the relay keeps
+// that asks the caller to confirm a risky action carries this mark and its id, and the relay keeps
 // the confirmation pending for up to this long.
-const VOICE_CONFIRMATION_MARK = "VOICE_CONFIRMATION_REQUIRED:";
+const VOICE_CONFIRMATION_ID = /VOICE_CONFIRMATION_REQUIRED:([^\s"\\]+)/;
 const CONFIRMATION_TTL_MS = 120_000;
 
 /**
@@ -582,8 +582,9 @@ class TeaportBridge {
     this._heldEvents = [];
     this._heldAsks = [];
     // Until when the relay may be waiting on a spoken voice confirmation (ms since the
-    // epoch): no hold then (_startHold).
+    // epoch), and for which confirmation id: no hold then (_startHold).
     this._confirmingUntil = 0;
+    this._confirmingId = null;
     // The run-control SDK pieces, as a promise (memoRunControl).
     this._runControl = runControl || (() => Promise.resolve({}));
     // The brain's consult calls the relay is running: call_id -> whether the relay has
@@ -762,9 +763,14 @@ class TeaportBridge {
         // Its run is past its start, admitted or not.
         this._startDone(callId);
         // A risky action that waits for the caller's spoken "yes" (OpenClaw's voice
-        // confirmation): the relay keeps it pending for up to CONFIRMATION_TTL_MS.
-        if (this._safely(() => JSON.stringify(result).includes(VOICE_CONFIRMATION_MARK))) {
+        // confirmation): the relay keeps it pending for up to CONFIRMATION_TTL_MS, or
+        // until a consult call carries its id. A spoken "no" also ends it at the relay,
+        // which the plugin does not see: the window then stays open to its end, at most
+        // 120 s of consults unheld, with the brain's retry as the backstop.
+        const id = this._safely(() => VOICE_CONFIRMATION_ID.exec(JSON.stringify(result))?.[1]);
+        if (id) {
           this._confirmingUntil = Date.now() + CONFIRMATION_TTL_MS;
+          this._confirmingId = id;
         }
         // The relay's run control cancelled it (buildRealtimeVoiceAgentCancelProviderResult):
         // it acted. A control call's own result never counts; only a consult's.
@@ -925,10 +931,14 @@ class TeaportBridge {
           const callId = typeof msg.call_id === "string" && msg.call_id ? msg.call_id : undefined;
           if (msg.name === CONSULT_TOOL_NAME && callId) {
             this._consults.set(callId, false);
-            // The call that carries the caller's confirmation settles it at the relay.
+            // The call that carries the caller's confirmation settles it at the relay; only
+            // the one pending (its id), not an older one.
             const confirming = typeof msg.args?.confirmationId === "string" && msg.args.confirmationId;
             if (!confirming) this._startHold(callId);
-            else this._confirmingUntil = 0;
+            else if (confirming === this._confirmingId) {
+              this._confirmingUntil = 0;
+              this._confirmingId = null;
+            }
           }
           this._req.onToolCall({
             itemId: callId,

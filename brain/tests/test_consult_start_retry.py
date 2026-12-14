@@ -279,6 +279,59 @@ async def test_a_cancel_the_model_sent_stops_the_retry_whatever_came_of_it():
         assert len(llm.calls()) == (2 if retried else 1), (mode, llm.calls())
 
 
+async def test_a_model_cancel_during_the_cancel_wait_stops_the_retry():
+    # "wait, stop": plain to the classifier, and the model's control for it comes a moment
+    # after the failure, inside the wait for an OpenClaw cancel.
+    words = run_control.ControlWords()
+
+    def said(n):
+        words.asked("r1")
+        words.decided("r1", False)
+        asyncio.get_running_loop().call_later(0.03, words.controlled, "cancel")
+
+    llm = _Relay({"error": RACED}, {"text": "never asked for"}, before_result=said)
+    _, landed = await _consult(llm, words=words)
+    assert len(llm.calls()) == 1, llm.calls()
+    assert landed == [(None, "error", RACED)], landed
+
+
+async def test_a_cancel_after_the_resend_stops_the_retry_at_the_relay():
+    # The model's cancel lands after the retry went out, before its result: the relay is
+    # told to stop the retry, and its answer is never told.
+    for mode, stopped in (("cancel", True), ("steer", True), (None, True), ("status", False)):
+        words = run_control.ControlWords()
+        llm = _Relay({"error": RACED}, {"text": "High tide is at 14:05."})
+        real_push = llm.push_frame
+
+        async def push(frame, *a, words=words, mode=mode, **k):
+            await real_push(frame, *a, **k)
+            msg = getattr(frame, "message", None)
+            if isinstance(msg, dict) and msg.get("type") == "tool_call" and len(llm.calls()) == 2:
+                # While the retry waits on its result (due 10 ms after the call).
+                asyncio.get_running_loop().call_later(0.004, words.controlled, mode)
+
+        llm.push_frame = push
+        _, landed = await _consult(llm, words=words)
+        calls = llm.calls()
+        cancels = [m for m in llm.sent if m.get("type") == "tool_cancel"]
+        assert len(calls) == 2, (mode, calls)
+        if stopped:
+            assert cancels == [{"type": "tool_cancel", "call_id": calls[1]["call_id"]}], cancels
+            assert landed == [(None, "cancelled", "called off while its start was retried")], landed
+            assert calls[1]["call_id"] not in consult_bridge._pending
+        else:
+            assert cancels == [] and landed == [("High tide is at 14:05.", None, "")], landed
+
+
+async def test_an_earlier_requests_cancel_does_not_stop_the_retry():
+    words = run_control.ControlWords()
+    words.controlled("cancel")   # about an earlier request
+    await asyncio.sleep(0.01)
+    llm = _Relay({"error": RACED}, {"text": "High tide is at 14:05."})
+    _, landed = await _consult(llm, words=words)
+    assert len(llm.calls()) == 2 and landed == [("High tide is at 14:05.", None, "")], landed
+
+
 async def test_an_open_question_is_waited_for():
     # The start failed before the plugin answered about the words that broke it.
     words = run_control.ControlWords()

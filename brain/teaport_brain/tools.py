@@ -1134,7 +1134,34 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
             logger.info("openclaw_agent_consult(async): the consult's start failed beside an "
                         "OpenClaw cancel in this session -- not started again")
             return False
+        # Read again after that wait: the model's control for plain words ("wait, stop")
+        # comes a moment after them, and may have come during it.
+        if await control_words.called_off_since(started, timeout=0):
+            logger.info("openclaw_agent_consult(async): the caller called it off while the "
+                        "retry waited -- not started again")
+            return False
         return True
+
+    async def retried(f):
+        """The retry's outcome; or, when the caller calls the consult off before it comes
+        (ControlWords.until_called_off: a model control or a verdict that lands after the
+        resend), the relay is told to stop the retry -- which aborts its run, counted or
+        not -- and it is landed as cancelled, its answer never told."""
+        answer = asyncio.ensure_future(relay_answer(f))
+        off = asyncio.ensure_future(control_words.until_called_off(started))
+        try:
+            await asyncio.wait({answer, off}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for t in (answer, off):
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(answer, off, return_exceptions=True)
+        if not off.done() or off.cancelled():
+            return _consult_outcome(answer.result())
+        logger.info("openclaw_agent_consult(async): the caller called it off while its start "
+                    "was retried -- the retry is stopped at the relay")
+        await _cancel_at_relay(llm, relay_id)
+        return oc.ConsultOutcome(None, "cancelled", "called off while its start was retried")
 
     async def direct(why: str) -> None:
         # The gateway/CLI lane (oc.agent_consult: the gateway's warm lane first, the CLI
@@ -1170,7 +1197,7 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
                 relay_id = f"{consult_bridge.CALL_ID_PREFIX}{uuid.uuid4().hex[:12]}"
                 fut = consult_bridge.create(relay_id)
                 await _send_call(llm, "tool_call", relay_id, OPENCLAW_AGENT_CONSULT.name, args)
-                outcome = _consult_outcome(await relay_answer(fut))
+                outcome = await retried(fut)
         except _NeverAcked:
             # Never acked -- the relay didn't take it.
             await direct(f"relay never acked in {_NATIVE_CONSULT_ACK_TIMEOUT:.1f}s")

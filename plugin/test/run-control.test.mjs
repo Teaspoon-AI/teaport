@@ -756,10 +756,15 @@ test("nothing is held while the relay may wait on a spoken confirmation", async 
   bridge.submitToolResult("teaport-consult-a1", {
     text: "VOICE_CONFIRMATION_REQUIRED:c-123 Ask the user for explicit spoken confirmation.",
   });
-  // Another consult meanwhile, and the confirming call: neither holds.
+  // Another consult meanwhile, a call carrying some other (older) confirmation, and the
+  // confirming call: none holds, and only the matching id ends the window.
   startConsult(ws, bridge, "teaport-consult-a2");
   said(ws, "Yes, go ahead.");
   assert.deepEqual(transcripts.at(-1), ["user", "Yes, go ahead.", true]);
+  ws.reply({ type: "tool_call", call_id: "teaport-consult-a2b", name: "openclaw_agent_consult", args: { question: "q", confirmationId: "c-old" } });
+  startConsult(ws, bridge, "teaport-consult-a2c");
+  said(ws, "Still waiting.");
+  assert.deepEqual(transcripts.at(-1), ["user", "Still waiting.", true], "an old id does not end it");
   ws.reply({ type: "tool_call", call_id: "teaport-consult-a3", name: "openclaw_agent_consult", args: { question: "q", confirmationId: "c-123" } });
   said(ws, "Thanks.");
   assert.deepEqual(transcripts.at(-1), ["user", "Thanks.", true]);
@@ -776,8 +781,31 @@ test("nothing is held while the relay may wait on a spoken confirmation", async 
   said(ws, "Hmm.");
   assert.deepEqual(transcripts.at(-1), ["user", "Hmm.", true]);
   bridge.submitToolResult("teaport-consult-a6", { text: "ok" });
-  t.mock.timers.tick(120_000);
+  t.mock.timers.tick(120_000 - 1);
+  startConsult(ws, bridge, "teaport-consult-a6b");
+  said(ws, "Almost two minutes.");
+  assert.deepEqual(transcripts.at(-1), ["user", "Almost two minutes.", true], "still open just before 120 s");
+  bridge.submitToolResult("teaport-consult-a6b", { text: "ok" });
+  t.mock.timers.tick(1);
   startConsult(ws, bridge, "teaport-consult-a7");
   said(ws, "Later words.");
-  assert.deepEqual(transcripts.at(-1), ["user", "Hmm.", true], "held again");
+  assert.deepEqual(transcripts.at(-1), ["user", "Almost two minutes.", true], "held again");
+});
+
+test("an earlier final with the same words does not answer for a held one", async (t) => {
+  // "cancel that" said with no consult running (the brain asks nothing then), and said
+  // again while a consult starts: the question is about the new, held words, and waits
+  // for them.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { bridge, ws, transcripts } = await session({ hold: HOLD });
+  said(ws, "cancel that");
+  startConsult(ws, bridge);
+  said(ws, "cancel that");
+  assert.deepEqual(await ask(ws, "cancel that", "r1"), [], "not judged on the earlier words");
+  t.mock.timers.tick(HOLD);
+  await tick();
+  assert.equal(transcripts.length, 2);
+  assert.deepEqual(results(ws, "r1"), [], "judged now, waiting for the relay");
+  bridge.sendUserMessage(STATUS);
+  assert.deepEqual(results(ws, "r1"), [{ type: "run_control_result", id: "r1", claimed: true }]);
 });
