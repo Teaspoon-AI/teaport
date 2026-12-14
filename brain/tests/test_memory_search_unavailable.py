@@ -266,6 +266,29 @@ def test_the_late_line_is_captioned_ahead_on_talk_and_kept_out_of_the_context():
     assert i_cap < llm.frames.index(speak[0]), kinds   # the caption before the audio
 
 
+def test_one_line_per_completion_and_the_next_completion_may_say_its_own():
+    """Through the real spoke tracker: a completion's web_search filler blocks the late
+    line in that completion only; the next completion (LLMFullResponseStartFrame) resets."""
+    from pipecat.frames.frames import LLMFullResponseStartFrame
+    llm = _Llm()
+    tools._install_spoke_tracker(llm)
+    asyncio.run(llm.push_frame(LLMFullResponseStartFrame()))
+    _run_wrapped(0.2, beside="web_search", llm=llm)
+    asyncio.run(llm.push_frame(LLMFullResponseStartFrame()))   # the model answers, then calls again
+    _run_wrapped(0.2, llm=llm)
+    assert _spoken(llm) == ["Looking up an invented query.", "On it."], _spoken(llm)
+
+
+def test_no_late_line_in_agent_first():
+    real = tools.AGENT_FIRST
+    tools.AGENT_FIRST = True
+    try:
+        spoken, _ = _run_wrapped(0.2)
+    finally:
+        tools.AGENT_FIRST = real
+    assert spoken == [], spoken
+
+
 def test_the_late_line_comes_after_a_warm_search():
     # 0.8-1.5 s warm on the device (#539): those stay silent.
     assert tools.LATE_FILLER_SECS["search_memory"] > 1.5

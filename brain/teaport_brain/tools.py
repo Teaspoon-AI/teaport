@@ -2349,7 +2349,10 @@ def _wrap(name, handler, lang_fn, captions_ahead: bool = False):
             # call would just clutter the transcript.
             orig_cb = params.result_callback
             t0 = time.monotonic()
-            if name in LATE_FILLER_SECS and not getattr(params.llm, "_teaport_spoke", True):
+            # Not agent-first: a stock line there would be the turn's first audio, which
+            # TURN-TIMING's tts_first_audio keeps for the answer (as _fallback_line's consult).
+            if (name in LATE_FILLER_SECS and not AGENT_FIRST
+                    and not getattr(params.llm, "_teaport_spoke", True)):
                 late = asyncio.create_task(_late_filler(
                     params.llm, LATE_FILLER_SECS[name], lang_fn, captions_ahead))
 
