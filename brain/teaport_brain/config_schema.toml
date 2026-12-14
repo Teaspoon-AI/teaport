@@ -1290,9 +1290,9 @@ group = "agent"
 type = "secret"
 file = "~/.config/teaport/openclaw_token"
 read = "session"
-tier = "setup"
+tier = "installer"
 help = "Bearer token for that gateway."
-note = "Prefer the file; the env var, if set, wins over it. A host OpenClaw that teaport installed reads its own token from the same file, so a new token there is the gateway's from its next start."
+note = "Prefer the file; the env var, if set, wins over it. A host OpenClaw that teaport installed reads its own token from the same file when it starts, so the configuration page does not change it: the brain takes a new token right away and the gateway only at its next start. Rotate it by hand, restarting the gateway and the brain together; the file must never be empty, or the gateway does not start."
 
 [[settings]]
 name = "OPENCLAW_AGENT_ID"

@@ -84,7 +84,7 @@ def _box(cfg):
     return t
 
 
-def _run(t, dry=False, run_user=None, fail=(), gateway_token=TALK, copies=False, refuse_refs=False):
+def _run(t, dry=False, run_user=None, fail=(), gateway_token=TALK, copies=False, refuse_refs=False, plugin="local"):
     """agent_openclaw's part for the tokens against a stub openclaw on box t: the token refs,
     then the talk patch with what they leave for it. (rc, log, calls, config or None)."""
     calls = t / "calls"
@@ -104,8 +104,9 @@ def _run(t, dry=False, run_user=None, fail=(), gateway_token=TALK, copies=False,
               + "".join(_fn(n) for n in ("write_talk_patch", "gateway_token_setup", "put_openclaw_secret",
                                          "openclaw_token_refs", "openclaw_token_copies"))
               + f'OPENCLAW="{oc}" RUN_HOME="{t}/home" SECRETS="{t}/home/.config/teaport" '
-              + f'RUN_USER="{run_user or "$(id -un)"}" GATEWAY_TOKEN="{gateway_token}" FRONTDOOR_HOST=teaport.local\n'
-              + "openclaw_token_refs\n"
+              + f'RUN_USER="{run_user or "$(id -un)"}" GATEWAY_TOKEN="{gateway_token}" FRONTDOOR_HOST=teaport.local '
+              + 'PLUGIN_NPM_SPEC=@teaspoon-ai/openclaw-teaport-realtime\n'
+              + f"openclaw_token_refs {plugin}\n"
               + 'if [ "$DRY_RUN" != 1 ]; then\n'
               + '  patch="$(mktemp)"; write_talk_patch "$patch" ' + URL + ' "$TALK_TOKEN_FIELDS"\n'
               + '  "$OPENCLAW" config patch --file "$patch"; rm -f "$patch"\n'
@@ -281,6 +282,17 @@ def test_a_run_for_another_user_changes_nothing_and_still_gives_the_brain_its_to
     _assert_plain(cfg)   # plain text as it was, the Talk token the plain one it had
     gwfile, talkfile = _files(t)
     assert gwfile.read_text() == GW and not talkfile.exists()
+    assert gwfile.stat().st_mode & 0o777 == 0o600, oct(gwfile.stat().st_mode)
+    # On a box that has the references already: they stay, and no plain token comes back.
+    t = _box(legacy())
+    _run(t)
+    before = json.loads((t / "home/.openclaw/openclaw.json").read_text())
+    rc, log, calls, cfg = _run(t, run_user="someone-else", gateway_token="synthetic-talk-token-0004")
+    assert rc == 0 and "OpenClaw reads only the gateway user's own" in log, log
+    assert cfg["gateway"] == before["gateway"] and cfg["secrets"] == before["secrets"]
+    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "apiKey": TALK_REF}, cfg["talk"]
+    raw = (t / "home/.openclaw/openclaw.json").read_text()
+    assert TALK not in raw and "synthetic-talk-token-0004" not in raw and GW not in raw
 
 
 def test_a_failed_patch_leaves_the_tokens_working():
@@ -313,6 +325,8 @@ def test_openclaws_copies_of_its_config_lose_the_plain_tokens_too():
     (oc / "openclaw.json.bak.1").write_text(json.dumps(onboarded()))   # before the talk provider
     (oc / "openclaw.json.bak.2").write_text("{ json5: 'not for us' }")
     (oc / "openclaw.json.bak.3").symlink_to(oc / "openclaw.json.pre-update")
+    # OpenClaw checks .last-good against a recorded hash: never touched.
+    (oc / "openclaw.json.last-good").write_text(json.dumps(legacy()))
     (oc / "other.json").write_text(json.dumps(legacy()))                 # not a copy of it
     rc, log, calls, cfg = _run(t, copies=True)
     assert rc == 0 and "copies: 4" in log, log
@@ -329,7 +343,10 @@ def test_openclaws_copies_of_its_config_lose_the_plain_tokens_too():
     assert (oc / "openclaw.json.bak.2").read_text() == "{ json5: 'not for us' }"
     assert (oc / "openclaw.json.bak.3").is_symlink()
     assert json.loads((oc / "other.json").read_text()) == legacy()
+    assert json.loads((oc / "openclaw.json.last-good").read_text()) == legacy()
     for f in oc.glob("openclaw.json*"):
+        if f.name.endswith(".last-good"):
+            continue
         assert GW not in f.read_text() and TALK not in f.read_text(), f
     assert not list(oc.glob("*teaport-tmp*"))
     rc, log, calls, cfg = _run(t, copies=True)   # nothing left to do
@@ -350,10 +367,36 @@ def test_openclaws_copies_of_its_config_lose_the_plain_tokens_too():
     assert "copies: 0" in log and json.loads((t / "home/.openclaw/openclaw.json.bak").read_text()) == legacy()
 
 
+def test_with_the_npm_plugin_the_talk_token_stays_plain():
+    # The published plugin may read only `token`: the Talk token stays plain text, said; the
+    # gateway's moves all the same.
+    t = _box(legacy())
+    rc, log, calls, cfg = _run(t, plugin="npm")
+    assert rc == 0 and "the Talk token stays plain text" in log and "0.1.1 or later" in log, log
+    assert cfg["gateway"]["auth"]["token"] == GW_REF
+    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": TALK}
+    assert list(cfg["secrets"]["providers"]) == ["teaport-gateway-token"]
+    assert not _files(t)[1].exists()
+    rc, log, calls, cfg = _run(t, plugin="npm", dry=True)
+    assert "openclaw-talk-token" not in log and "apiKey" not in log, log
+
+
+def test_a_talk_file_that_cannot_be_written_leaves_no_dangling_reference():
+    # The talk patch must never refer to a provider OpenClaw was not given.
+    t = _box(legacy())
+    _files(t)[1].mkdir(parents=True)   # a directory where the file goes
+    rc, log, calls, cfg = _run(t)
+    assert rc == 0 and "could not write" in log and "the Talk token stays plain text" in log, log
+    prov = cfg["talk"]["realtime"]["providers"]["teaport"]
+    assert prov == {"url": URL, "token": TALK}, prov
+    assert "teaport-talk-token" not in cfg["secrets"]["providers"]
+    assert cfg["gateway"]["auth"]["token"] == GW_REF   # the gateway's moves all the same
+
+
 def test_the_talk_patch_takes_the_token_fields_it_is_given():
     t = pathlib.Path(tempdir())
     out = t / "patch.json"
-    for fields, want in (("", {"url": URL, "token": "tok"}),
+    for fields, want in (("", {"url": URL, "token": "tok"}), ("-", {"url": URL}),
                          ('"token": null, "apiKey": {"source": "file", "provider": "teaport-talk-token", "id": "value"}',
                           {"url": URL, "token": None, "apiKey": TALK_REF})):
         script = ("set -euo pipefail\nGATEWAY_TOKEN=tok FRONTDOOR_HOST=teaport.local\n"
@@ -377,6 +420,11 @@ def test_the_installer_wires_it_in_once():
     # Before the talk patch, which takes its fields, and before the gateway starts.
     assert body.index("openclaw_token_refs") < body.index('write_talk_patch "$patch" "$brain_ws" "$TALK_TOKEN_FIELDS"')
     assert body.index("openclaw_token_refs") < body.index("gateway install")
+    # The reference for the Talk token only with this checkout's plugin (plugin_tgz).
+    assert 'openclaw_token_refs "$([ -n "$tgz" ] && echo local || echo npm)"' in body
+    assert body.index('tgz="$(plugin_tgz)"') < body.index("openclaw_token_refs")
+    pkg = json.loads((INSTALL.parent / "plugin/package.json").read_text())
+    assert pkg["version"] != "0.1.0", "the published 0.1.0 reads only `token`"
     # The copies after the talk patch, the last write that keeps a plain token.
     talk = body.index('write_talk_patch "$patch" "$brain_ws" "$TALK_TOKEN_FIELDS"')
     assert talk < body.index("openclaw_token_copies") < body.index("gateway install")
@@ -387,22 +435,65 @@ def test_the_installer_wires_it_in_once():
     assert "openclaw_secrets_audit" in _fn("phase_verify")
 
 
-def _audit(rc, said="Secrets audit: findings. plaintext=1\n- [PLAINTEXT_FOUND] openclaw.json:gateway.auth.token"):
+SHARED_KEY = {"code": "PLAINTEXT_FOUND", "severity": "warn", "file": "/h/.openclaw/state/openclaw.sqlite",
+              "jsonPath": "profiles.openrouter:manual.key", "message": "Auth profile API key is stored as plaintext.",
+              "provider": "openrouter", "profileId": "openrouter:manual"}
+OTHER = {"code": "PLAINTEXT_FOUND", "severity": "warn", "file": "/h/.openclaw/openclaw.json",
+         "jsonPath": "channels.discord.token", "message": "channels.discord.token is stored as plaintext."}
+
+
+def _audit(rc, findings=None, said=None, secs=None, sleep=0):
+    """openclaw_secrets_audit against a stub: its JSON answer (`findings`, or `said`
+    verbatim) and exit code. (log, calls)."""
     t = pathlib.Path(tempdir())
+    if said is None:
+        said = json.dumps({"version": 1, "status": "findings" if findings else "clean", "findings": findings or []})
+    (t / "answer").write_text(said)
     oc = t / "openclaw"
-    oc.write_text(f'#!/bin/bash\necho "$*" >> "{t}/calls"\ncat <<\'EOF\'\n{said}\nEOF\nexit {rc}\n')
+    oc.write_text(f'#!/bin/bash\necho "$*" >> "{t}/calls"\n' + (f"sleep {sleep}\n" if sleep else "")
+                  + f'cat "{t}/answer"\nexit {rc}\n')
     oc.chmod(0o755)
-    script = ("set -euo pipefail\n" + _helpers() + _fn("openclaw_quiet") + _fn("openclaw_said")
-              + _fn("openclaw_secrets_audit") + f'OPENCLAW="{oc}"\nopenclaw_secrets_audit\necho "rc=$?"\n')
+    script = ("set -euo pipefail\n" + _helpers() + "OPENCLAW_AUDIT_SECS=120\n" + _fn("openclaw_secrets_audit")
+              + f'OPENCLAW="{oc}"' + (f" OPENCLAW_AUDIT_SECS={secs}" if secs else "")
+              + '\nopenclaw_secrets_audit\necho "rc=$?"\n')
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={**os.environ, "TMPDIR": str(t)})
     return p.stdout + p.stderr, (t / "calls").read_text().splitlines()
 
 
 def test_verify_runs_openclaws_secrets_audit_and_only_warns():
-    log, calls = _audit(0, said="Secrets audit: clean.")
-    assert calls == ["secrets audit --check"] and "secrets audit: clean" in log and "rc=0" in log, log
-    log, calls = _audit(1)
-    assert "rc=0" in log and "warn:" in log and "[PLAINTEXT_FOUND]" in log, log
+    log, calls = _audit(0)
+    assert calls == ["secrets audit --check --json"] and "secrets audit: clean" in log and "rc=0" in log, log
+    log, calls = _audit(1, [OTHER])
+    assert "rc=0" in log and "warn:" in log and "channels.discord.token" in log, log
+    # An answer that is not JSON is a warning too.
+    log, calls = _audit(1, said="Error: something broke")
+    assert "rc=0" in log and "could not be read" in log, log
+
+
+def test_the_shared_openrouter_key_is_said_not_warned():
+    # With TEAPORT_AGENT_SHARES_KEY on (the default), OpenClaw keeps the brain's key in plain
+    # text in its auth store: every default box has this one finding.
+    log, calls = _audit(1, [SHARED_KEY])
+    assert "warn:" not in log and "rc=0" in log, log
+    assert "OpenRouter key in OpenClaw's own auth store is plain text there" in log, log
+    # Beside another finding: the other is warned, the key only said.
+    log, calls = _audit(1, [SHARED_KEY, OTHER])
+    assert "warn:" in log and "channels.discord.token" in log and "openrouter:manual" not in log, log
+    # Only an OpenRouter api-key profile counts: another provider's key is warned, as is a
+    # profile named like one for another provider, an OpenRouter key in openclaw.json, and
+    # any other finding on the shared key's profile.
+    for other in (dict(SHARED_KEY, provider="anthropic", jsonPath="profiles.anthropic:manual.key"),
+                  dict(SHARED_KEY, provider="custom"),
+                  dict(SHARED_KEY, file="/h/.openclaw/openclaw.json", jsonPath="models.providers.openrouter.apiKey"),
+                  dict(SHARED_KEY, code="REF_UNRESOLVED")):
+        log, calls = _audit(1, [other])
+        assert "warn:" in log, (other, log)
+
+
+def test_the_audit_is_bounded_in_time():
+    assert "OPENCLAW_AUDIT_SECS=120" in INSTALL.read_text().splitlines()
+    log, calls = _audit(0, secs=1, sleep=30)
+    assert "did not finish in 1 s" in log and "rc=0" in log, log
 
 
 if __name__ == "__main__":

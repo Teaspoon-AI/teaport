@@ -662,6 +662,12 @@ def test_a_secret_is_written_as_the_brain_reads_it():
         assert openclaw_client._token() == "oc-tok"
     finally:
         os.environ.pop("OPENCLAW_GATEWAY_TOKEN")
+    # The page does not save it: a host OpenClaw reads its own token from the same file only
+    # when it starts, so the brain and the gateway would hold different tokens (#544).
+    r = client.put("/api/config", headers=H, json={"store": "brain_env", "values": {
+        "OPENCLAW_GATEWAY_TOKEN": "synthetic-new-token"}})
+    assert r.status_code == 400 and "OPENCLAW_GATEWAY_TOKEN" in r.json()["errors"], r.text
+    assert open(tok).read() == "  oc-tok\n"
     # GET's "is it set" uses the same rule: a blank env-file copy and a blank file are not.
     os.remove(tok)
     with open(os.path.join(etc, "brain.env"), "a") as f:

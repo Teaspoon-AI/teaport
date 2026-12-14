@@ -273,7 +273,7 @@ network the device is on. So a machine on your network that sends its traffic fo
 guards everything there. `/health`, which takes no token, answers the device itself
 only.
 
-<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:4466-4479#623ec6d0; brain/teaport_brain/gateway_server.py:761-772#bdb551ba -->
+<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:4486-4499#623ec6d0; brain/teaport_brain/gateway_server.py:761-772#bdb551ba -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
@@ -282,7 +282,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1009-1025#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2649-2673#eaaff6ad; install.sh:2706-2711,2894#a5e9fc59; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4759-4762#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1009-1025#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,2913#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4779-4782#6238ca85 -->
 
 ## OpenClaw's tokens
 
@@ -299,7 +299,14 @@ that the agent reads and changes as its own configuration, and out of OpenClaw's
 it. The installer's check runs `openclaw secrets audit --check`, which reports any
 credential that OpenClaw stores as text.
 
-<!-- source: install.sh:2717-2725,2793-2797,5270#6237b04b -->
+One credential stays as text: the brain's OpenRouter key, when the brain shares it with
+OpenClaw (`TEAPORT_AGENT_SHARES_KEY`, on by default). OpenClaw keeps a shared key as text in
+its own auth store, and the agent can read it there. The check reports it without a
+warning.
+
+<!-- source: install.sh:5293-5299,5318-5327#e8198782 -->
+
+<!-- source: install.sh:2721-2729,2797-2801,5290#35d4e1ad -->
 
 ## Related
 

@@ -2699,15 +2699,19 @@ resolve_gateway_token() {
 # nothing from the conversation.
 #
 # write_talk_patch OUT URL [TOKEN] — TOKEN is the JSON of the provider's token fields; the
-# default is the token as plain text (the NemoClaw sandbox's). A host OpenClaw's is a file
-# reference (openclaw_token_refs: TALK_TOKEN_FIELDS).
+# default is the token as plain text (the NemoClaw sandbox's), and "-" leaves them out, so
+# the token stays as openclaw.json has it. A host OpenClaw's is a file reference
+# (openclaw_token_refs: TALK_TOKEN_FIELDS).
 write_talk_patch() {
   local token="${3:-}"
-  [ -n "$token" ] || token="\"token\": \"$GATEWAY_TOKEN\""
+  case "$token" in
+    -) token="" ;;
+    "") token="\"token\": \"$GATEWAY_TOKEN\"" ;;
+  esac
   cat > "$1" <<JSON
 { "talk": { "realtime": {
   "provider": "teaport", "mode": "realtime", "transport": "gateway-relay", "brain": "agent-consult",
-  "providers": { "teaport": { "url": "$2", $token } } } },
+  "providers": { "teaport": { "url": "$2"${token:+, $token} } } } },
   "plugins": { "entries": {
   "device-pair": { "enabled": true, "config": { "publicUrl": "wss://$FRONTDOOR_HOST" } },
   "teaport-realtime": { "hooks": { "allowConversationAccess": true } } } } }
@@ -2780,7 +2784,7 @@ else:
 # but the file is not the run user's (so taken away again).
 put_openclaw_secret() {
   [ -n "$2" ] || return 1
-  if ! ( umask 077; mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" > "$1.tmp" && mv -f "$1.tmp" "$1" ); then
+  if ! ( umask 077; mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" > "$1.tmp" && mv -fT "$1.tmp" "$1" ); then
     rm -f "$1.tmp"
     return 1
   fi
@@ -2791,7 +2795,7 @@ put_openclaw_secret() {
 }
 
 # openclaw_token_copies — OpenClaw's own copies of openclaw.json beside it (its .bak ring of
-# five, the .pre-update, .clobbered.* and .rejected.* ones) given the references
+# five, the .pre-update, .clobbered.* and .rejected.* ones; not .last-good) given the references
 # openclaw.json now holds in place of a plain token: each config write keeps the one before
 # it, so after a move the plain tokens stay in the copies, which the agent can read as
 # well, until five more writes push them out. Run after the talk patch, the last write that
@@ -2799,7 +2803,7 @@ put_openclaw_secret() {
 # Prints how many copies changed.
 openclaw_token_copies() {
   python3 -I - "$1" "$GATEWAY_TOKEN_SECRET" "$TALK_TOKEN_SECRET" <<'PY'
-import glob, json, os, sys
+import glob, json, os, re, sys
 path, gw_alias, talk_alias = sys.argv[1:4]
 def get(d, *keys):
     for k in keys:
@@ -2817,7 +2821,12 @@ gwref = ours(get(cur, "gateway", "auth", "token"), gw_alias)
 talkref = ours(get(cur, "talk", "realtime", "providers", "teaport", "apiKey"), talk_alias)
 providers = get(cur, "secrets", "providers") or {}
 n = 0
+# The copies OpenClaw keeps of it, by name. Never .last-good: OpenClaw checks it against a
+# hash it recorded, and a changed one turns its last-known-good recovery off.
+COPY = re.compile(r"(bak(\.[0-9]+)?|pre-update|clobbered\..+|rejected\..+)")
 for copy in sorted(glob.glob(glob.escape(path) + ".*")):
+    if not COPY.fullmatch(copy[len(path) + 1:]):
+        continue
     if os.path.islink(copy) or not os.path.isfile(copy):
         continue
     try:
@@ -2851,17 +2860,25 @@ print(n)
 PY
 }
 
-# openclaw_token_refs — the two tokens into their files and openclaw.json's gateway token a
-# reference to its file, a plain token there moved out; sets TALK_TOKEN_FIELDS for the talk
-# patch. Run by agent_openclaw while the gateway is stopped. A gateway token that is not
-# plain text or ours (another reference, ${VAR}, password auth) stays the owner's; the
-# brain's file then keeps what it has.
+# openclaw_token_refs PLUGIN — the two tokens into their files and openclaw.json's gateway
+# token a reference to its file, a plain token there moved out; sets TALK_TOKEN_FIELDS for
+# the talk patch. PLUGIN is where this run's teaport plugin comes from: "local" (packed from
+# this checkout, plugin_tgz, which reads apiKey) or "npm" (PLUGIN_NPM_SPEC, whose published
+# release may read only `token`: the Talk token then stays plain text). Run by agent_openclaw
+# while the gateway is stopped. A gateway token that is not plain text or ours (another
+# reference, ${VAR}, password auth) stays the owner's; the brain's file then keeps what it has.
 openclaw_token_refs() {
   local cfg="$RUN_HOME/.openclaw/openclaw.json" gwfile="$SECRETS/openclaw_token" talkfile="$SECRETS/$TALK_TOKEN_NAME"
+  local talkref=1
   TALK_TOKEN_FIELDS="\"token\": null, \"apiKey\": {\"source\": \"file\", \"provider\": \"$TALK_TOKEN_SECRET\", \"id\": \"value\"}"
+  if [ "${1:-}" != local ]; then
+    talkref=""
+    TALK_TOKEN_FIELDS=""
+    warn "the Talk token stays plain text in openclaw.json: this run installs the teaport plugin from npm ($PLUGIN_NPM_SPEC), and one that reads it from a file reference (0.1.1 or later) may not be published yet"
+  fi
   if [ "$DRY_RUN" = 1 ]; then
-    printf '  [dry-run] write %s (the gateway token, from openclaw.json or its file) and %s (the Talk token), mode 600\n' "$gwfile" "$talkfile"
-    printf '  [dry-run] openclaw config patch: gateway.auth.token and talk.realtime.providers.teaport.apiKey = file references to them (secrets.providers %s, %s); the same in OpenClaw'"'"'s copies of openclaw.json (.bak and the like)\n' "$GATEWAY_TOKEN_SECRET" "$TALK_TOKEN_SECRET"
+    printf '  [dry-run] write %s (the gateway token, from openclaw.json or its file)%s, mode 600\n' "$gwfile" "${talkref:+ and $talkfile (the Talk token)}"
+    printf '  [dry-run] openclaw config patch: gateway.auth.token%s = file references (secrets.providers %s%s); the same in OpenClaw'"'"'s copies of openclaw.json (.bak and the like)\n' "${talkref:+ and talk.realtime.providers.teaport.apiKey}" "$GATEWAY_TOKEN_SECRET" "${talkref:+, $TALK_TOKEN_SECRET}"
     return 0
   fi
   local setup kind why gwtok=""
@@ -2872,14 +2889,14 @@ openclaw_token_refs() {
     ours) gwtok="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$gwfile" 2>/dev/null | head -n 1 || true)" ;;
   esac
   # A run for another user (root with TEAPORT_USER) would leave files of its own, which
-  # OpenClaw refuses, and a gateway token it refuses stops the gateway: nothing changes, and
-  # the brain gets a plain token as before.
+  # OpenClaw refuses, and a gateway token it refuses stops the gateway: nothing changes (the
+  # talk patch leaves the token fields out, "-"), and the brain gets a plain token as before.
   if [ "$(id -un)" != "$RUN_USER" ]; then
-    TALK_TOKEN_FIELDS=""
+    TALK_TOKEN_FIELDS="-"
     warn "OpenClaw's tokens stay as they are in openclaw.json: their files would not be $RUN_USER's, and OpenClaw reads only the gateway user's own (run the installer as $RUN_USER)"
     if [ "$kind" = plain ]; then
       mkdir -p "$SECRETS"; chmod 700 "$SECRETS"
-      printf '%s' "$gwtok" > "$gwfile"; chmod 600 "$gwfile"
+      ( umask 077; printf '%s' "$gwtok" > "$gwfile" ); chmod 600 "$gwfile"
       log "openclaw gateway token -> $gwfile (memory recall + tools)"
     fi
     return 0
@@ -2891,7 +2908,9 @@ openclaw_token_refs() {
   fi
   mkdir -p "$SECRETS"; chmod 700 "$SECRETS"
   local refs="" rc=0
-  if ! put_openclaw_secret "$talkfile" "$GATEWAY_TOKEN"; then
+  if [ -z "$talkref" ]; then
+    :   # the npm plugin's: plain text, said above
+  elif ! put_openclaw_secret "$talkfile" "$GATEWAY_TOKEN"; then
     TALK_TOKEN_FIELDS=""
     warn "could not write $talkfile: the Talk token stays plain text in openclaw.json"
   else
@@ -3560,8 +3579,9 @@ agent_openclaw() {
   fi
   run "$OPENCLAW" plugins enable teaport-realtime ${caps:+"$caps"}
 
-  # The gateway's token and the Talk token: files, with references to them (#544).
-  openclaw_token_refs
+  # The gateway's token and the Talk token: files, with references to them (#544). The
+  # Talk token's only with this checkout's plugin, which reads it there.
+  openclaw_token_refs "$([ -n "$tgz" ] && echo local || echo npm)"
   if [ "$DRY_RUN" = 1 ]; then
     printf '  [dry-run] openclaw config patch: talk.realtime provider=teaport brain=agent-consult url=%s (+token, a file reference)\n' "$brain_ws"
     printf '  [dry-run] openclaw config patch: plugins.device-pair enabled=true publicUrl=wss://%s (phone pairing)\n' "$FRONTDOOR_HOST"
@@ -5272,16 +5292,57 @@ phase_verify() {
 
 # openclaw_secrets_audit — OpenClaw's own check that no credential it knows of is plain text
 # in its config or stores, and that every reference resolves (#544). A warning, never a
-# stop: what it finds (a key of the owner's, say) is said with where it is, never its value.
+# stop: what it finds is said with where it is, never its value. One finding is known and
+# only said: an OpenRouter key in OpenClaw's auth store (an api-key profile), which is how
+# OpenClaw keeps the brain's key when the brain shares it (agent_key, #281, `openclaw
+# models auth paste-api-key`); OpenClaw has no reference for it there.
+OPENCLAW_AUDIT_SECS=120
 openclaw_secrets_audit() {
-  local log; log="$(mktemp)"
-  if openclaw_quiet "$log" timeout --kill-after=10 120 "$OPENCLAW" secrets audit --check; then
+  local out rc=0 verdict
+  out="$(mktemp)"
+  timeout --kill-after=10 "$OPENCLAW_AUDIT_SECS" "$OPENCLAW" secrets audit --check --json </dev/null >"$out" 2>/dev/null || rc=$?
+  if [ "$rc" = 0 ]; then
     log "OpenClaw secrets audit: clean"
+  elif [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+    warn "OpenClaw's secrets audit did not finish in ${OPENCLAW_AUDIT_SECS} s: run it by hand (openclaw secrets audit)"
   else
-    openclaw_said "$log"
-    warn "OpenClaw's secrets audit found the above (openclaw secrets audit): a credential the agent can read in plain text, or a reference that does not resolve"
+    verdict="$(python3 -I -c '
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    found = d["findings"]
+except (OSError, ValueError, KeyError, TypeError):
+    print("unreadable")
+    sys.exit(0)
+known = 0
+for f in found if isinstance(found, list) else []:
+    if not isinstance(f, dict):
+        continue
+    path = str(f.get("jsonPath", ""))
+    if (f.get("code") == "PLAINTEXT_FOUND" and f.get("provider") == "openrouter"
+            and path.startswith("profiles.openrouter:") and path.endswith(".key")):
+        known += 1
+    else:
+        print("-", f.get("code", "?"), "%s:%s" % (f.get("file", "?"), path), f.get("message", ""))
+print("known", known)
+' "$out" 2>/dev/null)" || verdict="unreadable"
+    local others; others="$(printf '%s\n' "$verdict" | grep '^- ' || true)"
+    if [ "$verdict" = unreadable ]; then
+      warn "OpenClaw's secrets audit failed and its answer could not be read (openclaw secrets audit)"
+    else
+      case "$verdict" in
+        *"known 0") ;;
+        *) log "OpenClaw secrets audit: the OpenRouter key in OpenClaw's own auth store is plain text there, which the agent can read: OpenClaw keeps a key shared with it that way (TEAPORT_AGENT_SHARES_KEY)" ;;
+      esac
+      if [ -n "$others" ]; then
+        printf '%s\n' "$others" | sed -e 's/^/    /' >&2
+        warn "OpenClaw's secrets audit found the above (openclaw secrets audit): a credential the agent can read in plain text, or a reference that does not resolve"
+      elif [ "$verdict" = "known 0" ]; then
+        warn "OpenClaw's secrets audit failed with no finding (openclaw secrets audit)"
+      fi
+    fi
   fi
-  rm -f "$log"
+  rm -f "$out"
 }
 
 usage_footer() {
