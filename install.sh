@@ -3097,11 +3097,14 @@ openclaw_web_search() {
   shares="$(env_value "$benv" TEAPORT_AGENT_SHARES_KEY)"
   key="$(env_value "$benv" LLM_API_KEY)"
   [ -n "$key" ] || key="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$keyfile" 2>/dev/null | head -n 1 || true)"
+  # Sharing off first: with it off, a key saved later never reaches search either.
   if ! llm_is_openrouter "${LLM_BASE_URL:-}"; then why="the brain's AI service is not OpenRouter"
-  elif [ -z "$key" ]; then why="there is no OpenRouter key yet"
-  elif [ "${key#sk-or-}" = "$key" ]; then why="the brain's key is not an OpenRouter key"
   else
     case "${shares,,}" in 0|false|no|n|off) why="the brain's key is not shared with OpenClaw (TEAPORT_AGENT_SHARES_KEY)" ;; esac
+    if [ -z "$why" ]; then
+      if [ -z "$key" ]; then why="there is no OpenRouter key yet"
+      elif [ "${key#sk-or-}" = "$key" ]; then why="the brain's key is not an OpenRouter key"; fi
+    fi
   fi
   [ -z "$why" ] || key="$WEB_SEARCH_KEY_OFF"
   # A box that will not share by itself (another service, a key of one, sharing off) gets no

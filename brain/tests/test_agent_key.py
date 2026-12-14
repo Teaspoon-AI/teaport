@@ -600,6 +600,22 @@ def test_search_key_target_reads_brain_env_quietly():
         os.chmod(os.path.join(config_ui.ETC_DIR, "brain.env"), 0o600)
 
 
+def test_a_key_set_from_the_command_line_reaches_search_before_it_exits():
+    """adopt_blocking (`teaport key set`, the factory seal's --starter): its event loop ends
+    right after the save, so it waits for the follow (settle_follows) -- else the box keeps
+    the previous search key until the brain's next pass."""
+    box = Fake(["ok"], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    real = ai_account.check_key
+    ai_account.check_key = lambda *a, **k: ai_account.Check(ai_account.WORKS)
+    try:
+        ai_account.adopt_blocking(NEW, OPENROUTER)
+    finally:
+        ai_account.check_key = real
+    assert _key_file() == NEW + "\n" and _search_key() == NEW + "\n", (_key_file(), _search_key())
+    assert box.argv[-1] == "secrets reload", box.argv
+
+
 def test_a_save_stands_when_the_search_key_cannot_follow():
     box = Fake(["ok"], key_file=OLD)
     _with_search_key(OLD + "\n")

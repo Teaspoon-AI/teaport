@@ -144,7 +144,8 @@ def test_the_owners_provider_stays():
 NOT_SHARED = ({"url": "https://api.example.com/v1"}, {"key": None}, {"key": ""},
               {"brain_env": "TEAPORT_AGENT_SHARES_KEY=false\n"}, {"brain_env": "TEAPORT_AGENT_SHARES_KEY='Off'\n"},
               {"brain_env": "TEAPORT_AGENT_SHARES_KEY=1\nTEAPORT_AGENT_SHARES_KEY=0\n"},
-              {"key": "gsk_" + "9" * 52}, {"key": KEY, "brain_env": "LLM_API_KEY=gsk_" + "9" * 52 + "\n"})
+              {"key": "gsk_" + "9" * 52}, {"key": KEY, "brain_env": "LLM_API_KEY=gsk_" + "9" * 52 + "\n"},
+              {"key": None, "brain_env": "TEAPORT_AGENT_SHARES_KEY=0\n"})   # no key yet, but never shared
 
 
 def test_the_key_the_brain_uses_brain_envs_copy_first():
