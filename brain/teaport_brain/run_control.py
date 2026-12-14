@@ -170,8 +170,11 @@ class ControlWords:
     During a retry (until_called_off): every cancel, and words it cannot tell that nothing
     acted on. A cancel stops it claimed or not, acted or not: "claimed" means only that the
     relay spoke, and during the retry's own start it answers "There is no active OpenClaw
-    run to cancel." to a cancel it could not carry out; a cancel it did carry out has
-    already made the result a cancelled one, so stopping it too costs nothing. A steer,
+    run to cancel." to a cancel it could not carry out. With this the session's only
+    consult, a cancel the relay did carry out was this one's, and stopping it too changes
+    nothing. With another consult open, a cancel something acted on may have been that
+    one's ("cancel the weather one"), so it does not stop the retry; a model cancel waits
+    for its result to say which. A steer,
     a status question or a follow-up does not stop it ("can you make it shorter?" reads as
     a steer): once the run is counted the relay acts on them itself, and one said during
     the retry's own start, when the relay acts on nothing, is lost -- by design, rather
@@ -261,17 +264,24 @@ class ControlWords:
         return any(v.at >= since and v.verdict == "cancel" and not v.acted
                    for v in self._asks.values())
 
-    async def until_called_off(self, since: float) -> None:
+    async def until_called_off(self, since: float, others_open=lambda: False) -> None:
         """Returns once, at or after `since`, the caller called the consult off: a cancel
-        verdict, claimed or not, or a model control with mode cancel, from the moment it
-        is sent; or, settled and acted on by nothing, an unknown verdict, a mode not known
+        that nothing acted on (a verdict not claimed, a model cancel whose result shows it
+        acted on no run); or, while `others_open()` says no other consult of the session
+        is open, any cancel, claimed or acted, and a model cancel from the moment it is
+        sent. Or, settled and acted on by nothing, an unknown verdict, a mode not known
         here, or a model control that gave no mode and whose result names none. Steers,
         status questions and follow-ups do not count, nor a question still open. For a
         retried start, while its result is awaited (tools._consult_and_land)."""
+        def stops(v) -> bool:
+            if v.at < since:
+                return False
+            if v.verdict == "cancel":
+                return (v.settled and not v.acted) or not others_open()
+            return v.settled and not v.acted and v.verdict not in _RETRY_GOES_ON
+
         while True:
-            if any(v.at >= since and (v.verdict == "cancel" or (
-                       v.settled and not v.acted and v.verdict not in _RETRY_GOES_ON))
-                   for v in self._asks.values()):
+            if any(stops(v) for v in self._asks.values()):
                 return
             await self._changed.wait()
 

@@ -139,13 +139,15 @@ What keeps the brain in step:
   question ("how's it going?") or a follow-up ("also ...") does not stop the retry. A
   start stopped by the caller's own cancel, one nothing acted on, is closed as cancelled,
   not told as an error; a cancel that stopped some other run leaves the failure told.
-  The assistant's own words, which the relay's echo filter drops, count as plain. Once the retry has gone out, every cancel stops it, whether
-  the relay claimed the words or the model's control acted: the brain has the relay
-  cancel the retried call (`tool_cancel`), and its answer is never told. Words it could
-  not judge stop it too, unless the relay or the model's control acted on them. A steer,
-  a status question or a follow-up does not: once the retried run is counted the relay
-  acts on them itself, and one said during the retry's own start, when the relay acts
-  on nothing, is lost. The voice-confirmation window ends only on a call that carries
+  The assistant's own words, which the relay's echo filter drops, count as plain. Once
+  the retry has gone out, a cancel stops it, whether the relay claimed the words or the
+  model's control acted, while it is the session's only consult; with another consult
+  open, only a cancel nothing acted on does (one that acted may have been that
+  consult's). The brain has the relay cancel the retried call (`tool_cancel`), and its
+  answer is never told. Words it could not judge stop it too, unless the relay or the
+  model's control acted on them. A steer, a status question or a follow-up does not:
+  once the retried run is counted the relay acts on them itself, and one said during the
+  retry's own start, when the relay acts on nothing, is lost. The voice-confirmation window ends only on a call that carries
   the pending confirmation's own id; a spoken "no" ends it at the relay unseen, and
   consults then go unheld for the rest of the 120 s.
 - **A consult the brain gave up on stops.** Past its own wait the brain sends

@@ -93,7 +93,7 @@ class _Params:
 _NO_WORDS = object()
 
 
-async def _consult(llm, *, relay=True, owed=None, agent=None, words=_NO_WORDS):
+async def _consult(llm, *, relay=True, owed=None, agent=None, words=_NO_WORDS, gate=None):
     """One consult through the session's bound handler: (owed book, the outcomes it landed).
     `words`: the session's run_control.ControlWords (a fresh one by default; None: a
     session without run control)."""
@@ -114,7 +114,7 @@ async def _consult(llm, *, relay=True, owed=None, agent=None, words=_NO_WORDS):
     if agent is not None:
         oc.agent_consult = agent
     try:
-        ctx = tools.ToolContext(owed=owed, control_words=words,
+        ctx = tools.ToolContext(owed=owed, control_words=words, gate=gate,
                                 client_features=frozenset({"relay"} if relay else ()))
         await tools._bind_openclaw_agent_consult(ctx)(_Params(llm))
         await asyncio.wait_for(asyncio.gather(*llm.tasks), 5)
@@ -308,7 +308,15 @@ async def test_a_model_cancel_during_the_cancel_wait_stops_the_retry():
                        "not by OpenClaw")], landed
 
 
-async def _retry_with(during):
+class _Gate:
+    """The session's FollowupGate, as far as the consult reads it: its count of consults
+    running, with `others` more besides the one under test."""
+
+    def __init__(self, others=0):
+        self.consults_running = others
+
+
+async def _retry_with(during, gate=None):
     """A raced start retried, with `during(words)` run while the retry waits on its result
     (due 10 ms after the call): (llm, what landed)."""
     words = run_control.ControlWords()
@@ -322,7 +330,7 @@ async def _retry_with(during):
             asyncio.get_running_loop().call_later(0.004, during, words)
 
     llm.push_frame = push
-    _, landed = await _consult(llm, words=words)
+    _, landed = await _consult(llm, words=words, gate=gate)
     assert len(llm.calls()) == 2, llm.calls()
     return llm, landed
 
@@ -358,7 +366,9 @@ async def test_after_the_resend_a_cancel_or_untold_words_stop_the_retry_at_the_r
         calls = llm.calls()
         cancels = [m for m in llm.sent if m.get("type") == "tool_cancel"]
         assert cancels == [{"type": "tool_cancel", "call_id": calls[1]["call_id"]}], cancels
-        assert landed == [(None, "cancelled", "called off while its start was retried")], landed
+        # The brain's own stop, not a cancel OpenClaw reported (no cancel for settle_empty).
+        assert landed == [(None, "cancelled", "called off while its start was retried",
+                           "not by OpenClaw")], landed
         assert calls[1]["call_id"] not in consult_bridge._pending
 
 
@@ -376,6 +386,26 @@ async def test_after_the_resend_steers_and_questions_leave_the_retry_and_its_ans
         llm, landed = await _retry_with(during)
         assert [m for m in llm.sent if m.get("type") == "tool_cancel"] == [], llm.sent
         assert landed == [("High tide is at 14:05.", None, "")], landed
+
+
+async def test_with_another_consult_open_a_cancel_that_acted_leaves_the_retry():
+    # "cancel the weather one" while consult A's start is retried and the weather consult
+    # runs too: the relay (or the model's control) cancelled that one. A is answered. A
+    # cancel nothing acted on still stops it, and a model cancel waits for its result.
+    two = lambda: _Gate(others=1)
+    for during in (_verdict(True, "cancel", True), _model("cancel", True),
+                   _model("cancel", None)):
+        llm, landed = await _retry_with(during, gate=two())
+        assert [m for m in llm.sent if m.get("type") == "tool_cancel"] == [], llm.sent
+        assert landed == [("High tide is at 14:05.", None, "")], landed
+    for during in (_verdict(True, "cancel", False), _model("cancel", False)):
+        llm, landed = await _retry_with(during, gate=two())
+        assert landed[0][1] == "cancelled", landed
+    # The session's only consult: every cancel stops it, as before.
+    for during in (_verdict(True, "cancel", True), _model("cancel", True),
+                   _model("cancel", None)):
+        llm, landed = await _retry_with(during, gate=_Gate())
+        assert landed[0][1] == "cancelled", landed
 
 
 async def test_an_earlier_requests_cancel_does_not_stop_the_retry():

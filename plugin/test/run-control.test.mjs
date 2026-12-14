@@ -874,7 +874,7 @@ test("an echo released after a failed start is still plain words", async (t) => 
   assert.deepEqual(modes(plainEcho.ws, "r1"), ["cancel"]);
 });
 
-test("the same words held twice: each question uses up its own final", async (t) => {
+test("the same words held twice: the question asked after the release is claimed by the second final", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { bridge, ws } = await session({ hold: HOLD });
   startConsult(ws, bridge);

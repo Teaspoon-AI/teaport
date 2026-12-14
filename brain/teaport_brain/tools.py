@@ -1000,6 +1000,8 @@ def _ran_on(run) -> None:
 #     this grace after its failure (the relay's cancel status can come just after;
 #     Owed.cancelled_since).
 _START_RETRY_CANCEL_GRACE_S = 1.0
+# The detail of a retry the brain stopped (_consult_and_land's retried).
+_RETRY_STOPPED = "called off while its start was retried"
 _START_RETRY_WITHIN_S = 15.0
 
 
@@ -1171,7 +1173,9 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
         resend), the relay is told to stop the retry -- which aborts its run, counted or
         not -- and it is landed as cancelled, its answer never told."""
         answer = asyncio.ensure_future(relay_answer(f))
-        off = asyncio.ensure_future(control_words.until_called_off(started))
+        # This consult counts itself in the session's (_count_consult).
+        off = asyncio.ensure_future(control_words.until_called_off(
+            started, others_open=lambda: getattr(gate, "consults_running", 1) > 1))
         try:
             await asyncio.wait({answer, off}, return_when=asyncio.FIRST_COMPLETED)
         finally:
@@ -1184,7 +1188,7 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
         logger.info("openclaw_agent_consult(async): the caller called it off while its start "
                     "was retried -- the retry is stopped at the relay")
         await _cancel_at_relay(llm, relay_id)
-        return oc.ConsultOutcome(None, "cancelled", "called off while its start was retried")
+        return oc.ConsultOutcome(None, "cancelled", _RETRY_STOPPED)
 
     async def direct(why: str) -> None:
         # The gateway/CLI lane (oc.agent_consult: the gateway's warm lane first, the CLI
@@ -1221,6 +1225,9 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
                 fut = consult_bridge.create(relay_id)
                 await _send_call(llm, "tool_call", relay_id, OPENCLAW_AGENT_CONSULT.name, args)
                 outcome = await retried(fut)
+                # Stopped by the brain (tool_cancel), not reported by OpenClaw: no cancel
+                # for settle_empty (_cancel_at_relay).
+                called_off = outcome.failure == "cancelled" and outcome.detail == _RETRY_STOPPED
             elif called_off:
                 # Not an error the caller is to hear of: their own cancel broke the start.
                 outcome = oc.ConsultOutcome(None, "cancelled",

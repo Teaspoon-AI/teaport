@@ -1245,8 +1245,10 @@ class TeaportBridge {
       this._onHeard = null;
     }
     // The brain asks about one final at a time (run_control.py), so at most one question
-    // is held, and it is about the first released final with its words; each held
-    // question uses up the final it is matched with.
+    // is held, and it is about the first released final with its words. Two are never
+    // held at once: the brain waits CLAIM_WAIT_S (7.5 s) for an answer, longer than the
+    // hold plus CONFIRM_MS, before it asks the next. Splicing out the matched final is a
+    // guard, so that each held question would use up its own.
     for (const { msg, text, control, sdk, mode } of asks) {
       const i = released.findIndex((h) => h.text === text);
       this._judge(msg, text, control, sdk, mode, i >= 0 ? released.splice(i, 1)[0] : null);
