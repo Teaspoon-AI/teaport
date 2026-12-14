@@ -2286,8 +2286,25 @@ async def _bubble(llm, text: str) -> None:
                  "text": text}))
 
 
+# Tools that are quick as a rule but can be slow: their "working on it" line is said only
+# once the call has run this long with no result, so a quick call stays silent. Memory
+# search embeds remotely since #525: 0.8-1.5 s warm on the device, 2.6-3.6 s cold, and up
+# to TEAPORT_MEMORY_SEARCH_TIMEOUT when the embedder is down (#539).
+LATE_FILLER_SECS = {"search_memory": 1.6}
+
+
+async def _late_filler(llm, secs: float, lang_fn, captions_ahead: bool) -> None:
+    """The slow call's line, after `secs`; cancelled when its result comes (or it fails)."""
+    await asyncio.sleep(secs)
+    line = i18n.for_espeak(lang_fn())._("On it.")
+    if captions_ahead:
+        await caption_ahead(llm, line)
+    await llm.push_frame(TTSSpeakFrame(line, append_to_context=False))
+
+
 def _wrap(name, handler, lang_fn, captions_ahead: bool = False):
     async def wrapped(params: FunctionCallParams):
+        late = None
         # Best-effort UX around the call — a display/speech failure must never
         # break the tool itself.
         try:
@@ -2324,8 +2341,13 @@ def _wrap(name, handler, lang_fn, captions_ahead: bool = False):
             # call would just clutter the transcript.
             orig_cb = params.result_callback
             t0 = time.monotonic()
+            if name in LATE_FILLER_SECS and not getattr(params.llm, "_teaport_spoke", True):
+                late = asyncio.create_task(_late_filler(
+                    params.llm, LATE_FILLER_SECS[name], lang_fn, captions_ahead))
 
             async def result_cb(result, **kwargs):
+                if late is not None:
+                    late.cancel()
                 try:
                     failed = isinstance(result, dict) and (
                         result.get("error") or result.get("ok") is False)
@@ -2341,7 +2363,11 @@ def _wrap(name, handler, lang_fn, captions_ahead: bool = False):
             params.result_callback = result_cb
         except Exception as e:  # noqa: BLE001
             logger.debug(f"tool-call display skipped for {name}: {e!r}")
-        await handler(params)
+        try:
+            await handler(params)
+        finally:
+            if late is not None:
+                late.cancel()   # a handler that failed or was cancelled says nothing late
     return wrapped
 
 

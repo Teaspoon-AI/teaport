@@ -175,6 +175,77 @@ def main():
             print(f"  ok {name}")
 
 
+# ---- a slow search says a short line; a quick one stays silent -------------------------
+
+class _Llm:
+    def __init__(self, spoke=False):
+        self._teaport_spoke = spoke
+        self.frames = []
+
+    async def push_frame(self, frame, *a, **k):
+        self.frames.append(frame)
+
+
+def _spoken(llm):
+    from pipecat.frames.frames import TTSSpeakFrame
+    return [f.text for f in llm.frames if isinstance(f, TTSSpeakFrame)]
+
+
+def _run_wrapped(secs, spoke=False, fail=False, lang="en"):
+    """tools._wrap around a search_memory handler that answers after `secs`."""
+    from types import SimpleNamespace
+    llm = _Llm(spoke)
+    answered = []
+
+    async def handler(params):
+        await asyncio.sleep(secs)
+        if fail:
+            raise RuntimeError("the gateway went away")
+        await params.result_callback({"memories": []})
+
+    async def cb(result, **kw):
+        answered.append(result)
+    params = SimpleNamespace(arguments={"query": "an invented query"}, llm=llm, result_callback=cb,
+                             function_name="search_memory", tool_call_id="t1", context=None)
+    wrapped = tools._wrap("search_memory", handler, lambda: lang)
+
+    async def go():
+        try:
+            await wrapped(params)
+        except RuntimeError:
+            pass
+        await asyncio.sleep(0.15)   # past the filler's time, had it not been cancelled
+    real = dict(tools.LATE_FILLER_SECS)
+    tools.LATE_FILLER_SECS["search_memory"] = 0.05
+    try:
+        asyncio.run(go())
+    finally:
+        tools.LATE_FILLER_SECS.clear()
+        tools.LATE_FILLER_SECS.update(real)
+    return _spoken(llm), answered
+
+
+def test_a_slow_search_says_a_short_line_and_a_quick_one_nothing():
+    spoken, answered = _run_wrapped(0.2)
+    assert spoken == ["On it."] and answered, spoken
+    spoken, _ = _run_wrapped(0.0)
+    assert spoken == [], spoken
+    # The model spoke first: no line of the brain's on top.
+    spoken, _ = _run_wrapped(0.2, spoke=True)
+    assert spoken == [], spoken
+    # A handler that fails before the line is due says nothing late.
+    spoken, _ = _run_wrapped(0.01, fail=True)
+    assert spoken == [], spoken
+    # In the session's language.
+    spoken, _ = _run_wrapped(0.2, lang="es")
+    assert spoken == ["Me pongo con ello."], spoken
+
+
+def test_the_late_line_comes_after_a_warm_search():
+    # 0.8-1.5 s warm on the device (#539): those stay silent.
+    assert tools.LATE_FILLER_SECS["search_memory"] > 1.5
+
+
 if __name__ == "__main__":
     main()
     print("ALL PASS")
