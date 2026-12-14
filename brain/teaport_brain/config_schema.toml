@@ -1384,10 +1384,22 @@ group = "agent"
 type = "float"
 unit = "s"
 min = 0.1
-default = 1.5
+default = 3.0
 read = "startup"
 tier = "tuning"
-help = "Memory-recall budget. Never awaited on the frame path, so a generous value adds no turn latency; 1.5 s clears a cold embedder (~1.14 s on the device)."
+help = "Budget for the background memory search that starts while the user is still speaking. Never awaited on the frame path, so a generous value adds no turn latency; 3 s clears a warm search (0.8-1.5 s on the device) with margin."
+
+[[settings]]
+name = "TEAPORT_MEMORY_SEARCH_TIMEOUT"
+store = "brain_env"
+group = "agent"
+type = "float"
+unit = "s"
+min = 0.5
+default = 6.0
+read = "startup"
+tier = "tuning"
+help = "Budget for the voice's own memory search (the search_memory tool), which the reply waits on. 6 s clears a cold search (up to ~3.6 s on the device) with margin; past it the voice says it can't check its memory right now."
 
 [[settings]]
 name = "TEAPORT_CONSULT_TIMEOUT"

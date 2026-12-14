@@ -103,7 +103,7 @@ With `TEAPORT_AGENT=none`, or a gateway that cannot answer, the session uses `TE
 
 Only Talk can stop or steer a request in flight, through the relay's spoken run control and the `openclaw_agent_control` tool. The room microphone and the phone say in their prompt that a request in progress cannot be stopped or changed.
 
-<!-- source: brain/teaport_brain/tools.py:43-47,245-248,1531-1543#eea93d14; brain/teaport_brain/run_control.py:4-11#e7dc27ec; brain/teaport_brain/persona.py:213-216#312dcc92 -->
+<!-- source: brain/teaport_brain/tools.py:43-47,245-248,1541-1553#eea93d14; brain/teaport_brain/run_control.py:4-11#e7dc27ec; brain/teaport_brain/persona.py:213-216#312dcc92 -->
 
 ## Tools in agent mode and in voice-only mode
 
@@ -117,15 +117,15 @@ The full set is `get_host_status`, `get_current_time`, `web_search`, `web_fetch`
 
 In agent mode (`TEAPORT_AGENT=openclaw`), the brain calls the co-resident OpenClaw gateway over loopback, so the voice agent shares the agent's web search, web fetch, and long-term memory. The relay runs `openclaw_agent_consult` itself on Talk; the gateway's agent lane runs it on every other front end.
 
-<!-- source: brain/teaport_brain/tools.py:4-8#dcdda3e4; brain/teaport_brain/tools.py:43-45,581-582#0927ccf8; plugin/voice-context.js:23-25#5e69ee5b -->
+<!-- source: brain/teaport_brain/tools.py:4-8#dcdda3e4; brain/teaport_brain/tools.py:43-45,591-592#0927ccf8; plugin/voice-context.js:23-25#5e69ee5b -->
 
 On every front end, the brain ends the consult's context with a note for the agent: for a plain lookup, such as a place, opening hours, a price, or a fact, use web search and web fetch, and open the browser only when a page needs clicking, typing, or signing in, or when search and fetch could not answer. The agent's browser is slow on the device, and consults that run at the same time share it.
 
-<!-- source: brain/teaport_brain/tools.py:1170-1182#dbcc98c3 -->
+<!-- source: brain/teaport_brain/tools.py:1180-1192#dbcc98c3 -->
 
 A tool appears in a session only when what it needs is there: the agent gateway behind `web_search`, `web_fetch`, the memory tools, and `openclaw_agent_consult`; the session's voice behind `list_voices` and `switch_voice`; a client that performs the tool itself behind `set_volume` and `restart_session`; the `teaport-wifi-setup` unit behind `wifi_setup`; a conversation that a phone call can ask to make way behind `answer_phone_call`; and the agent gateway, a configured front door, and a room or Talk conversation behind `pair_device`, which is never offered on a phone call or through the Discord bridge; and the settings site and a room or Talk conversation behind `open_settings`, under the same rule. A tool that is off, or that lacks what it needs, is not offered, not registered, and not named. Voice-only mode (`TEAPORT_AGENT=none`) is the same rule with the agent's tools absent.
 
-<!-- source: brain/teaport_brain/tools.py:19-25,1940-1964,1978-1989,1990-1992,1995-1996,2002-2006,2007-2012#6cf4ebb0; brain/teaport_brain/wifi_voice.py:296-304#22a708d8; brain/teaport_brain/agent_backend.py:13-16#e7c24fbe -->
+<!-- source: brain/teaport_brain/tools.py:19-25,1950-1974,1988-1999,2000-2002,2005-2006,2012-2016,2017-2022#6cf4ebb0; brain/teaport_brain/wifi_voice.py:296-304#22a708d8; brain/teaport_brain/agent_backend.py:13-16#e7c24fbe -->
 
 Client tools run on the client, not in the brain: the client announces its features on `/talk` (`?features=volume,restart`), the brain sends a `client_tool` request, and the client returns the result. The room-microphone bridge is the only client that announces client-tool features; the phone and Discord announce none and never see these tools.
 
@@ -133,7 +133,7 @@ Client tools run on the client, not in the brain: the client announces its featu
 
 Only the plugin's Talk session has a relay for `openclaw_agent_consult`. The plugin announces `relay` in its features when OpenClaw gives the session a tool-call handler. The brain also counts the run-control protocol, which only the plugin speaks, so a brain updated without its plugin keeps the relay. A consult on any other session goes straight to the agent: the brain sends no call to the client and does not wait for the relay to acknowledge one.
 
-<!-- source: brain/teaport_brain/tools.py:1721-1735#264ea14e; plugin/README.md:39-47#e5b53562; brain/teaport_brain/gateway_server.py:355-356#62541491 -->
+<!-- source: brain/teaport_brain/tools.py:1731-1745#264ea14e; plugin/README.md:39-47#e5b53562; brain/teaport_brain/gateway_server.py:355-356#62541491 -->
 
 ## Network ports
 
@@ -145,7 +145,7 @@ The table lists each port a teaport service listens on, and the service behind i
 | 7861 | `teaport-brain` | the `/talk` WebSocket and `/health`, on the device only (`127.0.0.1`, and with NemoClaw the docker bridge's `172.18.0.1`); the plugin, the Discord bridge, and the room microphone connect here as clients |
 | 80 | `teaport-wifi-setup`, through a redirect | captive-portal probes on the setup network, sent to the setup page while the service runs |
 
-<!-- source: brain/teaport_brain/gateway_server.py:27-28#faaeaf03; brain/teaport_brain/config_schema.toml:2265-2273#b67adc04; install.sh:3405#b5bc5408; brain/README.md:8#e5434ca7; brain/README.md:22#9528fc28; systemd/teaport-brain.service.in:1-2#4ed91011; plugin/README.md:31#0ebd73fa; systemd/teaport-wifi-setup.service.in:47-48#9f8061d8; systemd/teaport-wifi-setup.service.in:47-49#a17974f8; systemd/teaport-wifi-setup-net.service.in:20-25#54bea25a -->
+<!-- source: brain/teaport_brain/gateway_server.py:27-28#faaeaf03; brain/teaport_brain/config_schema.toml:2277-2285#b67adc04; install.sh:3405#b5bc5408; brain/README.md:8#e5434ca7; brain/README.md:22#9528fc28; systemd/teaport-brain.service.in:1-2#4ed91011; plugin/README.md:31#0ebd73fa; systemd/teaport-wifi-setup.service.in:47-48#9f8061d8; systemd/teaport-wifi-setup.service.in:47-49#a17974f8; systemd/teaport-wifi-setup-net.service.in:20-25#54bea25a -->
 
 The `teaport-sip` gateway binds the SIP port that its trunk configuration names, and it binds nothing before `teaport sip configure` writes the credentials file. The gateway talks to the brain over a UNIX domain socket under `/run/teaport`, not TCP. The Discord bridge and the room microphone open no ports; both connect out to the brain's `/talk` WebSocket.
 

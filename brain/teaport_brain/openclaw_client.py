@@ -38,20 +38,25 @@ GATEWAY_URL = setting("OPENCLAW_GATEWAY_URL").rstrip("/")
 # The last failed CLI consult's full stderr, for a postmortem (the log line is cut).
 CONSULT_ERR_FILE = "/tmp/teaport-consult-last.err"
 
-# Per-search recall budget. This is NOT the turn's wall-clock budget: MemoryRecall fires
-# the search on INTERIM transcripts (re-firing as the query grows) and injects whatever has
-# completed at the FINAL transcript, cancelling any straggler then — so the real window from
-# first-interim to injection is typically 1-3 s of speech+endpointing. The cap only needs to
-# exceed the gateway round-trip, which is the WHOLE memory_search (query embed + hybrid
-# vector/text search + envelope), NOT just the raw embed: measured 0.30-0.56 s WARM on the
-# local bge-m3, and slower COLD when a TTS synth has evicted the embedder's mmap pages
-# (the post-GPU-cutover regime — see docs/MEMORY_RECALL_DESIGN.md). The old 0.25 s default
-# was sized for the ~62 ms embed alone, so EVERY search self-aborted before returning and
-# recall never triggered. Measured on-box: warm 0.30-0.60 s, COLD (embedder evicted by a synth,
-# the common state since the engine keeps RAM tight) ~1.14 s. 1.5 s clears cold with margin; since
-# MemoryRecall never awaits in the frame path and cancels any straggler at the final transcript,
-# a generous budget adds ZERO turn latency. Tune via TEAPORT_RECALL_TIMEOUT.
+# Memory search budgets, one per caller. A search is the gateway round trip: the query
+# embed (bge-m3 through OpenRouter since #525, a network round trip) plus the gateway's
+# hybrid vector/text search and the envelope. Measured on the box (#539): 0.8-1.5 s warm,
+# 2.6-3.6 s for the first, cold searches.
+#
+# RECALL_TIMEOUT is the background prefetch's (MemoryRecall). It is NOT the turn's
+# wall-clock budget: MemoryRecall fires the search on INTERIM transcripts (re-firing as the
+# query grows), injects whatever has completed at the FINAL transcript and cancels any
+# straggler then, and never awaits in the frame path, so a generous budget adds ZERO turn
+# latency. 3 s clears a warm search with margin (a cold one can still miss: no note that
+# turn); the old 1.5 s, sized for the local embedder, timed out on 41 of 127 prefetches on
+# rc13. Tune via TEAPORT_RECALL_TIMEOUT.
+#
+# MEMORY_SEARCH_TIMEOUT is the voice's own search_memory tool's, which the reply waits on.
+# It clears a cold search with margin: a search cut short is a failure (memory_search
+# returns None) and the voice says it can't check its memory, which costs more than the
+# wait. Tune via TEAPORT_MEMORY_SEARCH_TIMEOUT.
 RECALL_TIMEOUT = setting("TEAPORT_RECALL_TIMEOUT")
+MEMORY_SEARCH_TIMEOUT = setting("TEAPORT_MEMORY_SEARCH_TIMEOUT")
 
 # Agent-consult: the rich, SLOW *delegation* primitive for hard questions (a future
 # `openclaw_agent_consult` tool). Runs one full OpenClaw agent turn via the gateway — full
@@ -230,17 +235,23 @@ def _is_memory(item) -> bool:
 
 
 async def memory_search(query: str, *, max_results: int = 3,
-                        timeout: float = RECALL_TIMEOUT) -> list[str]:
+                        timeout: float = RECALL_TIMEOUT) -> list[str] | None:
     """Semantic memory recall via the gateway. Returns up to `max_results` snippet
-    strings (possibly empty) from the memory itself (_is_memory). `timeout` is the search
-    budget (default RECALL_TIMEOUT, sized for the local embedder) — fire this on the
-    INTERIM transcript so it overlaps endpointing and the result is usually back before
-    the LLM runs; the caller also cancels any straggler at the final transcript, so a slow
-    search is harmless."""
+    strings from the memory itself (_is_memory); [] if the search RAN but found nothing;
+    or None if the search itself FAILED, so the caller can tell 'memory unavailable' from
+    'nothing remembered' (#539). A failure is a timeout, a not-ok envelope, an error in an
+    ok envelope (invoke_ok), or OpenClaw's own unavailable answer: memory-core gives
+    {"results": [], "unavailable": true, "error": ...} when the embedding provider fails,
+    the search runs past its own deadline or the index is paused (2026.10.5
+    buildMemorySearchUnavailableResult). `timeout` is the search budget: the default,
+    RECALL_TIMEOUT, is the background prefetch's; the search_memory tool passes
+    MEMORY_SEARCH_TIMEOUT."""
     query = (query or "").strip()
     if len(query) < 4:
         return []
-    details = await invoke_details("memory_search", {"query": query}, timeout=timeout)
+    ok, details = await invoke_ok("memory_search", {"query": query}, timeout=timeout)
+    if not ok or details.get("unavailable"):
+        return None
     results = details.get("results") or []
     out = []
     for item in results:

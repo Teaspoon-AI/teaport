@@ -535,7 +535,17 @@ async def _web_fetch(params: FunctionCallParams):
 
 async def _search_memory(params: FunctionCallParams):
     query = (params.arguments or {}).get("query", "")
-    hits = await oc.memory_search(query, max_results=3)
+    hits = await oc.memory_search(query, max_results=3, timeout=oc.MEMORY_SEARCH_TIMEOUT)
+    if hits is None:
+        # The search FAILED (timeout, gateway error, embedding provider down), which is
+        # not "nothing remembered": told that, the voice says the owner's facts don't
+        # exist (#539). Report it as an error, as _web_search does. Not a retry hint.
+        logger.debug(f"search_memory({quoted(query)}) -> FAILED (memory search unavailable)")
+        await params.result_callback(
+            {"error": "memory search is unavailable right now — the memory service did "
+                      "not respond. Do not retry; tell the user you can't check your "
+                      "memory at the moment."})
+        return
     logger.debug(f"search_memory({quoted(query)}) -> {len(hits)} hit(s)")
     await params.result_callback(
         {"memories": hits} if hits else {"memories": [], "note": "nothing relevant remembered"}
