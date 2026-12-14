@@ -989,7 +989,8 @@ def _ran_on(run) -> None:
 #     tools and all, and is not repeated;
 #   * when, since the consult began, the caller said words OpenClaw's classifier reads as a
 #     cancel or a steer, or words the plugin has not judged or gave no mode for, or the
-#     model called openclaw_agent_control to cancel or steer, or with no mode
+#     model called openclaw_agent_control to cancel or steer, or with no mode, unless its
+#     result shows OpenClaw ran it as a status question or a follow-up
 #     (run_control.ControlWords, its open questions waited on up to
 #     run_control.CLAIM_WAIT_S): a "cancel that" held through a long start reaches the
 #     relay, breaks the start, and is acted on by no one, the relay having no run counted
@@ -1054,10 +1055,14 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
         except Exception:  # noqa: BLE001
             pass
 
-    async def deliver(outcome: oc.ConsultOutcome, relayed: bool = False):
+    async def deliver(outcome: oc.ConsultOutcome, relayed: bool = False,
+                      by_openclaw: bool = True):
         """Land the outcome (owed.Owed), narrator first. `relayed`: the relay ran it, so
         OpenClaw's run control could have cancelled a run beside it (settle_empty);
-        the direct lane has no relay and never hears a cancel, and does not wait for one."""
+        the direct lane has no relay and never hears a cancel, and does not wait for one.
+        `by_openclaw` False: a cancelled outcome that is the brain's own reading (the
+        caller's cancel that broke a start, _consult_and_land), not one OpenClaw
+        reported."""
         # Stop the narrator BEFORE the answer is told, not in the finally below. It is a
         # countdown against dead air, and there is no dead air once the outcome is
         # known. Observed live 2026-08-26 09:44, when the follow-up waited for its
@@ -1098,7 +1103,8 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
                                         "empty beside an OpenClaw cancel in this session")
         answered = bool(outcome.text) and not empty  # an answer that cleans to nothing is none
         owed.land(request, outcome.text, tool_call_id, failure=outcome.failure,
-                  detail=outcome.detail, **({"by_openclaw": False} if sibling else {}))
+                  detail=outcome.detail,
+                  **({"by_openclaw": False} if sibling or not by_openclaw else {}))
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _ASYNC_CONSULT_TIMEOUT
@@ -1117,6 +1123,10 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
                 raise _NeverAcked from None
             return await asyncio.wait_for(f, timeout=deadline - loop.time())
 
+    # The caller's own cancel is what stopped the retry (may_retry): a verdict or a model
+    # control with mode cancel since the consult began.
+    called_off = False
+
     async def may_retry(outcome) -> bool:
         """A start that raced its session (consult_bridge.start_raced), with no OpenClaw
         cancel in this session since the consult began or within the grace. Asked of the
@@ -1131,7 +1141,9 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
             logger.info("openclaw_agent_consult(async): the consult's start failed too long "
                         "after its call to be only a start -- not started again")
             return False
+        nonlocal called_off
         if await control_words.called_off_since(started):
+            called_off = control_words.cancelled_since(started)
             logger.info("openclaw_agent_consult(async): the caller may have called it off "
                         "or changed it since the consult began (a cancel or steer, or words "
                         "not judged yet) -- not started again")
@@ -1147,6 +1159,7 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
         # Read again after that wait: the model's control for plain words ("wait, stop")
         # comes a moment after them, and may have come during it.
         if await control_words.called_off_since(started, timeout=0):
+            called_off = control_words.cancelled_since(started)
             logger.info("openclaw_agent_consult(async): the caller called it off while the "
                         "retry waited -- not started again")
             return False
@@ -1208,6 +1221,10 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
                 fut = consult_bridge.create(relay_id)
                 await _send_call(llm, "tool_call", relay_id, OPENCLAW_AGENT_CONSULT.name, args)
                 outcome = await retried(fut)
+            elif called_off:
+                # Not an error the caller is to hear of: their own cancel broke the start.
+                outcome = oc.ConsultOutcome(None, "cancelled",
+                                            "called off by the caller during its start")
         except _NeverAcked:
             # Never acked -- the relay didn't take it.
             await direct(f"relay never acked in {_NATIVE_CONSULT_ACK_TIMEOUT:.1f}s")
@@ -1220,7 +1237,7 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
             logger.info(f"openclaw_agent_consult(async): consult {_describe(outcome)}")
         else:
             logger.warning(f"openclaw_agent_consult(async): consult {_describe(outcome)}")
-        await deliver(outcome, relayed=True)
+        await deliver(outcome, relayed=True, by_openclaw=not called_off)
     except asyncio.TimeoutError:
         logger.warning(f"openclaw_agent_consult(async): consult unfinished after "
                        f"{_ASYNC_CONSULT_TIMEOUT:.0f}s")

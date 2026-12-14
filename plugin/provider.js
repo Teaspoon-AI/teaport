@@ -598,6 +598,7 @@ class TeaportBridge {
     // moment the relay judged it).
     this._finals = [];
     this._heard = null;
+    this._onHeard = null; // set while _releaseHeld sends what it held
     // The order things happened in, for claims (answerRunControl): a counter stamped on
     // each user final forwarded (_heard.seq), each act of the relay's run control
     // (_actedSeq) and each question that came before its transcript. Not a clock: an act
@@ -1021,15 +1022,18 @@ class TeaportBridge {
   // The rest of _answerRunControl, with the classifier's verdict `control`, its `mode`
   // and the SDK pieces `sdk` ({isEcho}). Synchronous, so a question judged as held words go out
   // (_releaseHeld) is judged on the relay's view of them, right after they went.
-  _judge(msg, text, control, sdk, mode) {
+  _judge(msg, text, control, sdk, mode, held = null) {
     const id = msg.id;
     // The final the relay judged, when it has reached it (the two can cross): its echo
     // check and its act are counted from then. Only one newer than what the last answered
     // question used up: a "cancel that" said again, asked about before its own transcript
     // is in, would otherwise be matched with the first one's and confirmed by the act on
     // it.
+    // A question held with its words (_releaseHeld) is matched with the very final it was
+    // held with (`held`): two control finals released together are both in before the
+    // first is judged, and the latest would be the wrong one.
     const fresh = this._heard && this._heard.seq > this._answeredSeq ? this._heard : null;
-    const heard = fresh?.text === text ? fresh : null;
+    const heard = held ?? (fresh?.text === text ? fresh : null);
     // Control words while a consult starts (_startHold), held for it or not come yet (they
     // will be held): the relay has not read them. The question waits for them to go and
     // is judged then, on the relay's view as it reads them (_releaseHeld).
@@ -1078,6 +1082,9 @@ class TeaportBridge {
         }) === true,
     );
     if (echo) {
+      // The assistant's own words, not the caller's: plain for the brain (ControlWords).
+      control = false;
+      mode = undefined;
       reply(false);
       return;
     }
@@ -1222,8 +1229,20 @@ class TeaportBridge {
     if (events.length && why !== "end") {
       this._log?.(`teaport-realtime: ${events.length} transcript event(s) held for a consult's start go to the relay (${why})`);
     }
-    this._emit(events);
-    for (const { msg, text, control, sdk, mode } of asks) this._judge(msg, text, control, sdk, mode);
+    // Each released user final, as the relay now has it (_recordFinal), for the question
+    // held with it.
+    const released = [];
+    this._onHeard = (h) => released.push(h);
+    try {
+      this._emit(events);
+    } finally {
+      this._onHeard = null;
+    }
+    // The brain asks about one final at a time (run_control.py), so at most one question
+    // is held, and it is about the first released final with its words.
+    for (const { msg, text, control, sdk, mode } of asks) {
+      this._judge(msg, text, control, sdk, mode, released.find((h) => h.text === text) ?? null);
+    }
   }
 
   _emit(events) {
@@ -1251,6 +1270,7 @@ class TeaportBridge {
         log: this._finals.slice(),
         running: this._consultRunning(),
       };
+      this._onHeard?.(this._heard);
     }
   }
 

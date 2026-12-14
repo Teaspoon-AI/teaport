@@ -103,7 +103,8 @@ async def _consult(llm, *, relay=True, owed=None, agent=None, words=_NO_WORDS):
     real_land = owed.land
 
     def land(request, text, key, *, failure=None, detail="", **kw):
-        landed.append((text, failure, detail))
+        landed.append((text, failure, detail)
+                      + (("not by OpenClaw",) if kw.get("by_openclaw") is False else ()))
         return real_land(request, text, key, failure=failure, detail=detail, **kw)
 
     owed.land = land
@@ -236,18 +237,26 @@ async def test_never_over_the_callers_run_control_words():
     """A "cancel that" held through a long start reaches the relay, breaks the start, and
     is acted on by no one (the relay has no run counted yet): no cancel is ever reported.
     The plugin's verdict on the words is what says the caller called it off."""
-    for verdict in (True, None):   # control words; or a plugin that cannot tell
+    # A cancel closes the consult as cancelled, the caller's and not OpenClaw's; words it
+    # cannot tell stop the retry too, and the failure is told as what it was.
+    CALLED_OFF = (None, "cancelled", "called off by the caller during its start",
+                  "not by OpenClaw")
+    for verdict, mode, lands in ((True, "cancel", CALLED_OFF),
+                                 (True, None, (None, "error", RACED)),
+                                 (None, None, (None, "error", RACED))):
         words = run_control.ControlWords()
 
-        def said_during_start(n, words=words, verdict=verdict):
+        def said_during_start(n, words=words, verdict=verdict, mode=mode):
             words.asked("r1")
-            words.decided("r1", verdict)
+            words.decided("r1", verdict, mode)
 
         llm = _Relay({"error": RACED}, {"text": "never asked for"},
                      before_result=said_during_start)
-        _, landed = await _consult(llm, words=words)
+        owed, landed = await _consult(llm, words=words)
         assert len(llm.calls()) == 1, (verdict, llm.calls())
-        assert landed == [(None, "error", RACED)], landed
+        assert landed == [lands], landed
+        if lands is CALLED_OFF:
+            assert owed.owed() == [], "nothing is owed for a request called off"
 
 
 async def test_status_and_followup_words_do_not_stop_the_retry_but_cancel_and_steer_do():
@@ -277,6 +286,9 @@ async def test_a_cancel_the_model_sent_stops_the_retry_whatever_came_of_it():
                      before_result=lambda n, words=words, mode=mode: words.controlled(mode))
         _, landed = await _consult(llm, words=words)
         assert len(llm.calls()) == (2 if retried else 1), (mode, llm.calls())
+        # Called off: closed as the caller's cancel. A steer or no mode: told as it failed.
+        assert [x[1] for x in landed] == [{"cancel": "cancelled", "status": None}.get(
+            mode, "error")], (mode, landed)
 
 
 async def test_a_model_cancel_during_the_cancel_wait_stops_the_retry():
@@ -292,7 +304,8 @@ async def test_a_model_cancel_during_the_cancel_wait_stops_the_retry():
     llm = _Relay({"error": RACED}, {"text": "never asked for"}, before_result=said)
     _, landed = await _consult(llm, words=words)
     assert len(llm.calls()) == 1, llm.calls()
-    assert landed == [(None, "error", RACED)], landed
+    assert landed == [(None, "cancelled", "called off by the caller during its start",
+                       "not by OpenClaw")], landed
 
 
 async def _retry_with(during):
@@ -396,7 +409,24 @@ async def test_a_cancel_well_before_the_failure_still_counts():
     llm._answer = late_answer
     _, landed = await _consult(llm, words=words)
     assert len(llm.calls()) == 1, llm.calls()
-    assert landed == [(None, "error", RACED)], landed
+    assert landed == [(None, "cancelled", "called off by the caller during its start",
+                       "not by OpenClaw")], landed
+
+
+async def test_an_earlier_requests_cancel_does_not_make_this_failure_a_cancel():
+    # This start was stopped by words the plugin could not tell, not by a cancel: told as
+    # the failure it was, whatever an earlier request's cancel said.
+    words = run_control.ControlWords()
+    words.controlled("cancel")
+    await asyncio.sleep(0.01)
+
+    def said(n):
+        words.asked("r1")
+        words.decided("r1", None)
+
+    llm = _Relay({"error": RACED}, {"text": "never asked for"}, before_result=said)
+    _, landed = await _consult(llm, words=words)
+    assert len(llm.calls()) == 1 and landed == [(None, "error", RACED)], landed
 
 
 async def test_an_open_question_is_waited_for():

@@ -235,8 +235,9 @@ class ControlWords:
         """True when, at or after `since` (a time.monotonic() reading), a final asked about
         was a cancel, a steer or any control but LEAVE_MODES, or cannot be told:
         unanswered, or still open after `timeout` (CLAIM_WAIT_S by default, which every
-        question is decided within); or the model called a control that was, or could be,
-        one, whatever came of it. Waits for the open questions, up to `timeout`."""
+        question is decided within); or the model called a control to cancel or steer, or
+        with no mode, unless its result shows OpenClaw ran it as a status question or a
+        follow-up. Waits for the open questions, up to `timeout`."""
         deadline = self._clock() + (CLAIM_WAIT_S if timeout is None else timeout)
         while True:
             verdicts = [v.verdict for v in self._asks.values() if v.at >= since]
@@ -251,6 +252,10 @@ class ControlWords:
                 await asyncio.wait_for(self._changed.wait(), timeout=left)
             except asyncio.TimeoutError:
                 continue
+
+    def cancelled_since(self, since: float) -> bool:
+        """Whether, at or after `since`, a verdict or a model control was a cancel."""
+        return any(v.at >= since and v.verdict == "cancel" for v in self._asks.values())
 
     async def until_called_off(self, since: float) -> None:
         """Returns once, at or after `since`, the caller called the consult off: a cancel

@@ -818,3 +818,32 @@ test("a call that carries a confirmation is never held, window or not", async ()
   said(ws, "Yes.");
   assert.deepEqual(transcripts, [["user", "Yes.", true]]);
 });
+
+test("two control finals held through one start are each matched with their own words", async (t) => {
+  // Released together, both are in before the first question is judged: the first is
+  // matched with its own final, not the latest, and the second's act still claims it.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { bridge, ws } = await session({ hold: HOLD });
+  startConsult(ws, bridge);
+  said(ws, "actually make it Sunday");
+  said(ws, "cancel that");
+  // The brain asks about the second only once the first is answered.
+  assert.deepEqual(await ask(ws, "actually make it Sunday", "r1"), []);
+  t.mock.timers.tick(HOLD);
+  await tick();
+  bridge.sendUserMessage(STATUS); // the relay acts on the steer
+  assert.deepEqual(results(ws, "r1"), [{ type: "run_control_result", id: "r1", claimed: true }]);
+  bridge.sendUserMessage(STATUS); // and on the cancel, before its question comes
+  assert.deepEqual(await ask(ws, "cancel that", "r2"), [{ type: "run_control_result", id: "r2", claimed: true }]);
+  assert.deepEqual(modes(ws, "r2"), ["cancel"]);
+});
+
+test("the assistant's own echo is plain words for the brain", async () => {
+  const isEcho = ({ text }) => text === "cancel that";
+  const { bridge, ws } = await session({ runControl: async () => ({ isControl, mode: controlMode, isEcho }) });
+  startConsult(ws, bridge);
+  said(ws, "cancel that");
+  assert.deepEqual(await ask(ws, "cancel that", "r1"), [{ type: "run_control_result", id: "r1", claimed: false }]);
+  assert.deepEqual(verdicts(ws, "r1"), [false]);
+  assert.deepEqual(modes(ws, "r1"), [undefined]);
+});

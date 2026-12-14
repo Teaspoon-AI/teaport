@@ -620,6 +620,28 @@ async def test_a_control_cut_by_a_barge_in_settles_its_record_late_or_lost():
     assert (words._asks[key].verdict, words._asks[key].acted) == ("cancel", True)
 
 
+async def test_a_control_cut_before_it_was_sent_settles_as_acting_on_nothing():
+    """A barge-in that cancels the model's control before its call goes out: nothing
+    reached the relay, and no result will come (_ask_client's after_lost)."""
+    words = run_control.ControlWords()
+    gate = asyncio.Event()
+
+    class Stuck(_LLM):
+        async def push_frame(self, frame, direction=FrameDirection.DOWNSTREAM):
+            await gate.wait()   # the call never gets out
+
+    llm = Stuck()
+    params, _ = _params(llm, {"text": "hold on, the other one"})
+    task = asyncio.ensure_future(tools._openclaw_agent_control(params, control_words=words))
+    await asyncio.sleep(0.02)
+    said = words._asks["control-1"]
+    assert not said.settled
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert said.settled and not said.acted and said.verdict == "unknown", said
+    assert llm.tasks == [], "nothing waits on a call that never went out"
+
+
 async def test_wrap_sends_no_tool_call_for_any_tool():
     """No {"type": "tool_call"} from _wrap, for any tool. The plugin hands one to the
     relay's onToolCall, and every Talk client runs or refuses what it is shown (OpenClaw

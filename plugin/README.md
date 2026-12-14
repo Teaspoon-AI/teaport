@@ -134,9 +134,11 @@ What keeps the brain in step:
   again by the brain, once. Not when, since the consult began, the caller said words the
   classifier reads as a cancel or a steer, or words it did not judge in time, gave no
   verdict or no mode for; not when the model called `openclaw_agent_control` to cancel or
-  steer, or with no mode, whatever came of the call; and not when OpenClaw cancelled a
-  run in the session. A status question ("how's it going?") or a follow-up ("also ...")
-  does not stop the retry. Once the retry has gone out, every cancel stops it, whether
+  steer, or with no mode, unless its result shows OpenClaw ran it as a status question
+  or a follow-up; and not when OpenClaw cancelled a run in the session. A status
+  question ("how's it going?") or a follow-up ("also ...") does not stop the retry. A
+  start the caller's own cancel stopped is closed as cancelled, not told as an error.
+  The assistant's own words, which the relay's echo filter drops, count as plain. Once the retry has gone out, every cancel stops it, whether
   the relay claimed the words or the model's control acted: the brain has the relay
   cancel the retried call (`tool_cancel`), and its answer is never told. Words it could
   not judge stop it too, unless the relay or the model's control acted on them. A steer,
