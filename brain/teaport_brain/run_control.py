@@ -254,8 +254,12 @@ class ControlWords:
                 continue
 
     def cancelled_since(self, since: float) -> bool:
-        """Whether, at or after `since`, a verdict or a model control was a cancel."""
-        return any(v.at >= since and v.verdict == "cancel" for v in self._asks.values())
+        """Whether, at or after `since`, a verdict or a model control was a cancel that
+        nothing acted on (not claimed; no result showing it acted on a run). One that did
+        act cancelled some run -- "cancel the weather one" -- not necessarily this
+        consult, whose failure is then told as what it was."""
+        return any(v.at >= since and v.verdict == "cancel" and not v.acted
+                   for v in self._asks.values())
 
     async def until_called_off(self, since: float) -> None:
         """Returns once, at or after `since`, the caller called the consult off: a cancel

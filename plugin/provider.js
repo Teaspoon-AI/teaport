@@ -1063,7 +1063,7 @@ class TeaportBridge {
     // within moments). Not now: a cancel closes the very consult it acted on, often
     // before the question gets here.
     const running = heard ? heard.running : this._consultRunning();
-    if (!text || !running || control !== true) {
+    if (!text || control !== true) {
       reply(false);
       return;
     }
@@ -1082,9 +1082,15 @@ class TeaportBridge {
         }) === true,
     );
     if (echo) {
-      // The assistant's own words, not the caller's: plain for the brain (ControlWords).
+      // The assistant's own words, not the caller's: plain for the brain (ControlWords),
+      // whether or not a consult was open -- words released after a failed start are
+      // judged with none.
       control = false;
       mode = undefined;
+      reply(false);
+      return;
+    }
+    if (!running) {
       reply(false);
       return;
     }
@@ -1239,9 +1245,11 @@ class TeaportBridge {
       this._onHeard = null;
     }
     // The brain asks about one final at a time (run_control.py), so at most one question
-    // is held, and it is about the first released final with its words.
+    // is held, and it is about the first released final with its words; each held
+    // question uses up the final it is matched with.
     for (const { msg, text, control, sdk, mode } of asks) {
-      this._judge(msg, text, control, sdk, mode, released.find((h) => h.text === text) ?? null);
+      const i = released.findIndex((h) => h.text === text);
+      this._judge(msg, text, control, sdk, mode, i >= 0 ? released.splice(i, 1)[0] : null);
     }
   }
 

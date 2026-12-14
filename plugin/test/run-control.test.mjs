@@ -847,3 +847,44 @@ test("the assistant's own echo is plain words for the brain", async () => {
   assert.deepEqual(verdicts(ws, "r1"), [false]);
   assert.deepEqual(modes(ws, "r1"), [undefined]);
 });
+
+test("an echo released after a failed start is still plain words", async (t) => {
+  // The start fails while the words are held: they go with no consult running, and an
+  // echoed "cancel that" must not read as the caller's cancel.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const isEcho = ({ text }) => text === "cancel that";
+  const { bridge, ws } = await session({ hold: HOLD, runControl: async () => ({ isControl, mode: controlMode, isEcho }) });
+  startConsult(ws, bridge);
+  said(ws, "cancel that");
+  assert.deepEqual(await ask(ws, "cancel that", "r1"), []);
+  bridge.submitToolResult("teaport-consult-a1", { error: "Persisted user turn changed before replay admission" });
+  await tick();
+  assert.deepEqual(results(ws, "r1"), [{ type: "run_control_result", id: "r1", claimed: false }]);
+  assert.deepEqual(verdicts(ws, "r1"), [false]);
+  assert.deepEqual(modes(ws, "r1"), [undefined]);
+  // Not an echo: control words, said with no consult running, are still reported so.
+  const plainEcho = await session({ hold: HOLD });
+  startConsult(plainEcho.ws, plainEcho.bridge);
+  said(plainEcho.ws, "cancel that");
+  await ask(plainEcho.ws, "cancel that", "r1");
+  plainEcho.bridge.submitToolResult("teaport-consult-a1", { error: "Persisted user turn changed before replay admission" });
+  await tick();
+  assert.deepEqual(results(plainEcho.ws, "r1"), [{ type: "run_control_result", id: "r1", claimed: false }]);
+  assert.deepEqual(verdicts(plainEcho.ws, "r1"), [true]);
+  assert.deepEqual(modes(plainEcho.ws, "r1"), ["cancel"]);
+});
+
+test("the same words held twice: each question uses up its own final", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { bridge, ws } = await session({ hold: HOLD });
+  startConsult(ws, bridge);
+  said(ws, "cancel that");
+  said(ws, "cancel that");
+  assert.deepEqual(await ask(ws, "cancel that", "r1"), []);
+  t.mock.timers.tick(HOLD);
+  await tick();
+  bridge.sendUserMessage(STATUS);
+  bridge.sendUserMessage(STATUS);
+  assert.deepEqual(results(ws, "r1"), [{ type: "run_control_result", id: "r1", claimed: true }]);
+  assert.deepEqual(await ask(ws, "cancel that", "r2"), [{ type: "run_control_result", id: "r2", claimed: true }]);
+});

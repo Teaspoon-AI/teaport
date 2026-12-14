@@ -429,6 +429,19 @@ async def test_an_earlier_requests_cancel_does_not_make_this_failure_a_cancel():
     assert len(llm.calls()) == 1 and landed == [(None, "error", RACED)], landed
 
 
+async def test_a_cancel_that_acted_elsewhere_leaves_the_failure_told():
+    # "cancel the weather one": the relay (or the model's control) cancelled another run.
+    # This consult is not started again, but its failure is told as what it was -- the
+    # caller still wanted it -- not closed as their cancel.
+    for during in ((lambda w: (w.asked("r1"), w.decided("r1", True, "cancel", claimed=True))),
+                   (lambda w: w.control_result(w.controlled("cancel"), True))):
+        words = run_control.ControlWords()
+        llm = _Relay({"error": RACED}, {"text": "never asked for"},
+                     before_result=lambda n, words=words, during=during: during(words))
+        _, landed = await _consult(llm, words=words)
+        assert len(llm.calls()) == 1 and landed == [(None, "error", RACED)], landed
+
+
 async def test_an_open_question_is_waited_for():
     # The start failed before the plugin answered about the words that broke it.
     words = run_control.ControlWords()
