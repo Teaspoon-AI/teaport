@@ -145,6 +145,9 @@ def test_the_tool_and_the_prefetch_have_separate_budgets():
     assert setting("TEAPORT_RECALL_TIMEOUT", env={"TEAPORT_MEMORY_SEARCH_TIMEOUT": "9"}) == 3.0
     assert setting("TEAPORT_MEMORY_SEARCH_TIMEOUT",
                    env={"TEAPORT_MEMORY_SEARCH_TIMEOUT": "8.5"}) == 8.5
+    # and each module constant reads its own row
+    assert oc.MEMORY_SEARCH_TIMEOUT == setting("TEAPORT_MEMORY_SEARCH_TIMEOUT")
+    assert oc.RECALL_TIMEOUT == setting("TEAPORT_RECALL_TIMEOUT")
 
     saved = oc.MEMORY_SEARCH_TIMEOUT
     oc.MEMORY_SEARCH_TIMEOUT = 7.25  # distinct from RECALL_TIMEOUT whatever the env says
