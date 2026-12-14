@@ -2982,19 +2982,21 @@ openclaw_memory_embeddings() {
 # explicit choice stays. Search spends the brain's key only where OpenClaw shares it
 # (agent_key: an OpenRouter endpoint, TEAPORT_AGENT_SHARES_KEY on), so its key is a file of
 # its own, $SECRETS/openclaw-search-key: a copy of the brain's key that the brain keeps in
-# step on every save and at its start, and empties where sharing does not apply
+# step on every save and at its start, and gives a placeholder where sharing does not apply
 # (agent_key.follow_key), and the gateway reads when it starts or on `openclaw secrets
 # reload` (which the brain runs when it changes the file). baseUrl pins it to OpenRouter:
 # the plugin otherwise sends a key that is not an OpenRouter one to Perplexity's own API.
 # The setting is this installer's while its key is that file (the reference's provider
-# alias): a later run brings it up to date (TEAPORT_WEB_SEARCH_MODEL), or takes it out where
-# the key is no longer shared. The OpenRouter account must allow the Perplexity provider
+# alias): a later run brings it up to date (TEAPORT_WEB_SEARCH_MODEL). It is set up whether
+# or not OpenClaw shares a key now (the file then holds the placeholder), so a key shared
+# later reaches search with no new run. The OpenRouter account must allow the Perplexity provider
 # (its settings' allowed providers), or every search fails; OpenClaw says only
 # "provider_error" then.
 WEB_SEARCH_PLUGIN="@openclaw/perplexity-plugin"
 WEB_SEARCH_MODEL="${TEAPORT_WEB_SEARCH_MODEL:-perplexity/sonar}"
 WEB_SEARCH_SECRET="teaport-search-key"
 WEB_SEARCH_KEY_NAME="openclaw-search-key"   # agent_key.SEARCH_KEY_NAME
+WEB_SEARCH_KEY_OFF="teaport-search-not-shared"   # agent_key.SEARCH_KEY_OFF
 WEB_SEARCH_BASE_URL="https://openrouter.ai/api/v1"
 
 # write_web_search_patch OUT KEYFILE — the patch that makes Perplexity the search provider,
@@ -3080,38 +3082,23 @@ openclaw_web_search() {
   current="$("$OPENCLAW" config get tools.web.search.provider --json 2>/dev/null)" || current=""
   current="$(printf '%s' "$current" | tr -d '[:space:]"')"
   [ "$current" != null ] || current=""
-  # Only where OpenClaw shares the brain's key; where it no longer does, the installer's own
-  # setting is taken out (the provider too while it is Perplexity: one the owner chose since
-  # stays).
   # The key the brain uses: brain.env's LLM_API_KEY, else its key file (ai_account.current_key).
+  # Search spends it only where OpenClaw shares it (agent_key.skipped: an OpenRouter endpoint,
+  # TEAPORT_AGENT_SHARES_KEY on) and it is an OpenRouter key; else the file holds the
+  # placeholder (agent_key.SEARCH_KEY_OFF: never empty, which OpenClaw 2026.10.5 will not
+  # start with), and the brain fills the key in when that changes (agent_key.follow_key).
   local why="" shares benv key
   benv="$(read_env_file "$ETC/brain.env" --lenient)"
   shares="$(env_value "$benv" TEAPORT_AGENT_SHARES_KEY)"
   key="$(env_value "$benv" LLM_API_KEY)"
   [ -n "$key" ] || key="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$keyfile" 2>/dev/null | head -n 1 || true)"
   if ! llm_is_openrouter "${LLM_BASE_URL:-}"; then why="the brain's AI service is not OpenRouter"
-  elif [ -z "$key" ]; then why="there is no OpenRouter key"
+  elif [ -z "$key" ]; then why="there is no OpenRouter key yet"
   elif [ "${key#sk-or-}" = "$key" ]; then why="the brain's key is not an OpenRouter key"
   else
     case "${shares,,}" in 0|false|no|n|off) why="the brain's key is not shared with OpenClaw (TEAPORT_AGENT_SHARES_KEY)" ;; esac
   fi
-  if [ -n "$why" ]; then
-    rm -f "$searchkey"
-    if [ "$setup" = ours ]; then
-      local undo; undo="$(mktemp)"
-      printf '{ %s"plugins": { "entries": { "perplexity": { "config": { "webSearch": null } } } }, "secrets": { "providers": { "%s": null } } }\n' \
-        "$([ "$current" = perplexity ] && printf '"tools": { "web": { "search": { "provider": null } } }, ')" "$WEB_SEARCH_SECRET" > "$undo"
-      if "$OPENCLAW" config patch --file "$undo" >/dev/null; then
-        log "OpenClaw web search: the installer's Perplexity setting is taken out: $why"
-      else
-        warn "could not take out the installer's Perplexity search setting ($why): web search may fail"
-      fi
-      rm -f "$undo"
-    else
-      log "OpenClaw web search is not set up: $why"
-    fi
-    return 0
-  fi
+  [ -z "$why" ] || key="$WEB_SEARCH_KEY_OFF"
   if [ "$setup" = ours ] && { [ -z "$current" ] || [ "$current" = perplexity ]; }; then
     :   # this installer's: brought up to date (the model, the key file's path)
   elif [ -n "$current" ]; then
@@ -3167,7 +3154,11 @@ openclaw_web_search() {
   local patch; patch="$(mktemp)"
   write_web_search_patch "$patch" "$searchkey"
   if "$OPENCLAW" config patch --file "$patch" >/dev/null; then
-    log "OpenClaw web search: Perplexity ($WEB_SEARCH_MODEL) on the brain's OpenRouter key"
+    if [ -n "$why" ]; then
+      log "OpenClaw web search: Perplexity ($WEB_SEARCH_MODEL), waiting for the brain's OpenRouter key ($why); the brain gives it the key once OpenClaw shares one"
+    else
+      log "OpenClaw web search: Perplexity ($WEB_SEARCH_MODEL) on the brain's OpenRouter key"
+    fi
     [ "$setup" = ours ] || log "  (a search key in the gateway's environment, if any, is no longer used: tools.web.search.provider=<id> chooses another)"
   else
     warn "OpenClaw web search was not given a provider"

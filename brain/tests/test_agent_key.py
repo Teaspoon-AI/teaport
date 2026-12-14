@@ -91,7 +91,6 @@ class Fake:
         # The endpoint web search's key follows (ai_account.search_key_target): brain.env's,
         # else this process's; the box's brain.env is not read here.
         os.environ["LLM_BASE_URL"] = OPENROUTER
-        agent_key._reload_pending = 0
         from teaport_brain import config_ui
         config_ui.ETC_DIR = tempdir("agent-key-etc-")
         self.dir = tempdir("agent-key-cli-")
@@ -232,7 +231,7 @@ def test_a_failed_secrets_reload_leaves_a_restart_owed():
         agent_key.RESTARTER.poke = real_poke
 
 
-def test_a_reload_that_times_out_or_is_cut_short_owes_a_restart_and_keeps_the_save():
+def test_a_reload_that_times_out_owes_a_restart_and_one_cut_short_stays_owed():
     box = Fake(["ok"], key_file=OLD)
     _with_search_key()
     real = agent_key._reload_secrets, agent_key.RESTARTER.poke
@@ -249,11 +248,17 @@ def test_a_reload_that_times_out_or_is_cut_short_owes_a_restart_and_keeps_the_sa
         agent_key._reload_secrets = cut
         box.modes("ok")
         _save(OLD)   # the reload runs after the save, in a task of its own: the save is not cut
-        # The save stands, and the reload cut short owes a restart.
+        # The save stands, and the reload cut short (a brain stop) stays owed, in the state:
+        # the next brain's first pass reloads, the file in step or not.
         assert _key_file() == OLD + "\n" and box.keys[-1] == OLD, box.keys
-        assert _status()["state"] == agent_key.RESTART, _status()
+        assert agent_key.load().get("search_reload"), agent_key.load()
     finally:
         agent_key._reload_secrets, agent_key.RESTARTER.poke = real
+    n = box.argv.count("secrets reload")
+    asyncio.run(agent_key.follow_key(OLD, True))
+    assert box.argv.count("secrets reload") == n + 1 and not agent_key.load().get("search_reload")
+    asyncio.run(agent_key.follow_key(OLD, True))   # done: nothing more
+    assert box.argv.count("secrets reload") == n + 1
 
 
 def test_a_key_taken_back_is_reloaded_too():
@@ -406,6 +411,10 @@ def test_a_restart_the_restarter_will_not_make_is_not_recorded():
     asyncio.run(agent_key.follow_key(NEW, True))
     assert _search_key() == NEW + "\n" and box.argv == ["secrets reload"], box.argv
     assert not agent_key.load().get("restart")
+    # Still owed, and tried again (the gateway may take it next time).
+    assert agent_key.load().get("search_reload")
+    asyncio.run(agent_key.follow_key(NEW, True))
+    assert box.argv == ["secrets reload"] * 2, box.argv
 
 
 def test_a_reload_with_no_gateway_is_tried_again():
@@ -475,6 +484,52 @@ def test_the_search_key_follows_the_key_the_brain_uses():
         assert asyncio.run(ai_account.search_key_target()) == (NEW, True)
     finally:
         os.environ.pop("LLM_API_KEY", None)
+
+
+def test_a_config_page_change_of_the_endpoint_alone_reaches_the_search_key():
+    """config_ui.save_values with LLM_BASE_URL only (no key saved): after its brain.env
+    write, the search key follows at once, with no Restarter pass."""
+    box = Fake([], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    with open(os.path.join(config_ui.ETC_DIR, "brain.env"), "w") as f:
+        f.write(f"LLM_BASE_URL={OPENROUTER}\n")
+    real = config_ui._privileged
+
+    async def write(action, target, stdin=None):
+        with open(os.path.join(config_ui.ETC_DIR, target), "w") as f:
+            f.write(stdin)
+    config_ui._privileged = write
+    try:
+        code, body = _settled(config_ui.save_values(
+            None, {"store": "brain_env", "values": {"LLM_BASE_URL": "https://api.example.com/v1"}}))
+    finally:
+        config_ui._privileged = real
+    assert code == 200, body
+    assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n" and box.argv == ["secrets reload"], (_search_key(), box.argv)
+
+
+def test_a_follow_waits_for_a_save_and_the_restarter_skips_one():
+    box = Fake([], key_file=NEW)
+    _with_search_key(OLD + "\n")
+
+    async def main():
+        async with agent_key.save_lock():
+            ai_account.follow_soon()
+            await asyncio.sleep(0.2)
+            assert _search_key() == OLD + "\n", "followed inside another save"
+            # The Restarter's pass does not wait for it either: it skips, after FOLLOW_WAIT_SECS.
+            agent_key.FOLLOW_WAIT_SECS = 0.1
+
+            async def search():
+                return NEW, True
+            await agent_key.Restarter()._follow(search)
+            assert _search_key() == OLD + "\n", "the Restarter wrote inside another save"
+        await ai_account.settle_follows()
+        assert _search_key() == NEW + "\n"
+    try:
+        asyncio.run(main())
+    finally:
+        agent_key.FOLLOW_WAIT_SECS = 1.0
 
 
 def test_a_save_stands_when_the_search_key_cannot_follow():

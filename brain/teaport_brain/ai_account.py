@@ -891,6 +891,7 @@ def adopt_blocking(key: str, base_url: str | None, issued: bool = False) -> Chec
         try:
             return await adopt(key, base_url, issued=issued)
         finally:
+            await settle_follows()    # web search's key follows before the loop goes
             await agent_key.settle()  # a stopped CLI's end, before the loop goes
     return asyncio.run(run())
 

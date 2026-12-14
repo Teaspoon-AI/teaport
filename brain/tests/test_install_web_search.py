@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # test_install_web_search.py — the web search install.sh gives a host OpenClaw
 # (openclaw_web_search): OpenClaw's Perplexity plugin at the running OpenClaw's version, and,
-# only where the owner chose no provider and OpenClaw shares the brain's key, Perplexity as
-# web_search's provider, pinned to OpenRouter, with its key a file reference to a private
-# copy of the brain's key, openclaw-search-key (#533). The functions are taken out of install.sh as
+# only where the owner chose no provider, Perplexity as web_search's provider, pinned to
+# OpenRouter, with its key a file reference to a private file, openclaw-search-key: the
+# brain's key where OpenClaw shares it, else a placeholder the brain replaces (#533). The functions are taken out of install.sh as
 # they are and run by bash against a stub `openclaw`. Keys are synthetic.
 #
 # Run: python test_install_web_search.py   (or via pytest test_suite.py)
@@ -156,37 +156,27 @@ def test_the_key_the_brain_uses_brain_envs_copy_first():
         assert (t / "s" / "openclaw-search-key").read_text() == other + "\n"
 
 
-def test_no_shared_openrouter_key_no_search_setup():
-    # Search spends the brain's OpenRouter key: only where OpenClaw shares it.
+def test_set_up_with_the_placeholder_where_no_key_is_shared_yet():
+    # Search spends the brain's OpenRouter key only where OpenClaw shares it; until then
+    # (no key yet, another service's, sharing off) it is set up all the same, its file the
+    # placeholder, and the brain fills the key in later (agent_key.follow_key): a box
+    # installed with no key gets search once a key is saved.
     for kw in NOT_SHARED:
-        rc, log, calls, patches, _ = _run(**kw)
-        assert rc == 0 and _installs(calls) == [] and patches == [], (kw, calls)
-        assert "not set up" in log, log
+        rc, log, calls, patches, t = _run(**kw)
+        assert rc == 0 and len(_installs(calls)) == 1 and patches == [_expected(t / "s")], (kw, calls, log)
+        assert (t / "s" / "openclaw-search-key").read_text() == "teaport-search-not-shared\n", kw
+        assert "waiting for the brain's OpenRouter key" in log, log
     for on in ("", "TEAPORT_AGENT_SHARES_KEY=true\n", "TEAPORT_AGENT_SHARES_KEY=\n"):
         rc, log, calls, patches, t = _run(brain_env=on)
-        assert patches == [_expected(t / "s")], (on, log)
-
-
-def test_the_installers_setting_is_taken_back_where_the_key_is_no_longer_shared():
-    undo = {"plugins": {"entries": {"perplexity": {"config": {"webSearch": None}}}},
-            "secrets": {"providers": {"teaport-search-key": None}}}
-    for kw in NOT_SHARED:
-        rc, log, calls, patches, t = _run(entries=OURS, provider="perplexity", search_key=True, **kw)
-        assert rc == 0 and _installs(calls) == [], (kw, calls)
-        assert patches == [{"tools": {"web": {"search": {"provider": None}}}, **undo}], (kw, patches)
-        assert "taken out" in log, log
-        assert not (t / "s" / "openclaw-search-key").exists()
-    # A provider the owner chose since stays; only the installer's settings go.
-    for provider in ("brave", None):
-        rc, log, calls, patches, _ = _run(entries=OURS, provider=provider, url="https://api.example.com/v1")
-        assert patches == [undo], (provider, patches)
-    # Someone else's: left alone.
+        assert patches == [_expected(t / "s")] and (t / "s" / "openclaw-search-key").read_text() == KEY + "\n", (on, log)
+    # The installer's own setting, the key no longer shared: kept, with the placeholder.
+    rc, log, calls, patches, t = _run(entries=OURS, provider="perplexity", search_key=True,
+                                      url="https://api.example.com/v1")
+    assert patches == [_expected(t / "s")] and (t / "s" / "openclaw-search-key").read_text() == "teaport-search-not-shared\n"
+    # Someone else's: left alone whatever is shared.
     hand = {"perplexity": {"config": {"webSearch": {"apiKey": {"source": "file", "provider": "openrouter"}}}}}
-    rc, log, calls, patches, _ = _run(entries=hand, provider="perplexity", url="https://api.example.com/v1")
-    assert patches == [] and "not set up" in log, (patches, log)
-    # A failed patch is said, and the install goes on.
-    rc, log, calls, patches, _ = _run(entries=OURS, provider="perplexity", key=None, fail=("config patch",))
-    assert rc == 0 and "could not take out" in log, log
+    rc, log, calls, patches, t = _run(entries=hand, provider="perplexity", url="https://api.example.com/v1")
+    assert patches == [] and not (t / "s" / "openclaw-search-key").exists(), (patches, log)
 
 
 def test_empty_search_settings_are_none():

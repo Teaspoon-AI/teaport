@@ -444,10 +444,11 @@ SEARCH_KEY_NAME = "openclaw-search-key"
 # unavailable"), and to reload one.
 SEARCH_KEY_OFF = "teaport-search-not-shared"
 OPENROUTER_KEY_PREFIX = "sk-or-"   # install.sh openclaw_web_search copies only such a key
-# A reload that found no gateway, retried by the Restarter's next passes (a gateway that
-# read its secrets before it listened would otherwise keep the old key): tries left.
+# A reload not done yet -- no gateway answered (a gateway that read its secrets before it
+# listened would keep the old key), or one cut short (a brain stop) -- is recorded in the
+# state ("search_reload": the tries left) and tried again by the next calls, a brain's
+# included, the file in step or not.
 RELOAD_RETRIES = 10
-_reload_pending = 0
 
 
 def search_key_path() -> str:
@@ -481,47 +482,45 @@ def _sync_search_key(key: str | None, openrouter: bool) -> bool:
 async def follow_key(key: str | None, openrouter: bool) -> None:
     """After the brain's key changed (a save, one taken back: ai_account.follow_soon) and on
     every Restarter pass (a changed LLM_BASE_URL, a brain start): web search's key file
-    follows it (_sync_search_key), and
-    when it changed, the gateway reads its file SecretRefs again (`openclaw secrets
-    reload`). The gateway reads them only when it starts or on this reload: the paste's
-    models.authRefresh re-reads model auth alone (OpenClaw 2026.10.5). Run once a save is
-    recorded, so a reload cut short never undoes it. No gateway (stopped, or the setup-mode
-    unit's moment) owes nothing: it reads the file when it starts. Any other failure, or a
-    reload cut short, owes a restart where the brain restarts OpenClaw (sharing applies);
-    elsewhere it is logged. A reload that found no gateway is tried again on the next
-    calls (RELOAD_RETRIES), the file in step or not."""
-    global _reload_pending
-    if not await asyncio.to_thread(_sync_search_key, key, openrouter) and not _reload_pending:
+    follows it (_sync_search_key), and when it changed, or a reload is still owed, the
+    gateway reads its file SecretRefs again (`openclaw secrets reload`). The gateway reads
+    them only when it starts or on this reload: the paste's models.authRefresh re-reads
+    model auth alone (OpenClaw 2026.10.5). Run once a save is recorded, so a reload cut
+    short never undoes it. A reload not done (no gateway, cut short, failed where no
+    restart will follow) is owed and tried again (RELOAD_RETRIES, in the state). Any other
+    failure where the brain restarts OpenClaw (sharing applies) owes a restart instead."""
+    owed = load().get("search_reload") or 0
+    if not await asyncio.to_thread(_sync_search_key, key, openrouter) and not owed:
         return
     if not agent_backend.HAS_AGENT or not cli_installed() or load().get("unshareable"):
-        _reload_pending = 0
+        if owed:
+            update(search_reload=None)
         return
-    # A restart the Restarter will make: sharing applies, and the state is one it acts on.
+    tries = owed or RELOAD_RETRIES + 1
+    update(search_reload=tries)          # recorded first: a reload cut short stays owed
     state = load()
+    # A restart the Restarter will make: sharing applies, and the state is one it acts on.
     owe = skipped(openrouter) is None and bool(state.get("sha256")) and not state.get("mismatch")
-    try:
-        ran = await _reload_secrets()
-    except BaseException:
-        if owe:
-            update(restart=True)
-        raise
+    ran = await _reload_secrets()
     if ran.rc == 0:
-        _reload_pending = 0
+        update(search_reload=None)
         return
+    left = (tries - 1) or None
     if _NO_GATEWAY in ran.text or _REFUSED in ran.text:
-        _reload_pending = _reload_pending - 1 if _reload_pending else RELOAD_RETRIES
+        update(search_reload=left)
         logger.info("agent key: no OpenClaw gateway to reload; it reads the search key when it "
-                    "starts" + (", and the next passes try again" if _reload_pending else ""))
+                    "starts" + (", and the next passes try again" if left else ""))
         return
-    _reload_pending = 0
     why = ran.detail or _last_line(ran.err) or f"rc {ran.rc}"
     if not owe:
+        update(search_reload=left)
         logger.warning(f"agent key: OpenClaw's secrets were not reloaded ({why}): web search "
-                       "keeps its previous key until OpenClaw restarts (openclaw gateway restart)")
+                       "keeps its previous key until a reload goes through or OpenClaw "
+                       "restarts (openclaw gateway restart)")
         return
     logger.info(f"agent key: OpenClaw's secrets were not reloaded ({why}): it restarts to "
                 "use the new key once nobody is talking")
-    await aupdate(restart=True)
+    await aupdate(restart=True, search_reload=None)
     RESTARTER.poke()
 
 
