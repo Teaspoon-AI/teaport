@@ -314,7 +314,7 @@ On a device with OpenClaw beside the brain, OpenClaw also pays for its answers a
 
 Both take the key, or neither does, and one save runs at a time, even when the setup page, the configuration page, and `teaport key set` save at the same time. If OpenClaw cannot take it, the brain keeps the key that it had, and the page says that the key was not saved. If OpenClaw might have taken the new key before it failed, the brain gives it the previous key back. When that is not possible, or a save stops midway, the page asks you to save the key again, and `teaport status` says that the two might be on different keys until a save goes through. When OpenClaw's gateway runs on another host and does not share this device's auth store, sharing does not apply: the brain saves the key alone, and `teaport status` says that OpenClaw keeps its own key there. Each time the brain starts, it reads OpenClaw's `gateway.mode` again, so a save shares the key again after the gateway is local.
 
-<!-- source: brain/teaport_brain/agent_key.py:67-77#2758bddd; brain/teaport_brain/agent_key.py:11-32#5a301540; brain/teaport_brain/agent_key.py:641-649#c05312bd -->
+<!-- source: brain/teaport_brain/agent_key.py:67-77#2758bddd; brain/teaport_brain/agent_key.py:11-32#5a301540; brain/teaport_brain/agent_key.py:648-656#c05312bd -->
 
 When OpenClaw needs a restart to use a new key, the brain restarts it with `openclaw gateway restart --safe`, but only after no conversation has been live for 30 seconds after the last one ended: not in the room, in Talk, or on a phone call. The gateway then restarts after its own running work finishes. A key that you write to the key file by hand, or that the installer writes, is not copied. If both already have the same key, the brain finds that out one time, while nobody is talking, from what `openclaw models status --json` shows of OpenClaw's saved key; until then, or when that shows nothing it can compare, `teaport status` says `unknown, not yet synced`, and the next key that you save settles it. `teaport status` shows where it stands as `model key (OpenClaw)`. To keep a separate key for OpenClaw, set `TEAPORT_AGENT_SHARES_KEY=false`.
 
@@ -326,9 +326,9 @@ On a device with OpenClaw beside the brain, the installer sets up web search for
 
 <!-- source: install.sh:2976-2998#adfa305f -->
 
-Search has a key file of its own beside the brain's, `openclaw-search-key`, which OpenClaw reads. It holds the brain's key while OpenClaw shares that key: the brain uses OpenRouter, and `TEAPORT_AGENT_SHARES_KEY` is on, as it is by default. Otherwise it is empty, so search never spends a key that you keep from OpenClaw, or a key of another service. The brain brings the file up to date each time you save a key and each time the brain starts, and then has OpenClaw read it again, so search uses the new key right away. A gateway that is not running reads the file when it starts.
+Search has a key file of its own beside the brain's, `openclaw-search-key`, which OpenClaw reads. It holds the brain's key while OpenClaw shares that key: the brain uses OpenRouter, and `TEAPORT_AGENT_SHARES_KEY` is on, as it is by default. Otherwise it holds `teaport-search-not-shared`, which is not a key, so search fails and never spends a key that you keep from OpenClaw, or a key of another service. The brain brings the file up to date when you save a key, when it starts, and at least every 30 seconds after, so a change of `LLM_BASE_URL` reaches it too. When the file changes, the brain has OpenClaw read it again, so search uses the new key right away. A gateway that is not running reads the file when it starts.
 
-<!-- source: brain/teaport_brain/agent_key.py:447-500#d834a7b3 -->
+<!-- source: brain/teaport_brain/agent_key.py:113,441-507,764-775#fac7fedf -->
 
 The installer sets the provider only when you have not chosen one: OpenClaw has no search provider set, and no plugin has search settings of its own. A provider that you chose stays, and the installer does not install the plugin for it. A later run of the installer keeps its own setting up to date, and takes it out again where OpenClaw no longer shares the brain's key.
 

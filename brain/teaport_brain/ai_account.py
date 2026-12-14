@@ -683,7 +683,7 @@ class Saved:
             finally:
                 agent_key.end(saved=undone or not sharing)
                 if put_back:   # the file is the previous key again
-                    await agent_key.follow_key(self.prev, self.openrouter)
+                    await _follow(self.prev, self.openrouter)
 
     def unfinished(self, why: str, env_copy: bool) -> None:
         """The caller's next step failed and the key could not be taken back either (undo
@@ -776,8 +776,18 @@ async def _save_locked(key: str, openrouter: bool, sharing: bool) -> Saved:
         except Exception as e:  # noqa: BLE001 -- the save stands
             logger.warning(f"ai account: a hook after the save failed ({e!r})")
     # Recorded: from here a cancellation owes a restart at most, never takes it back.
-    await agent_key.follow_key(key, openrouter)
+    await _follow(key, openrouter)
     return Saved(key, prev_file, prev, openrouter, gen)
+
+
+async def _follow(key: str | None, openrouter: bool) -> None:
+    """agent_key.follow_key after the key file changed: the save (or its undo) stands
+    whatever it meets -- a failure is logged, the Restarter tries again on its next pass;
+    a cancellation goes through."""
+    try:
+        await agent_key.follow_key(key, openrouter)
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"ai account: web search's key file could not follow the key ({e!r})")
 
 
 # Called with the key after every save that went through (save_key), whichever page

@@ -111,6 +111,7 @@ STATUS_TIMEOUT_SECS = 60.0    # `openclaw models status --json`: a cold CLI, no 
 RESTART_TIMEOUT_SECS = 60.0   # a cold CLI, a 5 s metadata refresh and the 10 s RPC
 IDLE_SECS = 30.0              # nobody talking for this long before OpenClaw restarts
 POLL_SECS = 30.0              # how often the Restarter reads the state file
+FOLLOW_WAIT_SECS = 1.0        # its search key check waits this long for a save, then skips
 RETRY_SECS = 600.0            # after a failed restart
 ERROR_BACKOFF_SECS = 60.0     # after the Restarter's own pass failed
 LOCK_RETRY_SECS = 0.1         # the save lock's flock, tried without blocking the loop
@@ -437,6 +438,11 @@ _NO_GATEWAY = "Couldn't connect to OpenClaw"
 # Web search's key (install.sh openclaw_web_search, WEB_SEARCH_KEY_NAME): a copy of the
 # brain's key, beside it, that OpenClaw's Perplexity plugin reads through a file SecretRef.
 SEARCH_KEY_NAME = "openclaw-search-key"
+# What the file holds where OpenClaw does not share the brain's key: not a key (OpenRouter,
+# the only place search sends it, refuses it), and not empty -- OpenClaw 2026.10.5 refuses
+# to start a gateway whose web search key resolves empty ("required secrets are
+# unavailable"), and to reload one.
+SEARCH_KEY_OFF = "teaport-search-not-shared"
 
 
 def search_key_path() -> str:
@@ -446,13 +452,14 @@ def search_key_path() -> str:
 
 def _sync_search_key(key: str | None, openrouter: bool) -> bool:
     """Web search's key file as it should be: the brain's key where OpenClaw shares it,
-    else empty, so search never spends a key the owner keeps from OpenClaw or one of
-    another service. Only a file the installer made is kept (no file: search is not
+    else SEARCH_KEY_OFF, so search never spends a key the owner keeps from OpenClaw or one
+    of another service. Only a file the installer made is kept (no file: search is not
     teaport's). Whether it changed."""
     path = search_key_path()
     if not os.path.isfile(path):
         return False
     want = (key or "").strip() if skipped(openrouter) is None else ""
+    want = want or SEARCH_KEY_OFF
     try:
         with open(path, encoding="utf-8") as f:
             if f.read().strip() == want:
@@ -464,8 +471,8 @@ def _sync_search_key(key: str | None, openrouter: bool) -> bool:
 
 
 async def follow_key(key: str | None, openrouter: bool) -> None:
-    """After the brain's key changed (a save, one taken back: ai_account) and once at the
-    brain's start (Restarter): web search's key file follows it (_sync_search_key), and
+    """After the brain's key changed (a save, one taken back: ai_account) and on every
+    Restarter pass (a changed LLM_BASE_URL, a brain start): web search's key file follows it (_sync_search_key), and
     when it changed, the gateway reads its file SecretRefs again (`openclaw secrets
     reload`). The gateway reads them only when it starts or on this reload: the paste's
     models.authRefresh re-reads model auth alone (OpenClaw 2026.10.5). Run once a save is
@@ -754,6 +761,19 @@ class Restarter:
             return False, f"rc {ran.rc}: {_last_line(ran.err)}"
         return True, ""
 
+    async def _follow(self, brain) -> None:
+        """follow_key for the brain's key and endpoint as they are now -- a setting changed
+        while the brain was down, or LLM_BASE_URL since -- under the save lock, so a save
+        never meets it halfway; a save in progress follows the key itself. Changes nothing
+        (no write, no reload) while the file is in step."""
+        try:
+            async with save_lock(wait=FOLLOW_WAIT_SECS):
+                await follow_key(*brain())
+        except Busy:
+            pass
+        except Exception as e:  # noqa: BLE001 -- the restarter's own work goes on
+            logger.warning(f"agent key: web search's key file could not be brought in step ({e!r})")
+
     async def _pass(self, live, brain, state: dict) -> float:
         """One look at what is owed; how long to wait before the next. Quiet is counted
         from the last moment anything was live: a pass that sees it live stamps it, and so
@@ -765,9 +785,8 @@ class Restarter:
             self._last_live = self._clock()
         state["was_live"] = now_live
         await asyncio.to_thread(settle_torn)
-        if not state["followed"]:
-            state["followed"] = True   # once per brain: a setting changed while it was down
-            await follow_key(*brain())
+        if brain is not None:
+            await self._follow(brain)
         quiet_for = self._clock() - self._last_live
         if not state["looked"] and quiet_for >= IDLE_SECS and not live():
             state["looked"] = True  # once per brain, whatever it shows
@@ -809,7 +828,7 @@ class Restarter:
         if listeners is not None:
             listeners.append(self.poke)
         self._last_live = self._clock()  # a brain that just started waits IDLE_SECS too
-        state = {"looked": brain is None, "followed": brain is None, "retry_at": 0.0}
+        state = {"looked": brain is None, "retry_at": 0.0}
         try:
             while True:
                 try:

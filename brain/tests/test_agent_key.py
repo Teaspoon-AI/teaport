@@ -293,7 +293,7 @@ def test_the_search_key_follows_the_brains_key_only_where_openclaw_shares_it():
         setup()
         openrouter = agent_key.SHARES   # the second: sharing on, the brain not on OpenRouter
         asyncio.run(ai_account.save_key(NEW, OPENROUTER if not openrouter else "https://api.example.com/v1"))
-        assert _search_key() == "\n", _search_key()
+        assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n", _search_key()
         assert box.argv == ["secrets reload"], box.argv   # the gateway drops the old one now
     # A gateway on another host (recorded unshareable): the file follows, no reload there.
     box = Fake(["ok"], key_file=OLD)
@@ -308,20 +308,52 @@ def test_the_search_key_follows_the_brains_key_only_where_openclaw_shares_it():
     assert _search_key() is None
 
 
-def test_the_search_key_is_brought_in_step_once_at_the_brains_start():
+def test_the_restarter_keeps_the_search_key_in_step():
+    """At the brain's start (the key changed while it was down) and after, on each pass (a
+    changed LLM_BASE_URL takes effect with no save): the file follows, a reload only when
+    it changed, and never empty (OpenClaw 2026.10.5 will not start a gateway whose search
+    key resolves empty)."""
     box = Fake([], key_file=NEW)
     _with_search_key(OLD + "\n")   # the key changed while the brain was down
     agent_key.IDLE_SECS, agent_key.POLL_SECS = 100.0, 0.05
     r = agent_key.Restarter()
+    now = {"brain": (NEW, True)}
 
     async def main():
-        task = asyncio.create_task(r.run(lambda: False, brain=lambda: (NEW, True)))
+        task = asyncio.create_task(r.run(lambda: False, brain=lambda: now["brain"]))
+        await asyncio.sleep(0.3)
+        assert _search_key() == NEW + "\n" and box.argv.count("secrets reload") == 1, box.argv
+        now["brain"] = (NEW, False)          # LLM_BASE_URL moved off OpenRouter
+        await asyncio.sleep(0.3)
+        assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n", _search_key()
+        now["brain"] = (None, True)          # no key at all: still not empty
+        await asyncio.sleep(0.3)
+        assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n", _search_key()
+        now["brain"] = (NEW, True)
         await asyncio.sleep(0.3)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
     asyncio.run(main())
-    assert _search_key() == NEW + "\n" and box.argv.count("secrets reload") == 1, box.argv
+    assert _search_key() == NEW + "\n" and box.argv.count("secrets reload") == 3, box.argv
+
+
+def test_a_save_stands_when_the_search_key_cannot_follow():
+    box = Fake(["ok"], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    real = agent_key._sync_search_key
+
+    def broken(key, openrouter):
+        raise OSError(28, "No space left on device")
+    agent_key._sync_search_key = broken
+    try:
+        saved = _save(NEW)   # no 500: the save is recorded, the failure logged
+        assert saved.key == NEW and _key_file() == NEW + "\n"
+        assert _status()["state"] == agent_key.SHARED
+        asyncio.run(saved.undo())
+        assert _key_file() == OLD + "\n"
+    finally:
+        agent_key._sync_search_key = real
 
 
 def test_a_cli_that_fails_before_writing_leaves_both_as_they_were():

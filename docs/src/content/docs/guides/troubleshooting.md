@@ -843,7 +843,7 @@ run out, and asks you to connect your own account.
 can't search at the moment, not that nothing was found. It does not try again by itself. Common causes:
 
 - OpenClaw has no search provider, or its plugin is not loaded.
-- The search key file is empty, because OpenClaw does not share the brain's key: the brain does not use OpenRouter, or `TEAPORT_AGENT_SHARES_KEY` is off. See [Web search](/guides/configuration/#web-search).
+- The search key file holds `teaport-search-not-shared`, because OpenClaw does not share the brain's key: the brain does not use OpenRouter, or `TEAPORT_AGENT_SHARES_KEY` is off. See [Web search](/guides/configuration/#web-search).
 - The OpenRouter account does not allow the Perplexity provider.
 - The account behind the key is out of credit.
 - The provider blocks the device's network. DuckDuckGo, which needs no key, does this on some networks.
@@ -860,8 +860,8 @@ can't search at the moment, not that nothing was found. It does not try again by
 4. After you install a search plugin by hand, restart the gateway with
    `openclaw gateway restart`. A running gateway does not load a new plugin.
 5. If you saved a new OpenRouter key and search still fails, run
-   `openclaw secrets reload`. The brain runs it after each save that changes the
-   search key file. When the reload fails while the gateway runs, the brain owes the
+   `openclaw secrets reload`. The brain runs it each time it changes the search key
+   file. When the reload fails while the gateway runs, the brain owes the
    gateway a restart, which it makes after no conversation has been live for 30
    seconds.
 6. To see what failed, run `journalctl -u teaport-brain | grep "failed in an ok envelope"`.
@@ -869,7 +869,7 @@ can't search at the moment, not that nothing was found. It does not try again by
    log level. `http=-` means that the provider sent no status, for example when it
    is blocked or has no key.
 
-<!-- source: install.sh:3138-3156#5b8bea1b; brain/teaport_brain/agent_key.py:447-500#d834a7b3; brain/teaport_brain/openclaw_client.py:185-189#410cd2d9 -->
+<!-- source: install.sh:3138-3156#5b8bea1b; brain/teaport_brain/agent_key.py:113,441-507,764-775#fac7fedf; brain/teaport_brain/openclaw_client.py:185-189#410cd2d9 -->
 
 ## teaport does not remember anything
 
