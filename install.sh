@@ -3116,6 +3116,12 @@ openclaw_web_search() {
     log "OpenClaw web search keeps the settings of ${setup#theirs }"
     return 0
   fi
+  # A run for another user (root with TEAPORT_USER) would leave a file of its own there,
+  # which OpenClaw refuses: nothing is written, and a key file the user has stays.
+  if [ "$(id -un)" != "$RUN_USER" ]; then
+    warn "OpenClaw web search is not set up: its key file would not be $RUN_USER's, and OpenClaw reads only the gateway user's own (run the installer as $RUN_USER)"
+    return 0
+  fi
   # The search key: the brain's, in a file of its own, private to the gateway's user, which
   # OpenClaw requires of a key file (readSecureFile: owner, no group or other bits, no link).
   if ! ( umask 077; key="$(cat "$keyfile")" && printf '%s\n' "$key" > "$searchkey.tmp" \

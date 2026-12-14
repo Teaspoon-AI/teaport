@@ -263,6 +263,9 @@ def test_the_search_key_file_is_one_openclaw_will_read():
     rc, log, calls, patches, t = _run(run_user="someone-else")
     assert rc == 0 and patches == [] and _installs(calls) == [], (log, calls)
     assert "OpenClaw reads only the gateway user's own" in log and not (t / "s" / "openclaw-search-key").exists(), log
+    # A key file the user has from an earlier run stays as it was.
+    rc, log, calls, patches, t = _run(run_user="someone-else", search_key=True, entries=OURS, provider="perplexity")
+    assert patches == [] and (t / "s" / "openclaw-search-key").read_text() == KEY + "\n", log
 
 
 def test_a_plugin_list_that_cannot_be_read_still_installs_and_sets_up():

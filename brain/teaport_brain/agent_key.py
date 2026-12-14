@@ -115,7 +115,7 @@ FOLLOW_WAIT_SECS = 1.0        # its search key check waits this long for a save,
 RETRY_SECS = 600.0            # after a failed restart
 ERROR_BACKOFF_SECS = 60.0     # after the Restarter's own pass failed
 LOCK_RETRY_SECS = 0.1         # the save lock's flock, tried without blocking the loop
-SAVE_WAIT_SECS = 180.0        # past a whole other save (two pastes and their settling)
+SAVE_WAIT_SECS = 300.0        # past a whole other save and its undo (two pastes, two reloads, settling)
 
 # What status() says (/health "agent_key"; `teaport status` words them).
 OFF, ABSENT, OTHER, REMOTE, NONE, UNSYNCED, SEPARATE, SHARED, RESTART, MISMATCH = (
@@ -484,7 +484,9 @@ async def follow_key(key: str | None, openrouter: bool) -> None:
         return
     if not agent_backend.HAS_AGENT or not cli_installed() or load().get("unshareable"):
         return
-    owe = skipped(openrouter) is None
+    # A restart the Restarter will make: sharing applies, and the state is one it acts on.
+    state = load()
+    owe = skipped(openrouter) is None and bool(state.get("sha256")) and not state.get("mismatch")
     try:
         ran = await _reload_secrets()
     except BaseException:
@@ -499,7 +501,7 @@ async def follow_key(key: str | None, openrouter: bool) -> None:
     why = ran.detail or _last_line(ran.err) or f"rc {ran.rc}"
     if not owe:
         logger.warning(f"agent key: OpenClaw's secrets were not reloaded ({why}): web search "
-                       "keeps its previous key until OpenClaw restarts")
+                       "keeps its previous key until OpenClaw restarts (openclaw gateway restart)")
         return
     logger.info(f"agent key: OpenClaw's secrets were not reloaded ({why}): it restarts to "
                 "use the new key once nobody is talking")
@@ -761,14 +763,15 @@ class Restarter:
             return False, f"rc {ran.rc}: {_last_line(ran.err)}"
         return True, ""
 
-    async def _follow(self, brain) -> None:
-        """follow_key for the brain's key and endpoint as they are now -- a setting changed
-        while the brain was down, or LLM_BASE_URL since -- under the save lock, so a save
-        never meets it halfway; a save in progress follows the key itself. Changes nothing
-        (no write, no reload) while the file is in step."""
+    async def _follow(self, search) -> None:
+        """follow_key for the key and endpoint `search()` gives as they are now -- a setting
+        changed while the brain was down, or LLM_BASE_URL since, as brain.env has it, the
+        way a save on the config page judges it (ai_account.search_key_target) -- under the
+        save lock, so a save never meets it halfway; a save in progress follows the key
+        itself. Changes nothing (no write, no reload) while the file is in step."""
         try:
             async with save_lock(wait=FOLLOW_WAIT_SECS):
-                await follow_key(*brain())
+                await follow_key(*(await search()))
         except Busy:
             pass
         except Exception as e:  # noqa: BLE001 -- the restarter's own work goes on
@@ -785,8 +788,8 @@ class Restarter:
             self._last_live = self._clock()
         state["was_live"] = now_live
         await asyncio.to_thread(settle_torn)
-        if brain is not None:
-            await self._follow(brain)
+        if state.get("search") is not None:
+            await self._follow(state["search"])
         quiet_for = self._clock() - self._last_live
         if not state["looked"] and quiet_for >= IDLE_SECS and not live():
             state["looked"] = True  # once per brain, whatever it shows
@@ -818,17 +821,18 @@ class Restarter:
             timeout = min(timeout, IDLE_SECS - quiet_for + 0.1)
         return timeout
 
-    async def run(self, live, listeners: list | None = None, brain=None) -> None:
+    async def run(self, live, listeners: list | None = None, brain=None, search=None) -> None:
         """`live()`: is a conversation live anywhere (or a call asking for the engine)?
         `listeners`: the session arbiter's, which tell it a holder changed. `brain()`: the
         brain's key and whether its endpoint is OpenRouter's (ai_account.brain_key; None:
-        no first look)."""
+        no first look). `search()`: async, the key and endpoint web search's key file follows
+        (ai_account.search_key_target; None: not kept in step here)."""
         self._loop, self._wake = asyncio.get_running_loop(), asyncio.Event()
         wake = self._wake
         if listeners is not None:
             listeners.append(self.poke)
         self._last_live = self._clock()  # a brain that just started waits IDLE_SECS too
-        state = {"looked": brain is None, "retry_at": 0.0}
+        state = {"looked": brain is None, "retry_at": 0.0, "search": search}
         try:
             while True:
                 try:

@@ -319,8 +319,11 @@ def test_the_restarter_keeps_the_search_key_in_step():
     r = agent_key.Restarter()
     now = {"brain": (NEW, True)}
 
+    async def search():
+        return now["brain"]
+
     async def main():
-        task = asyncio.create_task(r.run(lambda: False, brain=lambda: now["brain"]))
+        task = asyncio.create_task(r.run(lambda: False, search=search))
         await asyncio.sleep(0.3)
         assert _search_key() == NEW + "\n" and box.argv.count("secrets reload") == 1, box.argv
         now["brain"] = (NEW, False)          # LLM_BASE_URL moved off OpenRouter
@@ -336,6 +339,50 @@ def test_the_restarter_keeps_the_search_key_in_step():
             await task
     asyncio.run(main())
     assert _search_key() == NEW + "\n" and box.argv.count("secrets reload") == 3, box.argv
+
+
+def test_the_restarter_judges_the_endpoint_as_a_save_does():
+    """A save on the config page judges the key by brain.env's LLM_BASE_URL as it is now
+    (config_ui.endpoint); this process's changes only when the brain restarts. The
+    Restarter reads it the same way (ai_account.search_key_target), so it never undoes
+    the save: a Groq key saved with a move to Groq never reaches search."""
+    from teaport_brain import config_ui
+    box = Fake([], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    etc = tempdir("agent-key-etc-")
+    with open(os.path.join(etc, "brain.env"), "w") as f:
+        f.write("LLM_BASE_URL=https://api.groq.com/openai/v1\n")
+    real_etc = config_ui.ETC_DIR
+    config_ui.ETC_DIR = etc
+    os.environ["LLM_BASE_URL"] = OPENROUTER          # the process: still OpenRouter
+    groq = "gsk_" + "9" * 52
+    try:
+        asyncio.run(ai_account.save_key(groq, "https://api.groq.com/openai/v1"))
+        assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n", _search_key()
+        assert asyncio.run(ai_account.search_key_target()) == (groq, False)
+        asyncio.run(agent_key.Restarter()._follow(ai_account.search_key_target))
+        assert _search_key() == agent_key.SEARCH_KEY_OFF + "\n", _search_key()
+        # And back to OpenRouter in brain.env: the key follows again.
+        with open(os.path.join(etc, "brain.env"), "w") as f:
+            f.write(f"LLM_BASE_URL={OPENROUTER}\n")
+        asyncio.run(agent_key.Restarter()._follow(ai_account.search_key_target))
+        assert _search_key() == groq + "\n", _search_key()
+    finally:
+        config_ui.ETC_DIR = real_etc
+        os.environ.pop("LLM_BASE_URL", None)
+
+
+def test_a_restart_the_restarter_will_not_make_is_not_recorded():
+    """A failed reload owes a restart only where the Restarter acts on one (a shared key,
+    recorded, no mismatch); elsewhere it is logged, and the state stays as it was."""
+    box = Fake([], key_file=OLD)
+    _with_search_key(OLD + "\n")
+    with open(os.path.join(box.dir, "reload"), "w") as f:
+        f.write("fail\n")
+    agent_key.update(sha256=None, mismatch=None, restart=False)   # unsynced: never saved here
+    asyncio.run(agent_key.follow_key(NEW, True))
+    assert _search_key() == NEW + "\n" and box.argv == ["secrets reload"], box.argv
+    assert not agent_key.load().get("restart")
 
 
 def test_a_save_stands_when_the_search_key_cannot_follow():

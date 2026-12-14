@@ -874,6 +874,15 @@ def brain_key() -> tuple[str | None, bool]:
     return current_key(), is_openrouter(setting("LLM_BASE_URL"))
 
 
+async def search_key_target() -> tuple[str | None, bool]:
+    """The key and endpoint web search's key file follows (agent_key.follow_key, the
+    Restarter): the endpoint as brain.env has it now, as a save on the config page judges
+    it (config_ui.endpoint), not this process's, which changes only when the brain
+    restarts. Read alike, the two never undo each other."""
+    from teaport_brain import config_ui  # it builds on this module
+    return current_key(), is_openrouter(config_ui.endpoint(await config_ui.brain_env()))
+
+
 def agent_key_status() -> dict:
     """/health "agent_key": whether OpenClaw is on the brain's key (agent_key.status)."""
     return agent_key.status(*brain_key())
