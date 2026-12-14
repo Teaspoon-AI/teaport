@@ -224,7 +224,7 @@ lost after the install, for example by a hand edit or a restored backup.
 Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
 have the same token, and the installer writes it to all of them.
 
-<!-- source: brain/teaport_brain/gateway_server.py:1009-1025#ea7c84d6; cli/teaport:222-229#3cd7ce00; cli/teaport:603-606#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2244-2253#e0f3e036; install.sh:2646-2670#eaaff6ad; install.sh:2701#c2d70dd9; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4544-4547#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1009-1025#ea7c84d6; cli/teaport:222-229#3cd7ce00; cli/teaport:603-606#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2256-2265#e0f3e036; install.sh:2646-2670#eaaff6ad; install.sh:2701#c2d70dd9; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4544-4547#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -870,7 +870,7 @@ can't search at the moment, not that nothing was found. It does not try again by
    log level. `http=-` means that the provider sent no status, for example when it
    is blocked or has no key.
 
-<!-- source: install.sh:3154-3172#5b8bea1b; brain/teaport_brain/agent_key.py:113,441-528,786-806#84ea68b6; brain/teaport_brain/ai_account.py:908-925#17680b62; brain/teaport_brain/openclaw_client.py:185-189#410cd2d9 -->
+<!-- source: install.sh:3154-3172#5b8bea1b; brain/teaport_brain/agent_key.py:113,441-528,786-806#84ea68b6; brain/teaport_brain/ai_account.py:908-925#17680b62; brain/teaport_brain/openclaw_client.py:191-195#410cd2d9 -->
 
 ## teaport does not remember anything
 
@@ -878,7 +878,7 @@ can't search at the moment, not that nothing was found. It does not try again by
 token. It then skips the memory tools, and logs
 `no gateway token; skipping tool`.
 
-<!-- source: brain/teaport_brain/openclaw_client.py:150#d3cc622a; install.sh:3437-3450#3bb53588; install.sh:3436-3449#e0d335b8 -->
+<!-- source: brain/teaport_brain/openclaw_client.py:156#d3cc622a; install.sh:3437-3450#3bb53588; install.sh:3436-3449#e0d335b8 -->
 
 **Fix**
 
