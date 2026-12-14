@@ -2987,9 +2987,10 @@ openclaw_memory_embeddings() {
 # reload` (which the brain runs when it changes the file). baseUrl pins it to OpenRouter:
 # the plugin otherwise sends a key that is not an OpenRouter one to Perplexity's own API.
 # The setting is this installer's while its key is that file (the reference's provider
-# alias): a later run brings it up to date (TEAPORT_WEB_SEARCH_MODEL). It is set up whether
-# or not OpenClaw shares a key now (the file then holds the placeholder), so a key shared
-# later reaches search with no new run. The OpenRouter account must allow the Perplexity provider
+# alias): a later run brings it up to date (TEAPORT_WEB_SEARCH_MODEL). Where the box
+# has no key yet it is set up all the same (the file then holds the placeholder), so a key
+# saved later reaches search with no new run; where it will not share by itself (another
+# service, sharing off), it is not, and a later run sets it up once it does. The OpenRouter account must allow the Perplexity provider
 # (its settings' allowed providers), or every search fails; OpenClaw says only
 # "provider_error" then.
 WEB_SEARCH_PLUGIN="@openclaw/perplexity-plugin"
@@ -3051,6 +3052,10 @@ def search(pid):
     return w if isinstance(w, dict) and w else None
 mine = search("perplexity")
 key = mine.get("apiKey") if mine else None
+p = entries.get("perplexity")
+if isinstance(p, dict) and p.get("enabled") is False:
+    print("theirs perplexity")   # turned off by the owner
+    sys.exit(0)
 if isinstance(key, dict) and key.get("provider") == sys.argv[1]:
     print("ours")
     sys.exit(0)
@@ -3099,6 +3104,17 @@ openclaw_web_search() {
     case "${shares,,}" in 0|false|no|n|off) why="the brain's key is not shared with OpenClaw (TEAPORT_AGENT_SHARES_KEY)" ;; esac
   fi
   [ -z "$why" ] || key="$WEB_SEARCH_KEY_OFF"
+  # A box that will not share by itself (another service, a key of one, sharing off) gets no
+  # new setting: a provider set here turns OpenClaw's own detection off (a search key in the
+  # gateway's environment) and fails every search. No key yet is different: one saved later
+  # fills the placeholder in. The installer's own setting stays, with the placeholder.
+  case "$why" in
+    ""|"there is no OpenRouter key yet") ;;
+    *) if [ "$setup" != ours ]; then
+         log "OpenClaw web search is not set up: $why"
+         return 0
+       fi ;;
+  esac
   if [ "$setup" = ours ] && { [ -z "$current" ] || [ "$current" = perplexity ]; }; then
     :   # this installer's: brought up to date (the model, the key file's path)
   elif [ -n "$current" ]; then

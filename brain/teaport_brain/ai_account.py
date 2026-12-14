@@ -44,6 +44,7 @@ import json
 import os
 import re
 import socket
+import sys
 import threading
 import time
 import urllib.error
@@ -55,7 +56,7 @@ from loguru import logger
 
 from teaport_brain import agent_key, conversation_log
 from teaport_brain.i18n import N_
-from teaport_brain.settings import ROWS, secret_file, setting, write_secret
+from teaport_brain.settings import ROWS, parse_env, secret_file, setting, write_secret
 
 WORKS, REFUSED, UNKNOWN = "works", "refused", "unknown"
 CHECK_TIMEOUT_SECS = 10.0
@@ -801,6 +802,8 @@ def follow_soon() -> None:
 
 
 async def _follow_now() -> None:
+    if not os.path.isfile(agent_key.search_key_path()):
+        return   # web search is not teaport's: nothing to follow, nothing read
     try:
         async with agent_key.save_lock():
             await agent_key.follow_key(*(await search_key_target()))
@@ -905,10 +908,21 @@ def brain_key() -> tuple[str | None, bool]:
 async def search_key_target() -> tuple[str | None, bool]:
     """The key and endpoint web search's key file follows (agent_key.follow_key, the
     Restarter): the endpoint as brain.env has it now, as a save on the config page judges
-    it (config_ui.endpoint), not this process's, which changes only when the brain
-    restarts. Read alike, the two never undo each other."""
-    from teaport_brain import config_ui  # it builds on this module
-    return current_key(), is_openrouter(config_ui.endpoint(await config_ui.brain_env()))
+    it (config_ui.endpoint: brain.env's LLM_BASE_URL, else this process's), not this
+    process's alone, which changes only when the brain restarts. Read alike, the two never
+    undo each other. Read here, not through config_ui: the setup-mode unit and `teaport key
+    set` would pay its web stack (~18 MB) for one line; an unreadable file is the
+    process's endpoint, quietly (the Restarter reads it every pass)."""
+    def read() -> dict[str, str]:
+        cu = sys.modules.get("teaport_brain.config_ui")   # its ETC_DIR where it is loaded
+        path = os.path.join(getattr(cu, "ETC_DIR", "/etc/teaport"), "brain.env")
+        try:
+            with open(path, encoding="utf-8") as f:
+                return parse_env(f.read())
+        except (OSError, ValueError):
+            return {}
+    env = await asyncio.to_thread(read)
+    return current_key(), is_openrouter(env.get("LLM_BASE_URL") or os.getenv("LLM_BASE_URL"))
 
 
 def agent_key_status() -> dict:

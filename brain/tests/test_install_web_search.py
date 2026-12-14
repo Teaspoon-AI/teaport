@@ -156,12 +156,14 @@ def test_the_key_the_brain_uses_brain_envs_copy_first():
         assert (t / "s" / "openclaw-search-key").read_text() == other + "\n"
 
 
-def test_set_up_with_the_placeholder_where_no_key_is_shared_yet():
-    # Search spends the brain's OpenRouter key only where OpenClaw shares it; until then
-    # (no key yet, another service's, sharing off) it is set up all the same, its file the
-    # placeholder, and the brain fills the key in later (agent_key.follow_key): a box
-    # installed with no key gets search once a key is saved.
-    for kw in NOT_SHARED:
+NO_KEY_YET = ({"key": None}, {"key": ""})
+WONT_SHARE = tuple(kw for kw in NOT_SHARED if kw not in NO_KEY_YET)
+
+
+def test_set_up_with_the_placeholder_where_there_is_no_key_yet():
+    # No key yet (an unattended install, a factory image): set up, its file the
+    # placeholder, and the brain fills the key in once one is saved (agent_key.follow_key).
+    for kw in NO_KEY_YET:
         rc, log, calls, patches, t = _run(**kw)
         assert rc == 0 and len(_installs(calls)) == 1 and patches == [_expected(t / "s")], (kw, calls, log)
         assert (t / "s" / "openclaw-search-key").read_text() == "teaport-search-not-shared\n", kw
@@ -169,14 +171,29 @@ def test_set_up_with_the_placeholder_where_no_key_is_shared_yet():
     for on in ("", "TEAPORT_AGENT_SHARES_KEY=true\n", "TEAPORT_AGENT_SHARES_KEY=\n"):
         rc, log, calls, patches, t = _run(brain_env=on)
         assert patches == [_expected(t / "s")] and (t / "s" / "openclaw-search-key").read_text() == KEY + "\n", (on, log)
-    # The installer's own setting, the key no longer shared: kept, with the placeholder.
-    rc, log, calls, patches, t = _run(entries=OURS, provider="perplexity", search_key=True,
-                                      url="https://api.example.com/v1")
-    assert patches == [_expected(t / "s")] and (t / "s" / "openclaw-search-key").read_text() == "teaport-search-not-shared\n"
+
+
+def test_a_box_that_will_not_share_gets_no_new_setting():
+    # Another service, a key of one, sharing off: a provider set here would turn OpenClaw's
+    # own detection off (an environment search key) and fail every search, so none is set.
+    for kw in WONT_SHARE:
+        rc, log, calls, patches, t = _run(**kw)
+        assert rc == 0 and _installs(calls) == [] and patches == [], (kw, calls, log)
+        assert "not set up" in log and not (t / "s" / "openclaw-search-key").exists(), (kw, log)
+    # The installer's own setting from an earlier run: kept, its file the placeholder.
+    for kw in WONT_SHARE:
+        rc, log, calls, patches, t = _run(entries=OURS, provider="perplexity", search_key=True, **kw)
+        assert patches == [_expected(t / "s")], (kw, patches)
+        assert (t / "s" / "openclaw-search-key").read_text() == "teaport-search-not-shared\n", kw
     # Someone else's: left alone whatever is shared.
     hand = {"perplexity": {"config": {"webSearch": {"apiKey": {"source": "file", "provider": "openrouter"}}}}}
     rc, log, calls, patches, t = _run(entries=hand, provider="perplexity", url="https://api.example.com/v1")
     assert patches == [] and not (t / "s" / "openclaw-search-key").exists(), (patches, log)
+
+
+def test_a_perplexity_plugin_the_owner_turned_off_is_their_choice():
+    rc, log, calls, patches, t = _run(entries={"perplexity": {"enabled": False}}, installed="2026.10.5")
+    assert rc == 0 and patches == [] and "keeps the settings of perplexity" in log, log
 
 
 def test_empty_search_settings_are_none():

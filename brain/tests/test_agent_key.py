@@ -532,6 +532,74 @@ def test_a_follow_waits_for_a_save_and_the_restarter_skips_one():
         agent_key.FOLLOW_WAIT_SECS = 1.0
 
 
+def test_an_owed_reload_waits_while_a_conversation_is_live_and_is_spaced():
+    """The Restarter tries an owed reload again only while nothing is live, and not more
+    often than RELOAD_RETRY_SECS (a cold CLI costs seconds on the box); a changed file is
+    reloaded at once."""
+    box = Fake([], key_file=NEW)
+    _with_search_key(NEW + "\n")
+    agent_key.update(search_reload=3)
+    now = {"t": 1000.0, "live": True}
+    r = agent_key.Restarter(clock=lambda: now["t"])
+
+    async def search():
+        return NEW, True
+
+    async def follow():
+        await r._follow(search, live=lambda: now["live"])
+    asyncio.run(follow())
+    assert box.argv == [], "retried while live"
+    now["live"] = False
+    asyncio.run(follow())
+    assert box.argv == ["secrets reload"], box.argv
+    agent_key.update(search_reload=3)                  # owed again
+    now["t"] += agent_key.RELOAD_RETRY_SECS / 2
+    asyncio.run(follow())
+    assert box.argv == ["secrets reload"], "retried too soon"
+    now["t"] += agent_key.RELOAD_RETRY_SECS
+    asyncio.run(follow())
+    assert box.argv == ["secrets reload"] * 2, box.argv
+    # A changed file is reloaded even while live.
+    now["live"] = True
+    _with_search_key(OLD + "\n")
+    asyncio.run(follow())
+    assert _search_key() == NEW + "\n" and box.argv == ["secrets reload"] * 3, box.argv
+
+
+def test_a_follow_reads_nothing_where_search_is_not_teaports():
+    Fake([], key_file=OLD)
+    real = ai_account.search_key_target
+    asked = []
+
+    async def target():
+        asked.append(1)
+        return OLD, True
+    ai_account.search_key_target = target
+    try:
+        _settled(_follow_soon_now())
+    finally:
+        ai_account.search_key_target = real
+    assert asked == [] and _search_key() is None
+
+
+async def _follow_soon_now():
+    ai_account.follow_soon()
+
+
+def test_search_key_target_reads_brain_env_quietly():
+    Fake([], key_file=OLD)
+    with open(os.path.join(config_ui.ETC_DIR, "brain.env"), "w") as f:
+        f.write("LLM_BASE_URL='https://api.example.com/v1'\n")
+    assert asyncio.run(ai_account.search_key_target()) == (OLD, False)
+    os.chmod(os.path.join(config_ui.ETC_DIR, "brain.env"), 0)   # unreadable: the process's
+    try:
+        if os.access(os.path.join(config_ui.ETC_DIR, "brain.env"), os.R_OK):
+            return   # root: nothing to check
+        assert asyncio.run(ai_account.search_key_target()) == (OLD, True)
+    finally:
+        os.chmod(os.path.join(config_ui.ETC_DIR, "brain.env"), 0o600)
+
+
 def test_a_save_stands_when_the_search_key_cannot_follow():
     box = Fake(["ok"], key_file=OLD)
     _with_search_key(OLD + "\n")

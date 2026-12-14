@@ -449,6 +449,7 @@ OPENROUTER_KEY_PREFIX = "sk-or-"   # install.sh openclaw_web_search copies only 
 # state ("search_reload": the tries left) and tried again by the next calls, a brain's
 # included, the file in step or not.
 RELOAD_RETRIES = 10
+RELOAD_RETRY_SECS = 60.0   # between the Restarter's tries of an owed reload, while nothing is live
 
 
 def search_key_path() -> str:
@@ -479,7 +480,7 @@ def _sync_search_key(key: str | None, openrouter: bool) -> bool:
     return True
 
 
-async def follow_key(key: str | None, openrouter: bool) -> None:
+async def follow_key(key: str | None, openrouter: bool, retry: bool = True) -> None:
     """After the brain's key changed (a save, one taken back: ai_account.follow_soon) and on
     every Restarter pass (a changed LLM_BASE_URL, a brain start): web search's key file
     follows it (_sync_search_key), and when it changed, or a reload is still owed, the
@@ -488,9 +489,12 @@ async def follow_key(key: str | None, openrouter: bool) -> None:
     model auth alone (OpenClaw 2026.10.5). Run once a save is recorded, so a reload cut
     short never undoes it. A reload not done (no gateway, cut short, failed where no
     restart will follow) is owed and tried again (RELOAD_RETRIES, in the state). Any other
-    failure where the brain restarts OpenClaw (sharing applies) owes a restart instead."""
+    failure where the brain restarts OpenClaw (sharing applies) owes a restart instead.
+    `retry` False: an owed reload waits (the Restarter: a conversation is live, or the last
+    try was under RELOAD_RETRY_SECS ago); a changed file is reloaded at once all the same."""
     owed = load().get("search_reload") or 0
-    if not await asyncio.to_thread(_sync_search_key, key, openrouter) and not owed:
+    changed = await asyncio.to_thread(_sync_search_key, key, openrouter)
+    if not changed and not (owed and retry):
         return
     if not agent_backend.HAS_AGENT or not cli_installed() or load().get("unshareable"):
         if owed:
@@ -751,6 +755,7 @@ class Restarter:
         self._wake: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._last_live = clock()  # a brain that just started waits IDLE_SECS too
+        self._reload_at = 0.0      # an owed search key reload: not tried again before this
 
     def poke(self) -> None:
         """Something happened (the arbiter's holder changed -- a conversation started or
@@ -778,7 +783,7 @@ class Restarter:
             return False, f"rc {ran.rc}: {_last_line(ran.err)}"
         return True, ""
 
-    async def _follow(self, search) -> None:
+    async def _follow(self, search, live=lambda: False) -> None:
         """follow_key for the key and endpoint `search()` gives as they are now -- a setting
         changed while the brain was down, or LLM_BASE_URL since, as brain.env has it, the
         way a save on the config page judges it (ai_account.search_key_target) -- under the
@@ -787,9 +792,14 @@ class Restarter:
         nothing where web search is not teaport's (no file)."""
         if not os.path.isfile(search_key_path()):
             return
+        # An owed reload is tried again only while nothing is live, and not more often than
+        # RELOAD_RETRY_SECS: a cold CLI costs seconds of CPU on the box.
+        retry = not live() and self._clock() >= self._reload_at
         try:
             async with save_lock(wait=FOLLOW_WAIT_SECS):
-                await follow_key(*(await search()))
+                if retry and load().get("search_reload"):
+                    self._reload_at = self._clock() + RELOAD_RETRY_SECS
+                await follow_key(*(await search()), retry=retry)
         except Busy:
             pass
         except Exception as e:  # noqa: BLE001 -- the restarter's own work goes on
@@ -807,7 +817,7 @@ class Restarter:
         state["was_live"] = now_live
         await asyncio.to_thread(settle_torn)
         if state.get("search") is not None:
-            await self._follow(state["search"])
+            await self._follow(state["search"], live)
         quiet_for = self._clock() - self._last_live
         if not state["looked"] and quiet_for >= IDLE_SECS and not live():
             state["looked"] = True  # once per brain, whatever it shows
