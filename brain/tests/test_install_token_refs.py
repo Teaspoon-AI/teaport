@@ -840,6 +840,12 @@ def test_a_unit_line_systemd_might_read_differently_is_left_and_reported():
     # Lines that keep the key in another name or a value are no token: kept, no word.
     keep = "[Service]\nEnvironment=OPENCLAW_GATEWAY_TOKEN_X=1 A=OPENCLAW_GATEWAY_TOKEN\n"
     assert _strip_one(keep, home) == (keep, "")
+    # A value that carries KEY=...: maybe the token itself, so said (and left).
+    for body in (f"[Service]\nEnvironment=A=OPENCLAW_GATEWAY_TOKEN={GW}\n",):
+        new, out = _strip_one(body, home)
+        assert new == body and "left as it is" in out, out
+    new, out = _strip_one(f"A=OPENCLAW_GATEWAY_TOKEN={GW}\n", home, env=True)
+    assert "left as it is" in out, out
     # A pattern or another specifier in EnvironmentFile=: not guessed at, said.
     for ef in ("%h/*.env", "%t/x.env"):
         new, out = _strip_one(f"[Service]\nEnvironmentFile={ef}\n", home)
@@ -855,6 +861,62 @@ def test_an_environment_file_line_with_a_backslash_or_a_continuation_is_left():
         assert new == body and "left as it is" in out, (body, out)
     new, out = _strip_one(f"export OPENCLAW_GATEWAY_TOKEN={GW}\nOPENCLAW_GATEWAY_TOKEN_X=1\n", home, env=True)
     assert new == "OPENCLAW_GATEWAY_TOKEN_X=1\n" and out.startswith("env "), (new, out)
+
+
+def test_a_continued_environment_file_line_is_reported_not_followed():
+    home = pathlib.Path(tempdir())
+    (home / "e.env").write_text(f"OPENCLAW_GATEWAY_TOKEN={GW}\n")
+    for ef in (f"EnvironmentFile=\\\n  {home}/e.env\n", f"EnvironmentFile=\\\n# a comment\n  {home}/e.env\n"):
+        for mode in ("check", "strip"):
+            new, out = _strip_one("[Service]\n" + ef, home, mode)
+            assert "continued EnvironmentFile=" in out, (ef, out)
+            assert (home / "e.env").read_text() == f"OPENCLAW_GATEWAY_TOKEN={GW}\n"   # its path not guessed
+
+
+def test_the_key_spelled_with_an_escape_is_reported():
+    home = pathlib.Path(tempdir())
+    for body in ("Environment=OPENCLAW_GATEWAY_\\x54OKEN=x\n", 'Environment="OPENCLAW_GATEWAY_\\u0054OKEN=x"\n',
+                 "Environment=A=\\xZZ\n"):   # the last does not decode: reported all the same
+        new, out = _strip_one("[Service]\n" + body, home)
+        assert new == "[Service]\n" + body and "left as it is" in out, (body, out)
+    # In an environment file: an escape, a backslash systemd drops, a key split by a continuation.
+    for body in ("OPENCLAW_GATEWAY_\\x54OKEN=x\n", "OPENCLAW_GATEWAY_TOK\\EN=x\n", "OPENCLAW_GATEWAY_\\\nTOKEN=x\n"):
+        new, out = _strip_one(body, home, env=True)
+        assert new == body and "left as it is" in out, (body, out)
+    # And in a unit, the key split across a continuation.
+    body = "[Service]\nEnvironment=OPENCLAW_GATEWAY_\\\nTOKEN=x\n"
+    assert _strip_one(body, home)[1].startswith("skipped"), body
+    # A backslash that spells nothing of the kind, off an Environment= line: no word.
+    plain = "[Service]\nExecStart=/bin/echo \\x41\n"
+    assert _strip_one(plain, home) == (plain, "")
+
+
+def test_an_env_file_with_a_quote_across_lines_is_left_whole():
+    home = pathlib.Path(tempdir())
+    body = f'A="first\nOPENCLAW_GATEWAY_TOKEN={GW}\nlast"\nOPENCLAW_GATEWAY_TOKEN={GW}\n'
+    new, out = _strip_one(body, home, env=True)
+    assert new == body and "a quoted value across lines" in out, out
+    # Quotes that close on each line: rewritten as usual.
+    new, out = _strip_one(f"A='x' B=\"y\"\nOPENCLAW_GATEWAY_TOKEN={GW}\n", home, env=True)
+    assert new == "A='x' B=\"y\"\n" and out.startswith("env "), (new, out)
+
+
+def test_a_lone_carriage_return_leaves_the_file_and_crlf_still_works():
+    home = pathlib.Path(tempdir())
+    body = f"[Service]\rEnvironment=OPENCLAW_GATEWAY_TOKEN={GW}\n"
+    new, out = _strip_one(body, home)
+    assert new == body and "carriage return" in out, out
+    crlf = f"[Service]\r\nEnvironment=A=1 OPENCLAW_GATEWAY_TOKEN={GW}\r\nEnvironment=OPENCLAW_GATEWAY_TOKEN={GW}\r\n"
+    new, out = _strip_one(crlf, home)
+    assert new == "[Service]\r\nEnvironment=A=1\r\n" and out.startswith("unit "), repr(new)
+    new, out = _strip_one(f"B=1\r\nOPENCLAW_GATEWAY_TOKEN={GW}\r\n", home, env=True)
+    assert new == "B=1\r\n" and out.startswith("env "), repr(new)
+
+
+def test_a_kept_value_with_quotes_is_quoted_back_as_systemd_reads_it():
+    home = pathlib.Path(tempdir())
+    new, out = _strip_one(f"[Service]\nEnvironment='A=\"x\" y' OPENCLAW_GATEWAY_TOKEN={GW}\n", home)
+    assert new == '[Service]\nEnvironment="A=\\"x\\" y"\n', new
 
 
 def test_the_unit_strip_never_leaves_home_or_follows_a_link():
@@ -875,6 +937,8 @@ def test_the_unit_strip_never_leaves_home_or_follows_a_link():
               + f'gateway_unit_token check "{home}" "{home}/.openclaw" "{unit}"\n')
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
     lines = p.stdout.splitlines()
+    # One that is there but not ours (outside the home, or a link) is said, never passed over.
+    assert f"skipped {outside} (not a regular file under the home)" in lines, lines
     assert f"unit {unit}" in lines and f"unit {drop}" in lines and f"env {home}/.openclaw/gateway.systemd.env" in lines, lines
     assert GW in unit.read_text() and GW in drop.read_text()   # check changes nothing
     for target in (sysunit, linked):
@@ -882,6 +946,17 @@ def test_the_unit_strip_never_leaves_home_or_follows_a_link():
                   + f'gateway_unit_token strip "{home}" "{home}/.openclaw" "{target}" "{linkenv}"\n')
         subprocess.run(["bash", "-c", script], check=True, capture_output=True)
     assert sysunit.read_text() == UNIT and outside.read_text() == f"OPENCLAW_GATEWAY_TOKEN={GW}\n"
+    # One outside the home that names no token (a system-wide drop-in, say): no word.
+    quiet = t / "quiet.conf"
+    quiet.write_text("[Service]\nTimeoutStopSec=5\n")
+    script = ("set -euo pipefail\n" + _fn("gateway_unit_token")
+              + f'gateway_unit_token check "{home}" "{home}/.openclaw" "" "{quiet}"\n')
+    assert subprocess.run(["bash", "-c", script], capture_output=True, text=True).stdout == ""
+    for target in (sysunit, linked, linkenv):   # each said as it is passed over
+        script = ("set -euo pipefail\n" + _fn("gateway_unit_token")
+                  + f'gateway_unit_token check "{home}" "{home}/.openclaw" "{target}"\n')
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True).stdout
+        assert f"skipped {target} (not a regular file under the home)" in out, (target, out)
     subprocess.run(["bash", "-c", script.replace(f'"{linked}"', f'"{unit}"')], check=True, capture_output=True)
     assert outside.read_text() == f"OPENCLAW_GATEWAY_TOKEN={GW}\n"   # not under the home: not ours
 

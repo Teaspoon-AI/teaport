@@ -242,13 +242,32 @@ put(path, json.dumps(cfg, indent=2))
 # it (systemd's continuations, comments in them and escapes, also in single quotes, are not
 # shlex's), or a one-line KEY= in an environment file. Any other line that names the key,
 # a continued one, a comment or another directive included, is left exactly as it is and
-# reported, so a check never calls a file clean that may still load the token. Lines
-# without the key are never touched. Results: (kind, path, why), kind "unit" or "env" for a
+# reported, so a check never calls a file clean that may still load the token: also the
+# key spelled with an escape, a continued EnvironmentFile= (whose path is not guessed), a
+# file that is there but not a regular one under the home and may hold the key or cannot
+# be read, an environment file whose quotes
+# do not close on each line, and a file with a carriage return alone. Lines without the key
+# are never touched. Results: (kind, path, why), kind "unit" or "env" for a
 # file whose assignments were (with "strip") or would be taken out, "skipped" for one that
 # could not be checked or holds the key where it is not changed.
 _glob = __import__("glob")
 KEY = "OPENCLAW_GATEWAY_TOKEN"
 LEFT = "OPENCLAW_GATEWAY_TOKEN on a line left as it is (take it out by hand)"
+def _escaped_key(text):
+    # A backslash that might spell the key some other way: as an escape reads it, as a
+    # continuation joins it, or as a shell-like quote drops it. Any of them: reported.
+    if "\\" not in text:
+        return False
+    joined = re.sub(r"\\\r?\n", "", text)
+    if KEY in joined or KEY in re.sub(r"\\(.)", r"\1", joined) or KEY in text.replace("\\", ""):
+        return True
+    try:
+        return KEY in joined.encode("utf-8", "surrogateescape").decode("unicode_escape")
+    except (UnicodeError, ValueError):
+        return True
+def _quotes_close(line):
+    bare = re.sub(r"\\.", "", line)
+    return bare.count('"') % 2 == 0 and bare.count("'") % 2 == 0
 def _quote(a):
     return a if re.fullmatch(r"[^\s\"'\\]+", a) else '"' + a.replace('"', '\\"') + '"'
 def _groups(text):
@@ -282,12 +301,11 @@ def _strip_unit(text):
             k = k.strip()
             if eq and k == "EnvironmentFile":
                 files.append(v.strip())
-        else:
-            # Only to find environment files: a continued EnvironmentFile= is read loosely.
-            k, eq, v = " ".join(g.rstrip("\r").rstrip("\\") for g in group).strip().partition("=")
-            if eq and k.strip() == "EnvironmentFile":
-                files.append(v.strip())
+        elif any(g.strip().startswith("EnvironmentFile") for g in group):
+            odd.append("a continued EnvironmentFile= line, not followed (check its file by hand)")
         if not any(KEY in g for g in group):
+            if _escaped_key("\n".join(group)):
+                odd.append(LEFT)
             out.extend(group)
             continue
         line = group[0]
@@ -305,25 +323,31 @@ def _strip_unit(text):
             continue
         kept = [a for a in parts if a.split("=", 1)[0] != KEY]
         if len(kept) == len(parts):   # the key only in another name or in a value
+            if any(KEY + "=" in a.split("=", 1)[1] for a in parts if "=" in a):
+                odd.append(LEFT)   # a value that carries KEY=...: maybe the token itself
             out.append(line)
             continue
         changed = True
         if kept:   # never an empty Environment=, which resets the ones before it
             lead = line[:len(line) - len(line.lstrip())]
-            out.append(lead + "Environment=" + " ".join(_quote(a) for a in kept))
+            cr = "\r" if line.endswith("\r") else ""
+            out.append(lead + "Environment=" + " ".join(_quote(a) for a in kept) + cr)
     return "\n".join(out), changed, files, odd
 def _strip_env(text):
     out, changed, odd = [], False, []
     groups = _groups(text)
     for i, group in enumerate(groups):
         if not any(KEY in g for g in group):
+            if _escaped_key("\n".join(group)):
+                odd.append(LEFT)
             out.extend(group)
             continue
         m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", group[0])
         if len(group) == 1 and m and m.group(1) == KEY and "\\" not in group[0] and not _doubtful(groups, i):
             changed = True
             continue
-        if not (len(group) == 1 and m and m.group(1) != KEY and "\\" not in group[0]):   # another name, or a value
+        if not (len(group) == 1 and m and m.group(1) != KEY and "\\" not in group[0]
+                and KEY + "=" not in group[0][m.end():]):   # another name, or a value
             odd.append(LEFT)
         out.extend(group)
     return "\n".join(out), changed, [], odd
@@ -335,7 +359,7 @@ def _put_keep(path, text):
     tmp = path + ".teaport-tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     os.fchmod(fd, st.st_mode & 0o7777)   # the file's own mode, whatever the umask
-    with open(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
+    with open(fd, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
         f.write(text)
     os.replace(tmp, path)
 def gateway_unit_token(mode, home, unit, dropins, state_dir):
@@ -345,8 +369,16 @@ def gateway_unit_token(mode, home, unit, dropins, state_dir):
     envs = [os.path.join(state_dir, "gateway.systemd.env")]
     def one(kind, path, fn):
         try:
-            with open(path, encoding="utf-8", errors="surrogateescape") as f:
-                new, changed, files, odd = fn(f.read())
+            with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+                text = f.read()
+            if re.search(r"\r(?!\n)", text):
+                results.append(("skipped", path, "a carriage return without a line feed, left as it is"))
+                return []
+            if (kind == "env" and (KEY in text or _escaped_key(text))
+                    and not all(_quotes_close(ln) for ln in text.split("\n"))):
+                results.append(("skipped", path, "a quoted value across lines, left as it is"))
+                return []
+            new, changed, files, odd = fn(text)
             for why in dict.fromkeys(odd):
                 results.append(("skipped", path, why))
             if changed:
@@ -357,15 +389,31 @@ def gateway_unit_token(mode, home, unit, dropins, state_dir):
         except (OSError, UnicodeError) as e:
             results.append(("skipped", path, type(e).__name__))
             return []
+    def other(path):
+        # There, but not ours to change: said when it may hold the key (a system-wide
+        # drop-in that names no token, say, is no news), or cannot be read.
+        if not os.path.lexists(path):
+            return
+        try:
+            with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+                text = f.read()
+        except (OSError, UnicodeError):
+            text = None
+        if text is None or KEY in text or _escaped_key(text):
+            results.append(("skipped", path, "not a regular file under the home"))
     for u in dict.fromkeys(p for p in units if p):
         if _ours(u, home):
             envs += one("unit", u, _strip_unit)
+        else:
+            other(u)
     for e in dict.fromkeys(envs):
         e = e.lstrip("-").replace("%h", home)
         if "%" in e or any(c in e for c in "*?["):
             results.append(("skipped", e, "a pattern"))
         elif _ours(e, home):
             one("env", e, _strip_env)
+        else:
+            other(e)
     return results
 # --- end gateway unit token ---
 home = os.path.dirname(os.path.dirname(path))   # path is <home>/.openclaw/openclaw.json
