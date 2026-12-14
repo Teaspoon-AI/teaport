@@ -269,13 +269,19 @@ async def test_at_the_sessions_end_a_held_second_final_goes_unasked():
 
 
 def test_the_brain_outwaits_the_plugins_window():
-    """The plugin answers within CONFIRM_MS (2 s, plugin/provider.js) for words the relay
-    might act on; the brain's own wait only bounds a plugin that is gone."""
+    """The plugin answers within CONFIRM_MS (2 s, plugin/provider.js) of the relay reading
+    words it might act on, and words said while a consult starts reach the relay up to
+    CONSULT_START_HOLD_MS after the call (#540); the brain's own wait only bounds a plugin
+    that is gone."""
     src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__)))), "plugin", "provider.js"), encoding="utf-8").read()
-    confirm_ms = int(src.split("export const CONFIRM_MS = ", 1)[1].split(";", 1)[0])
-    assert run_control.CLAIM_WAIT_S * 1000 > confirm_ms + 250, (run_control.CLAIM_WAIT_S,
-                                                                 confirm_ms)
+
+    def const(name):
+        return int(src.split(f"export const {name} = ", 1)[1].split(";", 1)[0])
+
+    confirm_ms, hold_ms = const("CONFIRM_MS"), const("CONSULT_START_HOLD_MS")
+    assert run_control.CLAIM_WAIT_S * 1000 > hold_ms + confirm_ms + 250, (
+        run_control.CLAIM_WAIT_S, hold_ms, confirm_ms)
 
 
 # ---------------------------------------------------------------- the model's control

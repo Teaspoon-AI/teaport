@@ -50,7 +50,8 @@
 # setup takes words; and the words go into the context as a notice at the next turn
 # boundary (ClientNotes.add_notice), so the model knows what the user said that the
 # relay's reply answers. Not claimed, or no answer within CLAIM_WAIT_S (past the plugin's
-# own window, so that means a wedged plugin), the held frames go on unchanged: the turn
+# own window and its hold for a consult's start, so that means a wedged plugin), the held
+# frames go on unchanged: the turn
 # ends exactly as it would have, that much later. With no consult running nothing is held.
 #
 # A SECOND FINAL while one is held (the user went on talking) is asked about in its turn,
@@ -111,8 +112,12 @@ from teaport_brain.taken_turn import is_taken, taken
 PROTOCOL = "1"
 # The longest a final waits for the plugin's answer. The plugin answers at once for words
 # the relay will not act on, and within its own window (CONFIRM_MS in plugin/provider.js,
-# 2 s) for words it might, so this only bounds a plugin that is wedged or gone.
-CLAIM_WAIT_S = 2.5
+# 2 s) for words it might, counted from when the relay reads them. Said while a consult is
+# starting, the words reach the relay only once that start is over, up to 5 s after the
+# consult call (CONSULT_START_HOLD_MS, #540), and the plugin answers after that. So this
+# is 5 s + 2 s and a margin, and still only bounds a plugin that is wedged or gone; words
+# it has no reason to hold are answered as before.
+CLAIM_WAIT_S = 7.5
 
 # The notice a claimed utterance leaves in the context (ClientNotes.add_notice).
 _NOTICE = ("The user said {} about the request running in the background, and OpenClaw "

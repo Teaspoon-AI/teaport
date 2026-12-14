@@ -970,8 +970,23 @@ def _ran_on(run) -> None:
         f"{_describe(outcome)}; dropped")
 
 
+# A relayed consult whose run failed to start because its session changed while the run
+# was being admitted (consult_bridge.start_raced, #540) is started again, once. The plugin
+# holds the Talk finals back during a start (CONSULT_START_HOLD_MS in plugin/provider.js),
+# but only up to its bound, and a start can run longer than that. Never after OpenClaw
+# cancelled a run in this session since the consult began, or within this grace after its
+# failure (the relay's cancel status can come just after; Owed.cancelled_since): the caller
+# may have called it off, and the "cancel that" itself may be what broke the start.
+_START_RETRY_CANCEL_GRACE_S = 1.0
+
+
+class _NeverAcked(Exception):
+    """The relay never acknowledged a consult call: it did not take it."""
+
+
 async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None, gate=None,
-                            message=None, tts=None, status_phrase=None, started=None):
+                            message=None, tts=None, status_phrase=None, started=None,
+                            args=None):
     """Background waiter for the ASYNC openclaw_agent_consult path. `request` is the
     caller's question, `message` the whole call for the CLI lane (_consult_message; the
     question when not given), `status_phrase` the model's CONSULT_STATUS, which the
@@ -983,7 +998,9 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
     does NOT cancel the in-flight consult; the session's end does (#122, end_with_session
     in services.py), though not the agent's run (_run_to_its_end). `fut` is the relay's
     answer (consult_bridge), None when the session has no relay: then the consult goes
-    straight to the agent."""
+    straight to the agent. `args`: the call the relay was sent (_for_the_agent), for the one
+    retry of a start that raced its session (_START_RETRY_CANCEL_GRACE_S); None retries
+    nothing."""
     from teaport_brain import consult_bridge
 
     # For owed.settle_empty: a cancel after this is ours too. From when the relay call was
@@ -1063,6 +1080,40 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _ASYNC_CONSULT_TIMEOUT
+    # The relay's call now: call_id, or the retry's own id once its start is retried. The
+    # client's "working" messages keep call_id, from start to "done".
+    relay_id = call_id
+
+    async def relay_answer(f):
+        """The relay's result for the call `f` waits on: acked within the ack wait, then
+        within what is left of the budget (TimeoutError past it); _NeverAcked when no ack
+        came."""
+        try:
+            return await asyncio.wait_for(asyncio.shield(f), timeout=_NATIVE_CONSULT_ACK_TIMEOUT)
+        except asyncio.TimeoutError:
+            if not getattr(f, "working", False):
+                raise _NeverAcked from None
+            return await asyncio.wait_for(f, timeout=deadline - loop.time())
+
+    async def may_retry(outcome) -> bool:
+        """A start that raced its session (consult_bridge.start_raced), with no OpenClaw
+        cancel in this session since the consult began or within the grace. Asked of the
+        first outcome only: a retry's outcome is landed as it is."""
+        if args is None or llm is None:
+            return False
+        if getattr(llm, "session_over", False) is True:
+            return False  # nothing more goes into an ending session (#122)
+        if not consult_bridge.start_raced(outcome.failure, outcome.detail):
+            return False
+        cancelled_since = getattr(owed, "cancelled_since", None)
+        if cancelled_since is None:
+            return False  # no record of cancels to go by: not started again
+        now = time.monotonic()
+        if await cancelled_since(started, window=(started, now + _START_RETRY_CANCEL_GRACE_S)):
+            logger.info("openclaw_agent_consult(async): the consult's start failed beside an "
+                        "OpenClaw cancel in this session -- not started again")
+            return False
+        return True
 
     async def direct(why: str) -> None:
         # The gateway/CLI lane (oc.agent_consult: the gateway's warm lane first, the CLI
@@ -1089,15 +1140,21 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
             await direct("no relay on this session")
             return
         try:
-            result = await asyncio.wait_for(asyncio.shield(fut),
-                                            timeout=_NATIVE_CONSULT_ACK_TIMEOUT)
-        except asyncio.TimeoutError:
-            if not getattr(fut, "working", False):
-                # Never acked -- the relay didn't take it.
-                await direct(f"relay never acked in {_NATIVE_CONSULT_ACK_TIMEOUT:.1f}s")
-                return
-            result = await asyncio.wait_for(fut, timeout=deadline - loop.time())
-        outcome = _consult_outcome(result)
+            outcome = _consult_outcome(await relay_answer(fut))
+            if await may_retry(outcome):
+                # Its run never started: the same call again, under an id of its own, and
+                # waited on in this task, so its outcome is the one landed and told.
+                logger.warning(f"openclaw_agent_consult(async): the consult's start raced its "
+                               f"session ({outcome.detail}); starting it again, once")
+                consult_bridge.cancel(relay_id)
+                relay_id = f"{consult_bridge.CALL_ID_PREFIX}{uuid.uuid4().hex[:12]}"
+                fut = consult_bridge.create(relay_id)
+                await _send_call(llm, "tool_call", relay_id, OPENCLAW_AGENT_CONSULT.name, args)
+                outcome = _consult_outcome(await relay_answer(fut))
+        except _NeverAcked:
+            # Never acked -- the relay didn't take it.
+            await direct(f"relay never acked in {_NATIVE_CONSULT_ACK_TIMEOUT:.1f}s")
+            return
         if outcome.text:
             logger.info(f"openclaw_agent_consult(async): follow-up ready "
                         f"({len(outcome.text)} chars)")
@@ -1111,7 +1168,7 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
         logger.warning(f"openclaw_agent_consult(async): consult unfinished after "
                        f"{_ASYNC_CONSULT_TIMEOUT:.0f}s")
         if getattr(fut, "working", False):
-            await _cancel_at_relay(llm, call_id)
+            await _cancel_at_relay(llm, relay_id)
         await deliver(oc.ConsultOutcome(
             None, "timeout", f"no result within {_ASYNC_CONSULT_TIMEOUT:.0f}s"))
     except asyncio.CancelledError:
@@ -1126,6 +1183,7 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
         if progress is not None:
             progress.cancel()
         consult_bridge.cancel(call_id)
+        consult_bridge.cancel(relay_id)
         if asyncio.current_task().cancelling() or closed_out:
             # The session is ending (#122), or its book closed this consult while its
             # empty waited (settle_empty): nothing more goes into its pipeline, not even
@@ -1264,7 +1322,7 @@ async def _openclaw_agent_consult(params: FunctionCallParams, owed=None, gate=No
         consult = params.llm.create_task(_consult_and_land(
             call_id, fut, request, owed, params.tool_call_id, llm=params.llm, gate=gate,
             message=_consult_message(args), tts=tts, status_phrase=status_phrase,
-            started=sent_at))
+            started=sent_at, args=args))
         # Cancelled when the session ends, not left running into its teardown (#122).
         end_with_session = getattr(params.llm, "end_with_session", None)
         if end_with_session is not None:

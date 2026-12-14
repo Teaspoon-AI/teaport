@@ -64,6 +64,21 @@ export const CONFIRM_MS = 2000;
 // finals its harness keeps (recordRealtimeVoiceTranscript's default).
 export const ECHO_LOOKBACK_MS = 12_000;
 const FINALS_KEPT = 40;
+// How long the transcripts bound for the relay are held back once the brain sends a consult
+// call (#540). The relay stores every final in the session the consult runs in, and the
+// consult's run starts only if that session's transcript stays unchanged until the run is
+// admitted ("Persisted user turn changed before replay admission", or the read fence's
+// "Session transcript changed during context read"). Nothing tells the provider when the
+// run is admitted: the relay acks the call (its working notice) before the Talk client
+// has even asked for the run, and the run's start reaches only the client. So the hold
+// lasts this long, or until the consult has its result or is cancelled, whichever comes
+// first. Measured on the box (rc13), the start took 1.4 to 10.5 s, median 4.6 s: 5 s
+// covers the median start, and a longer one is left to the brain's one retry
+// (tools._consult_and_land). Kept short because the relay's spoken run control reads the
+// same finals: a "cancel that" said in the start reaches it at most this much later.
+// The brain's wait for a run-control answer (run_control.CLAIM_WAIT_S) covers this
+// plus CONFIRM_MS.
+export const CONSULT_START_HOLD_MS = 5000;
 
 /**
  * Append OpenClaw-selected TTS voice/language — and the gateway auth token — to the
@@ -517,6 +532,7 @@ export function buildTeaportRealtimeProvider(defaults = {}) {
       const bridge = new TeaportBridge(req, url, new TalkTranscriptAdapter({ assistantDeltas: deltas }), {
         log: defaults.log,
         runControl,
+        consultStartHoldMs: defaults.consultStartHoldMs,
       });
       if (defaults.sessions) bridge._onEnd = defaults.sessions.add(bridge);
       return bridge;
@@ -547,9 +563,17 @@ function memoRunControl(load) {
 // RealtimeVoiceBridge implementation. createBridge() is synchronous and callbacks
 // must not fire before it returns, so all WS work starts in connect().
 class TeaportBridge {
-  constructor(req, url, transcripts, { log, runControl } = {}) {
+  constructor(req, url, transcripts, { log, runControl, consultStartHoldMs } = {}) {
     this._req = req; // RealtimeVoiceBridgeCreateRequest (callbacks + providerConfig)
     this._log = log;
+    // The consult starts the relay may still be admitting (CONSULT_START_HOLD_MS): call_id
+    // -> the timer that ends its hold. While any is, the transcript events from the first
+    // final on wait in _heldEvents, in order, and the run-control questions about a held
+    // final wait in _heldAsks (_answerRunControl).
+    this._holdMs = Number.isFinite(consultStartHoldMs) ? consultStartHoldMs : CONSULT_START_HOLD_MS;
+    this._starting = new Map();
+    this._heldEvents = [];
+    this._heldAsks = [];
     // The run-control SDK pieces, as a promise (memoRunControl).
     this._runControl = runControl || (() => Promise.resolve({}));
     // The brain's consult calls the relay is running: call_id -> whether the relay has
@@ -706,6 +730,8 @@ class TeaportBridge {
     }
     this._contextAcks.clear();
     this._consults.clear();
+    for (const timer of this._starting.values()) clearTimeout(timer);
+    this._starting.clear();
     if (this._claim) clearTimeout(this._claim.timer);
     this._claim = null;
     if (this._onEnd) this._onEnd();
@@ -722,6 +748,8 @@ class TeaportBridge {
         this._consults.set(callId, true);
       } else {
         this._consults.delete(callId);
+        // Its run is past its start, admitted or not.
+        this._startDone(callId);
         // The relay's run control cancelled it (buildRealtimeVoiceAgentCancelProviderResult):
         // it acted. A control call's own result never counts; only a consult's.
         if (result && typeof result === "object" && result.status === "cancelled") this._relayActed();
@@ -879,7 +907,10 @@ class TeaportBridge {
           HOST_RUN_TOOL_NAMES.has(msg.name)
         ) {
           const callId = typeof msg.call_id === "string" && msg.call_id ? msg.call_id : undefined;
-          if (msg.name === CONSULT_TOOL_NAME && callId) this._consults.set(callId, false);
+          if (msg.name === CONSULT_TOOL_NAME && callId) {
+            this._consults.set(callId, false);
+            this._startHold(callId);
+          }
           this._req.onToolCall({
             itemId: callId,
             callId,
@@ -927,6 +958,17 @@ class TeaportBridge {
     // it.
     const fresh = this._heard && this._heard.seq > this._answeredSeq ? this._heard : null;
     const heard = fresh?.text === text ? fresh : null;
+    // A consult is starting (_startHold), and the words are held for it, or have not come
+    // yet and will be: the relay has not read them. The question waits for them to go and
+    // is judged then, on the relay's view as it reads them (_releaseHeld).
+    if (
+      text &&
+      this._starting.size &&
+      (!heard || this._heldEvents.some(([role, said, final]) => final && role === "user" && said === text))
+    ) {
+      this._heldAsks.push(msg);
+      return;
+    }
     let since = heard ? heard.seq : 0;
     const reply = (claimed) => {
       // Answered: the words it asked about are used up -- its final, or, asked ahead of
@@ -1037,6 +1079,7 @@ class TeaportBridge {
     if (typeof callId !== "string" || !this._consults.has(callId)) return;
     this._consults.delete(callId);
     this._req.onEvent?.({ direction: "server", type: "tool.call.cancelled", itemId: callId });
+    this._startDone(callId);
   }
 
   // The brain frames an utterance that may come before the relay has any turn to hang it
@@ -1059,8 +1102,51 @@ class TeaportBridge {
     }
   }
 
+  // While a consult starts (_startHold), the first final and everything after it wait, so
+  // the view and the relay get every event in its order, only later. Partials before the
+  // first final go on: the relay stores only finals.
   _forward(events) {
     if (!this._req.onTranscript) return;
+    for (const event of events) {
+      if (this._starting.size && (event[2] || this._heldEvents.length)) this._heldEvents.push(event);
+      else this._emit([event]);
+    }
+  }
+
+  // A consult's start may still be in admission: hold the transcripts for it.
+  _startHold(callId) {
+    if (this._holdMs <= 0 || this._state !== "open") return;
+    clearTimeout(this._starting.get(callId));
+    this._starting.set(callId, setTimeout(() => this._startDone(callId, "bound"), this._holdMs));
+  }
+
+  // The consult's start is over (`why`: "bound" when only the bound ended it). The held
+  // events go once no start is left.
+  _startDone(callId, why = "result") {
+    if (!this._starting.has(callId)) return;
+    clearTimeout(this._starting.get(callId));
+    this._starting.delete(callId);
+    if (this._starting.size) return;
+    const held = this._heldEvents.length;
+    if (held) {
+      this._log?.(`teaport-realtime: ${held} transcript event(s) held for a consult's start go to the relay (${why})`);
+    }
+    this._releaseHeld();
+  }
+
+  // Everything held goes, in order, and the run-control questions about it are answered.
+  _releaseHeld() {
+    for (const timer of this._starting.values()) clearTimeout(timer);
+    this._starting.clear();
+    const events = this._heldEvents;
+    const asks = this._heldAsks;
+    this._heldEvents = [];
+    this._heldAsks = [];
+    this._emit(events);
+    for (const msg of asks) this._answerRunControl(msg);
+  }
+
+  _emit(events) {
     for (const [role, text, final] of events) {
       if (TRACE) {
         console.log(`[DBLTRACE-plugin] forward role=${role} final=${final} text=${JSON.stringify(text.slice(0, 45))}`);
@@ -1095,6 +1181,7 @@ class TeaportBridge {
   // it calls close(), and ignores these without an error; the plugin can't help that.
   _endTranscripts() {
     try {
+      this._releaseHeld();
       this._forward(this._transcripts.end());
     } catch {
       /* the relay may already be tearing the session down */

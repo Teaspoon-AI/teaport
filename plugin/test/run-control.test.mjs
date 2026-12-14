@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 
-import { CONFIRM_MS, ECHO_LOOKBACK_MS, buildTeaportRealtimeProvider } from "../provider.js";
+import { CONFIRM_MS, CONSULT_START_HOLD_MS, ECHO_LOOKBACK_MS, buildTeaportRealtimeProvider } from "../provider.js";
 
 class FakeWebSocket {
   static last = null;
@@ -63,27 +63,37 @@ const isControl = (text) => /^(cancel that|never mind|how's it going\??|actually
 const tick = () => new Promise((r) => setImmediate(r));
 const noEcho = () => false;
 
-async function session({ runControl = async () => ({ isControl, isEcho: noEcho }), hello = true, ready = true } = {}) {
+// `hold`: the bridge's hold on transcripts while a consult starts (CONSULT_START_HOLD_MS).
+// Off by default here: these tests are about a consult the relay has under way; the
+// start's hold has its own section below.
+async function session({
+  runControl = async () => ({ isControl, isEcho: noEcho }),
+  hello = true,
+  ready = true,
+  hold = 0,
+} = {}) {
   const logs = [];
   const toolCalls = [];
   const events = [];
+  const transcripts = [];
   const provider = buildTeaportRealtimeProvider({
     url: "ws://brain/talk",
     hostVersion: "2026.9.7",
     log: (m) => logs.push(m),
     runControl,
+    consultStartHoldMs: hold,
   });
   const bridge = provider.createBridge({
     providerConfig: {},
     onToolCall: (c) => toolCalls.push(c),
     onEvent: (e) => events.push(e),
-    onTranscript: () => {},
+    onTranscript: (role, text, final) => transcripts.push([role, text, final]),
   });
   await bridge.connect();
   const ws = FakeWebSocket.last;
   if (hello) ws.reply(HELLO);
   if (hello && ready) ws.reply({ type: "ready" });
-  return { bridge, ws, logs, toolCalls, events };
+  return { bridge, ws, logs, toolCalls, events, transcripts };
 }
 
 const notes = (ws) => ws.sent.filter((m) => m?.type === "context");
@@ -430,4 +440,168 @@ test("a consult the brain gave up on is cancelled at the relay", async () => {
   ws.reply({ type: "tool_cancel", call_id: "teaport-consult-gone" });
   ws.reply({ type: "tool_cancel" });
   assert.equal(events.length, 1);
+});
+
+// ── a consult's start (#540) ────────────────────────────────────────────────────
+// The relay stores every final in the session the consult runs in, and the consult's run
+// fails to start if that session changes before the run is admitted. So from the consult
+// call on, the bridge holds the transcripts for the relay: until the consult has its
+// result or is cancelled, or CONSULT_START_HOLD_MS have passed. Delayed, never dropped.
+
+const HOLD = CONSULT_START_HOLD_MS;
+
+// The brain's assistant caption, as CaptionTap sends it.
+function voiced(ws, text, final, utterance = "u1") {
+  ws.reply({ type: "transcript", role: "assistant", text, final, utterance });
+}
+
+test("the hold is short, so a spoken cancel waits little", () => {
+  assert.ok(HOLD > 0 && HOLD <= 5000, `CONSULT_START_HOLD_MS ${HOLD}`);
+});
+
+test("finals said while a consult starts reach the relay in order once its start is over", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { bridge, ws, transcripts, logs } = await session({ hold: HOLD });
+  said(ws, "Look up the tide times in Brest.");
+  startConsult(ws, bridge);
+  ws.reply({ type: "transcript", role: "user", text: " And the", final: false });
+  assert.deepEqual(transcripts.at(-1), ["user", "And the", false], "a partial before any final goes on: nothing stores it");
+  const before = transcripts.length;
+  ws.reply({ type: "transcript", role: "user", text: "And the weather.", final: true });
+  voiced(ws, "Sure.", false);
+  voiced(ws, "Sure.", true);
+  ws.reply({ type: "transcript", role: "user", text: " Thanks", final: false });
+  assert.equal(transcripts.length, before, "the final and all after it wait");
+  // The consult comes back: its start is over, admitted or not.
+  bridge.submitToolResult("teaport-consult-a1", { text: "High tide at 14:05." });
+  assert.deepEqual(transcripts.slice(before), [
+    ["user", "And the weather.", true],
+    ["assistant", "Sure.", false],
+    ["assistant", "Sure.", true],
+    ["user", "Thanks", false],
+  ]);
+  assert.match(logs.join("\n"), /4 transcript event\(s\) held for a consult's start go to the relay \(result\)/);
+  assert.doesNotMatch(logs.join("\n"), /weather|Thanks/, "no words in the log");
+  // Over, nothing more is held.
+  said(ws, "Great.");
+  assert.deepEqual(transcripts.at(-1), ["user", "Great.", true]);
+});
+
+test("held finals go at the bound when the start says nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { bridge, ws, transcripts, logs } = await session({ hold: HOLD });
+  startConsult(ws, bridge);
+  said(ws, "Make it Saturday.");
+  voiced(ws, "Okay.", true);
+  t.mock.timers.tick(HOLD - 1);
+  assert.deepEqual(transcripts, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(transcripts, [
+    ["user", "Make it Saturday.", true],
+    ["assistant", "Okay.", true],
+  ]);
+  assert.match(logs.join("\n"), /\(bound\)/);
+});
+
+test("a cancel said while a consult starts reaches the relay after the hold, and is claimed then", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { bridge, ws, transcripts } = await session({ hold: HOLD });
+  startConsult(ws, bridge);
+  // The brain's question can come before its transcript, or after: both wait.
+  assert.deepEqual(await ask(ws, "cancel that", "r1"), []);
+  said(ws, "cancel that");
+  t.mock.timers.tick(CONFIRM_MS + 100);
+  await tick();
+  assert.deepEqual(results(ws, "r1"), [], "not given up while the words have not reached the relay");
+  assert.deepEqual(transcripts, []);
+  t.mock.timers.tick(HOLD - CONFIRM_MS - 100);
+  await tick();
+  assert.deepEqual(transcripts, [["user", "cancel that", true]], "the relay reads the words");
+  // The relay acts on them: claimed.
+  bridge.submitToolResult("teaport-consult-a1", { status: "cancelled", message: "Cancelled the active OpenClaw run." });
+  assert.deepEqual(results(ws, "r1"), [{ type: "run_control_result", id: "r1", claimed: true }]);
+});
+
+test("a cancel asked about after its held final is judged when it goes", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { bridge, ws } = await session({ hold: HOLD });
+  startConsult(ws, bridge);
+  said(ws, "never mind");
+  assert.deepEqual(await ask(ws, "never mind", "r1"), []);
+  t.mock.timers.tick(HOLD);
+  await tick();
+  assert.deepEqual(results(ws, "r1"), [], "the relay has the words now, and has not acted yet");
+  bridge.sendUserMessage(STATUS);
+  assert.deepEqual(results(ws, "r1"), [{ type: "run_control_result", id: "r1", claimed: true }]);
+  // Words the relay leaves alone are the model's, CONFIRM_MS after they went.
+  startConsult(ws, bridge, "teaport-consult-a2");
+  said(ws, "how's it going?");
+  assert.deepEqual(await ask(ws, "how's it going?", "r2"), []);
+  t.mock.timers.tick(HOLD);
+  await tick();
+  t.mock.timers.tick(CONFIRM_MS - 1);
+  await tick();
+  assert.deepEqual(results(ws, "r2"), []);
+  t.mock.timers.tick(1);
+  await tick();
+  assert.deepEqual(results(ws, "r2"), [{ type: "run_control_result", id: "r2", claimed: false }]);
+  // Plain words held for a start are answered as soon as they go.
+  startConsult(ws, bridge, "teaport-consult-a3");
+  said(ws, "What's the capital of Peru?");
+  assert.deepEqual(await ask(ws, "What's the capital of Peru?", "r3"), []);
+  bridge.submitToolResult("teaport-consult-a3", { text: "Lima." });
+  await tick();
+  assert.deepEqual(results(ws, "r3"), [{ type: "run_control_result", id: "r3", claimed: false }]);
+});
+
+test("the hold lasts until every starting consult is past its start", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { bridge, ws, transcripts } = await session({ hold: HOLD });
+  startConsult(ws, bridge, "teaport-consult-a1");
+  t.mock.timers.tick(HOLD - 1000);
+  startConsult(ws, bridge, "teaport-consult-a2");
+  said(ws, "One more thing.");
+  t.mock.timers.tick(1000);
+  assert.deepEqual(transcripts, [], "the second consult is still starting");
+  // The brain gave up on it (tool_cancel): its start is over too.
+  ws.reply({ type: "tool_cancel", call_id: "teaport-consult-a2" });
+  assert.deepEqual(transcripts, [["user", "One more thing.", true]]);
+});
+
+test("a session ending mid-start sends what was held before it closes the voice", async () => {
+  const { bridge, ws, transcripts } = await session({ hold: HOLD });
+  startConsult(ws, bridge);
+  voiced(ws, "Checking", false);
+  said(ws, "Bye.");
+  voiced(ws, "Checking now", false);
+  bridge.close();
+  // The user's words cut the open bubble (TalkTranscriptAdapter), and the session's end
+  // closes the next one, after everything held.
+  assert.deepEqual(transcripts, [
+    ["assistant", "Checking", false],
+    ["assistant", "Checking", true],
+    ["user", "Bye.", true],
+    ["assistant", "now", false],
+    ["assistant", "now", true],
+  ]);
+});
+
+test("nothing is held without a relay consult: no relay, a control call, or no call", async () => {
+  // No onToolCall: the room, the phone and Discord never reach this bridge, and a Talk
+  // session without a relay sends the relay no consult.
+  const provider = buildTeaportRealtimeProvider({ url: "ws://brain/talk", hostVersion: "2026.9.7" });
+  const transcripts = [];
+  const bridge = provider.createBridge({ providerConfig: {}, onTranscript: (...e) => transcripts.push(e) });
+  await bridge.connect();
+  const ws = FakeWebSocket.last;
+  ws.reply({ type: "tool_call", call_id: "teaport-consult-n1", name: "openclaw_agent_consult", args: { question: "q" } });
+  said(ws, "Hello there.");
+  assert.deepEqual(transcripts, [["user", "Hello there.", true]]);
+  bridge.close();
+
+  const s = await session({ hold: HOLD });
+  s.ws.reply({ type: "tool_call", call_id: "teaport-control-n2", name: "openclaw_agent_control", args: { text: "t", mode: "status" } });
+  said(s.ws, "Still there?");
+  assert.deepEqual(s.transcripts, [["user", "Still there?", true]]);
+  s.bridge.close();
 });
