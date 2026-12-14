@@ -306,16 +306,49 @@ def test_a_run_for_another_user_changes_nothing_and_still_gives_the_brain_its_to
     t = _box(legacy())
     rc, log, calls, cfg = _run(t, run_user="someone-else", no_chmod=True)
     assert _files(t)[0].stat().st_mode & 0o077 == 0, oct(_files(t)[0].stat().st_mode)
-    # On a box that has the references already: they stay, and no plain token comes back.
+    # On a box that has the references already, its Talk file holding GATEWAY_TOKEN: they
+    # stay, and no plain token comes back.
     t = _box(legacy())
     _run(t)
     before = json.loads((t / "home/.openclaw/openclaw.json").read_text())
-    rc, log, calls, cfg = _run(t, run_user="someone-else", gateway_token="synthetic-talk-token-0004")
+    rc, log, calls, cfg = _run(t, run_user="someone-else")
     assert rc == 0 and "OpenClaw reads only the gateway user's own" in log, log
     assert cfg["gateway"] == before["gateway"] and cfg["secrets"] == before["secrets"]
     assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "apiKey": TALK_REF}, cfg["talk"]
     raw = (t / "home/.openclaw/openclaw.json").read_text()
-    assert TALK not in raw and "synthetic-talk-token-0004" not in raw and GW not in raw
+    assert TALK not in raw and GW not in raw
+    # The same box after GATEWAY_TOKEN was made again: the file holds the old one, which the
+    # brain refuses, so the new one goes in as text and the reference goes (no file is written).
+    rc, log, calls, cfg = _run(t, run_user="someone-else", gateway_token="synthetic-talk-token-0004")
+    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": "synthetic-talk-token-0004"}, cfg["talk"]
+    assert cfg["gateway"] == before["gateway"] and _files(t)[1].read_text() == TALK + "\n"
+    # With the npm plugin, which cannot read the reference: the plain token, the reference gone.
+    t = _box(legacy())
+    _run(t)
+    rc, log, calls, cfg = _run(t, run_user="someone-else", plugin="npm")
+    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": TALK}, cfg["talk"]
+    # An owner's own reference beside a stale plain token: both replaced by the current
+    # token, since the plugin reads apiKey first.
+    own = legacy()
+    own["talk"]["realtime"]["providers"]["teaport"]["apiKey"] = {"source": "file", "provider": "vault", "id": "value"}
+    t = _box(own)
+    rc, log, calls, cfg = _run(t, run_user="someone-else", gateway_token="synthetic-talk-token-0007")
+    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": "synthetic-talk-token-0007"}, cfg["talk"]
+    # Even beside the current plain token, and with the installer's file holding the current
+    # token from an earlier run: an owner's reference is not the installer's, so it goes.
+    t = _box(own)
+    _files(t)[1].parent.mkdir(parents=True)
+    _files(t)[1].write_text(TALK + "\n")
+    rc, log, calls, cfg = _run(t, run_user="someone-else")
+    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": TALK}, cfg["talk"]
+    # No GATEWAY_TOKEN is never a current token, whatever the config and the file hold.
+    t = pathlib.Path(tempdir())
+    (t / "tok").write_text("")
+    script = ("set -euo pipefail\n" + _helpers() + _fn("talk_token_is_current") + "GATEWAY_TOKEN=\n"
+              + f"talk_token_is_current \"{t}/tok\" local <<< '{json.dumps({'talk': {'realtime': {'providers': {'teaport': {'url': URL, 'token': ''}}}}})}'"
+              + ' && echo current || echo stale\n')
+    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert p.stdout.strip() == "stale", p.stdout + p.stderr
 
 
 def test_a_failed_patch_leaves_the_tokens_working():

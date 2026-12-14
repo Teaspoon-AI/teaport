@@ -2793,12 +2793,15 @@ sys.exit(0 if isinstance(k, dict) and k.get("provider") == sys.argv[1] else 1)
 ' "$TALK_TOKEN_SECRET"
 }
 
-# talk_token_is_current — whether openclaw.json (on stdin) already gives the teaport Talk
-# provider the right token: this installer's reference as its apiKey, or no apiKey and
-# GATEWAY_TOKEN as its plain token (read from the environment, never an argument).
+# talk_token_is_current FILE [local] — whether openclaw.json (on stdin) already gives the
+# teaport Talk provider the right token, GATEWAY_TOKEN (read from the environment, never an
+# argument): this installer's reference as its apiKey, with "local" (this checkout's plugin,
+# which reads it) and FILE (its file) holding that token; or no apiKey and that token as its
+# plain one.
 talk_token_is_current() {
   TEAPORT_TALK_TOKEN="$GATEWAY_TOKEN" python3 -I -c '
 import json, os, sys
+alias, file, mode = sys.argv[1], sys.argv[2], sys.argv[3]
 try:
     p = json.load(sys.stdin)["talk"]["realtime"]["providers"]["teaport"]
 except (ValueError, KeyError, TypeError):
@@ -2806,10 +2809,19 @@ except (ValueError, KeyError, TypeError):
 if not isinstance(p, dict):
     sys.exit(1)
 k, t = p.get("apiKey"), os.environ.get("TEAPORT_TALK_TOKEN", "")
-if isinstance(k, dict) and k.get("provider") == sys.argv[1]:
-    sys.exit(0)
-sys.exit(0 if k is None and t and p.get("token") == t else 1)
-' "$TALK_TOKEN_SECRET"
+if not t:
+    sys.exit(1)
+if isinstance(k, dict) and k.get("provider") == alias:
+    if mode != "local":
+        sys.exit(1)
+    try:
+        with open(file) as f:
+            held = f.read().strip()
+    except OSError:
+        sys.exit(1)
+    sys.exit(0 if held == t else 1)
+sys.exit(0 if k is None and p.get("token") == t else 1)
+' "$TALK_TOKEN_SECRET" "$1" "${2:-}"
 }
 
 # put_openclaw_secret PATH VALUE — VALUE (never empty) into PATH, one line, private to the
@@ -2929,12 +2941,14 @@ openclaw_token_refs() {
   # A run for another user (root with TEAPORT_USER) would leave files of its own, which
   # OpenClaw refuses, and a gateway token it refuses stops the gateway: no file is written,
   # and the brain gets a plain token as before. The Talk token stays as it is where it is
-  # already right (the installer's reference, or the plain token brain.env has): the talk
+  # already right (talk_token_is_current: the installer's reference to a file holding
+  # GATEWAY_TOKEN, read by this checkout's plugin; or that token as plain text): the talk
   # patch leaves its fields out ("-"). Anywhere else (no Talk entry yet, a token from before
-  # GATEWAY_TOKEN was made again) it gets the plain token, as before #544.
+  # GATEWAY_TOKEN was made again, a reference the npm plugin cannot read) it gets the plain
+  # token, as before #544, and any apiKey goes: the plugin reads that one first.
   if [ "$(id -un)" != "$RUN_USER" ]; then
-    TALK_TOKEN_FIELDS=""
-    if talk_token_is_current < "$cfg" 2>/dev/null; then TALK_TOKEN_FIELDS="-"; fi
+    TALK_TOKEN_FIELDS="\"token\": \"$GATEWAY_TOKEN\", \"apiKey\": null"
+    if talk_token_is_current "$talkfile" "${talkref:+local}" < "$cfg" 2>/dev/null; then TALK_TOKEN_FIELDS="-"; fi
     warn "OpenClaw's tokens stay as they are in openclaw.json: their files would not be $RUN_USER's, and OpenClaw reads only the gateway user's own (run the installer as $RUN_USER)"
     if [ "$kind" = plain ]; then
       mkdir -p "$SECRETS"; chmod 700 "$SECRETS"
