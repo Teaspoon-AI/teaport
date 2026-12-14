@@ -42,8 +42,10 @@ def merge(a, b):
         else:
             a[k] = merge(a.get(k), v)
     return a
+import os
 cfg, patch = sys.argv[1:3]
-c = json.load(open(cfg))
+os.makedirs(os.path.dirname(cfg), exist_ok=True)
+c = json.load(open(cfg)) if os.path.exists(cfg) else {}
 json.dump(merge(c, json.load(open(patch))), open(cfg, "w"), indent=2)
 '''
 
@@ -85,9 +87,11 @@ def _box(cfg):
 
 
 def _run(t, dry=False, run_user=None, fail=(), gateway_token=TALK, copies=False, refuse_refs=False, plugin="local",
-         no_chmod=False):
+         no_chmod=False, brain_env=""):
     """agent_openclaw's part for the tokens against a stub openclaw on box t: the token refs,
-    then the talk patch with what they leave for it. (rc, log, calls, config or None)."""
+    then the talk patch with what they leave for it. (rc, log, calls, config or None). The
+    stub's `config patch` writes $HOME's openclaw.json, as OpenClaw's does: a run for another
+    user (run_user) has a HOME of its own, t/roothome, as root's run does."""
     calls = t / "calls"
     cfg = t / "home/.openclaw/openclaw.json"
     (t / "merge.py").write_text(MERGE)
@@ -98,13 +102,14 @@ def _run(t, dry=False, run_user=None, fail=(), gateway_token=TALK, copies=False,
                   f'for f in {fails}; do [ "$1 $2" = "$f" ] && {{ echo "openclaw: refused" >&2; exit 1; }}; done\n'
                   + (f'[ "$1 $2" = "config patch" ] && grep -q secrets "$4" && {{ echo "openclaw: refused" >&2; exit 1; }}\n'
                      if refuse_refs else "")
-                  + f'if [ "$1 $2" = "config patch" ]; then python3 "{t}/merge.py" "{cfg}" "$4" || exit 1; fi\n'
+                  + f'if [ "$1 $2" = "config patch" ]; then python3 "{t}/merge.py" "$HOME/.openclaw/openclaw.json" "$4" || exit 1; fi\n'
                   "exit 0\n")
     oc.chmod(0o755)
     script = (f"set -euo pipefail\nDRY_RUN={1 if dry else 0}\n" + _helpers()
               + "".join(_fn(n) for n in ("write_talk_patch", "gateway_token_setup", "put_openclaw_secret",
-                                         "openclaw_token_refs", "openclaw_token_copies", "talk_ref_is_ours", "talk_token_is_current"))
-              + f'OPENCLAW="{oc}" RUN_HOME="{t}/home" SECRETS="{t}/home/.config/teaport" '
+                                         "openclaw_token_refs", "openclaw_token_copies", "talk_ref_is_ours",
+                                         "read_env_file", "env_value"))
+              + f'OPENCLAW="{oc}" RUN_HOME="{t}/home" SECRETS="{t}/home/.config/teaport" ETC="{t}/etc" '
               + f'RUN_USER="{run_user or "$(id -un)"}" GATEWAY_TOKEN="{gateway_token}" FRONTDOOR_HOST=teaport.local '
               + 'PLUGIN_NPM_SPEC=@teaspoon-ai/openclaw-teaport-realtime\n'
               + f"openclaw_token_refs {plugin}\n"
@@ -114,6 +119,9 @@ def _run(t, dry=False, run_user=None, fail=(), gateway_token=TALK, copies=False,
               + (f'  echo "copies: $(openclaw_token_copies "{cfg}")"\n' if copies else "")
               + "fi\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith("TEAPORT_")}
+    env["HOME"] = str(t / ("roothome" if run_user else "home"))
+    (t / "etc").mkdir(exist_ok=True)
+    (t / "etc/brain.env").write_text(brain_env)
     if no_chmod:   # what a file is when it is made, with no chmod after
         (t / "bin").mkdir()
         (t / "bin/chmod").write_text("#!/bin/bash\nexit 0\n")
@@ -231,6 +239,13 @@ def test_no_token_file_is_ever_empty():
         assert len(tok) == 48, tok
         assert cfg["gateway"]["auth"]["token"] == GW_REF
         assert "a new one in" in log, log
+    # A new token with brain.env's OPENCLAW_GATEWAY_TOKEN set, which the brain takes first:
+    # said, since the brain would keep the old one.
+    t = _box(onboarded(token=None))
+    rc, log, calls, cfg = _run(t, brain_env="OPENCLAW_GATEWAY_TOKEN=synthetic-old-0001\n")
+    assert "brain.env sets OPENCLAW_GATEWAY_TOKEN" in log, log
+    rc, log, calls, cfg = _run(_box(onboarded(token=None)), brain_env="OPENCLAW_GATEWAY_TOKEN=\n")
+    assert "brain.env sets" not in log, log
     # And the writer itself refuses an empty value, leaving the file there as it was.
     t = pathlib.Path(tempdir())
     f = t / "tok"
@@ -280,75 +295,28 @@ def test_a_gateway_token_the_owner_set_up_stays():
     assert gwfile.read_text() == "synthetic-operator-token\n" and "no gateway token" not in log, log
 
 
-def test_a_run_for_another_user_changes_nothing_and_still_gives_the_brain_its_token():
-    # Files root left would not be the gateway user's, which OpenClaw refuses.
-    t = _box(legacy())
-    rc, log, calls, cfg = _run(t, run_user="someone-else")
-    assert rc == 0 and "OpenClaw reads only the gateway user's own" in log, log
-    _assert_plain(cfg)   # plain text as it was, the Talk token the plain one it had
-    gwfile, talkfile = _files(t)
-    assert gwfile.read_text() == GW and not talkfile.exists()
-    assert gwfile.stat().st_mode & 0o777 == 0o600, oct(gwfile.stat().st_mode)
-    # A config with no Talk entry yet (a first install run this way) gets the plain token, as
-    # before #544, never an entry with none; so does a token from before GATEWAY_TOKEN was
-    # made again.
-    t = _box(onboarded())
-    rc, log, calls, cfg = _run(t, run_user="someone-else")
-    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": TALK}, cfg["talk"]
-    t = _box(legacy())
-    rc, log, calls, cfg = _run(t, run_user="someone-else", gateway_token="synthetic-talk-token-0006")
-    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": "synthetic-talk-token-0006"}
-    # No gateway token at all: the brain has none, and that is said.
-    t = _box(onboarded(token=None))
-    rc, log, calls, cfg = _run(t, run_user="someone-else")
-    assert rc == 0 and "no gateway token for the brain" in log and not _files(t)[0].exists(), log
-    # Private from the moment it is made, not only after a chmod.
-    t = _box(legacy())
-    rc, log, calls, cfg = _run(t, run_user="someone-else", no_chmod=True)
-    assert _files(t)[0].stat().st_mode & 0o077 == 0, oct(_files(t)[0].stat().st_mode)
-    # On a box that has the references already, its Talk file holding GATEWAY_TOKEN: they
-    # stay, and no plain token comes back.
+def test_a_run_for_another_user_changes_no_token():
+    # Its files would be root's, which OpenClaw refuses, and its `openclaw config patch`
+    # writes root's HOME, never the run user's openclaw.json: so no token, file or Talk
+    # field changes, whatever the box has, and the run says how to move them.
     t = _box(legacy())
     _run(t)
-    before = json.loads((t / "home/.openclaw/openclaw.json").read_text())
-    rc, log, calls, cfg = _run(t, run_user="someone-else")
-    assert rc == 0 and "OpenClaw reads only the gateway user's own" in log, log
-    assert cfg["gateway"] == before["gateway"] and cfg["secrets"] == before["secrets"]
-    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "apiKey": TALK_REF}, cfg["talk"]
-    raw = (t / "home/.openclaw/openclaw.json").read_text()
-    assert TALK not in raw and GW not in raw
-    # The same box after GATEWAY_TOKEN was made again: the file holds the old one, which the
-    # brain refuses, so the new one goes in as text and the reference goes (no file is written).
-    rc, log, calls, cfg = _run(t, run_user="someone-else", gateway_token="synthetic-talk-token-0004")
-    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": "synthetic-talk-token-0004"}, cfg["talk"]
-    assert cfg["gateway"] == before["gateway"] and _files(t)[1].read_text() == TALK + "\n"
-    # With the npm plugin, which cannot read the reference: the plain token, the reference gone.
+    migrated = t
+    for t in (_box(legacy()), _box(onboarded()), _box(onboarded(token=None)), migrated):
+        before = (t / "home/.openclaw/openclaw.json").read_text()
+        files = {f: f.read_bytes() for f in _files(t) if f.exists()}
+        rc, log, calls, cfg = _run(t, run_user="someone-else", gateway_token="synthetic-talk-token-0006",
+                                   plugin="npm" if t is migrated else "local")
+        assert rc == 0 and f"run the installer as someone-else to move them" in log, log
+        assert (t / "home/.openclaw/openclaw.json").read_text() == before
+        assert {f: f.read_bytes() for f in _files(t) if f.exists()} == files
+        # What its talk patch reached (root's own config) carries no token field at all.
+        root = json.loads((t / "roothome/.openclaw/openclaw.json").read_text())
+        assert root["talk"]["realtime"]["providers"]["teaport"] == {"url": URL}, root
+    # A run as the user writes the user's config, never root's.
     t = _box(legacy())
     _run(t)
-    rc, log, calls, cfg = _run(t, run_user="someone-else", plugin="npm")
-    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": TALK}, cfg["talk"]
-    # An owner's own reference beside a stale plain token: both replaced by the current
-    # token, since the plugin reads apiKey first.
-    own = legacy()
-    own["talk"]["realtime"]["providers"]["teaport"]["apiKey"] = {"source": "file", "provider": "vault", "id": "value"}
-    t = _box(own)
-    rc, log, calls, cfg = _run(t, run_user="someone-else", gateway_token="synthetic-talk-token-0007")
-    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": "synthetic-talk-token-0007"}, cfg["talk"]
-    # Even beside the current plain token, and with the installer's file holding the current
-    # token from an earlier run: an owner's reference is not the installer's, so it goes.
-    t = _box(own)
-    _files(t)[1].parent.mkdir(parents=True)
-    _files(t)[1].write_text(TALK + "\n")
-    rc, log, calls, cfg = _run(t, run_user="someone-else")
-    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": TALK}, cfg["talk"]
-    # No GATEWAY_TOKEN is never a current token, whatever the config and the file hold.
-    t = pathlib.Path(tempdir())
-    (t / "tok").write_text("")
-    script = ("set -euo pipefail\n" + _helpers() + _fn("talk_token_is_current") + "GATEWAY_TOKEN=\n"
-              + f"talk_token_is_current \"{t}/tok\" local <<< '{json.dumps({'talk': {'realtime': {'providers': {'teaport': {'url': URL, 'token': ''}}}}})}'"
-              + ' && echo current || echo stale\n')
-    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
-    assert p.stdout.strip() == "stale", p.stdout + p.stderr
+    assert not (t / "roothome").exists()
 
 
 def test_a_failed_patch_leaves_the_tokens_working():
@@ -381,11 +349,13 @@ def test_openclaws_copies_of_its_config_lose_the_plain_tokens_too():
     (oc / "openclaw.json.bak.1").write_text(json.dumps(onboarded()))   # before the talk provider
     (oc / "openclaw.json.bak.2").write_text("{ json5: 'not for us' }")
     (oc / "openclaw.json.bak.3").symlink_to(oc / "openclaw.json.pre-update")
-    # OpenClaw checks .last-good against a recorded hash: never touched.
+    # .last-good with the plain tokens: deleted (OpenClaw checks it against a recorded hash,
+    # so it is not rewritten; its next hot reload writes a fresh one).
     (oc / "openclaw.json.last-good").write_text(json.dumps(legacy()))
     (oc / "other.json").write_text(json.dumps(legacy()))                 # not a copy of it
     rc, log, calls, cfg = _run(t, copies=True)
-    assert rc == 0 and "copies: 4" in log, log
+    assert rc == 0 and "copies: 5" in log, log
+    assert not (oc / "openclaw.json.last-good").exists()
     for name in ("openclaw.json.bak", "openclaw.json.bak.4", "openclaw.json.pre-update"):
         c = json.loads((oc / name).read_text())
         assert c["gateway"]["auth"]["token"] == GW_REF and c["talk"]["realtime"]["providers"]["teaport"] == {
@@ -399,14 +369,16 @@ def test_openclaws_copies_of_its_config_lose_the_plain_tokens_too():
     assert (oc / "openclaw.json.bak.2").read_text() == "{ json5: 'not for us' }"
     assert (oc / "openclaw.json.bak.3").is_symlink()
     assert json.loads((oc / "other.json").read_text()) == legacy()
-    assert json.loads((oc / "openclaw.json.last-good").read_text()) == legacy()
     for f in oc.glob("openclaw.json*"):
-        if f.name.endswith(".last-good"):
-            continue
         assert GW not in f.read_text() and TALK not in f.read_text(), f
     assert not list(oc.glob("*teaport-tmp*"))
     rc, log, calls, cfg = _run(t, copies=True)   # nothing left to do
     assert rc == 0 and "copies: 0" in log, log
+    # A .last-good OpenClaw wrote with the references stays as it is.
+    good = json.dumps(cfg)
+    (oc / "openclaw.json.last-good").write_text(good)
+    rc, log, calls, cfg = _run(t, copies=True)
+    assert "copies: 0" in log and (oc / "openclaw.json.last-good").read_text() == good, log
     # A gateway token the owner keeps is theirs in the copies too; the Talk one is still ours.
     own = onboarded(token="${OPENCLAW_GATEWAY_TOKEN}")
     t = _box(own)
@@ -421,6 +393,15 @@ def test_openclaws_copies_of_its_config_lose_the_plain_tokens_too():
     (t / "home/.openclaw/openclaw.json.bak").write_text(json.dumps(legacy()))
     rc, log, calls, cfg = _run(t, copies=True, run_user="someone-else")
     assert "copies: 0" in log and json.loads((t / "home/.openclaw/openclaw.json.bak").read_text()) == legacy()
+    # Nor on a box an earlier run moved, its copies and .last-good from before then.
+    t = _box(legacy())
+    _run(t)
+    for name in ("openclaw.json.bak", "openclaw.json.last-good"):
+        (t / "home/.openclaw" / name).write_text(json.dumps(legacy()))
+    rc, log, calls, cfg = _run(t, copies=True, run_user="someone-else")
+    assert "copies: 0" in log, log
+    for name in ("openclaw.json.bak", "openclaw.json.last-good"):
+        assert json.loads((t / "home/.openclaw" / name).read_text()) == legacy(), name
 
 
 def test_with_the_npm_plugin_the_talk_token_stays_plain():
@@ -447,6 +428,19 @@ def test_with_the_npm_plugin_the_talk_token_stays_plain():
     assert cfg["talk"]["realtime"]["providers"]["teaport"]["apiKey"] == {"source": "file", "provider": "vault", "id": "value"}
     rc, log, calls, cfg = _run(t, plugin="npm", dry=True)
     assert "openclaw-talk-token" not in log and "apiKey" not in log, log
+
+
+def test_a_talk_file_that_cannot_be_written_takes_an_old_reference_out():
+    # An earlier run's reference, its file now a directory: the plain current token, and the
+    # reference out of its way (the plugin reads apiKey first).
+    t = _box(legacy())
+    _run(t)
+    f = _files(t)[1]
+    f.unlink()
+    f.mkdir()
+    rc, log, calls, cfg = _run(t, gateway_token="synthetic-talk-token-0008")
+    assert "could not write" in log, log
+    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": "synthetic-talk-token-0008"}, cfg["talk"]
 
 
 def test_a_talk_file_that_cannot_be_written_leaves_no_dangling_reference():

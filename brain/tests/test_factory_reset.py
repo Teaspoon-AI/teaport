@@ -134,7 +134,9 @@ SEALED_OPENCLAW = {"gateway": {"auth": {"token": OLD_GW}},
 TALK_REF = {"source": "file", "provider": "teaport-talk-token", "id": "value"}
 SEALED_REFS = {"gateway": {"auth": {"token": {"source": "file", "provider": "teaport-gateway-token", "id": "value"}}},
                "secrets": {"providers": {"teaport-talk-token": {"source": "file", "path": "/old", "mode": "singleValue"}}},
-               "talk": {"realtime": {"providers": {"teaport": {"url": "ws://x", "apiKey": TALK_REF}}}}}
+               # a stale plain token beside the reference (a hand edit): the reset takes it out
+               "talk": {"realtime": {"providers": {"teaport": {"url": "ws://x", "apiKey": TALK_REF,
+                                                                "token": OLD_TALK}}}}}
 
 
 def make_box(tmp_path, baseline=True, sealed=SEALED_OPENCLAW, **kw):

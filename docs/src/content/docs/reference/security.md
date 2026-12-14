@@ -273,7 +273,7 @@ network the device is on. So a machine on your network that sends its traffic fo
 guards everything there. `/health`, which takes no token, answers the device itself
 only.
 
-<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:4544-4557#623ec6d0; brain/teaport_brain/gateway_server.py:761-772#bdb551ba -->
+<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:4528-4541#623ec6d0; brain/teaport_brain/gateway_server.py:761-772#bdb551ba -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
@@ -282,21 +282,23 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1009-1025#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,2971#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4837-4840#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1009-1025#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,2950#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4821-4824#6238ca85 -->
 
 ## OpenClaw's tokens
 
 The agent reads OpenClaw's configuration, `~/.openclaw/openclaw.json`, with its ordinary
-file tools, and a token it reads goes into the conversation and to the model provider. So
-the installer keeps the gateway's own token and the brain's `/talk` token out of that file.
+file tools, and a token it reads goes into the conversation and to the model provider. So,
+with OpenClaw on the device itself, the installer keeps the gateway's own token and the
+brain's `/talk` token out of that file. In a NemoClaw sandbox, the sandbox's configuration
+still holds the `/talk` token as text.
 Each one is in a private file in `~/.config/teaport/`, `openclaw_token` and
 `openclaw-talk-token`, and `openclaw.json` holds a reference to the file. See
 [OpenClaw's tokens](/reference/installer/#openclaws-tokens) for the details.
 
 The files are not a boundary. They belong to the run user, as the agent does, so the agent
 can still read them if it looks for them. The references keep the tokens out of the file
-that the agent reads and changes as its own configuration, and out of OpenClaw's copies of
-it. The installer's check runs `openclaw secrets audit --check`, which reports the
+that the agent reads and changes as its own configuration, and out of every copy of it
+that OpenClaw keeps beside it. The installer's check runs `openclaw secrets audit --check`, which reports the
 credentials that OpenClaw knows of and stores as text. It doesn't report the Talk token,
 which OpenClaw doesn't know as a credential: when the installer installs the teaport
 plugin from npm, that token stays as text, and the installer warns about it then.
@@ -307,9 +309,9 @@ text in its own auth store. Memory search's key, `memory.search.remote.apiKey` i
 `openclaw.json`, is the same key as text. The agent can read it in both places. The check
 reports both without a warning.
 
-<!-- source: install.sh:5351-5357,5376-5391#d34796a5 -->
+<!-- source: install.sh:5335-5341,5360-5375#d34796a5 -->
 
-<!-- source: install.sh:2721-2729,2842-2846,5348#35d4e1ad -->
+<!-- source: install.sh:2721-2729,2705-2710,2811-2818,5332#cfcbcaf2 -->
 
 ## Related
 

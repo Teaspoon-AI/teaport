@@ -2793,37 +2793,6 @@ sys.exit(0 if isinstance(k, dict) and k.get("provider") == sys.argv[1] else 1)
 ' "$TALK_TOKEN_SECRET"
 }
 
-# talk_token_is_current FILE [local] — whether openclaw.json (on stdin) already gives the
-# teaport Talk provider the right token, GATEWAY_TOKEN (read from the environment, never an
-# argument): this installer's reference as its apiKey, with "local" (this checkout's plugin,
-# which reads it) and FILE (its file) holding that token; or no apiKey and that token as its
-# plain one.
-talk_token_is_current() {
-  TEAPORT_TALK_TOKEN="$GATEWAY_TOKEN" python3 -I -c '
-import json, os, sys
-alias, file, mode = sys.argv[1], sys.argv[2], sys.argv[3]
-try:
-    p = json.load(sys.stdin)["talk"]["realtime"]["providers"]["teaport"]
-except (ValueError, KeyError, TypeError):
-    sys.exit(1)
-if not isinstance(p, dict):
-    sys.exit(1)
-k, t = p.get("apiKey"), os.environ.get("TEAPORT_TALK_TOKEN", "")
-if not t:
-    sys.exit(1)
-if isinstance(k, dict) and k.get("provider") == alias:
-    if mode != "local":
-        sys.exit(1)
-    try:
-        with open(file) as f:
-            held = f.read().strip()
-    except OSError:
-        sys.exit(1)
-    sys.exit(0 if held == t else 1)
-sys.exit(0 if k is None and p.get("token") == t else 1)
-' "$TALK_TOKEN_SECRET" "$1" "${2:-}"
-}
-
 # put_openclaw_secret PATH VALUE — VALUE (never empty) into PATH, one line, private to the
 # gateway's user (umask 077, a temporary file moved over it). 1: not written; 2: written,
 # but the file is not the run user's (so taken away again).
@@ -2840,13 +2809,16 @@ put_openclaw_secret() {
 }
 
 # openclaw_token_copies — OpenClaw's own copies of openclaw.json beside it (its .bak ring of
-# five, the .pre-update, .clobbered.* and .rejected.* ones; not .last-good) given the references
+# five, the .pre-update, .clobbered.* and .rejected.* ones) given the references
 # openclaw.json now holds in place of a plain token: each config write keeps the one before
 # it, so after a move the plain tokens stay in the copies, which the agent can read as
 # well, until five more writes push them out. Run after the talk patch, the last write that
 # keeps one. A copy stays a working restore point: it gets the references' providers too.
-# Prints how many copies changed.
+# A .last-good holding a plain token is deleted instead (see below). Prints how many
+# copies changed.
 openclaw_token_copies() {
+  # Not as root for another user: it moved nothing, and a copy it rewrote would be root's.
+  if [ "$(id -un)" != "$RUN_USER" ]; then echo 0; return 0; fi
   python3 -I - "$1" "$GATEWAY_TOKEN_SECRET" "$TALK_TOKEN_SECRET" <<'PY'
 import glob, json, os, re, sys
 path, gw_alias, talk_alias = sys.argv[1:4]
@@ -2901,6 +2873,20 @@ for copy in sorted(glob.glob(glob.escape(path) + ".*")):
         json.dump(c, f, indent=2)
     os.replace(tmp, copy)
     n += 1
+# .last-good with a plain token where openclaw.json now has its reference: deleted. Changed,
+# it would fail OpenClaw's recorded hash; kept, it holds the token. OpenClaw writes a fresh
+# one at its next healthy hot reload. One that holds the references stays.
+good = path + ".last-good"
+try:
+    with open(good) as f:
+        c = json.load(f)
+except (OSError, ValueError):
+    c = None
+if isinstance(c, dict) and not os.path.islink(good) and (
+        (gwref and isinstance(get(c, "gateway", "auth", "token"), str))
+        or (talkref and isinstance(get(c, "talk", "realtime", "providers", "teaport", "token"), str))):
+    os.unlink(good)
+    n += 1
 print(n)
 PY
 }
@@ -2938,31 +2924,24 @@ openclaw_token_refs() {
     plain) gwtok="${setup#*$'\n'}" ;;
     ours) gwtok="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$gwfile" 2>/dev/null | head -n 1 || true)" ;;
   esac
-  # A run for another user (root with TEAPORT_USER) would leave files of its own, which
-  # OpenClaw refuses, and a gateway token it refuses stops the gateway: no file is written,
-  # and the brain gets a plain token as before. The Talk token stays as it is where it is
-  # already right (talk_token_is_current: the installer's reference to a file holding
-  # GATEWAY_TOKEN, read by this checkout's plugin; or that token as plain text): the talk
-  # patch leaves its fields out ("-"). Anywhere else (no Talk entry yet, a token from before
-  # GATEWAY_TOKEN was made again, a reference the npm plugin cannot read) it gets the plain
-  # token, as before #544, and any apiKey goes: the plugin reads that one first.
+  # A run for another user (root with TEAPORT_USER) changes no token: its files would be
+  # root's, which OpenClaw refuses (and a gateway token it refuses stops the gateway), and
+  # its `openclaw config patch` runs with root's HOME, so it would not reach the run user's
+  # openclaw.json at all. The talk patch leaves the token fields out ("-").
   if [ "$(id -un)" != "$RUN_USER" ]; then
-    TALK_TOKEN_FIELDS="\"token\": \"$GATEWAY_TOKEN\", \"apiKey\": null"
-    if talk_token_is_current "$talkfile" "${talkref:+local}" < "$cfg" 2>/dev/null; then TALK_TOKEN_FIELDS="-"; fi
-    warn "OpenClaw's tokens stay as they are in openclaw.json: their files would not be $RUN_USER's, and OpenClaw reads only the gateway user's own (run the installer as $RUN_USER)"
-    if [ "$kind" = plain ]; then
-      mkdir -p "$SECRETS"; chmod 700 "$SECRETS"
-      ( umask 077; printf '%s' "$gwtok" > "$gwfile" ); chmod 600 "$gwfile"
-      log "openclaw gateway token -> $gwfile (memory recall + tools)"
-    elif [ ! -s "$gwfile" ]; then
-      warn "no gateway token for the brain in $gwfile — memory recall and OpenClaw tools will be skipped"
-    fi
+    TALK_TOKEN_FIELDS="-"
+    warn "OpenClaw's tokens are left as they are: their files would not be $RUN_USER's, and OpenClaw reads only the gateway user's own; run the installer as $RUN_USER to move them out of openclaw.json"
     return 0
   fi
   if [ "$kind" = none ] || { [ "$kind" = ours ] && [ -z "$gwtok" ]; }; then
     [ "$kind" = none ] || warn "the gateway's token file $gwfile is missing or empty: it gets a new token (paired phones and open dashboards sign in again)"
     gwtok="$( (head -c24 /dev/urandom 2>/dev/null || echo "teaport-$$-$RANDOM") | od -An -tx1 | tr -d ' \n')"
     kind=new
+    # brain.env's OPENCLAW_GATEWAY_TOKEN wins over the file for the brain
+    # (openclaw_client._token): it would keep the old token.
+    if [ -n "$(env_value "$(read_env_file "$ETC/brain.env" --lenient)" OPENCLAW_GATEWAY_TOKEN)" ]; then
+      warn "brain.env sets OPENCLAW_GATEWAY_TOKEN, which the brain takes over $gwfile: it keeps the old token, and memory recall and OpenClaw tools fail until it goes (remove OPENCLAW_GATEWAY_TOKEN from $ETC/brain.env and restart the brain)"
+    fi
   fi
   mkdir -p "$SECRETS"; chmod 700 "$SECRETS"
   local refs="" rc=0
@@ -2970,6 +2949,11 @@ openclaw_token_refs() {
     :   # the npm plugin's: plain text, said above
   elif ! put_openclaw_secret "$talkfile" "$GATEWAY_TOKEN"; then
     TALK_TOKEN_FIELDS=""
+    # A reference from an earlier run would be read before the plain token, and its file
+    # is the one that could not be written.
+    if talk_ref_is_ours < "$cfg" 2>/dev/null; then
+      TALK_TOKEN_FIELDS="\"token\": \"$GATEWAY_TOKEN\", \"apiKey\": null"
+    fi
     warn "could not write $talkfile: the Talk token stays plain text in openclaw.json"
   else
     refs="\"$TALK_TOKEN_SECRET\": {\"source\": \"file\", \"path\": \"$talkfile\", \"mode\": \"singleValue\"}"
