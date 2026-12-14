@@ -245,7 +245,8 @@ async def test_every_question_and_its_verdict_go_on_record():
     t2 = time.monotonic()
     await _in(h, _final("never mind"))
     await _in(h, RunControlResultFrame(request_id="r6", claimed=True, mode="cancel"))
-    assert words._asks["r6"][1] == "cancel", words._asks["r6"]
+    assert words._asks["r6"].verdict == "cancel", words._asks["r6"]
+    assert words._asks["r6"].acted is True, "claimed: the relay acted on the words"
     assert await words.called_off_since(t2, timeout=0.01) is True
     # Not knowing: no answer in time; no verdict; control words with no mode, or a mode
     # it does not know; a question still open past the wait.
@@ -261,7 +262,7 @@ async def test_every_question_and_its_verdict_go_on_record():
         elif frame != "open":
             await _in(h, RunControlResultFrame(request_id=f"r{i}", **frame))
         assert await words.called_off_since(t, timeout=0.01) is True, i
-    assert words._asks["r9"][1] == "unknown" and words._asks["r10"][1] == "pause"
+    assert words._asks["r9"].verdict == "unknown" and words._asks["r10"].verdict == "pause"
     await _in(h, EndFrame())
 
 
@@ -283,6 +284,26 @@ async def test_the_models_controls_go_on_record_whatever_came_of_them():
     params, got = _params(llm, {"text": "never mind, don't look that up", "mode": "cancel"})
     await tools._openclaw_agent_control(params, control_words=words)
     assert await words.called_off_since(t, timeout=0.01) is True
+    said = words._asks["control-1"]
+    assert said.settled and not said.acted, "nothing in progress: it acted on no run"
+    # One whose result shows it acted on a run is settled as acted: a cancel that aborted
+    # it, or a steer that went through.
+    for answer, args in (
+            ({"ok": True, "mode": "cancel", "active": True, "aborted": True,
+              "message": "Cancelled the active OpenClaw run."}, {"mode": "cancel"}),
+            ({"ok": True, "mode": "steer", "active": True, "message": "Steered."},
+             {"mode": "steer"}),
+            ({"ok": False, "mode": "steer", "active": True, "message": "No."},
+             {"mode": "steer"}),
+            # Aborted is acted, whatever "ok" says.
+            ({"ok": False, "mode": "cancel", "active": True, "aborted": True,
+              "message": "Cancelled."}, {"mode": "cancel"})):
+        llm = _LLM(answer=lambda msg, a=answer: a)
+        params, _ = _params(llm, {"text": "make it shorter", **args})
+        await tools._openclaw_agent_control(params, control_words=words)
+        said = words._asks[f"control-{words._calls}"]
+        assert said.settled and said.acted is (answer["ok"] is True
+                                              or answer.get("aborted") is True), (answer, said)
     # And the tool is bound with the session's record.
     ctx = tools.ToolContext(control_words=words, client_features=frozenset({"relay"}))
     bound = tools.TOOLS_BY_NAME["openclaw_agent_control"].bind(ctx)

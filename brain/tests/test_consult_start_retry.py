@@ -295,32 +295,70 @@ async def test_a_model_cancel_during_the_cancel_wait_stops_the_retry():
     assert landed == [(None, "error", RACED)], landed
 
 
-async def test_a_cancel_after_the_resend_stops_the_retry_at_the_relay():
-    # The model's cancel lands after the retry went out, before its result: the relay is
-    # told to stop the retry, and its answer is never told.
-    for mode, stopped in (("cancel", True), ("steer", True), (None, True), ("status", False)):
-        words = run_control.ControlWords()
-        llm = _Relay({"error": RACED}, {"text": "High tide is at 14:05."})
-        real_push = llm.push_frame
+async def _retry_with(during):
+    """A raced start retried, with `during(words)` run while the retry waits on its result
+    (due 10 ms after the call): (llm, what landed)."""
+    words = run_control.ControlWords()
+    llm = _Relay({"error": RACED}, {"text": "High tide is at 14:05."})
+    real_push = llm.push_frame
 
-        async def push(frame, *a, words=words, mode=mode, **k):
-            await real_push(frame, *a, **k)
-            msg = getattr(frame, "message", None)
-            if isinstance(msg, dict) and msg.get("type") == "tool_call" and len(llm.calls()) == 2:
-                # While the retry waits on its result (due 10 ms after the call).
-                asyncio.get_running_loop().call_later(0.004, words.controlled, mode)
+    async def push(frame, *a, **k):
+        await real_push(frame, *a, **k)
+        msg = getattr(frame, "message", None)
+        if isinstance(msg, dict) and msg.get("type") == "tool_call" and len(llm.calls()) == 2:
+            asyncio.get_running_loop().call_later(0.004, during, words)
 
-        llm.push_frame = push
-        _, landed = await _consult(llm, words=words)
+    llm.push_frame = push
+    _, landed = await _consult(llm, words=words)
+    assert len(llm.calls()) == 2, llm.calls()
+    return llm, landed
+
+
+def _model(mode, acted):
+    def during(words):
+        key = words.controlled(mode)
+        if acted is not None:
+            words.control_result(key, acted)
+    return during
+
+
+def _verdict(control, mode, claimed):
+    def during(words):
+        words.asked("r9")
+        words.decided("r9", control, mode, claimed=claimed)
+    return during
+
+
+async def test_words_nothing_acted_on_after_the_resend_stop_the_retry_at_the_relay():
+    # A cancel, or words it cannot tell, that the relay did not act on: the relay is told
+    # to stop the retry (which aborts its run, counted or not), and its answer is never
+    # told.
+    for during in (_model("cancel", False), _model(None, False),
+                   _verdict(True, "cancel", False), _verdict(None, None, False),
+                   _verdict(True, "pause", False)):
+        llm, landed = await _retry_with(during)
         calls = llm.calls()
         cancels = [m for m in llm.sent if m.get("type") == "tool_cancel"]
-        assert len(calls) == 2, (mode, calls)
-        if stopped:
-            assert cancels == [{"type": "tool_cancel", "call_id": calls[1]["call_id"]}], cancels
-            assert landed == [(None, "cancelled", "called off while its start was retried")], landed
-            assert calls[1]["call_id"] not in consult_bridge._pending
-        else:
-            assert cancels == [] and landed == [("High tide is at 14:05.", None, "")], landed
+        assert cancels == [{"type": "tool_cancel", "call_id": calls[1]["call_id"]}], cancels
+        assert landed == [(None, "cancelled", "called off while its start was retried")], landed
+        assert calls[1]["call_id"] not in consult_bridge._pending
+
+
+async def test_the_relay_handles_the_live_retry_and_its_answer_is_told():
+    # By the retry the run is live: a steer ("can you make it shorter?" reads as one), a
+    # status question or a follow-up is the relay's to act on, and so is any claimed words
+    # or a model control whose result shows it acted. A model control still waiting on its
+    # result is not counted yet.
+    for during in (_verdict(True, "steer", True),     # a claimed steer
+                   _verdict(True, "steer", False),
+                   _verdict(True, "status", False), _verdict(True, "followup", False),
+                   _verdict(True, "cancel", True),    # claimed: the relay cancels it
+                   _verdict(False, None, False),
+                   _model("steer", True), _model("steer", False), _model("status", False),
+                   _model("cancel", True), _model("cancel", None)):
+        llm, landed = await _retry_with(during)
+        assert [m for m in llm.sent if m.get("type") == "tool_cancel"] == [], llm.sent
+        assert landed == [("High tide is at 14:05.", None, "")], landed
 
 
 async def test_an_earlier_requests_cancel_does_not_stop_the_retry():
@@ -330,6 +368,31 @@ async def test_an_earlier_requests_cancel_does_not_stop_the_retry():
     llm = _Relay({"error": RACED}, {"text": "High tide is at 14:05."})
     _, landed = await _consult(llm, words=words)
     assert len(llm.calls()) == 2 and landed == [("High tide is at 14:05.", None, "")], landed
+
+
+async def test_a_cancel_well_before_the_failure_still_counts():
+    # Verdicts are kept long past a start: a cancel said, a plain final more than a second
+    # later, then the raced failure (within 15 s of the call).
+    words = run_control.ControlWords()
+    llm = _Relay({"error": RACED}, {"text": "never asked for"})
+    real = llm._answer
+
+    def late_answer(call_id, result):
+        # The cancel at once, the plain words 1.2 s on, the failure just after.
+        loop = asyncio.get_running_loop()
+        words.asked("r1")
+        words.decided("r1", True, "cancel")
+
+        def plain():
+            words.asked("r2")
+            words.decided("r2", False)
+            loop.call_later(0.01, real, call_id, result)
+        loop.call_later(1.2, plain)
+
+    llm._answer = late_answer
+    _, landed = await _consult(llm, words=words)
+    assert len(llm.calls()) == 1, llm.calls()
+    assert landed == [(None, "error", RACED)], landed
 
 
 async def test_an_open_question_is_waited_for():

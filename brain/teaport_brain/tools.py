@@ -1729,6 +1729,13 @@ def _control_aborted(result) -> bool:
             and result.get("aborted") is True)
 
 
+def _control_acted(result, out) -> bool:
+    """Whether a control's result shows it acted on a run: a cancel that aborted it
+    (_control_aborted), or any control that went through with a run to act on."""
+    return _control_aborted(result) or (out.get("ok") is True
+                                        and not out.get("nothing_in_progress"))
+
+
 def _control_result(result, failure) -> dict:
     """What the model gets for a control call: whether it went through, the mode, and the
     update (OpenClaw's message, RealtimeVoiceAgentControlResult.message), with the order to
@@ -1768,16 +1775,21 @@ async def _openclaw_agent_control(params: FunctionCallParams, notes=None, owed=N
     if args is None:
         await params.result_callback({"ok": False, "error": "text required"})
         return
-    if control_words is not None:
-        # On record before it is sent, whatever comes of it: a cancel sent while a
-        # consult's run is not counted yet aborts nothing and reports no cancel, and the
-        # consult whose start then fails must not be started again (_consult_and_land).
-        control_words.controlled(args.get("mode"))
+    # On record before it is sent, whatever comes of it: a cancel sent while a consult's run
+    # is not counted yet aborts nothing and reports no cancel, and the consult whose start
+    # then fails must not be started again (_consult_and_land). Its result says whether it
+    # acted on a run, which a retried start's watch goes by.
+    key = control_words.controlled(args.get("mode")) if control_words is not None else None
+
+    def settle(result, out):
+        if key is not None:
+            control_words.control_result(key, _control_acted(result, out))
 
     async def told_late(result):
         # The call was cancelled (a barge-in) and its result came after: said as the
         # host's update when it changed or reported something (module comment above).
         out = _control_result(result, None)
+        settle(result, out)
         if notes is not None and out["ok"] and not out.get("nothing_in_progress"):
             logger.info(f"openclaw_agent_control: result after its cancel -- "
                         f"{quoted(out['update'][:80])}")
@@ -1787,6 +1799,7 @@ async def _openclaw_agent_control(params: FunctionCallParams, notes=None, owed=N
                                         OPENCLAW_AGENT_CONTROL.name, args, CONTROL_TIMEOUT_S,
                                         after_cancel=told_late)
     out = _control_result(result, failure)
+    settle(result, out)   # a timeout or no reply: acted on nothing, as far as is known
     logger.info(f"openclaw_agent_control({args.get('mode', '?')}): "
                 f"{'ok' if out['ok'] else failure or 'not ok'} -- {quoted(out['update'][:80])}")
     if owed is not None and _control_aborted(result):

@@ -809,3 +809,12 @@ test("an earlier final with the same words does not answer for a held one", asyn
   bridge.sendUserMessage(STATUS);
   assert.deepEqual(results(ws, "r1"), [{ type: "run_control_result", id: "r1", claimed: true }]);
 });
+
+test("a call that carries a confirmation is never held, window or not", async () => {
+  // The relay settles the confirmation on that very call, and waits for the caller's
+  // words to do so; held, they would stall it.
+  const { ws, transcripts } = await session({ hold: HOLD });
+  ws.reply({ type: "tool_call", call_id: "teaport-consult-c1", name: "openclaw_agent_consult", args: { question: "q", confirmationId: "c-77" } });
+  said(ws, "Yes.");
+  assert.deepEqual(transcripts, [["user", "Yes.", true]]);
+});

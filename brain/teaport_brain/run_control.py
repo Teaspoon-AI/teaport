@@ -159,62 +159,79 @@ LEAVE_MODES = frozenset({"status", "followup"})
 class ControlWords:
     """What the caller said about a running consult, for one whose start failed
     (tools._consult_and_land, #540): the plugin's verdict on each final the brain asked it
-    about (RunControlClaims), and each openclaw_agent_control call the model made. Were any
-    of them since the consult began a cancel or a steer? Such words can be what broke the
-    start -- the relay stores them in the consult's session -- and nothing may have acted
-    on them, the relay having no run counted yet (a control the model sent then aborts
-    nothing, and no cancel is ever reported); starting the consult again would undo what
-    the caller asked for. Single event loop, no locking."""
+    about (RunControlClaims), and each openclaw_agent_control call the model made.
+
+    Before a retry (called_off_since): were any of them since the consult began a cancel or
+    a steer? Such words can be what broke the start -- the relay stores them in the
+    consult's session -- and nothing may have acted on them, the relay having no run
+    counted yet (a control the model sent then aborts nothing, and no cancel is ever
+    reported); starting the consult again would undo what the caller asked for.
+
+    During a retry (until_called_off): only words that call it off and that nothing acted
+    on. The retried run is live and counted by then, so the relay steers it, reports on it
+    or queues a follow-up itself; a steer is not a reason to stop it ("can you make it
+    shorter?" reads as one), and a claimed verdict or a model control whose result shows it
+    acted is the relay's to handle. Single event loop, no locking."""
 
     def __init__(self, clock=time.monotonic):
         self._clock = clock
-        # key -> [at, verdict]. A question's verdict is None while open, then "plain" (not
-        # run control), a mode ("cancel", "steer", LEAVE_MODES...), or "unknown": no answer, the
-        # session ending, a plugin that gives no verdict or no mode. A model's control call is recorded with its mode, "unknown" without one
-        # (the relay classifies it from the text, which the brain cannot).
+        # key -> _Said. A question's verdict is None while open, then "plain" (not run
+        # control), a mode ("cancel", "steer", LEAVE_MODES...), or "unknown": no answer,
+        # the session ending, a plugin that gives no verdict or no mode. A model's control
+        # call is recorded with its mode as it is sent, "unknown" without one (the relay
+        # classifies it from the text, which the brain cannot), and settled by its result.
         self._asks: dict = {}
         self._calls = 0
         self._changed = asyncio.Event()
 
-    def _add(self, key: str, verdict) -> None:
+    def _add(self, key: str, said: "_Said") -> None:
         now = self._clock()
-        self._asks = {k: v for k, v in self._asks.items() if v[0] >= now - _VERDICTS_KEPT_S}
-        self._asks[key] = [now, verdict]
-        if verdict is not None:
-            self._notify()
+        self._asks = {k: v for k, v in self._asks.items() if v.at >= now - _VERDICTS_KEPT_S}
+        self._asks[key] = said
+        self._notify()
 
     def _notify(self) -> None:
         self._changed.set()
         self._changed = asyncio.Event()
 
     def asked(self, request_id: str) -> None:
-        self._add(request_id, None)
+        self._add(request_id, _Said(self._clock(), None))
 
-    def decided(self, request_id: str, control, mode=None) -> None:
+    def decided(self, request_id: str, control, mode=None, claimed: bool = False) -> None:
         """The plugin's verdict on question `request_id`: `control` (the classifier's, or a
-        claim's True) and `mode` (classifyRealtimeVoiceAgentControlText's)."""
-        entry = self._asks.get(request_id)
-        if entry is None or entry[1] is not None:
+        claim's True), `mode` (classifyRealtimeVoiceAgentControlText's), and whether the
+        relay acted on the words (`claimed`)."""
+        said = self._asks.get(request_id)
+        if said is None or said.verdict is not None:
             return
-        entry[1] = _verdict(control, mode)
+        said.verdict, said.acted, said.settled = _verdict(control, mode), claimed, True
         self._notify()
 
-    def controlled(self, mode) -> None:
+    def controlled(self, mode) -> str:
         """The model called openclaw_agent_control with `mode` (None: none given), now,
-        whatever came of it."""
+        whatever comes of it. Returns its key, for its result (control_result)."""
         self._calls += 1
-        self._add(f"control-{self._calls}", _verdict(True, mode))
+        key = f"control-{self._calls}"
+        self._add(key, _Said(self._clock(), _verdict(True, mode), settled=False))
+        return key
+
+    def control_result(self, key: str, acted: bool) -> None:
+        """The result of the model's control `key` came: whether it acted on a run."""
+        said = self._asks.get(key)
+        if said is not None and not said.settled:
+            said.acted, said.settled = acted, True
+            self._notify()
 
     async def called_off_since(self, since: float, timeout: float | None = None) -> bool:
         """True when, at or after `since` (a time.monotonic() reading), a final asked about
-        was a cancel, a steer or any control but LEAVE_MODES, or cannot be told: unanswered, or still
-        open after `timeout` (CLAIM_WAIT_S by default, which every question is decided
-        within); or the model called a control that was, or could be, one. Waits for the
-        open questions, up to `timeout`."""
+        was a cancel, a steer or any control but LEAVE_MODES, or cannot be told:
+        unanswered, or still open after `timeout` (CLAIM_WAIT_S by default, which every
+        question is decided within); or the model called a control that was, or could be,
+        one, whatever came of it. Waits for the open questions, up to `timeout`."""
         deadline = self._clock() + (CLAIM_WAIT_S if timeout is None else timeout)
         while True:
-            verdicts = [v for t, v in self._asks.values() if t >= since]
-            if self._off(verdicts):
+            verdicts = [v.verdict for v in self._asks.values() if v.at >= since]
+            if any(v is not None and v != "plain" and v not in LEAVE_MODES for v in verdicts):
                 return True
             if all(v is not None for v in verdicts):
                 return False
@@ -226,19 +243,31 @@ class ControlWords:
             except asyncio.TimeoutError:
                 continue
 
-
     async def until_called_off(self, since: float) -> None:
-        """Returns once a verdict or a control call at or after `since` calls the consult off
-        (as called_off_since reads them; a question still open is not one yet). For a
-        retried start, while its result is awaited (tools._consult_and_land)."""
+        """Returns once, at or after `since`, words that call the consult off reached the
+        brain and nothing acted on them: a verdict that is a cancel or unknown (or a mode
+        not known here) and not claimed, or a model control that was or could be a cancel
+        and whose result shows it acted on no run. Steers, status questions and follow-ups
+        do not count, nor a question still open. For a retried start, while its result is
+        awaited (tools._consult_and_land)."""
         while True:
-            if self._off(v for t, v in self._asks.values() if t >= since):
+            if any(v.at >= since and v.settled and not v.acted
+                   and v.verdict not in _LIVE_RUN_HANDLES for v in self._asks.values()):
                 return
             await self._changed.wait()
 
-    @staticmethod
-    def _off(verdicts) -> bool:
-        return any(v is not None and v != "plain" and v not in LEAVE_MODES for v in verdicts)
+
+# What the relay handles on a live run itself, so a retried start is not stopped over it
+# (ControlWords.until_called_off); None: a question still open.
+_LIVE_RUN_HANDLES = frozenset({None, "plain", "steer"}) | LEAVE_MODES
+
+
+@dataclass
+class _Said:
+    at: float
+    verdict: object
+    acted: bool = False
+    settled: bool = False
 
 
 def _verdict(control, mode) -> str:
@@ -344,7 +373,8 @@ class RunControlClaims(FrameProcessor):
         if request_id is None or request_id != self._id or not self._held:
             return
         if self.verdicts is not None:
-            self.verdicts.decided(request_id, True if claimed else control, mode)
+            self.verdicts.decided(request_id, True if claimed else control, mode,
+                                  claimed=claimed)
         timer, self._timer = self._timer, None
         if timer is not None and timer is not asyncio.current_task():
             timer.cancel()
