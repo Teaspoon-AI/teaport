@@ -106,6 +106,7 @@ SHARES = setting("TEAPORT_AGENT_SHARES_KEY")
 PROVIDER = "openrouter"
 STATE_FILE = "agent_key.json"
 PASTE_TIMEOUT_SECS = 60.0     # a cold CLI on the box takes several seconds; this is past it
+RELOAD_TIMEOUT_SECS = 30.0    # `openclaw secrets reload`: an RPC to the gateway
 STATUS_TIMEOUT_SECS = 60.0    # `openclaw models status --json`: a cold CLI, no model call
 RESTART_TIMEOUT_SECS = 60.0   # a cold CLI, a 5 s metadata refresh and the 10 s RPC
 IDLE_SECS = 30.0              # nobody talking for this long before OpenClaw restarts
@@ -424,6 +425,16 @@ async def _paste(key: str) -> Told:
     return Told(True, restart=_WARNING in ran.text, detail=_last_line(ran.err))
 
 
+async def _reload_secrets() -> Ran:
+    """`openclaw secrets reload`, after OpenClaw took a new key: the gateway reads a file
+    SecretRef -- web search's key, a reference to the brain's key file (install.sh
+    openclaw_web_search) -- only when it starts or on this reload, and the paste's
+    models.authRefresh re-reads model auth alone (OpenClaw 2026.10.5). A failed reload
+    (the gateway busy, or not running: it reads the file when it starts) leaves a restart
+    owed. Replaced in tests where _paste is."""
+    return await _cli(["secrets", "reload"], RELOAD_TIMEOUT_SECS)
+
+
 @dataclass(frozen=True)
 class Gave:
     """give()'s answer when OpenClaw did not take the key: `halfway` when it may hold it
@@ -459,15 +470,21 @@ async def give(key: str, prev: str | None, openrouter: bool) -> Gave | None:
         await aupdate(unshareable=reason)
         return None
     if told.ok:
+        reload = await _reload_secrets()
+        if reload.rc != 0:
+            logger.info("agent key: OpenClaw's secrets were not reloaded, so web search keeps "
+                        f"the previous key until it restarts: {reload.detail or _last_line(reload.err) or reload.rc}")
+        restart = told.restart or reload.rc != 0
+
         def took(data):
             data.update(sha256=fp, mismatch=None, unshareable=None,
-                        restart=bool(told.restart or (data.get("restart")
-                                                      and data.get("sha256") == fp)))
+                        restart=bool(restart or (data.get("restart")
+                                                 and data.get("sha256") == fp)))
         await aupdate(took)
         logger.info("agent key: OpenClaw has the new key" +
                     (f" (it restarts to use it once nobody is talking: {told.detail})"
                      if told.restart else ""))
-        if told.restart:
+        if restart:
             RESTARTER.poke()
         return None
     logger.warning(f"agent key: OpenClaw did not take the new key: {told.detail}")

@@ -52,6 +52,12 @@ NEW = "sk-or-v1-" + "2" * 64
 # The fake `openclaw`: one line of $FAKE_OPENCLAW_DIR/modes per run says how it behaves.
 FAKE_CLI = r"""#!/bin/bash
 d="$FAKE_OPENCLAW_DIR"
+# `secrets reload` (after a key went in) answers by $d/reload, not by a mode line.
+if [ "$1 $2" = "secrets reload" ]; then
+  printf '%s\n' "$*" >> "$d/argv"
+  [ "$(cat "$d/reload" 2>/dev/null)" = fail ] && { echo "Error: gateway closed (1006)" >&2; exit 1; }
+  exit 0
+fi
 n=$(( $(cat "$d/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$d/n"
 printf '%s\n' "$*" >> "$d/argv"
 mode=$(sed -n "${n}p" "$d/modes" 2>/dev/null); [ -n "$mode" ] || mode=ok
@@ -93,7 +99,7 @@ class Fake:
     def modes(self, *modes):
         with open(os.path.join(self.dir, "modes"), "w") as f:
             f.write("".join(m + "\n" for m in modes))
-        for name in ("n", "argv", "keys"):
+        for name in ("n", "argv", "keys", "reload"):
             try:
                 os.remove(os.path.join(self.dir, name))
             except FileNotFoundError:
@@ -135,7 +141,9 @@ def test_a_save_hands_openclaw_the_key_on_stdin():
     _save(NEW)
     assert _key_file() == NEW + "\n"
     # No agent named here: no --agent, OpenClaw picks its own (its sole agent).
-    assert box.argv == ["models auth paste-api-key --provider openrouter"], box.argv
+    # Then the gateway's secrets are reloaded: web search's key is a file reference to the
+    # key file, which models.authRefresh does not re-read.
+    assert box.argv == ["models auth paste-api-key --provider openrouter", "secrets reload"], box.argv
     assert box.keys == [NEW]
     assert _status()["state"] == agent_key.SHARED
     state = open(os.path.join(box.home, ".local/state/teaport", agent_key.STATE_FILE)).read()
@@ -146,9 +154,24 @@ def test_a_save_hands_openclaw_the_key_on_stdin():
     try:
         box.modes("ok")
         _save(OLD)
-        assert box.argv == ["models auth paste-api-key --provider openrouter --agent house"]
+        assert box.argv == ["models auth paste-api-key --provider openrouter --agent house", "secrets reload"]
     finally:
         openclaw_client.AGENT_ID = None
+
+
+def test_a_failed_secrets_reload_leaves_a_restart_owed():
+    """The paste went in but `secrets reload` failed (a gateway busy or down): the save
+    stands, and a restart is owed, which re-reads web search's key file."""
+    box = Fake(["ok"], key_file=OLD)
+    with open(os.path.join(box.dir, "reload"), "w") as f:
+        f.write("fail\n")
+    _save(NEW)
+    assert _key_file() == NEW + "\n" and box.argv[-1] == "secrets reload", box.argv
+    assert _status()["state"] == agent_key.RESTART
+    # Reloaded: nothing owed.
+    box.modes("ok")
+    _save(OLD)
+    assert _status()["state"] == agent_key.SHARED
 
 
 def test_a_cli_that_fails_before_writing_leaves_both_as_they_were():
