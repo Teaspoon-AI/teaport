@@ -3065,8 +3065,33 @@ openclaw_web_search() {
     printf '  [dry-run] openclaw config patch: tools.web.search provider=perplexity model=%s, key = file %s (when no provider is chosen, or the setting is ours)\n' "$WEB_SEARCH_MODEL" "$keyfile"
     return 0
   fi
-  if ! llm_is_openrouter "${LLM_BASE_URL:-}" || ! grep -q "[^[:space:]]" "$keyfile" 2>/dev/null; then
-    log "OpenClaw web search is not set up: it uses the brain's OpenRouter key, and there is none"
+  # Search spends the brain's OpenRouter key, so it is set up only where OpenClaw shares
+  # that key (agent_key: an OpenRouter endpoint, TEAPORT_AGENT_SHARES_KEY on). Where it no
+  # longer is, the installer's own setting is taken out: left, it would search on a key of
+  # another service, or on one the owner keeps from OpenClaw.
+  local why="" shares
+  shares="$(env_value "$(read_env_file "$ETC/brain.env" --lenient)" TEAPORT_AGENT_SHARES_KEY)"
+  if ! llm_is_openrouter "${LLM_BASE_URL:-}"; then why="the brain's AI service is not OpenRouter"
+  elif ! grep -q "[^[:space:]]" "$keyfile" 2>/dev/null; then why="there is no OpenRouter key"
+  else
+    case "${shares,,}" in 0|false|no|n|off) why="the brain's key is not shared with OpenClaw (TEAPORT_AGENT_SHARES_KEY)" ;; esac
+  fi
+  if [ -n "$why" ]; then
+    if [ "$(web_search_setup "$("$OPENCLAW" config get plugins.entries --json 2>/dev/null || true)")" = ours ]; then
+      # The provider too while it is Perplexity: one the owner chose since stays.
+      local undo was; undo="$(mktemp)"
+      was="$("$OPENCLAW" config get tools.web.search.provider --json 2>/dev/null)" || was=""
+      was="$(printf '%s' "$was" | tr -d '[:space:]"')"
+      printf '%s\n' "{ $(case "$was" in perplexity) printf '"tools": { "web": { "search": { "provider": null } } }, ' ;; esac)\"plugins\": { \"entries\": { \"perplexity\": { \"config\": { \"webSearch\": null } } } }, \"secrets\": { \"providers\": { \"$WEB_SEARCH_SECRET\": null } } }" > "$undo"
+      if "$OPENCLAW" config patch --file "$undo" >/dev/null; then
+        log "OpenClaw web search: the installer's Perplexity setting is taken out: $why"
+      else
+        warn "could not take out the installer's Perplexity search setting ($why): web search may fail"
+      fi
+      rm -f "$undo"
+    else
+      log "OpenClaw web search is not set up: $why"
+    fi
     return 0
   fi
   # OpenClaw reads a key file only when it is a plain file of the gateway's user that no one

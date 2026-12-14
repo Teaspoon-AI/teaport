@@ -661,9 +661,10 @@ class Saved:
             sharing = agent_key.skipped(self.openrouter) is None
             if sharing:
                 agent_key.begin(self.prev, self.key)
-            undone = False
+            undone = put_back = False
             try:
                 _put_back(self.prev_file)
+                put_back = True
                 logger.info("ai account: the new key was taken back")
                 if not sharing:
                     return
@@ -681,6 +682,8 @@ class Saved:
                 undone = True
             finally:
                 agent_key.end(saved=undone or not sharing)
+                if put_back:   # the file is the previous key again
+                    await agent_key.reload_secrets(self.openrouter)
 
     def unfinished(self, why: str, env_copy: bool) -> None:
         """The caller's next step failed and the key could not be taken back either (undo
@@ -772,6 +775,8 @@ async def _save_locked(key: str, openrouter: bool, sharing: bool) -> Saved:
             hook(key)
         except Exception as e:  # noqa: BLE001 -- the save stands
             logger.warning(f"ai account: a hook after the save failed ({e!r})")
+    # Recorded: from here a cancellation owes a restart at most, never takes it back.
+    await agent_key.reload_secrets(openrouter)
     return Saved(key, prev_file, prev, openrouter, gen)
 
 

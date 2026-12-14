@@ -426,13 +426,42 @@ async def _paste(key: str) -> Told:
 
 
 async def _reload_secrets() -> Ran:
-    """`openclaw secrets reload`, after OpenClaw took a new key: the gateway reads a file
-    SecretRef -- web search's key, a reference to the brain's key file (install.sh
-    openclaw_web_search) -- only when it starts or on this reload, and the paste's
-    models.authRefresh re-reads model auth alone (OpenClaw 2026.10.5). A failed reload
-    (the gateway busy, or not running: it reads the file when it starts) leaves a restart
-    owed. Replaced in tests where _paste is."""
+    """`openclaw secrets reload`: the one CLI run of reload_secrets."""
     return await _cli(["secrets", "reload"], RELOAD_TIMEOUT_SECS)
+
+
+# What `openclaw secrets reload` says when no gateway answers (OpenClaw 2026.10.5; no
+# ECONNREFUSED without its debug output).
+_NO_GATEWAY = "Couldn't connect to OpenClaw"
+
+
+async def reload_secrets(openrouter: bool) -> None:
+    """After the brain's key file changed (a save, or one taken back: ai_account), have the
+    gateway read its file SecretRefs again. Web search's key is one, a reference to the
+    brain's key file that the installer writes only where OpenClaw shares the brain's key
+    (install.sh openclaw_web_search), and the gateway reads it only when it starts or on
+    this reload: the paste's models.authRefresh re-reads model auth alone (OpenClaw
+    2026.10.5). So it runs where sharing applies, once the save is recorded: a reload cut
+    short never undoes the save. No gateway (stopped, or the setup-mode unit's moment)
+    owes nothing: it reads the file when it starts. Any other failure, or a reload cut
+    short, owes a restart."""
+    if skipped(openrouter) is not None or load().get("unshareable"):
+        return
+    try:
+        ran = await _reload_secrets()
+    except BaseException:
+        update(restart=True)
+        raise
+    if ran.rc == 0:
+        return
+    if _NO_GATEWAY in ran.text or _REFUSED in ran.text:
+        logger.info("agent key: no OpenClaw gateway to reload; it reads the key file when it starts")
+        return
+    why = ran.detail or _last_line(ran.err) or f"rc {ran.rc}"
+    logger.info(f"agent key: OpenClaw's secrets were not reloaded ({why}): it restarts to "
+                "use the new key once nobody is talking")
+    await aupdate(restart=True)
+    RESTARTER.poke()
 
 
 @dataclass(frozen=True)
@@ -470,21 +499,15 @@ async def give(key: str, prev: str | None, openrouter: bool) -> Gave | None:
         await aupdate(unshareable=reason)
         return None
     if told.ok:
-        reload = await _reload_secrets()
-        if reload.rc != 0:
-            logger.info("agent key: OpenClaw's secrets were not reloaded, so web search keeps "
-                        f"the previous key until it restarts: {reload.detail or _last_line(reload.err) or reload.rc}")
-        restart = told.restart or reload.rc != 0
-
         def took(data):
             data.update(sha256=fp, mismatch=None, unshareable=None,
-                        restart=bool(restart or (data.get("restart")
-                                                 and data.get("sha256") == fp)))
+                        restart=bool(told.restart or (data.get("restart")
+                                                      and data.get("sha256") == fp)))
         await aupdate(took)
         logger.info("agent key: OpenClaw has the new key" +
                     (f" (it restarts to use it once nobody is talking: {told.detail})"
                      if told.restart else ""))
-        if restart:
+        if told.restart:
             RESTARTER.poke()
         return None
     logger.warning(f"agent key: OpenClaw did not take the new key: {told.detail}")

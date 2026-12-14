@@ -55,7 +55,10 @@ d="$FAKE_OPENCLAW_DIR"
 # `secrets reload` (after a key went in) answers by $d/reload, not by a mode line.
 if [ "$1 $2" = "secrets reload" ]; then
   printf '%s\n' "$*" >> "$d/argv"
-  [ "$(cat "$d/reload" 2>/dev/null)" = fail ] && { echo "Error: gateway closed (1006)" >&2; exit 1; }
+  case "$(cat "$d/reload" 2>/dev/null)" in
+    fail) echo "Error: gateway closed (1006)" >&2; exit 1 ;;
+    nogw) echo "Couldn't connect to OpenClaw." >&2; exit 1 ;;
+  esac
   exit 0
 fi
 n=$(( $(cat "$d/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$d/n"
@@ -165,13 +168,64 @@ def test_a_failed_secrets_reload_leaves_a_restart_owed():
     box = Fake(["ok"], key_file=OLD)
     with open(os.path.join(box.dir, "reload"), "w") as f:
         f.write("fail\n")
-    _save(NEW)
-    assert _key_file() == NEW + "\n" and box.argv[-1] == "secrets reload", box.argv
-    assert _status()["state"] == agent_key.RESTART
-    # Reloaded: nothing owed.
-    box.modes("ok")
-    _save(OLD)
-    assert _status()["state"] == agent_key.SHARED
+    pokes = []
+    real_poke = agent_key.RESTARTER.poke
+    agent_key.RESTARTER.poke = lambda: pokes.append(1)
+    try:
+        _save(NEW)
+        assert _key_file() == NEW + "\n" and box.argv[-1] == "secrets reload", box.argv
+        assert _status()["state"] == agent_key.RESTART and pokes, pokes   # owed, and the restarter told
+        # Reloaded: nothing owed.
+        box.modes("ok")
+        _save(OLD)
+        assert _status()["state"] == agent_key.SHARED
+        # No gateway to reload (stopped; the setup-mode unit): it reads the file when it
+        # starts, so nothing is owed.
+        box.modes("ok")
+        with open(os.path.join(box.dir, "reload"), "w") as f:
+            f.write("nogw\n")
+        pokes.clear()
+        _save(NEW)
+        assert _status()["state"] == agent_key.SHARED and not pokes, (_status(), pokes)
+        assert box.argv[-1] == "secrets reload", box.argv
+    finally:
+        agent_key.RESTARTER.poke = real_poke
+
+
+def test_a_reload_that_times_out_or_is_cut_short_owes_a_restart_and_keeps_the_save():
+    box = Fake(["ok"], key_file=OLD)
+    real = agent_key._reload_secrets, agent_key.RESTARTER.poke
+    agent_key.RESTARTER.poke = lambda: None
+    try:
+        async def slow():
+            return agent_key.Ran(None, detail="the openclaw command took too long", timed_out=True)
+        agent_key._reload_secrets = slow
+        _save(NEW)
+        assert _key_file() == NEW + "\n" and _status()["state"] == agent_key.RESTART
+
+        async def cut():
+            raise asyncio.CancelledError
+        agent_key._reload_secrets = cut
+        box.modes("ok")
+        try:
+            _save(OLD)
+            raise AssertionError("not cancelled")
+        except asyncio.CancelledError:
+            pass
+        # The save was recorded before the reload: it stands, and a restart is owed.
+        assert _key_file() == OLD + "\n" and box.keys[-1] == OLD, box.keys
+        assert _status()["state"] == agent_key.RESTART, _status()
+    finally:
+        agent_key._reload_secrets, agent_key.RESTARTER.poke = real
+
+
+def test_a_key_taken_back_is_reloaded_too():
+    box = Fake(["ok", "ok"], key_file=OLD)
+    saved = _save(NEW)
+    asyncio.run(saved.undo())
+    assert _key_file() == OLD + "\n" and box.keys == [NEW, OLD], box.keys
+    assert box.argv == ["models auth paste-api-key --provider openrouter", "secrets reload",
+                        "models auth paste-api-key --provider openrouter", "secrets reload"], box.argv
 
 
 def test_a_cli_that_fails_before_writing_leaves_both_as_they_were():
