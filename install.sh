@@ -2973,6 +2973,218 @@ openclaw_memory_embeddings() {
   warn "OpenClaw's memory index could not be built with $MEMORY_EMBED_MODEL (OpenClaw said the above): memory search stays keyword-only. Check the OpenRouter key and credit, then run the installer again"
 }
 
+# Web search for a host OpenClaw: its Perplexity plugin, model sonar, on the brain's OpenRouter
+# key, so web_search works out of the box (OpenClaw ships with no search provider; its
+# keyless DuckDuckGo is bot-blocked on some networks, #530). OpenRouter's Perplexity models
+# answer with a short summary and its sources, about $0.005 a search (#533). The plugin is
+# OpenClaw's own, at the version of the OpenClaw that runs it, installed only where the
+# installer's setting is used. The provider is set only where the owner chose none, so an
+# explicit choice stays. Search spends the brain's key only where OpenClaw shares it
+# (agent_key: an OpenRouter endpoint, TEAPORT_AGENT_SHARES_KEY on), so its key is a file of
+# its own, $SECRETS/openclaw-search-key: a copy of the brain's key that the brain keeps in
+# step on every save and at its start, and gives a placeholder where sharing does not apply
+# (agent_key.follow_key), and the gateway reads when it starts or on `openclaw secrets
+# reload` (which the brain runs when it changes the file). baseUrl pins it to OpenRouter:
+# the plugin otherwise sends a key that is not an OpenRouter one to Perplexity's own API.
+# The setting is this installer's while its key is that file (the reference's provider
+# alias): a later run brings it up to date (TEAPORT_WEB_SEARCH_MODEL). Where the box
+# has no key yet it is set up all the same (the file then holds the placeholder), so a key
+# saved later reaches search with no new run; where it will not share by itself (another
+# service, sharing off), it is not, and a later run sets it up once it does. The OpenRouter account must allow the Perplexity provider
+# (its settings' allowed providers), or every search fails; OpenClaw says only
+# "provider_error" then.
+WEB_SEARCH_PLUGIN="@openclaw/perplexity-plugin"
+WEB_SEARCH_MODEL="${TEAPORT_WEB_SEARCH_MODEL:-perplexity/sonar}"
+WEB_SEARCH_SECRET="teaport-search-key"
+WEB_SEARCH_KEY_NAME="openclaw-search-key"   # agent_key.SEARCH_KEY_NAME
+WEB_SEARCH_KEY_OFF="teaport-search-not-shared"   # agent_key.SEARCH_KEY_OFF
+WEB_SEARCH_BASE_URL="https://openrouter.ai/api/v1"
+
+# write_web_search_patch OUT KEYFILE — the patch that makes Perplexity the search provider,
+# its key a file reference to KEYFILE (the search key file), pinned to OpenRouter.
+write_web_search_patch() {
+  python3 -I - "$1" "$2" "$WEB_SEARCH_SECRET" "$WEB_SEARCH_MODEL" "$WEB_SEARCH_BASE_URL" <<'PY'
+import json, sys
+out, keyfile, alias, model, base = sys.argv[1:6]
+patch = {
+    "secrets": {"providers": {alias: {"source": "file", "path": keyfile, "mode": "singleValue"}}},
+    "plugins": {"entries": {"perplexity": {"config": {"webSearch": {
+        "apiKey": {"source": "file", "provider": alias, "id": "value"},
+        "baseUrl": base, "model": model}}}}},
+    "tools": {"web": {"search": {"provider": "perplexity"}}}}
+with open(out, "w") as f:
+    json.dump(patch, f)
+PY
+}
+
+# installed_plugin_version ID — the version `plugins list --json`, on stdin, gives plugin ID,
+# or nothing. On stdin: the list is ~110 KB, near the 128 KiB a single argument may hold.
+installed_plugin_version() {
+  python3 -I -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+ps = d.get("plugins", []) if isinstance(d, dict) else d
+for p in ps if isinstance(ps, list) else []:
+    if isinstance(p, dict) and p.get("id") == sys.argv[1] and isinstance(p.get("version"), str):
+        print(p["version"])
+        break
+' "$1"
+}
+
+# web_search_setup — whose web search setting plugins.entries (`config get plugins.entries
+# --json`, on stdin) holds: "ours" (Perplexity on this installer's key reference), "theirs
+# <id>" (a plugin's webSearch settings the owner wrote, Perplexity's included), or "none".
+web_search_setup() {
+  python3 -I -c '
+import json, sys
+try:
+    entries = json.load(sys.stdin)
+except ValueError:
+    entries = {}
+entries = entries if isinstance(entries, dict) else {}
+def search(pid):
+    e = entries.get(pid)
+    c = e.get("config") if isinstance(e, dict) else None
+    w = c.get("webSearch") if isinstance(c, dict) else None
+    return w if isinstance(w, dict) and w else None
+mine = search("perplexity")
+key = mine.get("apiKey") if mine else None
+p = entries.get("perplexity")
+if isinstance(p, dict) and p.get("enabled") is False:
+    print("theirs perplexity")   # turned off by the owner
+    sys.exit(0)
+if isinstance(key, dict) and key.get("provider") == sys.argv[1]:
+    print("ours")
+    sys.exit(0)
+for pid in (["perplexity"] if mine else []) + sorted(entries):
+    if search(pid):
+        print("theirs", pid)
+        sys.exit(0)
+print("none")
+' "$WEB_SEARCH_SECRET"
+}
+
+# openclaw_web_search — where no provider is chosen, make OpenClaw's Perplexity plugin
+# web_search's provider, installing it. Called by agent_openclaw while the gateway is
+# stopped, before its one start: a running gateway applies a new plugin only on a full
+# restart. Needs the brain's endpoint and key (phase_credentials). Any failure is said and
+# the install goes on. "No provider chosen" is tools.web.search.provider unset (or null)
+# and no plugin's own webSearch settings. OpenClaw also detects a provider from a search key
+# in the gateway's environment (BRAVE_API_KEY and the like); that one is not seen here, so
+# the switch is said.
+openclaw_web_search() {
+  local keyfile="$SECRETS/llm_key" searchkey="$SECRETS/$WEB_SEARCH_KEY_NAME"
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '  [dry-run] openclaw config patch: tools.web.search provider=perplexity model=%s on OpenRouter, key = file %s (when no provider is chosen, or the setting is ours)\n' "$WEB_SEARCH_MODEL" "$searchkey"
+    printf '  [dry-run] openclaw plugins install %s@<OpenClaw version> --pin --force (then, when not there at that version)\n' "$WEB_SEARCH_PLUGIN"
+    return 0
+  fi
+  local setup current
+  setup="$("$OPENCLAW" config get plugins.entries --json 2>/dev/null | web_search_setup)" || setup=none
+  current="$("$OPENCLAW" config get tools.web.search.provider --json 2>/dev/null)" || current=""
+  current="$(printf '%s' "$current" | tr -d '[:space:]"')"
+  [ "$current" != null ] || current=""
+  # The key the brain uses: brain.env's LLM_API_KEY, else its key file (ai_account.current_key).
+  # Search spends it only where OpenClaw shares it (agent_key.skipped: an OpenRouter endpoint,
+  # TEAPORT_AGENT_SHARES_KEY on) and it is an OpenRouter key; else the file holds the
+  # placeholder (agent_key.SEARCH_KEY_OFF: never empty, which OpenClaw 2026.10.5 will not
+  # start with), and the brain fills the key in when that changes (agent_key.follow_key).
+  local why="" shares benv key
+  benv="$(read_env_file "$ETC/brain.env" --lenient)"
+  shares="$(env_value "$benv" TEAPORT_AGENT_SHARES_KEY)"
+  key="$(env_value "$benv" LLM_API_KEY)"
+  [ -n "$key" ] || key="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$keyfile" 2>/dev/null | head -n 1 || true)"
+  # Sharing off first: with it off, a key saved later never reaches search either.
+  if ! llm_is_openrouter "${LLM_BASE_URL:-}"; then why="the brain's AI service is not OpenRouter"
+  else
+    case "${shares,,}" in 0|false|no|n|off) why="the brain's key is not shared with OpenClaw (TEAPORT_AGENT_SHARES_KEY)" ;; esac
+    if [ -z "$why" ]; then
+      if [ -z "$key" ]; then why="there is no OpenRouter key yet"
+      elif [ "${key#sk-or-}" = "$key" ]; then why="the brain's key is not an OpenRouter key"; fi
+    fi
+  fi
+  [ -z "$why" ] || key="$WEB_SEARCH_KEY_OFF"
+  # A box that will not share by itself (another service, a key of one, sharing off) gets no
+  # new setting: a provider set here turns OpenClaw's own detection off (a search key in the
+  # gateway's environment) and fails every search. No key yet is different: one saved later
+  # fills the placeholder in. The installer's own setting stays, with the placeholder.
+  case "$why" in
+    ""|"there is no OpenRouter key yet") ;;
+    *) if [ "$setup" != ours ]; then
+         log "OpenClaw web search is not set up: $why"
+         return 0
+       fi ;;
+  esac
+  if [ "$setup" = ours ] && { [ -z "$current" ] || [ "$current" = perplexity ]; }; then
+    :   # this installer's: brought up to date (the model, the key file's path)
+  elif [ -n "$current" ]; then
+    log "OpenClaw web search keeps its provider ($current)"
+    return 0
+  elif [ "$setup" != none ]; then
+    log "OpenClaw web search keeps the settings of ${setup#theirs }"
+    return 0
+  fi
+  # A run for another user (root with TEAPORT_USER) would leave a file of its own there,
+  # which OpenClaw refuses: nothing is written, and a key file the user has stays.
+  if [ "$(id -un)" != "$RUN_USER" ]; then
+    warn "OpenClaw web search is not set up: its key file would not be $RUN_USER's, and OpenClaw reads only the gateway user's own (run the installer as $RUN_USER)"
+    return 0
+  fi
+  # The search key: the brain's, in a file of its own, private to the gateway's user, which
+  # OpenClaw requires of a key file (readSecureFile: owner, no group or other bits, no link).
+  if ! ( umask 077; printf '%s\n' "$key" > "$searchkey.tmp" && mv -f "$searchkey.tmp" "$searchkey" ); then
+    rm -f "$searchkey.tmp"
+    warn "could not write $searchkey: web search is not set up"
+    return 0
+  fi
+  if [ "$(stat -c %U "$searchkey")" != "$RUN_USER" ]; then
+    rm -f "$searchkey"
+    warn "OpenClaw web search is not set up: its key file would not be $RUN_USER's, and OpenClaw reads only the gateway user's own (run the installer as $RUN_USER)"
+    return 0
+  fi
+  local version have="" caps log
+  version="$("$OPENCLAW" --version 2>/dev/null | grep -oE '[0-9]{4}\.[0-9]+\.[0-9]+' | head -1 || true)"
+  if [ -z "$version" ]; then
+    warn "could not read the OpenClaw version: web search is not set up"
+    return 0
+  fi
+  have="$("$OPENCLAW" plugins list --json 2>/dev/null | installed_plugin_version perplexity)" || have=""
+  if [ "$have" != "$version" ]; then
+    caps="$(plugin_consent_flag "$OPENCLAW")"
+    log="$(mktemp)"
+    # --force: one of another version (an OpenClaw upgrade), or one the list did not show,
+    # is replaced; without it OpenClaw refuses a plugin that is there.
+    if ! openclaw_quiet "$log" timeout --kill-after=30 600 "$OPENCLAW" plugins install \
+        "$WEB_SEARCH_PLUGIN@$version" --pin --force ${caps:+"$caps"}; then
+      openclaw_said "$log"; rm -f "$log"
+      if [ -z "$have" ]; then
+        warn "OpenClaw's Perplexity plugin was not installed (OpenClaw said the above): web search is not set up"
+        return 0
+      fi
+      warn "OpenClaw's Perplexity plugin stays at $have (installing $version failed: OpenClaw said the above)"
+    else
+      rm -f "$log"
+      log "OpenClaw's Perplexity plugin $version installed, for web search"
+    fi
+  fi
+  local patch; patch="$(mktemp)"
+  write_web_search_patch "$patch" "$searchkey"
+  if "$OPENCLAW" config patch --file "$patch" >/dev/null; then
+    if [ -n "$why" ]; then
+      log "OpenClaw web search: Perplexity ($WEB_SEARCH_MODEL), waiting for the brain's OpenRouter key ($why); the brain gives it the key once OpenClaw shares one"
+    else
+      log "OpenClaw web search: Perplexity ($WEB_SEARCH_MODEL) on the brain's OpenRouter key"
+    fi
+    [ "$setup" = ours ] || log "  (a search key in the gateway's environment, if any, is no longer used: tools.web.search.provider=<id> chooses another)"
+  else
+    warn "OpenClaw web search was not given a provider"
+  fi
+  rm -f "$patch"
+}
+
 # The published plugin, when there is no local source to pack.
 PLUGIN_NPM_SPEC="@teaspoon-ai/openclaw-teaport-realtime"
 # plugin_tgz — echo the path of a packed local plugin tarball, or nothing when there is no
@@ -3185,6 +3397,7 @@ JSON
   fi
   add_docs_to_openclaw_wiki
   openclaw_memory_embeddings
+  openclaw_web_search
 
   # `openclaw gateway install` installs AND starts the unit. Calling `gateway start` after
   # it restarts the service, killing that first process mid startup-migration and orphaning

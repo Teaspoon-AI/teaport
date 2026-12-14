@@ -9,7 +9,9 @@
 #   4. pending_messages() before the final is exactly what the final injects (the
 #      speculative reply's snapshot relies on it), and nothing once it has;
 #   5. the search itself skips OpenClaw's dreaming notes (staged past turns), and its
-#      limit counts the memory's own hits.
+#      limit counts the memory's own hits;
+#   6. a failed search (memory_search -> None, #539) is silent: nothing injected, and it
+#      never clears a hit an earlier search of the turn found.
 #
 import asyncio
 import os
@@ -192,6 +194,37 @@ async def scenario_pending_is_what_the_final_injects():
     print("OK pending: pending_messages() before the final == what the final injected")
 
 
+async def scenario_a_failed_search_is_silent():
+    # memory_search answers None when the search failed (a timeout, a gateway error).
+    async def failing(query, max_results=3):
+        await asyncio.sleep(0.01)
+        return None
+
+    ctx = StubContext()
+    recall_mod.memory_search = failing
+    mr = MemoryRecall(ctx)
+    q = "what was the name of the bakery on elm street"
+    await _drive(mr, [(0.05, _interim(q)), (0.1, _final(q))])
+    assert ctx.messages == [], ctx.messages
+    assert mr._latest == [] and mr._inflight is None, (mr._latest, mr._inflight)
+
+    # A failure after a hit leaves the hit: the longer query failed, it found nothing.
+    record = {}
+    found = make_fake({}, record)
+
+    async def mixed(query, max_results=3):
+        return await (failing if len(query) == 50 else found)(query, max_results)
+
+    recall_mod.memory_search = mixed
+    mr = MemoryRecall(StubContext())
+    mr._spawn("y" * 40)
+    await asyncio.sleep(0.05)
+    mr._spawn("z" * 50)
+    await asyncio.sleep(0.05)
+    assert mr._latest == ["hit-len-40"] and mr._latest_len == 40, (mr._latest, mr._latest_len)
+    print("OK failed search: nothing injected, an earlier hit kept")
+
+
 async def scenario_dreaming_notes_are_not_memories():
     """The search itself (openclaw_client.memory_search, which the search_memory tool
     shares): OpenClaw's dreaming stages past turns under memory/dreaming/ and the gateway
@@ -212,14 +245,14 @@ async def scenario_dreaming_notes_are_not_memories():
 
     async def fake_invoke(tool, args, timeout=None):
         calls.append((tool, args))
-        return {"results": results}
+        return True, {"results": results}
 
-    orig = oc.invoke_details
-    oc.invoke_details = fake_invoke
+    orig = oc.invoke_ok
+    oc.invoke_ok = fake_invoke
     try:
         got = await oc.memory_search("what do you remember about me", max_results=2)
     finally:
-        oc.invoke_details = orig
+        oc.invoke_ok = orig
     assert calls and calls[0][0] == "memory_search", calls
     assert got == ["Prefers metric units.", "Has a sister named Lena."], got
     print("OK dreaming: staged notes skipped, the limit counts the memory's own hits")
@@ -232,6 +265,7 @@ async def main():
         await scenario_cancel_at_final()
         await scenario_freshness_guard()
         await scenario_pending_is_what_the_final_injects()
+        await scenario_a_failed_search_is_silent()
         await scenario_dreaming_notes_are_not_memories()
     finally:
         recall_mod.memory_search = orig

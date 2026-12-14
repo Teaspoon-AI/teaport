@@ -70,6 +70,7 @@ class MemoryRecall(FrameProcessor):
             if turn != self._turn:
                 return  # completed for a PREVIOUS turn — stale snippets, drop
             try:
+                # None is a failed search (timeout, gateway error): silent, like no hit
                 snippets = t.result() or []
             except Exception:  # noqa: BLE001 — best-effort; never surface into the loop
                 snippets = []

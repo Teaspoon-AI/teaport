@@ -707,7 +707,8 @@ async def _lifespan(_app):
     # the engine counts as live already.
     restarter = asyncio.create_task(agent_key.RESTARTER.run(
         live=lambda: arb.ARBITER.anything_live() or arb.ARBITER.status()["call"],
-        listeners=arb.ARBITER.listeners, brain=ai_account.brain_key))
+        listeners=arb.ARBITER.listeners, brain=ai_account.brain_key,
+        search=ai_account.search_key_target))
     try:
         yield
     finally:
