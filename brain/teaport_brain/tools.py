@@ -1562,13 +1562,16 @@ async def _cancel_at_relay(llm, call_id: str) -> None:
 
 
 async def _ask_client(llm, kind: str, prefix: str, name: str, args: dict,
-                      timeout: float, *, after_cancel=None, extra: dict | None = None) -> tuple:
+                      timeout: float, *, after_cancel=None, after_lost=None,
+                      extra: dict | None = None) -> tuple:
     """Send a call the client runs (_send_call) and wait for its tool_result:
     (result, None), or (None, "timeout") when none came in `timeout`, or (None,
     "unreachable") when the call could not be sent. A cancel of the call itself propagates
     with no result; with `after_cancel`, a call already sent is still waited for, to the
     end of `timeout`, by a task of the session's (llm.create_task), which hands a result
-    that comes to `await after_cancel(result)`. The one call-and-wait path for client
+    that comes to `await after_cancel(result)`; `after_lost()`, when given, is called
+    instead if none comes by then, or at once if the call was cancelled before it went
+    out. The one call-and-wait path for client
     tools and host-run tools: their results come back as tool_results for their own call
     ids, which consult_bridge routes to this future and to no other (a consult's future
     is keyed by its own id)."""
@@ -1587,8 +1590,11 @@ async def _ask_client(llm, kind: str, prefix: str, name: str, args: dict,
         return None, "timeout"
     except asyncio.CancelledError:
         if after_cancel is not None and sent:
-            llm.create_task(_outlive(name, call_id, fut, deadline - loop.time(), after_cancel))
+            llm.create_task(_outlive(name, call_id, fut, deadline - loop.time(), after_cancel,
+                                     after_lost))
             kept = True
+        elif after_lost is not None:
+            after_lost()
         raise
     except Exception as e:  # noqa: BLE001 — the request never reached the client
         logger.warning(f"{name}: could not ask the client ({e!r})")
@@ -1601,12 +1607,15 @@ async def _ask_client(llm, kind: str, prefix: str, name: str, args: dict,
             consult_bridge.cancel(call_id)
 
 
-async def _outlive(name: str, call_id: str, fut, left: float, then) -> None:
-    """_ask_client's wait for a call whose own wait was cancelled (after_cancel)."""
+async def _outlive(name: str, call_id: str, fut, left: float, then, lost=None) -> None:
+    """_ask_client's wait for a call whose own wait was cancelled (after_cancel); `lost()`
+    when no result comes in time (after_lost)."""
     try:
         result = await asyncio.wait_for(fut, max(left, 0.0))
     except asyncio.TimeoutError:
         logger.info(f"{name}: no answer within the call's time after its cancel")
+        if lost is not None:
+            lost()
         return
     finally:
         consult_bridge.cancel(call_id)
@@ -1783,7 +1792,15 @@ async def _openclaw_agent_control(params: FunctionCallParams, notes=None, owed=N
 
     def settle(result, out):
         if key is not None:
-            control_words.control_result(key, _control_acted(result, out))
+            mode = result.get("mode") if isinstance(result, dict) else None
+            control_words.control_result(key, _control_acted(result, out),
+                                         mode if mode in _CONTROL_MODES else None)
+
+    def lost():
+        # No result will come (a barge-in cancelled the call, and none came in its time,
+        # or it never went out): it acted on nothing, as far as is known.
+        if key is not None:
+            control_words.control_result(key, False)
 
     async def told_late(result):
         # The call was cancelled (a barge-in) and its result came after: said as the
@@ -1797,7 +1814,7 @@ async def _openclaw_agent_control(params: FunctionCallParams, notes=None, owed=N
 
     result, failure = await _ask_client(params.llm, "tool_call", CONTROL_CALL_PREFIX,
                                         OPENCLAW_AGENT_CONTROL.name, args, CONTROL_TIMEOUT_S,
-                                        after_cancel=told_late)
+                                        after_cancel=told_late, after_lost=lost)
     out = _control_result(result, failure)
     settle(result, out)   # a timeout or no reply: acted on nothing, as far as is known
     logger.info(f"openclaw_agent_control({args.get('mode', '?')}): "

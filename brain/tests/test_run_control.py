@@ -582,6 +582,44 @@ async def test_a_control_cancelled_by_a_barge_in_still_tells_what_it_did():
         tools.CONTROL_TIMEOUT_S = saved
 
 
+async def test_a_control_cut_by_a_barge_in_settles_its_record_late_or_lost():
+    """The model's control (with no mode) is on record as it is sent (#540). Cut by a
+    barge-in, its record settles when its late result comes -- acted or not, and with the
+    mode OpenClaw ran it as -- and, when none comes in the call's time, as acted on
+    nothing."""
+    steered = {"ok": True, "mode": "steer", "active": True, "message": "Steered."}
+    none = {"ok": False, "mode": "cancel", "active": False,
+            "message": "There is no active OpenClaw run to cancel."}
+    saved = tools.CONTROL_TIMEOUT_S
+    tools.CONTROL_TIMEOUT_S = 0.3
+    try:
+        for late, settled in ((steered, ("steer", True)), (none, ("cancel", False)),
+                              (None, ("unknown", False))):
+            words, llm = run_control.ControlWords(), _LLM()
+            params, _ = _params(llm, {"text": "hold on, make it the other one"})
+            task = asyncio.ensure_future(tools._openclaw_agent_control(
+                params, control_words=words))
+            await asyncio.sleep(0.05)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            said = words._asks["control-1"]
+            assert not said.settled, "nothing known yet"
+            [call] = llm.messages("tool_call")
+            if late is not None:
+                consult_bridge.resolve(call["call_id"], late)
+            await asyncio.wait_for(asyncio.gather(*llm.tasks), 2)
+            assert said.settled and (said.verdict, said.acted) == settled, (late, said)
+    finally:
+        tools.CONTROL_TIMEOUT_S = saved
+    # A mode the model gave stands over the one its result names; the first word on a
+    # record stands over a later one.
+    words = run_control.ControlWords()
+    key = words.controlled("cancel")
+    words.control_result(key, True, "steer")
+    words.control_result(key, False, "status")
+    assert (words._asks[key].verdict, words._asks[key].acted) == ("cancel", True)
+
+
 async def test_wrap_sends_no_tool_call_for_any_tool():
     """No {"type": "tool_call"} from _wrap, for any tool. The plugin hands one to the
     relay's onToolCall, and every Talk client runs or refuses what it is shown (OpenClaw

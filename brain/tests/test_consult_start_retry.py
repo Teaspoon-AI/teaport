@@ -314,11 +314,13 @@ async def _retry_with(during):
     return llm, landed
 
 
-def _model(mode, acted):
+def _model(mode, acted, ran_as=None):
+    """The model's control with `mode`, its result saying whether it `acted` (None: no
+    result yet) and the mode OpenClaw ran it as (`ran_as`)."""
     def during(words):
         key = words.controlled(mode)
         if acted is not None:
-            words.control_result(key, acted)
+            words.control_result(key, acted, ran_as)
     return during
 
 
@@ -329,13 +331,16 @@ def _verdict(control, mode, claimed):
     return during
 
 
-async def test_words_nothing_acted_on_after_the_resend_stop_the_retry_at_the_relay():
-    # A cancel, or words it cannot tell, that the relay did not act on: the relay is told
-    # to stop the retry (which aborts its run, counted or not), and its answer is never
-    # told.
-    for during in (_model("cancel", False), _model(None, False),
-                   _verdict(True, "cancel", False), _verdict(None, None, False),
-                   _verdict(True, "pause", False)):
+async def test_after_the_resend_a_cancel_or_untold_words_stop_the_retry_at_the_relay():
+    # Every cancel, claimed or not, acted or not, from the moment the model sends it:
+    # "claimed" only means the relay spoke, and during the retry's own start it answers
+    # "There is no active OpenClaw run to cancel." Words it cannot tell that nothing acted
+    # on too. The relay is told to stop the retry (which aborts its run, counted or not),
+    # and its answer is never told.
+    for during in (_model("cancel", False), _model("cancel", True), _model("cancel", None),
+                   _model(None, False), _model(None, False, "cancel"),
+                   _verdict(True, "cancel", False), _verdict(True, "cancel", True),
+                   _verdict(None, None, False), _verdict(True, "pause", False)):
         llm, landed = await _retry_with(during)
         calls = llm.calls()
         cancels = [m for m in llm.sent if m.get("type") == "tool_cancel"]
@@ -344,18 +349,17 @@ async def test_words_nothing_acted_on_after_the_resend_stop_the_retry_at_the_rel
         assert calls[1]["call_id"] not in consult_bridge._pending
 
 
-async def test_the_relay_handles_the_live_retry_and_its_answer_is_told():
-    # By the retry the run is live: a steer ("can you make it shorter?" reads as one), a
-    # status question or a follow-up is the relay's to act on, and so is any claimed words
-    # or a model control whose result shows it acted. A model control still waiting on its
-    # result is not counted yet.
+async def test_after_the_resend_steers_and_questions_leave_the_retry_and_its_answer_is_told():
+    # A steer ("can you make it shorter?" reads as one), a status question or a follow-up:
+    # the relay acts on them once the run is counted, and one said in the retry's own start
+    # is lost by design. Untold words that something acted on, and a model control with no
+    # mode that has no result yet or ran as a steer, leave it too.
     for during in (_verdict(True, "steer", True),     # a claimed steer
                    _verdict(True, "steer", False),
                    _verdict(True, "status", False), _verdict(True, "followup", False),
-                   _verdict(True, "cancel", True),    # claimed: the relay cancels it
-                   _verdict(False, None, False),
+                   _verdict(False, None, False), _verdict(None, None, True),
                    _model("steer", True), _model("steer", False), _model("status", False),
-                   _model("cancel", True), _model("cancel", None)):
+                   _model(None, None), _model(None, True), _model(None, False, "steer")):
         llm, landed = await _retry_with(during)
         assert [m for m in llm.sent if m.get("type") == "tool_cancel"] == [], llm.sent
         assert landed == [("High tide is at 14:05.", None, "")], landed

@@ -167,11 +167,16 @@ class ControlWords:
     counted yet (a control the model sent then aborts nothing, and no cancel is ever
     reported); starting the consult again would undo what the caller asked for.
 
-    During a retry (until_called_off): only words that call it off and that nothing acted
-    on. The retried run is live and counted by then, so the relay steers it, reports on it
-    or queues a follow-up itself; a steer is not a reason to stop it ("can you make it
-    shorter?" reads as one), and a claimed verdict or a model control whose result shows it
-    acted is the relay's to handle. Single event loop, no locking."""
+    During a retry (until_called_off): every cancel, and words it cannot tell that nothing
+    acted on. A cancel stops it claimed or not, acted or not: "claimed" means only that the
+    relay spoke, and during the retry's own start it answers "There is no active OpenClaw
+    run to cancel." to a cancel it could not carry out; a cancel it did carry out has
+    already made the result a cancelled one, so stopping it too costs nothing. A steer,
+    a status question or a follow-up does not stop it ("can you make it shorter?" reads as
+    a steer): once the run is counted the relay acts on them itself, and one said during
+    the retry's own start, when the relay acts on nothing, is lost -- by design, rather
+    than stopping a request the caller still wants answered. Single event loop, no
+    locking."""
 
     def __init__(self, clock=time.monotonic):
         self._clock = clock
@@ -215,11 +220,15 @@ class ControlWords:
         self._add(key, _Said(self._clock(), _verdict(True, mode), settled=False))
         return key
 
-    def control_result(self, key: str, acted: bool) -> None:
-        """The result of the model's control `key` came: whether it acted on a run."""
+    def control_result(self, key: str, acted: bool, mode=None) -> None:
+        """The result of the model's control `key` came, or none will: whether it acted on
+        a run, and the mode OpenClaw ran it as (`mode`), which names one the model sent
+        with none. The first word on it stands."""
         said = self._asks.get(key)
         if said is not None and not said.settled:
             said.acted, said.settled = acted, True
+            if said.verdict == "unknown" and isinstance(mode, str) and mode:
+                said.verdict = mode
             self._notify()
 
     async def called_off_since(self, since: float, timeout: float | None = None) -> bool:
@@ -244,22 +253,23 @@ class ControlWords:
                 continue
 
     async def until_called_off(self, since: float) -> None:
-        """Returns once, at or after `since`, words that call the consult off reached the
-        brain and nothing acted on them: a verdict that is a cancel or unknown (or a mode
-        not known here) and not claimed, or a model control that was or could be a cancel
-        and whose result shows it acted on no run. Steers, status questions and follow-ups
-        do not count, nor a question still open. For a retried start, while its result is
-        awaited (tools._consult_and_land)."""
+        """Returns once, at or after `since`, the caller called the consult off: a cancel
+        verdict, claimed or not, or a model control with mode cancel, from the moment it
+        is sent; or, settled and acted on by nothing, an unknown verdict, a mode not known
+        here, or a model control that gave no mode and whose result names none. Steers,
+        status questions and follow-ups do not count, nor a question still open. For a
+        retried start, while its result is awaited (tools._consult_and_land)."""
         while True:
-            if any(v.at >= since and v.settled and not v.acted
-                   and v.verdict not in _LIVE_RUN_HANDLES for v in self._asks.values()):
+            if any(v.at >= since and (v.verdict == "cancel" or (
+                       v.settled and not v.acted and v.verdict not in _RETRY_GOES_ON))
+                   for v in self._asks.values()):
                 return
             await self._changed.wait()
 
 
-# What the relay handles on a live run itself, so a retried start is not stopped over it
-# (ControlWords.until_called_off); None: a question still open.
-_LIVE_RUN_HANDLES = frozenset({None, "plain", "steer"}) | LEAVE_MODES
+# What does not stop a retried start (ControlWords.until_called_off); None: a question
+# still open.
+_RETRY_GOES_ON = frozenset({None, "plain", "steer"}) | LEAVE_MODES
 
 
 @dataclass
