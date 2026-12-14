@@ -141,13 +141,13 @@ def test_any_tool_failing_in_an_ok_envelope_is_a_failure():
 
 def test_an_error_field_without_kind_is_not_a_failure():
     # Only kind "error" counts: memory_search's unavailable answer (OpenClaw 2026.10.5,
-    # memory-core tools.shared.ts) carries an "error" field but no kind, and reads as an
-    # empty recall, as it did before.
+    # memory-core tools.shared.ts) carries an "error" field but no kind, and invoke_ok
+    # passes it. memory_search reads its "unavailable" itself, as a failure (#539).
     unavailable = {"results": [], "disabled": True, "unavailable": True,
                    "error": "memory search unavailable"}
     with _Envelope(_ok(unavailable)):
         assert asyncio.run(oc.invoke_ok("memory_search", {"query": "milk"})) == (True, unavailable)
-        assert asyncio.run(oc.memory_search("where is the milk")) == []
+        assert asyncio.run(oc.memory_search("where is the milk")) is None
 
 
 def test_a_web_fetch_success_still_passes():
