@@ -45,13 +45,16 @@ _TIMEOUT_ERROR = re.compile(r"timed out|timeout", re.IGNORECASE)
 # The errors of a consult whose run could not start because the session it runs in
 # changed while the run was being admitted (#234, #540): OpenClaw's relay stores every
 # Talk final in that session, and a final stored in the start's window fails the run with
-# "Persisted user turn changed before replay admission", or its transcript read fence's
-# SessionTranscriptReadFenceError ("Session transcript changed during context read").
-# Nothing about the request itself, so its start is worth one retry (tools._consult_and_land).
+# "Persisted user turn changed before replay admission", or with one of the transcript
+# read fence's errors that say the transcript moved under the read (OpenClaw 2026.10.5,
+# SessionTranscriptReadFenceError). Nothing about the request itself, so its start is
+# worth one retry (tools._consult_and_land). The fence's other errors -- the transcript
+# unavailable, another session key or store, its source deleted -- are not a race, and
+# are not retried.
 _START_RACE_ERROR = re.compile(
     r"Persisted user turn changed before replay admission"
-    r"|SessionTranscriptReadFence"
-    r"|Session transcript changed during context read")
+    r"|Session transcript changed during (?:context|lifecycle) read"
+    r"|Transcript read cursor has crossed the current-turn admission fence")
 
 
 def create(call_id: str) -> asyncio.Future:

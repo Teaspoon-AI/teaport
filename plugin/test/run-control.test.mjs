@@ -48,7 +48,15 @@ afterEach(() => {
   globalThis.WebSocket = realWebSocket;
 });
 
-const HELLO = { type: "hello", features: { context: { max_chars: 2000, max_notes: 20, respond_interval_s: 15 } } };
+// A brain that waits 7.5 s for a run-control answer (run_control.CLAIM_WAIT_S), which the
+// hold for a consult's start needs.
+const HELLO = {
+  type: "hello",
+  features: {
+    context: { max_chars: 2000, max_notes: 20, respond_interval_s: 15 },
+    run_control: { claim_wait_ms: 7500 },
+  },
+};
 // What the relay hands sendUserMessage (buildRealtimeVoiceAgentControlSpeechMessage).
 const STATUS = [
   "Internal OpenClaw voice control result.",
@@ -71,6 +79,7 @@ async function session({
   hello = true,
   ready = true,
   hold = 0,
+  helloMsg = HELLO,
 } = {}) {
   const logs = [];
   const toolCalls = [];
@@ -91,14 +100,20 @@ async function session({
   });
   await bridge.connect();
   const ws = FakeWebSocket.last;
-  if (hello) ws.reply(HELLO);
+  if (hello) ws.reply(helloMsg);
   if (hello && ready) ws.reply({ type: "ready" });
   return { bridge, ws, logs, toolCalls, events, transcripts };
 }
 
 const notes = (ws) => ws.sent.filter((m) => m?.type === "context");
 
-const results = (ws, id) => ws.sent.filter((m) => m?.type === "run_control_result" && m.id === id);
+// The answers to question `id`, without the classifier's verdict (verdicts() has it).
+const results = (ws, id) =>
+  ws.sent
+    .filter((m) => m?.type === "run_control_result" && m.id === id)
+    .map(({ control, ...answer }) => answer);
+const verdicts = (ws, id) =>
+  ws.sent.filter((m) => m?.type === "run_control_result" && m.id === id).map((m) => m.control);
 
 async function ask(ws, text, id = "r1") {
   ws.reply({ type: "run_control", id, text });
@@ -533,7 +548,8 @@ test("a cancel asked about after its held final is judged when it goes", async (
   assert.deepEqual(results(ws, "r1"), [], "the relay has the words now, and has not acted yet");
   bridge.sendUserMessage(STATUS);
   assert.deepEqual(results(ws, "r1"), [{ type: "run_control_result", id: "r1", claimed: true }]);
-  // Words the relay leaves alone are the model's, CONFIRM_MS after they went.
+  // Words the relay leaves alone are the model's, CONFIRM_MS after they went, and the
+  // brain hears the classifier called them control.
   startConsult(ws, bridge, "teaport-consult-a2");
   said(ws, "how's it going?");
   assert.deepEqual(await ask(ws, "how's it going?", "r2"), []);
@@ -545,27 +561,108 @@ test("a cancel asked about after its held final is judged when it goes", async (
   t.mock.timers.tick(1);
   await tick();
   assert.deepEqual(results(ws, "r2"), [{ type: "run_control_result", id: "r2", claimed: false }]);
-  // Plain words held for a start are answered as soon as they go.
-  startConsult(ws, bridge, "teaport-consult-a3");
-  said(ws, "What's the capital of Peru?");
-  assert.deepEqual(await ask(ws, "What's the capital of Peru?", "r3"), []);
-  bridge.submitToolResult("teaport-consult-a3", { text: "Lima." });
-  await tick();
-  assert.deepEqual(results(ws, "r3"), [{ type: "run_control_result", id: "r3", claimed: false }]);
+  assert.deepEqual(verdicts(ws, "r2"), [true]);
 });
 
-test("the hold lasts until every starting consult is past its start", async (t) => {
+test("plain words said while a consult starts are answered at once, and said not to be control", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { bridge, ws, transcripts } = await session({ hold: HOLD });
+  startConsult(ws, bridge);
+  said(ws, "Thanks.");
+  assert.deepEqual(await ask(ws, "Thanks.", "r1"), [{ type: "run_control_result", id: "r1", claimed: false }]);
+  assert.deepEqual(verdicts(ws, "r1"), [false]);
+  // Asked before their transcript, the same.
+  assert.deepEqual(await ask(ws, "What's the capital of Peru?", "r2"), [
+    { type: "run_control_result", id: "r2", claimed: false },
+  ]);
+  assert.deepEqual(transcripts, [], "the words themselves still wait for the start");
+});
+
+test("without a classifier the brain is told the verdict is unknown", async () => {
+  const { bridge, ws } = await session({ runControl: async () => ({}) });
+  startConsult(ws, bridge);
+  said(ws, "cancel that");
+  assert.deepEqual(await ask(ws, "cancel that", "r1"), [{ type: "run_control_result", id: "r1", claimed: false }]);
+  assert.deepEqual(verdicts(ws, "r1"), [undefined]);
+  // A throwing one, too.
+  const broken = await session({ runControl: async () => ({ isControl: () => { throw new Error("x"); } }) });
+  startConsult(broken.ws, broken.bridge);
+  assert.deepEqual(await ask(broken.ws, "cancel that", "r1"), [
+    { type: "run_control_result", id: "r1", claimed: false },
+  ]);
+  assert.deepEqual(verdicts(broken.ws, "r1"), [undefined]);
+});
+
+test("a held question is judged on the relay's view, with its words in it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const seen = [];
+  const isEcho = ({ transcript, text }) => {
+    seen.push({ text, log: transcript.map((f) => f.text) });
+    return false;
+  };
+  const { bridge, ws } = await session({ hold: HOLD, runControl: async () => ({ isControl, isEcho }) });
+  startConsult(ws, bridge);
+  said(ws, "cancel that");
+  await ask(ws, "cancel that", "r1");
+  assert.deepEqual(seen, [], "not judged while held");
+  t.mock.timers.tick(HOLD);
+  assert.deepEqual(seen, [{ text: "cancel that", log: ["cancel that"] }]);
+});
+
+test("the hold is bounded from its first start, however many consults join it", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { bridge, ws, transcripts } = await session({ hold: HOLD });
   startConsult(ws, bridge, "teaport-consult-a1");
   t.mock.timers.tick(HOLD - 1000);
   startConsult(ws, bridge, "teaport-consult-a2");
   said(ws, "One more thing.");
-  t.mock.timers.tick(1000);
+  // The first is answered: the second still starts, so the words wait...
+  bridge.submitToolResult("teaport-consult-a1", { text: "Done." });
   assert.deepEqual(transcripts, [], "the second consult is still starting");
-  // The brain gave up on it (tool_cancel): its start is over too.
-  ws.reply({ type: "tool_cancel", call_id: "teaport-consult-a2" });
+  // ...but only to the hold's own bound, not the second start's.
+  t.mock.timers.tick(1000);
   assert.deepEqual(transcripts, [["user", "One more thing.", true]]);
+  // The brain giving up on a starting consult (tool_cancel) ends its start too.
+  startConsult(ws, bridge, "teaport-consult-a3");
+  said(ws, "And another.");
+  ws.reply({ type: "tool_cancel", call_id: "teaport-consult-a3" });
+  assert.deepEqual(transcripts.at(-1), ["user", "And another.", true]);
+});
+
+test("a brain that does not wait past the hold gets nothing held", async () => {
+  // An older brain gives up on a run-control answer after 2.5 s: holding control words
+  // longer would have its model answer what the relay then acts on too.
+  for (const helloMsg of [
+    { type: "hello", features: { context: { max_chars: 2000 } } },
+    { type: "hello", features: { context: { max_chars: 2000 }, run_control: { claim_wait_ms: 2500 } } },
+  ]) {
+    const { bridge, ws, transcripts } = await session({ hold: HOLD, helloMsg });
+    startConsult(ws, bridge);
+    said(ws, "cancel that");
+    assert.deepEqual(transcripts, [["user", "cancel that", true]]);
+    bridge.close();
+  }
+});
+
+test("the brain closing the socket mid-start still sends what was held", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { bridge, ws, transcripts } = await session({ hold: HOLD });
+  startConsult(ws, bridge);
+  said(ws, "Bye now.");
+  ws.close();
+  await tick();
+  assert.deepEqual(transcripts, [["user", "Bye now.", true]]);
+  t.mock.timers.tick(HOLD);
+  assert.equal(transcripts.length, 1, "sent once");
+  assert.equal(bridge.isConnected(), false);
+});
+
+test("a consult call after the session ended holds nothing", async () => {
+  const { bridge, ws, transcripts } = await session({ hold: HOLD });
+  bridge.close();
+  ws.reply({ type: "tool_call", call_id: "teaport-consult-late", name: "openclaw_agent_consult", args: { question: "q" } });
+  said(ws, "Late words.");
+  assert.deepEqual(transcripts, [["user", "Late words.", true]]);
 });
 
 test("a session ending mid-start sends what was held before it closes the voice", async () => {

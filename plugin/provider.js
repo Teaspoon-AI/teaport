@@ -71,13 +71,15 @@ const FINALS_KEPT = 40;
 // "Session transcript changed during context read"). Nothing tells the provider when the
 // run is admitted: the relay acks the call (its working notice) before the Talk client
 // has even asked for the run, and the run's start reaches only the client. So the hold
-// lasts this long, or until the consult has its result or is cancelled, whichever comes
-// first. Measured on the box (rc13), the start took 1.4 to 10.5 s, median 4.6 s: 5 s
-// covers the median start, and a longer one is left to the brain's one retry
-// (tools._consult_and_land). Kept short because the relay's spoken run control reads the
-// same finals: a "cancel that" said in the start reaches it at most this much later.
-// The brain's wait for a run-control answer (run_control.CLAIM_WAIT_S) covers this
-// plus CONFIRM_MS.
+// lasts this long from its first consult call, or until every consult in it has its
+// result or is cancelled, whichever comes first. Measured on the box (rc13), the start
+// took 1.4 to 10.5 s, median 4.6 s: 5 s covers the median start, and a longer one is
+// left to the brain's one retry (tools._consult_and_land). Kept short because the relay's
+// spoken run control reads the same finals: a "cancel that" said in the start reaches it
+// at most this much later. Only questions about words OpenClaw's classifier calls control
+// wait with them; the brain's wait for a run-control answer (run_control.CLAIM_WAIT_S,
+// announced as its hello's run_control.claim_wait_ms) must cover this plus CONFIRM_MS,
+// and a brain that does not say so gets nothing held (_startHold).
 export const CONSULT_START_HOLD_MS = 5000;
 
 /**
@@ -566,12 +568,12 @@ class TeaportBridge {
   constructor(req, url, transcripts, { log, runControl, consultStartHoldMs } = {}) {
     this._req = req; // RealtimeVoiceBridgeCreateRequest (callbacks + providerConfig)
     this._log = log;
-    // The consult starts the relay may still be admitting (CONSULT_START_HOLD_MS): call_id
-    // -> the timer that ends its hold. While any is, the transcript events from the first
-    // final on wait in _heldEvents, in order, and the run-control questions about a held
-    // final wait in _heldAsks (_answerRunControl).
+    // The consult starts the relay may still be admitting (CONSULT_START_HOLD_MS). While
+    // any is, the transcript events from the first final on wait in _heldEvents, in order,
+    // and the run-control questions about held control words wait in _heldAsks (_judge).
     this._holdMs = Number.isFinite(consultStartHoldMs) ? consultStartHoldMs : CONSULT_START_HOLD_MS;
-    this._starting = new Map();
+    this._starting = new Set(); // the call ids
+    this._holdTimer = null; // ends the hold CONSULT_START_HOLD_MS after its first start
     this._heldEvents = [];
     this._heldAsks = [];
     // The run-control SDK pieces, as a promise (memoRunControl).
@@ -730,7 +732,8 @@ class TeaportBridge {
     }
     this._contextAcks.clear();
     this._consults.clear();
-    for (const timer of this._starting.values()) clearTimeout(timer);
+    clearTimeout(this._holdTimer);
+    this._holdTimer = null;
     this._starting.clear();
     if (this._claim) clearTimeout(this._claim.timer);
     this._claim = null;
@@ -949,8 +952,41 @@ class TeaportBridge {
   // said, does not claim the question.
   // Always answered, false when unsure: the brain waits on it.
   _answerRunControl(msg) {
-    const id = msg.id;
     const text = typeof msg.text === "string" ? msg.text.trim() : "";
+    if (!text) {
+      this._judge(msg, text, false, {});
+      return;
+    }
+    // OpenClaw's classifier first: words it does not call control are answered at once,
+    // whatever is held (_startHold). Its verdict goes to the brain with the answer
+    // ("control"; left out when there is no classifier to ask), which keeps it for a
+    // consult whose start failed (tools._consult_and_land, #540).
+    this._runControl().then(
+      (sdk) => {
+        const control =
+          typeof sdk.isControl === "function"
+            ? this._classify(() => sdk.isControl(text) === true)
+            : undefined;
+        this._judge(msg, text, control, sdk);
+      },
+      () => this._judge(msg, text, undefined, {}),
+    );
+  }
+
+  // The classifier's verdict: true or false, undefined when it throws.
+  _classify(fn) {
+    try {
+      return fn();
+    } catch {
+      return undefined;
+    }
+  }
+
+  // The rest of _answerRunControl, with the classifier's verdict `control` and the SDK
+  // pieces `sdk` ({isEcho}). Synchronous, so a question judged as held words go out
+  // (_releaseHeld) is judged on the relay's view of them, right after they went.
+  _judge(msg, text, control, sdk) {
+    const id = msg.id;
     // The final the relay judged, when it has reached it (the two can cross): its echo
     // check and its act are counted from then. Only one newer than what the last answered
     // question used up: a "cancel that" said again, asked about before its own transcript
@@ -958,15 +994,15 @@ class TeaportBridge {
     // it.
     const fresh = this._heard && this._heard.seq > this._answeredSeq ? this._heard : null;
     const heard = fresh?.text === text ? fresh : null;
-    // A consult is starting (_startHold), and the words are held for it, or have not come
-    // yet and will be: the relay has not read them. The question waits for them to go and
+    // Control words while a consult starts (_startHold), held for it or not come yet (they
+    // will be held): the relay has not read them. The question waits for them to go and
     // is judged then, on the relay's view as it reads them (_releaseHeld).
     if (
-      text &&
+      control === true &&
       this._starting.size &&
       (!heard || this._heldEvents.some(([role, said, final]) => final && role === "user" && said === text))
     ) {
-      this._heldAsks.push(msg);
+      this._heldAsks.push({ msg, text, control, sdk });
       return;
     }
     let since = heard ? heard.seq : 0;
@@ -977,7 +1013,7 @@ class TeaportBridge {
       this._answeredSeq = Math.max(this._answeredSeq, since, late);
       if (!this._ws || this._state !== "open") return;
       try {
-        this._ws.send(JSON.stringify({ type: "run_control_result", id, claimed }));
+        this._ws.send(JSON.stringify({ type: "run_control_result", id, claimed, control }));
       } catch {
         /* the brain stops waiting on its own */
       }
@@ -987,38 +1023,30 @@ class TeaportBridge {
     // within moments). Not now: a cancel closes the very consult it acted on, often
     // before the question gets here.
     const running = heard ? heard.running : this._consultRunning();
-    if (!text || !running) {
+    if (!text || !running || control !== true) {
       reply(false);
       return;
     }
-    this._runControl().then(
-      ({ isControl, isEcho }) => {
-        if (!this._safely(() => typeof isControl === "function" && isControl(text) === true)) {
-          reply(false);
-          return;
-        }
-        // The relay's echo filter (isLikelyAssistantEchoTranscript, relay/session-create.ts):
-        // a final that overlaps the assistant's own recent speech is dropped before its run
-        // control sees it. Judged on the log as the relay had it then.
-        const echo = this._safely(
-          () =>
-            typeof isEcho === "function" &&
-            isEcho({
-              transcript: heard ? heard.log : this._finals,
-              text,
-              lookbackMs: ECHO_LOOKBACK_MS,
-              nowMs: heard ? heard.atMs : Date.now(),
-            }) === true,
-        );
-        if (echo) {
-          reply(false);
-          return;
-        }
-        if (!heard) since = ++this._seq;
-        this._awaitRelay(reply, since);
-      },
-      () => reply(false),
+    // The relay's echo filter (isLikelyAssistantEchoTranscript, relay/session-create.ts):
+    // a final that overlaps the assistant's own recent speech is dropped before its run
+    // control sees it. Judged on the log as the relay had it then.
+    const { isEcho } = sdk;
+    const echo = this._safely(
+      () =>
+        typeof isEcho === "function" &&
+        isEcho({
+          transcript: heard ? heard.log : this._finals,
+          text,
+          lookbackMs: ECHO_LOOKBACK_MS,
+          nowMs: heard ? heard.atMs : Date.now(),
+        }) === true,
     );
+    if (echo) {
+      reply(false);
+      return;
+    }
+    if (!heard) since = ++this._seq;
+    this._awaitRelay(reply, since);
   }
 
   // A consult the relay acknowledged and has not answered yet: its run control acts.
@@ -1113,37 +1141,46 @@ class TeaportBridge {
     }
   }
 
-  // A consult's start may still be in admission: hold the transcripts for it.
+  // A consult's start may still be in admission: hold the transcripts for it. One bound
+  // for the whole hold, from its first start: a consult called while others start joins
+  // their hold and does not lengthen it, so nothing held waits past CONSULT_START_HOLD_MS
+  // and the brain's wait for an answer (claim_wait_ms) covers every question held. Only
+  // for a brain that says it waits that long (its hello's run_control.claim_wait_ms): an
+  // older one gives up on a held question first, and its model answers words the relay
+  // then acts on too.
   _startHold(callId) {
     if (this._holdMs <= 0 || this._state !== "open") return;
-    clearTimeout(this._starting.get(callId));
-    this._starting.set(callId, setTimeout(() => this._startDone(callId, "bound"), this._holdMs));
+    const wait = this._brain?.run_control?.claim_wait_ms;
+    if (!(Number(wait) >= this._holdMs + CONFIRM_MS)) return;
+    this._starting.add(callId);
+    if (!this._holdTimer) this._holdTimer = setTimeout(() => this._releaseHeld("bound"), this._holdMs);
   }
 
-  // The consult's start is over (`why`: "bound" when only the bound ended it). The held
-  // events go once no start is left.
-  _startDone(callId, why = "result") {
-    if (!this._starting.has(callId)) return;
-    clearTimeout(this._starting.get(callId));
-    this._starting.delete(callId);
-    if (this._starting.size) return;
-    const held = this._heldEvents.length;
-    if (held) {
-      this._log?.(`teaport-realtime: ${held} transcript event(s) held for a consult's start go to the relay (${why})`);
-    }
-    this._releaseHeld();
+  // The consult's start is over: the held events go once no start is left.
+  _startDone(callId) {
+    if (!this._starting.delete(callId) || this._starting.size) return;
+    this._releaseHeld("result");
   }
 
-  // Everything held goes, in order, and the run-control questions about it are answered.
-  _releaseHeld() {
-    for (const timer of this._starting.values()) clearTimeout(timer);
+  // Everything held goes, in order, then the questions about it are judged on the
+  // relay's view as it now stands (_judge). `why`: for the log. Two costs, both bounded by
+  // the hold: the Talk view gets the held bubbles in one burst, and a final judged now
+  // has had up to CONSULT_START_HOLD_MS of the relay's 12 s echo lookback taken before
+  // it was read -- the same as the relay itself, which reads it only now, so the mirror
+  // stays true.
+  _releaseHeld(why = "end") {
+    clearTimeout(this._holdTimer);
+    this._holdTimer = null;
     this._starting.clear();
     const events = this._heldEvents;
     const asks = this._heldAsks;
     this._heldEvents = [];
     this._heldAsks = [];
+    if (events.length && why !== "end") {
+      this._log?.(`teaport-realtime: ${events.length} transcript event(s) held for a consult's start go to the relay (${why})`);
+    }
     this._emit(events);
-    for (const msg of asks) this._answerRunControl(msg);
+    for (const { msg, text, control, sdk } of asks) this._judge(msg, text, control, sdk);
   }
 
   _emit(events) {

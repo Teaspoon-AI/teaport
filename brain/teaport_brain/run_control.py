@@ -41,7 +41,12 @@
 # frame after it in order, and asks the plugin over the socket:
 #
 #   brain -> plugin   {"type":"run_control","id":"r1","text":"cancel that"}
-#   plugin -> brain   {"type":"run_control_result","id":"r1","claimed":true|false}
+#   plugin -> brain   {"type":"run_control_result","id":"r1","claimed":true|false,
+#                      "control":true|false}
+#
+# "control" is OpenClaw's classifier's verdict on the words, whatever the relay did with
+# them; the brain keeps it (ControlWords) so a consult whose start failed is not started
+# again over a "cancel that" the relay could not act on (tools._consult_and_land, #540).
 #
 # The transcript and the question can cross on the way (UserTranscriptEmitter pushes the
 # final down before its transcript message); the plugin waits for the relay's act from
@@ -111,13 +116,17 @@ from teaport_brain.taken_turn import is_taken, taken
 # The ?run_control= value a plugin that answers run_control questions sends.
 PROTOCOL = "1"
 # The longest a final waits for the plugin's answer. The plugin answers at once for words
-# the relay will not act on, and within its own window (CONFIRM_MS in plugin/provider.js,
-# 2 s) for words it might, counted from when the relay reads them. Said while a consult is
-# starting, the words reach the relay only once that start is over, up to 5 s after the
-# consult call (CONSULT_START_HOLD_MS, #540), and the plugin answers after that. So this
-# is 5 s + 2 s and a margin, and still only bounds a plugin that is wedged or gone; words
-# it has no reason to hold are answered as before.
+# its classifier does not call control, and within its own window (CONFIRM_MS in
+# plugin/provider.js, 2 s) for words it does, counted from when the relay reads them.
+# Control words said while a consult is starting reach the relay only once that start is
+# over, at most 5 s after the first consult call of the hold (CONSULT_START_HOLD_MS,
+# #540), and the plugin answers after that. So this is 5 s + 2 s and a margin, and still
+# only bounds a plugin that is wedged or gone. The brain says it waits this long in its
+# hello ({"run_control": {"claim_wait_ms": ...}}, gateway_server); a plugin holds
+# nothing for a brain that does not say so.
 CLAIM_WAIT_S = 7.5
+# How long a verdict on a final is kept for ControlWords: well past any consult start.
+_VERDICTS_KEPT_S = 600.0
 
 # The notice a claimed utterance leaves in the context (ClientNotes.add_notice).
 _NOTICE = ("The user said {} about the request running in the background, and OpenClaw "
@@ -132,6 +141,59 @@ class RunControlResultFrame(SystemFrame):
 
     request_id: str = ""
     claimed: bool = False
+    # Whether OpenClaw's classifier calls the words run control, whatever the relay then
+    # did with them (the plugin's "control"); None when the plugin does not say.
+    control: bool | None = None
+
+
+class ControlWords:
+    """The verdicts on the finals the brain asked the plugin about (RunControlClaims), for
+    a consult whose start failed (tools._consult_and_land, #540): were any of the words
+    said since it began "cancel that" or other run control? Such words can be what broke
+    the start -- the relay stores them in the consult's session -- and the relay may not
+    have acted on them, having no run counted yet; starting the consult again would undo
+    what the caller asked for. Single event loop, no locking."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        # request id -> [asked at, verdict]: None while open, then True (control words),
+        # False (not), or "unknown" (no answer, the session ending, or a plugin that does
+        # not say).
+        self._asks: dict = {}
+        self._changed = asyncio.Event()
+
+    def asked(self, request_id: str) -> None:
+        now = self._clock()
+        self._asks = {k: v for k, v in self._asks.items() if v[0] >= now - _VERDICTS_KEPT_S}
+        self._asks[request_id] = [now, None]
+
+    def decided(self, request_id: str, control) -> None:
+        entry = self._asks.get(request_id)
+        if entry is None or entry[1] is not None:
+            return
+        entry[1] = control if isinstance(control, bool) else "unknown"
+        self._changed.set()
+        self._changed = asyncio.Event()
+
+    async def control_since(self, since: float, timeout: float | None = None) -> bool:
+        """True when a final asked about at or after `since` (a time.monotonic() reading)
+        was control words, or cannot be told: unanswered, or still open after `timeout`
+        (CLAIM_WAIT_S by default, which every question is decided within). Waits for the
+        open ones, up to `timeout`."""
+        deadline = self._clock() + (CLAIM_WAIT_S if timeout is None else timeout)
+        while True:
+            verdicts = [v for t, v in self._asks.values() if t >= since]
+            if any(v is True or v == "unknown" for v in verdicts):
+                return True
+            if all(v is not None for v in verdicts):
+                return False
+            left = deadline - self._clock()
+            if left <= 0:
+                return True
+            try:
+                await asyncio.wait_for(self._changed.wait(), timeout=left)
+            except asyncio.TimeoutError:
+                continue
 
 
 class RunControlClaims(FrameProcessor):
@@ -150,6 +212,9 @@ class RunControlClaims(FrameProcessor):
         # taken_turn.TakenWords, where the session keeps one: a claimed final's words go
         # on record as OpenClaw's (set by agent_session).
         self.taken_words = None
+        # The session's ControlWords, where it keeps them (agent_session): every question
+        # and the plugin's verdict on it.
+        self.verdicts = None
         self._wait_secs = wait_secs
         # The STT's frames held since the final asked about, in order; empty when not
         # asking. A lock keeps a release in one piece against frames still arriving.
@@ -168,7 +233,7 @@ class RunControlClaims(FrameProcessor):
         await super().process_frame(frame, direction)
         if isinstance(frame, RunControlResultFrame):
             async with self._lock:
-                await self._decided(frame.request_id, frame.claimed)
+                await self._decided(frame.request_id, frame.claimed, control=frame.control)
             return  # consumed
         # The STT's frames (endpointing.STT_FRAMES) held together behind a final, so no
         # close, report or turn-text correction overtakes the words it follows.
@@ -202,6 +267,8 @@ class RunControlClaims(FrameProcessor):
         self._id = f"r{self._seq}"
         self._held = [final, *behind]
         self._t0 = time.monotonic()
+        if self.verdicts is not None:
+            self.verdicts.asked(self._id)
         # The display copy's text: what UserTranscriptEmitter sent, which the relay read.
         await self.push_frame(OutputTransportMessageUrgentFrame(message={
             "type": "run_control", "id": self._id, "text": final.text.strip()}))
@@ -214,12 +281,16 @@ class RunControlClaims(FrameProcessor):
                                 why=f"no answer within {self._wait_secs:.1f}s")
 
     async def _decided(self, request_id, claimed: bool, *, why: str = "",
-                       ending: bool = False):
+                       ending: bool = False, control=None):
         """The answer to `request_id` (a stale one is ignored): the held frames go on, the
         final taken when it was claimed. `why`: no answer came; `ending`: the session is
-        ending, and what is held goes on ahead of its EndFrame."""
+        ending, and what is held goes on ahead of its EndFrame. `control`: the plugin's
+        verdict on the words (RunControlResultFrame.control), for ControlWords; a claim is
+        control words whatever it says."""
         if request_id is None or request_id != self._id or not self._held:
             return
+        if self.verdicts is not None:
+            self.verdicts.decided(request_id, True if claimed else control)
         timer, self._timer = self._timer, None
         if timer is not None and timer is not asyncio.current_task():
             timer.cancel()

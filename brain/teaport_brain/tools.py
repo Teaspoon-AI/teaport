@@ -973,11 +973,20 @@ def _ran_on(run) -> None:
 # A relayed consult whose run failed to start because its session changed while the run
 # was being admitted (consult_bridge.start_raced, #540) is started again, once. The plugin
 # holds the Talk finals back during a start (CONSULT_START_HOLD_MS in plugin/provider.js),
-# but only up to its bound, and a start can run longer than that. Never after OpenClaw
-# cancelled a run in this session since the consult began, or within this grace after its
-# failure (the relay's cancel status can come just after; Owed.cancelled_since): the caller
-# may have called it off, and the "cancel that" itself may be what broke the start.
+# but only up to its bound, and a start can run longer than that. Not started again:
+#   * when the failure came more than _START_RETRY_WITHIN_S after the call: no start
+#     measured took that long (10.5 s at most on rc13), so the run may have got going,
+#     tools and all, and is not repeated;
+#   * when any final said since the consult began is one OpenClaw's classifier calls run
+#     control, or one the plugin has not judged (ControlWords, waited on up to
+#     run_control.CLAIM_WAIT_S): a "cancel that" held through a long start reaches the
+#     relay, breaks the start, and is acted on by no one, the relay having no run counted
+#     yet, so no cancel is ever reported for it;
+#   * when OpenClaw cancelled a run in this session since the consult began, or within
+#     this grace after its failure (the relay's cancel status can come just after;
+#     Owed.cancelled_since).
 _START_RETRY_CANCEL_GRACE_S = 1.0
+_START_RETRY_WITHIN_S = 15.0
 
 
 class _NeverAcked(Exception):
@@ -986,7 +995,7 @@ class _NeverAcked(Exception):
 
 async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None, gate=None,
                             message=None, tts=None, status_phrase=None, started=None,
-                            args=None):
+                            args=None, control_words=None):
     """Background waiter for the ASYNC openclaw_agent_consult path. `request` is the
     caller's question, `message` the whole call for the CLI lane (_consult_message; the
     question when not given), `status_phrase` the model's CONSULT_STATUS, which the
@@ -998,9 +1007,9 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
     does NOT cancel the in-flight consult; the session's end does (#122, end_with_session
     in services.py), though not the agent's run (_run_to_its_end). `fut` is the relay's
     answer (consult_bridge), None when the session has no relay: then the consult goes
-    straight to the agent. `args`: the call the relay was sent (_for_the_agent), for the one
-    retry of a start that raced its session (_START_RETRY_CANCEL_GRACE_S); None retries
-    nothing."""
+    straight to the agent. `args`: the call the relay was sent (_for_the_agent), and
+    `control_words` the session's run_control.ControlWords, for the one retry of a start
+    that raced its session (_START_RETRY_CANCEL_GRACE_S); either None retries nothing."""
     from teaport_brain import consult_bridge
 
     # For owed.settle_empty: a cancel after this is ours too. From when the relay call was
@@ -1099,11 +1108,20 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
         """A start that raced its session (consult_bridge.start_raced), with no OpenClaw
         cancel in this session since the consult began or within the grace. Asked of the
         first outcome only: a retry's outcome is landed as it is."""
-        if args is None or llm is None:
+        if args is None or llm is None or control_words is None:
             return False
         if getattr(llm, "session_over", False) is True:
             return False  # nothing more goes into an ending session (#122)
         if not consult_bridge.start_raced(outcome.failure, outcome.detail):
+            return False
+        if time.monotonic() - started > _START_RETRY_WITHIN_S:
+            logger.info("openclaw_agent_consult(async): the consult's start failed too long "
+                        "after its call to be only a start -- not started again")
+            return False
+        if await control_words.control_since(started):
+            logger.info("openclaw_agent_consult(async): the caller said run-control words "
+                        "since the consult began (or they are not judged yet) -- not "
+                        "started again")
             return False
         cancelled_since = getattr(owed, "cancelled_since", None)
         if cancelled_since is None:
@@ -1146,7 +1164,6 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
                 # waited on in this task, so its outcome is the one landed and told.
                 logger.warning(f"openclaw_agent_consult(async): the consult's start raced its "
                                f"session ({outcome.detail}); starting it again, once")
-                consult_bridge.cancel(relay_id)
                 relay_id = f"{consult_bridge.CALL_ID_PREFIX}{uuid.uuid4().hex[:12]}"
                 fut = consult_bridge.create(relay_id)
                 await _send_call(llm, "tool_call", relay_id, OPENCLAW_AGENT_CONSULT.name, args)
@@ -1251,10 +1268,11 @@ def _consult_message(args: dict) -> str:
 
 
 async def _openclaw_agent_consult(params: FunctionCallParams, owed=None, gate=None,
-                                  relay=False, tts=None):
+                                  relay=False, tts=None, control_words=None):
     """`relay`: the session has a relay that runs the consult (ToolContext.relay). Without
     one no tool_call is sent and no ack is waited for: the consult goes straight to the
-    gateway/CLI lane (#78)."""
+    gateway/CLI lane (#78). `control_words`: ToolContext's, for the retry of a start that
+    raced its session (_consult_and_land)."""
     import uuid
 
     from teaport_brain import consult_bridge
@@ -1322,7 +1340,7 @@ async def _openclaw_agent_consult(params: FunctionCallParams, owed=None, gate=No
         consult = params.llm.create_task(_consult_and_land(
             call_id, fut, request, owed, params.tool_call_id, llm=params.llm, gate=gate,
             message=_consult_message(args), tts=tts, status_phrase=status_phrase,
-            started=sent_at, args=args))
+            started=sent_at, args=args, control_words=control_words))
         # Cancelled when the session ends, not left running into its teardown (#122).
         end_with_session = getattr(params.llm, "end_with_session", None)
         if end_with_session is not None:
@@ -1774,6 +1792,10 @@ class ToolContext:
     # The session's way to open Settings: the settings phrase's own (settings_access
     # SettingsPhrase.open, bound to the session's PhraseVoice), which open_settings calls.
     open_settings: object = None
+    # The session's run_control.ControlWords: the plugin's verdicts on the finals said
+    # while a consult ran. None without run control (not a Talk session with the plugin):
+    # then a consult whose start raced its session is not started again (#540).
+    control_words: object = None
 
     @property
     def relay(self) -> bool:
@@ -1980,7 +2002,8 @@ def _bind_openclaw_agent_consult(ctx: ToolContext):
     # Through the relay only on a session that has one (ToolContext.relay).
     if ctx.owed is not None:
         return functools.partial(_openclaw_agent_consult, owed=ctx.owed, gate=ctx.gate,
-                                 relay=ctx.relay, tts=ctx.tts)
+                                 relay=ctx.relay, tts=ctx.tts,
+                                 control_words=ctx.control_words)
     return functools.partial(_openclaw_agent_consult, gate=ctx.gate, relay=ctx.relay,
                              tts=ctx.tts)
 
@@ -2397,7 +2420,8 @@ def register_tools(llm, lang: str = "en-us", tts=None, owed=None, gate=None,
                    client_features: frozenset = frozenset(), wifi_voice=None,
                    call_prompt=None, run_control: bool = False, notes=None,
                    captions_ahead: bool = False, front_end: str | None = None,
-                   via: str | None = None, pairing=None, open_settings=None) -> None:
+                   via: str | None = None, pairing=None, open_settings=None,
+                   control_words=None) -> None:
     """Wire the handlers of active_tools() onto `llm` — exactly the tools
     build_tools_schema offered for the same tts and client_features. `owed`, if given,
     is the session's owed records (owed.Owed), which a background consult is dispatched
@@ -2407,7 +2431,7 @@ def register_tools(llm, lang: str = "en-us", tts=None, owed=None, gate=None,
     run-control questions (ToolContext.run_control), where openclaw_agent_control is
     offered. `notes`: the session's ClientNotes (ToolContext.notes). `captions_ahead`
     charts a tool call's filler before the call (Talk: captions.caption_ahead).
-    `front_end`, `via`, `pairing` and `open_settings`: ToolContext's."""
+    `front_end`, `via`, `pairing`, `open_settings` and `control_words`: ToolContext's."""
     _install_spoke_tracker(llm)
     if tts is not None:
         # Live language: read the TTS service at call time, so a mid-session
@@ -2421,7 +2445,8 @@ def register_tools(llm, lang: str = "en-us", tts=None, owed=None, gate=None,
                       owed=owed if HAS_AGENT else None, gate=gate,
                       wifi_voice=wifi_voice, call_prompt=call_prompt,
                       run_control=run_control, notes=notes, front_end=front_end,
-                      via=via, pairing=pairing, open_settings=open_settings)
+                      via=via, pairing=pairing, open_settings=open_settings,
+                      control_words=control_words)
     for tool in active_tools(ctx):
         kw = {"timeout_secs": tool.timeout_secs} if tool.timeout_secs else {}
         llm.register_function(tool.name, _wrap(tool.name, tool.bind(ctx), lang_fn,

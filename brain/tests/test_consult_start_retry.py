@@ -7,14 +7,16 @@
 # stored in that window fails the consult with "Persisted user turn changed before replay
 # admission", or the read fence's SessionTranscriptReadFenceError. The plugin holds the
 # finals back during a start, up to a bound (plugin/provider.js, CONSULT_START_HOLD_MS);
-# for a start longer than that, the brain retries: only on those errors, once, never after
-# an OpenClaw cancel, and the outcome is told once.
+# for a start longer than that, the brain retries: only on those errors, within 15 s of
+# the call, once, never after an OpenClaw cancel or run-control words from the caller, and
+# the outcome is told once.
 #
 # Run: python test_consult_start_retry.py   (or via the suite)
 #
 import asyncio
 import os
 import sys
+import time
 
 os.environ.setdefault("TEAPORT_URL", "ws://127.0.0.1:9/v1/realtime")
 os.environ.setdefault("LLM_BASE_URL", "http://127.0.0.1:9/v1")
@@ -28,7 +30,7 @@ require_pinned()
 
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 
-from teaport_brain import consult_bridge, tools  # noqa: E402
+from teaport_brain import consult_bridge, run_control, tools  # noqa: E402
 from teaport_brain import openclaw_client as oc  # noqa: E402
 from teaport_brain.owed import Owed  # noqa: E402
 
@@ -88,9 +90,15 @@ class _Params:
         self.results.append(result)
 
 
-async def _consult(llm, *, relay=True, owed=None, agent=None):
-    """One consult through the session's bound handler: (owed book, the outcomes it landed)."""
+_NO_WORDS = object()
+
+
+async def _consult(llm, *, relay=True, owed=None, agent=None, words=_NO_WORDS):
+    """One consult through the session's bound handler: (owed book, the outcomes it landed).
+    `words`: the session's run_control.ControlWords (a fresh one by default; None: a
+    session without run control)."""
     owed = owed or Owed(LLMContext([]))
+    words = run_control.ControlWords() if words is _NO_WORDS else words
     landed = []
     real_land = owed.land
 
@@ -105,7 +113,7 @@ async def _consult(llm, *, relay=True, owed=None, agent=None):
     if agent is not None:
         oc.agent_consult = agent
     try:
-        ctx = tools.ToolContext(owed=owed,
+        ctx = tools.ToolContext(owed=owed, control_words=words,
                                 client_features=frozenset({"relay"} if relay else ()))
         await tools._bind_openclaw_agent_consult(ctx)(_Params(llm))
         await asyncio.wait_for(asyncio.gather(*llm.tasks), 5)
@@ -202,12 +210,173 @@ def test_start_raced_reads_only_those_errors():
     assert consult_bridge.start_raced("error", RACED)
     assert consult_bridge.start_raced("error", FENCE)
     assert consult_bridge.start_raced(
+        "error", "SessionTranscriptReadFenceError: Session transcript changed during "
+                 "lifecycle read")
+    assert consult_bridge.start_raced(
         "error", "SessionTranscriptReadFenceError: Transcript read cursor has crossed the "
                  "current-turn admission fence")
+    # The fence's errors that are not a race.
+    for other in ("Session transcript is unavailable",
+                  "Current-turn transcript admission belongs to a different session key",
+                  "Session transcript incognito database owner is no longer current",
+                  "Session transcript source was deleted, replaced, or changed lifecycle or "
+                  "permissions."):
+        assert not consult_bridge.start_raced("error", f"SessionTranscriptReadFenceError: {other}")
     assert not consult_bridge.start_raced("timeout", RACED)
     assert not consult_bridge.start_raced("error", "Persisted user turn replay was already consumed")
     assert not consult_bridge.start_raced("error", "")
     assert not consult_bridge.start_raced(None, "")
+
+
+async def test_never_over_the_callers_run_control_words():
+    """A "cancel that" held through a long start reaches the relay, breaks the start, and
+    is acted on by no one (the relay has no run counted yet): no cancel is ever reported.
+    The plugin's verdict on the words is what says the caller called it off."""
+    for verdict in (True, None):   # control words; or a plugin that cannot tell
+        words = run_control.ControlWords()
+
+        def said_during_start(n, words=words, verdict=verdict):
+            words.asked("r1")
+            words.decided("r1", verdict)
+
+        llm = _Relay({"error": RACED}, {"text": "never asked for"},
+                     before_result=said_during_start)
+        _, landed = await _consult(llm, words=words)
+        assert len(llm.calls()) == 1, (verdict, llm.calls())
+        assert landed == [(None, "error", RACED)], landed
+
+
+async def test_an_open_question_is_waited_for():
+    # The start failed before the plugin answered about the words that broke it.
+    words = run_control.ControlWords()
+
+    def asked(n):
+        words.asked("r1")
+        asyncio.get_running_loop().call_later(0.05, words.decided, "r1", False)
+
+    llm = _Relay({"error": RACED}, {"text": "High tide is at 14:05."}, before_result=asked)
+    _, landed = await _consult(llm, words=words)
+    assert len(llm.calls()) == 2, llm.calls()
+    assert landed == [("High tide is at 14:05.", None, "")], landed
+
+    # Never answered within the wait: not started again.
+    words = run_control.ControlWords()
+    saved = run_control.CLAIM_WAIT_S
+    run_control.CLAIM_WAIT_S = 0.05
+    try:
+        llm = _Relay({"error": RACED}, {"text": "never asked for"},
+                     before_result=lambda n: words.asked("r1"))
+        _, landed = await _consult(llm, words=words)
+    finally:
+        run_control.CLAIM_WAIT_S = saved
+    assert len(llm.calls()) == 1 and landed[0][1] == "error", (llm.calls(), landed)
+
+
+async def test_plain_words_said_during_the_start_do_not_stop_the_retry():
+    words = run_control.ControlWords()
+
+    def said(n):
+        words.asked("r1")
+        words.decided("r1", False)
+
+    llm = _Relay({"error": RACED}, {"text": "High tide is at 14:05."}, before_result=said)
+    _, landed = await _consult(llm, words=words)
+    assert len(llm.calls()) == 2 and landed[0][0] == "High tide is at 14:05.", landed
+
+
+async def test_without_run_control_nothing_is_retried():
+    llm = _Relay({"error": RACED}, {"text": "never asked for"})
+    _, landed = await _consult(llm, words=None)
+    assert len(llm.calls()) == 1 and landed == [(None, "error", RACED)], landed
+
+
+async def test_a_failure_long_after_the_call_is_not_a_start():
+    saved = tools._START_RETRY_WITHIN_S
+    tools._START_RETRY_WITHIN_S = 0.0   # the result (10 ms after the call) is past it
+    try:
+        llm = _Relay({"error": RACED}, {"text": "never asked for"})
+        _, landed = await _consult(llm)
+    finally:
+        tools._START_RETRY_WITHIN_S = saved
+    assert len(llm.calls()) == 1 and landed == [(None, "error", RACED)], landed
+    assert tools._START_RETRY_WITHIN_S == 15.0
+
+
+async def test_nothing_is_retried_into_an_ending_session():
+    llm = _Relay({"error": RACED}, {"text": "never asked for"},
+                 before_result=lambda n: setattr(llm, "session_over", True))
+    _, landed = await _consult(llm)
+    assert len(llm.calls()) == 1, llm.calls()
+
+
+async def _land_directly(llm, owed):
+    """_consult_and_land itself, with its first relay call already sent: (what it landed,
+    its task). `owed`: the book; None for one that keeps no record of cancels."""
+    landed = []
+
+    class Bare:   # lands, and has no cancelled_since
+        pass
+
+    book = owed if owed is not None else Bare()
+    book.land = lambda request, text, key, *, failure=None, detail="", **kw: \
+        landed.append((text, failure))
+    args = {"question": QUESTION, "context": "Spoken style: brief."}
+    call_id = f"{consult_bridge.CALL_ID_PREFIX}first"
+    fut = consult_bridge.create(call_id)
+    started = time.monotonic()
+    await tools._send_call(llm, "tool_call", call_id, "openclaw_agent_consult", args)
+    task = asyncio.ensure_future(tools._consult_and_land(
+        call_id, fut, QUESTION, book, "tc-1", llm=llm, args=args,
+        control_words=run_control.ControlWords(), started=started))
+    return landed, task
+
+
+async def test_a_book_that_keeps_no_cancels_retries_nothing():
+    llm = _Relay({"error": RACED}, {"text": "never asked for"})
+    saved = tools._NATIVE_CONSULT_ACK_TIMEOUT
+    tools._NATIVE_CONSULT_ACK_TIMEOUT = 0.2
+    try:
+        landed, task = await _land_directly(llm, None)
+        await asyncio.wait_for(task, 5)
+    finally:
+        tools._NATIVE_CONSULT_ACK_TIMEOUT = saved
+    assert len(llm.calls()) == 1 and landed == [(None, "error")], landed
+
+
+async def test_the_retry_is_the_call_cancelled_or_dropped():
+    # The retry is acked and never answered: past the budget the relay is told to stop
+    # the retry's call, not the first one, which it already answered.
+    llm = _Relay({"error": RACED})   # no second result
+    saved = (tools._NATIVE_CONSULT_ACK_TIMEOUT, tools._ASYNC_CONSULT_TIMEOUT,
+             tools._START_RETRY_CANCEL_GRACE_S)
+    tools._NATIVE_CONSULT_ACK_TIMEOUT, tools._ASYNC_CONSULT_TIMEOUT = 0.05, 0.3
+    tools._START_RETRY_CANCEL_GRACE_S = 0.01
+    try:
+        landed, task = await _land_directly(llm, Owed(LLMContext([])))
+        await asyncio.wait_for(task, 5)
+        calls = llm.calls()
+        assert len(calls) == 2, calls
+        cancels = [m for m in llm.sent if m.get("type") == "tool_cancel"]
+        assert cancels == [{"type": "tool_cancel", "call_id": calls[1]["call_id"]}], cancels
+        assert landed == [(None, "timeout")], landed
+        assert calls[1]["call_id"] not in consult_bridge._pending
+
+        # The session ends while the retry runs: its call is dropped from the registry.
+        llm = _Relay({"error": RACED})
+        tools._ASYNC_CONSULT_TIMEOUT = 30.0
+        landed, task = await _land_directly(llm, Owed(LLMContext([])))
+        for _ in range(100):
+            if len(llm.calls()) == 2:
+                break
+            await asyncio.sleep(0.01)
+        retry = llm.calls()[1]["call_id"]
+        assert retry in consult_bridge._pending
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert retry not in consult_bridge._pending and landed == []
+    finally:
+        (tools._NATIVE_CONSULT_ACK_TIMEOUT, tools._ASYNC_CONSULT_TIMEOUT,
+         tools._START_RETRY_CANCEL_GRACE_S) = saved
 
 
 def main():

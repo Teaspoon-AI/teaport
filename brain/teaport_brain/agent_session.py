@@ -100,7 +100,7 @@ from teaport_brain.raw_llm_capture import RawLLMCapture
 from teaport_brain.services import NoModel, make_llm, make_stt, make_tts, model_missing
 from teaport_brain.stt import CONNECT_BUDGET_S as _STT_CONNECT_BUDGET_S
 from teaport_brain.thinking_sound import ThinkingSound
-from teaport_brain.run_control import RunControlClaims
+from teaport_brain.run_control import ControlWords, RunControlClaims
 from teaport_brain.taken_turn import TakenTurnCloser, TakenWords
 from teaport_brain.settings_access import SettingsPhrase
 from teaport_brain import settings_access
@@ -1488,6 +1488,8 @@ def build_agent_session(transport, *, voice: str | None = None,
               if run_control else None)
     if claims is not None:
         claims.taken_words = taken_words
+        # Its verdicts, for a consult whose start failed (tools._consult_and_land, #540).
+        claims.verdicts = ControlWords()
     # Type through a long openclaw_agent_consult consult, heard while the line is quiet; the
     # room's face types along (its bridge announces "typing"). A phone call types with
     # SIP_THINKING_SOUND on and no half-duplex gate (#242), and in agent-first whatever
@@ -1717,6 +1719,7 @@ def build_agent_session(transport, *, voice: str | None = None,
                        wifi_voice=wifi,
                        call_prompt=prompt,
                        run_control=tool_ctx.run_control,
+                       control_words=claims.verdicts if claims is not None else None,
                        notes=client_notes,
                        # OpenClaw's Talk relay stores every final in the session a
                        # consult starts from (captions.py, caption_ahead).

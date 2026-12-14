@@ -95,7 +95,7 @@ What keeps the brain in step:
 - **The brain does not answer the relay's words.** For a final said while it has a
   consult running, the brain asks `{"type": "run_control", "id", "text"}` and holds that
   turn for the answer. The plugin answers `{"type": "run_control_result", "id",
-  "claimed"}`. Not claimed, at once: no consult the relay acknowledged is unanswered,
+  "claimed", "control"}`. Not claimed, at once: no consult the relay acknowledged is unanswered,
   OpenClaw's classifier (`shouldAutoControlRealtimeVoiceAgentText`) does not call the
   words control, or the relay's echo filter would drop them
   (`isLikelyRealtimeVoiceAssistantEchoTranscript` over the finals the plugin forwarded,
@@ -115,14 +115,19 @@ What keeps the brain in step:
   consult ("Persisted user turn changed before replay admission", or the read fence's
   "Session transcript changed during context read"). So once the brain sends a consult
   call, the plugin holds back the transcripts it hands the relay, from the first final
-  on, and sends them in order when the consult has its result, the brain cancels it, or
-  5 s have passed, whichever comes first (`CONSULT_START_HOLD_MS`). Nothing tells the
-  provider when the run is admitted: the relay acknowledges the call before the Talk
-  client has asked for the run. 5 s covers a start of median length on the box, and it
-  is also the most a "cancel that" said in the start waits before the relay reads it. A
-  question about held words waits with them and is answered once the relay has them.
-  A start that still fails with one of those errors is started again by the brain,
-  once, unless OpenClaw cancelled a run in the session since the consult began.
+  on, and sends them in order when every starting consult has its result or the brain
+  cancels it, or 5 s after the first call (`CONSULT_START_HOLD_MS`), whichever comes
+  first. Nothing tells the provider when the run is admitted: the relay acknowledges the
+  call before the Talk client has asked for the run. 5 s covers a start of median length
+  on the box, and it is also the most a "cancel that" said in the start waits before the
+  relay reads it. A question about held words that OpenClaw's classifier calls control
+  waits with them and is answered once the relay has them; other words are answered at
+  once. Every answer carries the classifier's verdict (`"control": true|false`, left out
+  without a classifier). The plugin holds only for a brain whose hello says it waits long
+  enough for an answer (`"run_control": {"claim_wait_ms": 7500}`).
+  A start that still fails with one of those errors within 15 s of the call is started
+  again by the brain, once, unless the caller said words the classifier calls control
+  since the consult began, or OpenClaw cancelled a run in the session.
 - **A consult the brain gave up on stops.** Past its own wait the brain sends
   `{"type": "tool_cancel", "call_id"}`, and the plugin tells the relay the call was
   cancelled (`tool.call.cancelled`), which aborts the run, so the relay's run control

@@ -21,14 +21,15 @@
 #                                                           the model, which only the
 #                                                           plugin sends: believed only
 #                                                           with ?run_control=1)
-#       text {"type":"run_control_result","id":...,"claimed":bool}
+#       text {"type":"run_control_result","id":...,"claimed":bool[,"control":bool]}
 #                                                        -> RunControlResultFrame
 #                                                           (run_control.py: did OpenClaw's
 #                                                           run control take the words)
 #
 #   us -> plugin (serialize):
 #       OutputAudioRawFrame       -> binary raw PCM16 24 kHz  (bot speech)
-#       {"type":"hello","features":{"context":{limits}}[,"face_mood":tag|text|off]}
+#       {"type":"hello","features":{"context":{limits}[,"run_control":{"claim_wait_ms":n}]}
+#        [,"face_mood":tag|text|off]}               (run_control: with ?run_control=1)
 #                                                           (face_mood: only to a client that
 #                                                           announced ?features=mood)
 #                                                           (on accept, written straight
@@ -209,8 +210,11 @@ class TeaportGatewaySerializer(FrameSerializer):
         if msg.get("type") == "run_control_result":
             from teaport_brain.run_control import RunControlResultFrame
             req = msg.get("id")
+            control = msg.get("control")
             return RunControlResultFrame(request_id=str(req) if req is not None else "",
-                                         claimed=msg.get("claimed") is True)
+                                         claimed=msg.get("claimed") is True,
+                                         control=control if isinstance(control, bool)
+                                         else None)
         # barge_in: the pipeline VAD already interrupts from the forwarded mic
         # audio, so an explicit signal needs no separate injection here.
         return None

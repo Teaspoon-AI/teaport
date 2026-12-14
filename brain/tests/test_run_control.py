@@ -32,6 +32,7 @@
 # Run: python test_run_control.py   (hermetic)
 #
 import asyncio
+import time
 import json
 import os
 import sys
@@ -191,6 +192,56 @@ async def test_the_serializer_turns_the_answer_into_a_frame():
     f = await s.deserialize(json.dumps({"type": "run_control_result", "id": 4,
                                         "claimed": "yes"}))
     assert (f.request_id, f.claimed) == ("4", False), "only a true claims"
+
+
+async def test_the_serializer_reads_the_classifiers_verdict():
+    s = TeaportGatewaySerializer()
+    for raw, control in ((True, True), (False, False), ("yes", None), (None, None)):
+        msg = {"type": "run_control_result", "id": "r1", "claimed": False}
+        if raw is not None:
+            msg["control"] = raw
+        f = await s.deserialize(json.dumps(msg))
+        assert f.control is control, (raw, f.control)
+
+
+async def test_every_question_and_its_verdict_go_on_record():
+    """ControlWords (#540): what the plugin said of each final asked about, for a consult
+    whose start failed. A claim is control words; no answer, or the session ending, is
+    not knowing."""
+    h = _harness(wait_secs=0.05)
+    words = h.claims.verdicts = run_control.ControlWords()
+    t0 = time.monotonic()
+    await _in(h, _final("thanks"))
+    await _in(h, RunControlResultFrame(request_id="r1", claimed=False, control=False))
+    assert await words.control_since(t0, timeout=0.01) is False
+    await _in(h, _final("cancel that"))
+    waiting = asyncio.ensure_future(words.control_since(t0, timeout=1.0))
+    await asyncio.sleep(0.01)
+    assert not waiting.done(), "an open question is waited for"
+    await _in(h, RunControlResultFrame(request_id="r2", claimed=False, control=True))
+    assert await waiting is True
+    assert await words.control_since(time.monotonic(), timeout=0.01) is False, "none since"
+    # Claimed: control, whatever the verdict says.
+    t1 = time.monotonic()
+    await _in(h, _final("never mind"))
+    await _in(h, RunControlResultFrame(request_id="r3", claimed=True))
+    assert await words.control_since(t1, timeout=0.01) is True
+    assert words._asks["r3"][1] is True, "a claim is control words, not an unknown"
+    # No answer in time: not known.
+    t2 = time.monotonic()
+    await _in(h, _final("stop it"))
+    await asyncio.sleep(0.1)
+    assert await words.control_since(t2, timeout=0.01) is True
+    # A plugin that gives no verdict: not known.
+    t3 = time.monotonic()
+    await _in(h, _final("hmm"))
+    await _in(h, RunControlResultFrame(request_id="r5", claimed=False))
+    assert await words.control_since(t3, timeout=0.01) is True
+    # Still open past the wait: not known.
+    t4 = time.monotonic()
+    await _in(h, _final("wait"))
+    assert await words.control_since(t4, timeout=0.01) is True
+    await _in(h, EndFrame())
 
 
 async def test_the_session_places_it_below_the_emitter_with_the_closer():
