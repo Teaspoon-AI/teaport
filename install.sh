@@ -2593,8 +2593,11 @@ install_agent() {
   #   --auth-choice skip   no model key yet: the owner's key, saved at setup, is shared with
   #                        OpenClaw by the brain (TEAPORT_AGENT_SHARES_KEY)
   #   --gateway-bind loopback, --gateway-port   Caddy (phase_frontdoor) is its way in from the LAN
-  #   --secret-input-mode plaintext   gateway.auth.token in openclaw.json, where agent_openclaw
-  #                        reads it for the brain (openclaw_token)
+  #   --secret-input-mode plaintext   gateway.auth.token in openclaw.json, from where
+  #                        agent_openclaw moves it to a file the brain reads too, and puts a
+  #                        reference to that file in its place before the gateway first
+  #                        starts (openclaw_token_refs); ref mode would keep it in OpenClaw's
+  #                        own store, which the brain cannot read
   #   --skip-daemon        agent_openclaw installs the gateway unit itself, once it is wired
   #                        (installing it here would start a gateway it then restarts mid
   #                        startup: see agent_openclaw)
@@ -2694,15 +2697,545 @@ resolve_gateway_token() {
 # before_prompt_build only with it. The teaport plugin uses that hook for one static
 # system-prompt paragraph saying where the teaport docs are (plugin/docs-hint.js); it reads
 # nothing from the conversation.
+#
+# write_talk_patch OUT URL [TOKEN] — TOKEN is the JSON of the provider's token fields; the
+# default is the token as plain text (the NemoClaw sandbox's), and "-" leaves them out, so
+# the token stays as openclaw.json has it. A host OpenClaw's is a file reference
+# (openclaw_token_refs: TALK_TOKEN_FIELDS).
 write_talk_patch() {
+  local token="${3:-}"
+  case "$token" in
+    -) token="" ;;
+    "") token="\"token\": \"$GATEWAY_TOKEN\"" ;;
+  esac
   cat > "$1" <<JSON
 { "talk": { "realtime": {
   "provider": "teaport", "mode": "realtime", "transport": "gateway-relay", "brain": "agent-consult",
-  "providers": { "teaport": { "url": "$2", "token": "$GATEWAY_TOKEN" } } } },
+  "providers": { "teaport": { "url": "$2"${token:+, $token} } } } },
   "plugins": { "entries": {
   "device-pair": { "enabled": true, "config": { "publicUrl": "wss://$FRONTDOOR_HOST" } },
   "teaport-realtime": { "hooks": { "allowConversationAccess": true } } } } }
 JSON
+}
+
+# A host OpenClaw's two tokens as file SecretRefs (#544), never plain text in openclaw.json,
+# which the agent reads with its ordinary file tools: a token it reads goes into the session
+# and to the model provider. Each is a private file in $SECRETS with a reference to it, the
+# form of #538's search key (a secrets.providers entry {source:"file", mode:"singleValue"},
+# the reference {source:"file", provider, id:"value"}), in a field OpenClaw 2026.10.5
+# resolves one in:
+#   * gateway.auth.token, the gateway's own token: $SECRETS/openclaw_token, the file the
+#     brain reads it from for memory recall and tools (openclaw_client._token:
+#     OPENCLAW_GATEWAY_TOKEN, else this file), so the brain and the gateway read one file.
+#     Onboarding has no file reference (its ref mode keeps the token in OpenClaw's own
+#     store, where the brain cannot read it), so it writes the token as plain text and it
+#     is moved here, before the gateway first starts. Neither GATEWAY_TOKEN nor the LLM key.
+#   * talk.realtime.providers.teaport.apiKey, the brain's /talk token (GATEWAY_TOKEN):
+#     $SECRETS/openclaw-talk-token. OpenClaw resolves a reference in a Talk provider's
+#     apiKey (and in no other field of it) before the provider sees its config, so the
+#     plugin reads the token there (plugin/provider.js, brainToken). The plain `token` field
+#     written before is dropped.
+# A file must never be empty: OpenClaw 2026.10.5 will not start a gateway with an empty one
+# (#538), and the gateway's token is its ingress auth, which fails closed. It must be the
+# gateway user's own, with no group or other bits and no link (OpenClaw's readSecureFile).
+# The gateway reads both when it starts.
+GATEWAY_TOKEN_SECRET="teaport-gateway-token"
+TALK_TOKEN_SECRET="teaport-talk-token"
+TALK_TOKEN_NAME="openclaw-talk-token"
+TALK_TOKEN_FIELDS=""   # set by openclaw_token_refs: the talk patch's token fields
+
+# gateway_token_setup — what openclaw.json (on stdin) holds as gateway.auth.token: "plain"
+# and, on the next line, the token; "ours" (this installer's reference); "none" (token auth,
+# no token yet); or "theirs <why>" (anything else, which stays as it is).
+gateway_token_setup() {
+  python3 -I -c '
+import json, sys
+try:
+    cfg = json.load(sys.stdin)
+except ValueError:
+    print("theirs openclaw.json does not parse as JSON")
+    sys.exit(0)
+gw = cfg.get("gateway") if isinstance(cfg, dict) else None
+auth = gw.get("auth") if isinstance(gw, dict) else None
+auth = auth if isinstance(auth, dict) else {}
+mode, tok = auth.get("mode"), auth.get("token")
+if mode not in (None, "token"):
+    print("theirs the gateway signs in with", mode)
+elif isinstance(tok, dict):
+    if tok.get("source") == "file" and tok.get("provider") == sys.argv[1]:
+        print("ours")
+    else:
+        print("theirs its token is a reference the owner set")
+elif isinstance(tok, str) and tok.strip():
+    if "${" in tok or "\n" in tok.strip():
+        print("theirs its token is read from the environment")
+    else:
+        print("plain")
+        print(tok.strip())
+elif tok in (None, ""):
+    print("none")
+else:
+    print("theirs its token is not text")
+' "$GATEWAY_TOKEN_SECRET"
+}
+
+# talk_ref_is_ours — whether openclaw.json (on stdin) has this installer's reference as the
+# teaport Talk provider's apiKey.
+talk_ref_is_ours() {
+  python3 -I -c '
+import json, sys
+try:
+    c = json.load(sys.stdin)
+    k = c["talk"]["realtime"]["providers"]["teaport"]["apiKey"]
+except (ValueError, KeyError, TypeError):
+    sys.exit(1)
+sys.exit(0 if isinstance(k, dict) and k.get("provider") == sys.argv[1] else 1)
+' "$TALK_TOKEN_SECRET"
+}
+
+# put_openclaw_secret PATH VALUE — VALUE (never empty) into PATH, one line, private to the
+# gateway's user (umask 077, a temporary file moved over it). 1: not written; 2: written,
+# but the file is not the run user's (so taken away again).
+put_openclaw_secret() {
+  [ -n "$2" ] || return 1
+  if ! ( umask 077; mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" > "$1.tmp" && mv -fT "$1.tmp" "$1" ); then
+    rm -f "$1.tmp"
+    return 1
+  fi
+  if [ "$(stat -c %U "$1")" != "$RUN_USER" ]; then
+    rm -f "$1"
+    return 2
+  fi
+}
+
+# openclaw_token_copies — OpenClaw's own copies of openclaw.json beside it (its .bak ring of
+# five, the .pre-update, .clobbered.* and .rejected.* ones) given the references
+# openclaw.json now holds in place of a plain token: each config write keeps the one before
+# it, so after a move the plain tokens stay in the copies, which the agent can read as
+# well, until five more writes push them out. Run after the talk patch, the last write that
+# keeps one. A copy stays a working restore point: it gets the references' providers too.
+# A .last-good holding a plain token is deleted instead (see below). Prints how many
+# copies changed.
+openclaw_token_copies() {
+  # Not as root for another user: it moved nothing, and a copy it rewrote would be root's.
+  if [ "$(id -un)" != "$RUN_USER" ]; then echo 0; return 0; fi
+  python3 -I - "$1" "$GATEWAY_TOKEN_SECRET" "$TALK_TOKEN_SECRET" <<'PY'
+import glob, json, os, re, sys
+path, gw_alias, talk_alias = sys.argv[1:4]
+def get(d, *keys):
+    for k in keys:
+        d = d.get(k) if isinstance(d, dict) else None
+    return d
+def ours(ref, alias):
+    return ref if isinstance(ref, dict) and ref.get("provider") == alias else None
+try:
+    with open(path) as f:
+        cur = json.load(f)
+except (OSError, ValueError):
+    print(0)
+    sys.exit(0)
+gwref = ours(get(cur, "gateway", "auth", "token"), gw_alias)
+talkref = ours(get(cur, "talk", "realtime", "providers", "teaport", "apiKey"), talk_alias)
+providers = get(cur, "secrets", "providers") or {}
+n = 0
+# The copies OpenClaw keeps of it, by name. Never .last-good: OpenClaw checks it against a
+# hash it recorded, and a changed one turns its last-known-good recovery off.
+COPY = re.compile(r"(bak(\.[0-9]+)?|pre-update|clobbered\..+|rejected\..+)")
+for copy in sorted(glob.glob(glob.escape(path) + ".*")):
+    if not COPY.fullmatch(copy[len(path) + 1:]):
+        continue
+    if os.path.islink(copy) or not os.path.isfile(copy):
+        continue
+    try:
+        with open(copy) as f:
+            c = json.load(f)
+    except (OSError, ValueError):
+        continue
+    if not isinstance(c, dict):
+        continue
+    changed = []
+    auth = get(c, "gateway", "auth")
+    if gwref and isinstance(auth, dict) and isinstance(auth.get("token"), str):
+        auth["token"] = gwref
+        changed.append(gw_alias)
+    prov = get(c, "talk", "realtime", "providers", "teaport")
+    if talkref and isinstance(prov, dict) and isinstance(prov.get("token"), str):
+        del prov["token"]
+        prov["apiKey"] = talkref
+        changed.append(talk_alias)
+    if not changed:
+        continue
+    for alias in changed:
+        if alias in providers:
+            c.setdefault("secrets", {}).setdefault("providers", {})[alias] = providers[alias]
+    tmp = copy + ".teaport-tmp"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump(c, f, indent=2)
+    os.replace(tmp, copy)
+    n += 1
+# .last-good with a plain token where openclaw.json now has its reference: deleted. Changed,
+# it would fail OpenClaw's recorded hash; kept, it holds the token. OpenClaw writes a fresh
+# one at the gateway's next healthy start (and healthy hot reload). One that holds the
+# references stays.
+good = path + ".last-good"
+try:
+    with open(good) as f:
+        c = json.load(f)
+except (OSError, ValueError):
+    c = None
+if isinstance(c, dict) and not os.path.islink(good) and (
+        (gwref and isinstance(get(c, "gateway", "auth", "token"), str))
+        or (talkref and isinstance(get(c, "talk", "realtime", "providers", "teaport", "token"), str))):
+    os.unlink(good)
+    n += 1
+print(n)
+PY
+}
+
+# gateway_unit_token check|strip HOME STATE_DIR UNIT [DROPIN...] — OPENCLAW_GATEWAY_TOKEN in
+# the gateway's systemd service (the shared block's rules, below). OpenClaw 2026.10.5's
+# `gateway install` writes the token into the service's environment while gateway.auth.token
+# is plain text (gateway-install-token: none for a reference), and the agent can read the
+# unit there. The token's reference wins over that variable (OpenClaw's own precedence,
+# checked on 2026.10.5), so once it is ours the variable only leaks the token. `strip`
+# takes it out of every assignment, keeping the rest of its line; `check` changes nothing.
+# Prints "unit PATH" or "env PATH" for each file that holds it (changed, with strip) and
+# "skipped PATH (why)" for one it could not check. The brain's factory reset runs the same
+# block (a test holds the two equal).
+gateway_unit_token() {
+  python3 -I - "$@" <<'PY'
+import os, re, shlex, sys
+# --- gateway unit token: shared by install.sh and the brain's factory reset ---
+# OPENCLAW_GATEWAY_TOKEN out of the gateway's systemd service: its unit, the unit's drop-ins
+# (<unit>.d/*.conf and any the caller names), the unit's backups beside it (<unit>.bak*),
+# the environment files they name, and OpenClaw's own <state dir>/gateway.systemd.env.
+# Only regular files under the home, never a link. Each file on its own: one that cannot be
+# read or written is reported and the rest go on. Nothing is rewritten that systemd might
+# read differently: only a one-line Environment= assignment with no backslash anywhere in
+# it (systemd's continuations, comments in them and escapes, also in single quotes, are not
+# shlex's), or a one-line KEY= in an environment file. Any other line that names the key,
+# a continued one, a comment or another directive included, is left exactly as it is and
+# reported, so a check never calls a file clean that may still load the token: also the
+# key spelled with an escape, a continued EnvironmentFile= (whose path is not guessed), a
+# file that is there but not a regular one under the home and may hold the key or cannot
+# be read, an environment file whose quotes
+# do not close on each line, and a file with a carriage return alone. Lines without the key
+# are never touched. Results: (kind, path, why), kind "unit" or "env" for a
+# file whose assignments were (with "strip") or would be taken out, "skipped" for one that
+# could not be checked or holds the key where it is not changed.
+_glob = __import__("glob")
+KEY = "OPENCLAW_GATEWAY_TOKEN"
+LEFT = "OPENCLAW_GATEWAY_TOKEN on a line left as it is (take it out by hand)"
+def _escaped_key(text):
+    # A backslash that might spell the key some other way: as an escape reads it, as a
+    # continuation joins it, or as a shell-like quote drops it. Any of them: reported.
+    if "\\" not in text:
+        return False
+    joined = re.sub(r"\\\r?\n", "", text)
+    if KEY in joined or KEY in re.sub(r"\\(.)", r"\1", joined) or KEY in text.replace("\\", ""):
+        return True
+    try:
+        return KEY in joined.encode("utf-8", "surrogateescape").decode("unicode_escape")
+    except (UnicodeError, ValueError):
+        return True
+def _quotes_close(line):
+    bare = re.sub(r"\\.", "", line)
+    return bare.count('"') % 2 == 0 and bare.count("'") % 2 == 0
+def _quote(a):
+    return a if re.fullmatch(r"[^\s\"'\\]+", a) else '"' + a.replace('"', '\\"') + '"'
+def _groups(text):
+    # Physical lines grouped as continued lines; a line goes on when it ends (before a
+    # carriage return) in an odd run of backslashes. Wider than systemd on purpose: a
+    # group of several lines is never rewritten, only reported.
+    groups, cur = [], []
+    for raw in text.split("\n"):
+        cur.append(raw)
+        body = raw.rstrip("\r")
+        if (len(body) - len(body.rstrip("\\"))) % 2 == 1:
+            continue
+        groups.append(cur)
+        cur = []
+    if cur:
+        groups.append(cur)
+    return groups
+def _doubtful(groups, i):
+    # After a line that ends in a backslash and then blanks, which some readers take as a
+    # continuation and systemd does not: not rewritten either.
+    if i == 0:
+        return False
+    body = groups[i - 1][-1].rstrip()
+    return (len(body) - len(body.rstrip("\\"))) % 2 == 1
+def _strip_unit(text):
+    out, changed, files, odd = [], False, [], []
+    groups = _groups(text)
+    for i, group in enumerate(groups):
+        if len(group) == 1:
+            k, eq, v = group[0].strip().partition("=")
+            k = k.strip()
+            if eq and k == "EnvironmentFile":
+                files.append(v.strip())
+        elif any(g.strip().startswith("EnvironmentFile") for g in group):
+            odd.append("a continued EnvironmentFile= line, not followed (check its file by hand)")
+        if not any(KEY in g for g in group):
+            if _escaped_key("\n".join(group)):
+                odd.append(LEFT)
+            out.extend(group)
+            continue
+        line = group[0]
+        k, eq, v = line.strip().partition("=")
+        parts = None
+        if (len(group) == 1 and eq and k.strip() == "Environment" and "\\" not in line
+                and not _doubtful(groups, i)):
+            try:
+                parts = shlex.split(v)
+            except ValueError:
+                parts = None
+        if parts is None:
+            odd.append(LEFT)
+            out.extend(group)
+            continue
+        kept = [a for a in parts if a.split("=", 1)[0] != KEY]
+        if len(kept) == len(parts):   # the key only in another name or in a value
+            if any(KEY + "=" in a.split("=", 1)[1] for a in parts if "=" in a):
+                odd.append(LEFT)   # a value that carries KEY=...: maybe the token itself
+            out.append(line)
+            continue
+        changed = True
+        if kept:   # never an empty Environment=, which resets the ones before it
+            lead = line[:len(line) - len(line.lstrip())]
+            cr = "\r" if line.endswith("\r") else ""
+            out.append(lead + "Environment=" + " ".join(_quote(a) for a in kept) + cr)
+    return "\n".join(out), changed, files, odd
+def _strip_env(text):
+    out, changed, odd = [], False, []
+    groups = _groups(text)
+    for i, group in enumerate(groups):
+        if not any(KEY in g for g in group):
+            if _escaped_key("\n".join(group)):
+                odd.append(LEFT)
+            out.extend(group)
+            continue
+        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", group[0])
+        if len(group) == 1 and m and m.group(1) == KEY and "\\" not in group[0] and not _doubtful(groups, i):
+            changed = True
+            continue
+        if not (len(group) == 1 and m and m.group(1) != KEY and "\\" not in group[0]
+                and KEY + "=" not in group[0][m.end():]):   # another name, or a value
+            odd.append(LEFT)
+        out.extend(group)
+    return "\n".join(out), changed, [], odd
+def _ours(path, home):
+    return (os.path.isfile(path) and not os.path.islink(path)
+            and os.path.realpath(path).startswith(os.path.realpath(home) + os.sep))
+def _put_keep(path, text):
+    st = os.stat(path)
+    tmp = path + ".teaport-tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, st.st_mode & 0o7777)   # the file's own mode, whatever the umask
+    with open(fd, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+        f.write(text)
+    os.replace(tmp, path)
+def gateway_unit_token(mode, home, unit, dropins, state_dir):
+    results = []
+    units = [unit, *sorted(_glob.glob(_glob.escape(unit) + ".d/*.conf")), *dropins,
+             *sorted(_glob.glob(_glob.escape(unit) + ".bak*"))] if unit else list(dropins)
+    envs = [os.path.join(state_dir, "gateway.systemd.env")]
+    def one(kind, path, fn):
+        try:
+            with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+                text = f.read()
+            if re.search(r"\r(?!\n)", text):
+                results.append(("skipped", path, "a carriage return without a line feed, left as it is"))
+                return []
+            if (kind == "env" and (KEY in text or _escaped_key(text))
+                    and not all(_quotes_close(ln) for ln in text.split("\n"))):
+                results.append(("skipped", path, "a quoted value across lines, left as it is"))
+                return []
+            new, changed, files, odd = fn(text)
+            for why in dict.fromkeys(odd):
+                results.append(("skipped", path, why))
+            if changed:
+                if mode == "strip":
+                    _put_keep(path, new)
+                results.append((kind, path, ""))
+            return files
+        except (OSError, UnicodeError) as e:
+            results.append(("skipped", path, type(e).__name__))
+            return []
+    def other(path):
+        # There, but not ours to change: said when it may hold the key (a system-wide
+        # drop-in that names no token, say, is no news), or cannot be read.
+        if not os.path.lexists(path):
+            return
+        try:
+            with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+                text = f.read()
+        except (OSError, UnicodeError):
+            text = None
+        if text is None or KEY in text or _escaped_key(text):
+            results.append(("skipped", path, "not a regular file under the home"))
+    for u in dict.fromkeys(p for p in units if p):
+        if _ours(u, home):
+            envs += one("unit", u, _strip_unit)
+        else:
+            other(u)
+    for e in dict.fromkeys(envs):
+        e = e.lstrip("-").replace("%h", home)
+        if "%" in e or any(c in e for c in "*?["):
+            results.append(("skipped", e, "a pattern"))
+        elif _ours(e, home):
+            one("env", e, _strip_env)
+        else:
+            other(e)
+    return results
+# --- end gateway unit token ---
+mode, home, state_dir, unit = sys.argv[1:5]
+for kind, path, why in gateway_unit_token(mode, home, unit, sys.argv[5:], state_dir):
+    print(kind, path + (" (" + why + ")" if why else ""))
+PY
+}
+
+# gateway_unit_files — the gateway unit's file, then its drop-ins, as its user manager has
+# them (the unit's usual place when the manager has none loaded).
+gateway_unit_files() {
+  local unit drop d
+  unit="$(systemctl --user show -p FragmentPath --value openclaw-gateway.service 2>/dev/null || true)"
+  [ -n "$unit" ] || unit="$RUN_HOME/.config/systemd/user/openclaw-gateway.service"
+  drop="$(systemctl --user show -p DropInPaths --value openclaw-gateway.service 2>/dev/null || true)"
+  printf '%s\n' "$unit"
+  for d in $drop; do printf '%s\n' "$d"; done
+}
+
+# openclaw_unit_token — once gateway.auth.token is this installer's reference, the plain
+# token out of the gateway's systemd unit (gateway_unit_token). As the run user only, with
+# the gateway stopped (agent_openclaw), and reloaded so OpenClaw, which reads the loaded unit
+# back when it rewrites it, does not put the old one back.
+openclaw_unit_token() {
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '  [dry-run] remove OPENCLAW_GATEWAY_TOKEN from the gateway'"'"'s systemd unit and its environment files, where the token is a reference\n'
+    return 0
+  fi
+  [ "$(id -un)" = "$RUN_USER" ] || return 0
+  [ "$(gateway_token_setup < "$RUN_HOME/.openclaw/openclaw.json" 2>/dev/null || true)" = ours ] || return 0
+  local files out changed skipped
+  mapfile -t files < <(gateway_unit_files)
+  out="$(gateway_unit_token strip "$RUN_HOME" "${OPENCLAW_STATE_DIR:-$RUN_HOME/.openclaw}" "${files[@]}" 2>/dev/null)" \
+    || warn "could not check all of the gateway's systemd service for a plain token"
+  changed="$(printf '%s\n' "$out" | grep -E '^(unit|env) ' || true)"
+  skipped="$(printf '%s\n' "$out" | grep -E '^skipped ' | sed 's/^skipped //' || true)"
+  if [ -n "$changed" ]; then
+    log "  OPENCLAW_GATEWAY_TOKEN out of the gateway's service: ${changed//$'\n'/, } (the token's reference wins over it)"
+  fi
+  # Reloaded whenever a unit file changed, whatever else failed: OpenClaw reads the loaded
+  # unit back when it rewrites it, and would put the old token back.
+  case "$changed" in
+    *unit\ *) systemctl --user daemon-reload || warn "systemctl --user daemon-reload failed: the gateway's unit may still carry the old token" ;;
+  esac
+  [ -z "$skipped" ] || warn "could not check for OPENCLAW_GATEWAY_TOKEN in: ${skipped//$'\n'/, } (take it out by hand if it is there)"
+}
+
+# openclaw_token_refs PLUGIN — the two tokens into their files and openclaw.json's gateway
+# token a reference to its file, a plain token there moved out; sets TALK_TOKEN_FIELDS for
+# the talk patch. PLUGIN is where this run's teaport plugin comes from: "local" (packed from
+# this checkout, plugin_tgz, which reads apiKey) or "npm" (PLUGIN_NPM_SPEC, whose published
+# release may read only `token`: the Talk token then stays plain text). Run by agent_openclaw
+# while the gateway is stopped. A gateway token that is not plain text or ours (another
+# reference, ${VAR}, password auth) stays the owner's; the brain's file then keeps what it has.
+openclaw_token_refs() {
+  local cfg="$RUN_HOME/.openclaw/openclaw.json" gwfile="$SECRETS/openclaw_token" talkfile="$SECRETS/$TALK_TOKEN_NAME"
+  local talkref=1
+  TALK_TOKEN_FIELDS="\"token\": null, \"apiKey\": {\"source\": \"file\", \"provider\": \"$TALK_TOKEN_SECRET\", \"id\": \"value\"}"
+  if [ "${1:-}" != local ]; then
+    talkref=""
+    TALK_TOKEN_FIELDS=""
+    # A reference from an earlier run with this checkout's plugin goes, or the plugin would
+    # read it before the plain token.
+    if [ "$DRY_RUN" != 1 ] && talk_ref_is_ours < "$cfg" 2>/dev/null; then
+      TALK_TOKEN_FIELDS="\"token\": \"$GATEWAY_TOKEN\", \"apiKey\": null"
+    fi
+    warn "the Talk token stays plain text in openclaw.json: this run installs the teaport plugin from npm ($PLUGIN_NPM_SPEC), and one that reads it from a file reference (0.1.1 or later) may not be published yet"
+  fi
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '  [dry-run] write %s (the gateway token, from openclaw.json or its file)%s, mode 600\n' "$gwfile" "${talkref:+ and $talkfile (the Talk token)}"
+    printf '  [dry-run] openclaw config patch: gateway.auth.token%s = file references (secrets.providers %s%s); the same in OpenClaw'"'"'s copies of openclaw.json (.bak and the like)\n' "${talkref:+ and talk.realtime.providers.teaport.apiKey}" "$GATEWAY_TOKEN_SECRET" "${talkref:+, $TALK_TOKEN_SECRET}"
+    return 0
+  fi
+  local setup kind why gwtok=""
+  setup="$(gateway_token_setup < "$cfg" 2>/dev/null)" || setup="theirs openclaw.json could not be read"
+  kind="${setup%%$'\n'*}"; why="${kind#theirs }"; kind="${kind%% *}"
+  case "$kind" in
+    plain) gwtok="${setup#*$'\n'}" ;;
+    ours) gwtok="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$gwfile" 2>/dev/null | head -n 1 || true)" ;;
+  esac
+  # A run for another user (root with TEAPORT_USER) changes no token: its files would be
+  # root's, which OpenClaw refuses (and a gateway token it refuses stops the gateway), and
+  # its `openclaw config patch` runs with root's HOME, so it would not reach the run user's
+  # openclaw.json at all. The talk patch leaves the token fields out ("-").
+  if [ "$(id -un)" != "$RUN_USER" ]; then
+    TALK_TOKEN_FIELDS="-"
+    warn "OpenClaw's tokens are left as they are: their files would not be $RUN_USER's, and OpenClaw reads only the gateway user's own; run the installer as $RUN_USER to move them out of openclaw.json"
+    return 0
+  fi
+  if [ "$kind" = none ] || { [ "$kind" = ours ] && [ -z "$gwtok" ]; }; then
+    [ "$kind" = none ] || warn "the gateway's token file $gwfile is missing or empty: it gets a new token (paired phones and open dashboards sign in again)"
+    gwtok="$( (head -c24 /dev/urandom 2>/dev/null || echo "teaport-$$-$RANDOM") | od -An -tx1 | tr -d ' \n')"
+    kind=new
+    # brain.env's OPENCLAW_GATEWAY_TOKEN wins over the file for the brain
+    # (openclaw_client._token): it would keep the old token.
+    if [ -n "$(env_value "$(read_env_file "$ETC/brain.env" --lenient)" OPENCLAW_GATEWAY_TOKEN)" ]; then
+      warn "brain.env sets OPENCLAW_GATEWAY_TOKEN, which the brain takes over $gwfile: it keeps the old token, and memory recall and OpenClaw tools fail until it goes (remove OPENCLAW_GATEWAY_TOKEN from $ETC/brain.env and restart the brain)"
+    fi
+  fi
+  mkdir -p "$SECRETS"; chmod 700 "$SECRETS"
+  local refs="" rc=0
+  if [ -z "$talkref" ]; then
+    :   # the npm plugin's: plain text, said above
+  elif ! put_openclaw_secret "$talkfile" "$GATEWAY_TOKEN"; then
+    TALK_TOKEN_FIELDS=""
+    # A reference from an earlier run would be read before the plain token, and its file
+    # is the one that could not be written.
+    if talk_ref_is_ours < "$cfg" 2>/dev/null; then
+      TALK_TOKEN_FIELDS="\"token\": \"$GATEWAY_TOKEN\", \"apiKey\": null"
+    fi
+    warn "could not write $talkfile: the Talk token stays plain text in openclaw.json"
+  else
+    refs="\"$TALK_TOKEN_SECRET\": {\"source\": \"file\", \"path\": \"$talkfile\", \"mode\": \"singleValue\"}"
+  fi
+  local gwref=""
+  if [ "$kind" = theirs ]; then
+    log "OpenClaw's gateway token stays as it is ($why)"
+    [ -s "$gwfile" ] || warn "no gateway token for the brain in $gwfile — memory recall and OpenClaw tools will be skipped"
+  else
+    put_openclaw_secret "$gwfile" "$gwtok" || rc=$?
+    if [ "$rc" != 0 ]; then
+      if [ "$kind" = plain ]; then
+        warn "could not write $gwfile: OpenClaw's gateway token stays plain text in openclaw.json, and the brain has none (memory recall and OpenClaw tools will be skipped)"
+      else
+        # Ours with no file, or none at all: a reference to a file that is not there would
+        # keep the gateway from starting.
+        warn "could not write $gwfile: the gateway has no token it can read, and will not start (re-run the installer as $RUN_USER)"
+      fi
+    else
+      refs="${refs:+$refs, }\"$GATEWAY_TOKEN_SECRET\": {\"source\": \"file\", \"path\": \"$gwfile\", \"mode\": \"singleValue\"}"
+      gwref=", \"gateway\": { \"auth\": { \"token\": {\"source\": \"file\", \"provider\": \"$GATEWAY_TOKEN_SECRET\", \"id\": \"value\"} } }"
+    fi
+  fi
+  [ -n "$refs" ] || return 0
+  local patch; patch="$(mktemp)"
+  printf '{ "secrets": { "providers": { %s } }%s }\n' "$refs" "$gwref" > "$patch"
+  if "$OPENCLAW" config patch --file "$patch" >/dev/null; then
+    [ -z "$gwref" ] || case "$kind" in
+      plain) log "OpenClaw's gateway token -> $gwfile, a file reference in openclaw.json (the brain reads it too)" ;;
+      new) log "OpenClaw's gateway token: a new one in $gwfile, a file reference in openclaw.json (the brain reads it too)" ;;
+      ours) log "OpenClaw's gateway token: $gwfile (memory recall + tools)" ;;
+    esac
+  else
+    TALK_TOKEN_FIELDS=""
+    warn "openclaw config patch failed: OpenClaw's tokens stay as they were in openclaw.json"
+    # The brain's file holds the token the gateway now has (plain, its file's own, or none).
+    [ "$kind" = new ] && rm -f "$gwfile"
+  fi
+  rm -f "$patch"
 }
 
 # The user docs the brain package ships (packaging/nfpm.yaml), for the host OpenClaw's agent:
@@ -3135,14 +3668,13 @@ openclaw_web_search() {
   fi
   # The search key: the brain's, in a file of its own, private to the gateway's user, which
   # OpenClaw requires of a key file (readSecureFile: owner, no group or other bits, no link).
-  if ! ( umask 077; printf '%s\n' "$key" > "$searchkey.tmp" && mv -f "$searchkey.tmp" "$searchkey" ); then
-    rm -f "$searchkey.tmp"
-    warn "could not write $searchkey: web search is not set up"
-    return 0
-  fi
-  if [ "$(stat -c %U "$searchkey")" != "$RUN_USER" ]; then
-    rm -f "$searchkey"
+  local rc=0
+  put_openclaw_secret "$searchkey" "$key" || rc=$?
+  if [ "$rc" = 2 ]; then
     warn "OpenClaw web search is not set up: its key file would not be $RUN_USER's, and OpenClaw reads only the gateway user's own (run the installer as $RUN_USER)"
+    return 0
+  elif [ "$rc" != 0 ]; then
+    warn "could not write $searchkey: web search is not set up"
     return 0
   fi
   local version have="" caps log
@@ -3332,16 +3864,26 @@ agent_openclaw() {
   fi
   run "$OPENCLAW" plugins enable teaport-realtime ${caps:+"$caps"}
 
+  # The gateway's token and the Talk token: files, with references to them (#544). The
+  # Talk token's only with this checkout's plugin, which reads it there.
+  openclaw_token_refs "$([ -n "$tgz" ] && echo local || echo npm)"
   if [ "$DRY_RUN" = 1 ]; then
-    printf '  [dry-run] openclaw config patch: talk.realtime provider=teaport brain=agent-consult url=%s (+token)\n' "$brain_ws"
+    printf '  [dry-run] openclaw config patch: talk.realtime provider=teaport brain=agent-consult url=%s (+token, a file reference)\n' "$brain_ws"
     printf '  [dry-run] openclaw config patch: plugins.device-pair enabled=true publicUrl=wss://%s (phone pairing)\n' "$FRONTDOOR_HOST"
     printf '  [dry-run] openclaw config patch: plugins.teaport-realtime hooks.allowConversationAccess=true (docs hint)\n'
     printf '  [dry-run] openclaw config patch: gateway.port=%s trustedProxies=[127.0.0.1, ::1] (Caddy front door)\n' "$GATEWAY_PORT"
     printf '  [dry-run] openclaw config patch: gateway.http.endpoints.chatCompletions.enabled=true (warm-lane consult; ships off)\n'
   else
     local patch; patch="$(mktemp)"
-    write_talk_patch "$patch" "$brain_ws"
+    write_talk_patch "$patch" "$brain_ws" "$TALK_TOKEN_FIELDS"
     "$OPENCLAW" config patch --file "$patch"
+    local copies; copies="$(openclaw_token_copies "$RUN_HOME/.openclaw/openclaw.json" 2>/dev/null)" || copies=""
+    case "$copies" in
+      ""|0) ;;
+      *) log "  OpenClaw's copies of openclaw.json: $copies had a token in plain text, now its reference" ;;
+    esac
+    # And from the gateway's unit, while the gateway is stopped, before its one start.
+    openclaw_unit_token
     # phase_frontdoor puts Caddy in front of the gateway on the same host. Caddy injects
     # X-Forwarded-* headers, and the gateway refuses to treat a forwarded connection as local
     # unless the proxy is trusted — logging "Proxy headers detected from untrusted address" on
@@ -3430,26 +3972,6 @@ JSON
     "$OPENCLAW" gateway install
     # Not restarted for it: see above. The limit takes effect at its next start.
     cap_openclaw_heap && log "  ... from the gateway's next start (a reboot or the next install)" || true
-  fi
-
-  # The brain calls back into OpenClaw for memory recall and tools, authenticating with the
-  # gateway's *own* bearer token — openclaw_client._token() reads OPENCLAW_GATEWAY_TOKEN, else
-  # ~/.config/teaport/openclaw_token. Nothing wrote that file, so every install logged
-  # "no gateway token; skipping tool 'memory_search'" and lost memory recall silently, with a
-  # working voice loop hiding the failure. Read it after the gateway step above, which is what
-  # mints the token when it is absent. Note this is neither GATEWAY_TOKEN (brain /talk) nor the
-  # LLM key — three distinct secrets.
-  if [ "$DRY_RUN" = 1 ]; then
-    printf '  [dry-run] write %s/openclaw_token from openclaw.json gateway.auth.token (mode 600)\n' "$SECRETS"
-  else
-    local octok; octok="$(timeout 10 python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1])).get("gateway",{}).get("auth",{}).get("token",""))' "$RUN_HOME/.openclaw/openclaw.json" 2>/dev/null || true)"
-    if [ -n "$octok" ]; then
-      mkdir -p "$SECRETS"; chmod 700 "$SECRETS"
-      printf '%s' "$octok" > "$SECRETS/openclaw_token"; chmod 600 "$SECRETS/openclaw_token"
-      log "openclaw gateway token -> $SECRETS/openclaw_token (memory recall + tools)"
-    else
-      warn "no gateway.auth.token in openclaw.json — memory recall and OpenClaw tools will be skipped"
-    fi
   fi
 
   log "host OpenClaw wired — verify with: openclaw gateway status"
@@ -5052,6 +5574,94 @@ phase_verify() {
     warn "engine is running WITHOUT the AI watermark (its speech goes out unmarked): $wm_log"; ok=0
   fi
   [ "$ok" = 1 ] && log "engine + brain$([ "$AGENT_MODE" = openclaw ] && echo ' + gateway') are up" || warn "something is not up — 'teaport doctor' / journalctl -u teaport-brain"
+  [ "$AGENT_MODE" != openclaw ] || openclaw_secrets_audit
+}
+
+# openclaw_secrets_audit — OpenClaw's own check that no credential it knows of is plain text
+# in its config or stores, and that every reference resolves (#544). A warning, never a
+# stop: what it finds is said with where it is, never its value. Two findings are known and
+# only said, both the brain's OpenRouter key: in OpenClaw's auth store (an api-key profile),
+# which is how OpenClaw keeps it when the brain shares it (agent_key, #281, `openclaw
+# models auth paste-api-key`), with no reference for it there; and memory search's
+# memory.search.remote.apiKey in openclaw.json (openclaw_memory_embeddings).
+OPENCLAW_AUDIT_SECS=120
+openclaw_secrets_audit() {
+  local out rc=0 verdict
+  # As root for another user, OpenClaw would audit root's own config, not the run user's.
+  if [ "$(id -un)" != "$RUN_USER" ]; then
+    warn "OpenClaw's secrets audit was not run: as $(id -un) it checks that user's OpenClaw, not $RUN_USER's (run openclaw secrets audit as $RUN_USER)"
+    return 0
+  fi
+  # OpenClaw's audit reads openclaw.json, its stores and ~/.openclaw/.env, never the
+  # gateway's systemd unit: a token left there (gateway_unit_token) is said here.
+  # Only where the token is the installer's reference: with the owner's own ${VAR}, the
+  # variable is where the gateway's token comes from.
+  if [ "$(gateway_token_setup < "$RUN_HOME/.openclaw/openclaw.json" 2>/dev/null || true)" = ours ]; then
+    local unitfiles out held skipped
+    mapfile -t unitfiles < <(gateway_unit_files)
+    out="$(gateway_unit_token check "$RUN_HOME" "${OPENCLAW_STATE_DIR:-$RUN_HOME/.openclaw}" "${unitfiles[@]}" 2>/dev/null)" \
+      || out="skipped the gateway's systemd service (the check failed)"
+    held="$(printf '%s\n' "$out" | grep -E '^(unit|env) ' | sed -E 's/^(unit|env) //' || true)"
+    skipped="$(printf '%s\n' "$out" | grep -E '^skipped ' | sed 's/^skipped //' || true)"
+    if [ -n "$held" ]; then
+      warn "the gateway's service holds OPENCLAW_GATEWAY_TOKEN in plain text, which the agent can read and OpenClaw's audit does not check: ${held//$'\n'/, } (run the installer again as $RUN_USER, which takes it out where the token is a reference)"
+    fi
+    [ -z "$skipped" ] || warn "could not check the gateway's service for OPENCLAW_GATEWAY_TOKEN: ${skipped//$'\n'/, }"
+  fi
+  out="$(mktemp)"
+  timeout --kill-after=10 "$OPENCLAW_AUDIT_SECS" "$OPENCLAW" secrets audit --check --json </dev/null >"$out" 2>/dev/null || rc=$?
+  if [ "$rc" = 0 ]; then
+    log "OpenClaw secrets audit: clean"
+  elif [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+    warn "OpenClaw's secrets audit did not finish in ${OPENCLAW_AUDIT_SECS} s: run it by hand (openclaw secrets audit)"
+  else
+    verdict="$(python3 -I -c '
+import json, os, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    found = d["findings"]
+except (OSError, ValueError, KeyError, TypeError):
+    print("unreadable")
+    sys.exit(0)
+store = memory = 0
+for f in found if isinstance(found, list) else []:
+    if not isinstance(f, dict):
+        continue
+    path = str(f.get("jsonPath", ""))
+    plain = f.get("code") == "PLAINTEXT_FOUND"
+    if (plain and f.get("provider") == "openrouter"
+            and path.startswith("profiles.openrouter:") and path.endswith(".key")):
+        store += 1
+    elif (plain and path == "memory.search.remote.apiKey"
+            and os.path.basename(str(f.get("file", ""))) == "openclaw.json"):
+        memory += 1
+    else:
+        print("-", f.get("code", "?"), "%s:%s" % (f.get("file", "?"), path), f.get("message", ""))
+print("store", store)
+print("memory", memory)
+' "$out" 2>/dev/null)" || verdict="unreadable"
+    local others; others="$(printf '%s\n' "$verdict" | grep '^- ' || true)"
+    if [ "$verdict" = unreadable ]; then
+      warn "OpenClaw's secrets audit failed and its answer could not be read (openclaw secrets audit)"
+    else
+      local known=""
+      case "$verdict" in
+        *"store 0"*) ;;
+        *) known=1; log "OpenClaw secrets audit: the OpenRouter key in OpenClaw's own auth store is plain text there, which the agent can read: OpenClaw keeps a key shared with it that way (TEAPORT_AGENT_SHARES_KEY)" ;;
+      esac
+      case "$verdict" in
+        *"memory 0"*) ;;
+        *) known=1; log "OpenClaw secrets audit: memory search's OpenRouter key (memory.search.remote.apiKey, the brain's key) is plain text in openclaw.json, which the agent can read" ;;
+      esac
+      if [ -n "$others" ]; then
+        printf '%s\n' "$others" | sed -e 's/^/    /' >&2
+        warn "OpenClaw's secrets audit found the above (openclaw secrets audit): a credential the agent can read in plain text, or a reference that does not resolve"
+      elif [ -z "$known" ]; then
+        warn "OpenClaw's secrets audit failed with no finding (openclaw secrets audit)"
+      fi
+    fi
+  fi
+  rm -f "$out"
 }
 
 usage_footer() {
@@ -5087,7 +5697,14 @@ usage_footer() {
         # The sandbox owns the OpenClaw CLI; there is no `openclaw` on the host to run.
         printf '           you will need the gateway auth token — see: %s %s exec -- openclaw dashboard --no-open\n' "$NEMOCLAW" "$SANDBOX"
       else
-        printf '           you will need the gateway auth token — see: openclaw dashboard --no-open\n'
+        # openclaw dashboard prints no token for a gateway whose token is a reference.
+        # Only where the gateway reads it from that file: an owner's own token is not there.
+        if [ "$(gateway_token_setup < "$RUN_HOME/.openclaw/openclaw.json" 2>/dev/null || true)" = ours ]; then
+          printf '           you will need the gateway auth token: open %s/#token=<token>, the token in %s\n' "$url" "$SECRETS/openclaw_token"
+          printf '           (missing or empty, the gateway does not start: run the installer again as %s)\n' "$RUN_USER"
+        else
+          printf '           you will need the gateway auth token: open %s/#token=<token>, with the token the gateway signs in with\n' "$url"
+        fi
       fi
     fi
     # Phones need saying out loud. The mobile app cannot click through 'tls internal' the way

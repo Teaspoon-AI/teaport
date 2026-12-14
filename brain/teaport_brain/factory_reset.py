@@ -36,8 +36,10 @@
 #     are the baseline's again, and the Settings backups of them (*.bak-*) go;
 #   * new tokens: GATEWAY_TOKEN, which also ends every Settings session (they are keyed
 #     on it, settings_access.py), and OpenClaw's own gateway.auth.token, written
-#     everywhere the installer writes them (brain.env, bridge.env, openclaw.json,
-#     ~/.config/teaport/openclaw_token);
+#     everywhere the installer writes them (brain.env, bridge.env, OpenClaw's token file
+#     ~/.config/teaport/openclaw_token, which openclaw.json refers to, and the Talk token
+#     in the shape openclaw.json has it: openclaw-talk-token where it refers to that file,
+#     else a plain token);
 #   * the license (#465): the owner's acceptance, a queued one and the link state go, and
 #     the license step's pending marker is written again. The box's engine key and its
 #     link secret stay (the server moves the link to the next owner's acceptance). A
@@ -185,11 +187,16 @@ def set_env_value(text: str, key: str, value: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-# Run as the run user: OpenClaw's config gets the new tokens. The file is OpenClaw's own
-# JSON; one that does not parse is left alone (and said so: exit 3).
+# Run as the run user: OpenClaw's config gets the new tokens, the way install.sh writes them
+# (openclaw_token_refs, #544): each in a private file of its own, openclaw.json holding a
+# file reference to it, never the token; the Talk token only where it is one already. The
+# files first, so no reference ever points at a missing one. The providers' names are install.sh's (GATEWAY_TOKEN_SECRET,
+# TALK_TOKEN_SECRET), so a later install sees the references as its own. The file is
+# OpenClaw's own JSON; one that does not parse is left alone (and said so: exit 3).
 _SET_TOKENS = r"""
-import json, os, re, sys
-path, talk, gw, tokfile, unit = sys.argv[1:6]
+import json, os, re, shlex, sys
+path, tokfile, unit, talkfile = sys.argv[1:5]
+talk, gw = sys.stdin.read().split("\n")[:2]   # on stdin: never in a process listing
 if not os.path.exists(path):
     sys.exit(0)          # no host OpenClaw on this box: nothing to give a token
 try:
@@ -197,25 +204,220 @@ try:
         cfg = json.load(f)
 except (OSError, ValueError):
     sys.exit(3)
-cfg.setdefault("gateway", {}).setdefault("auth", {})["token"] = gw
-prov = cfg.get("talk", {}).get("realtime", {}).get("providers", {}).get("teaport")
-if isinstance(prov, dict):
-    prov["token"] = talk
 def put(p, text):
     tmp = p + ".reset-tmp"
     with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         f.write(text)
     os.replace(tmp, p)
+def ref(alias, file):
+    cfg.setdefault("secrets", {}).setdefault("providers", {})[alias] = {
+        "source": "file", "path": file, "mode": "singleValue"}
+    return {"source": "file", "provider": alias, "id": "value"}
+for f in (tokfile, talkfile):
+    os.makedirs(os.path.dirname(f), mode=0o700, exist_ok=True)
+put(tokfile, gw + "\n")
+cfg.setdefault("gateway", {}).setdefault("auth", {})["token"] = ref("teaport-gateway-token", tokfile)
+prov = cfg.get("talk", {}).get("realtime", {}).get("providers", {}).get("teaport")
+# The Talk token keeps the shape the box has: a reference only where the installer wrote
+# one, with the plugin that reads it. A box updated through the brain package alone keeps
+# the plugin it had, which may read only a plain `token`.
+if isinstance(prov, dict):
+    key = prov.get("apiKey")
+    if isinstance(key, dict) and key.get("provider") == "teaport-talk-token":
+        put(talkfile, talk + "\n")
+        prov.pop("token", None)
+        prov["apiKey"] = ref("teaport-talk-token", talkfile)
+    else:
+        prov["token"] = talk
 put(path, json.dumps(cfg, indent=2))
-os.makedirs(os.path.dirname(tokfile), mode=0o700, exist_ok=True)
-put(tokfile, gw)
-try:
-    with open(unit) as f:
-        text = f.read()
-except OSError:
-    text = None
-if text is not None and "OPENCLAW_GATEWAY_TOKEN=" in text:
-    put(unit, re.sub(r"OPENCLAW_GATEWAY_TOKEN=[^\s\"]*", "OPENCLAW_GATEWAY_TOKEN=" + gw, text))
+# The gateway's service: OPENCLAW_GATEWAY_TOKEN taken out, never a new plain token put in
+# (the reference wins over it, and the agent can read the unit). install.sh's block, as it is.
+# --- gateway unit token: shared by install.sh and the brain's factory reset ---
+# OPENCLAW_GATEWAY_TOKEN out of the gateway's systemd service: its unit, the unit's drop-ins
+# (<unit>.d/*.conf and any the caller names), the unit's backups beside it (<unit>.bak*),
+# the environment files they name, and OpenClaw's own <state dir>/gateway.systemd.env.
+# Only regular files under the home, never a link. Each file on its own: one that cannot be
+# read or written is reported and the rest go on. Nothing is rewritten that systemd might
+# read differently: only a one-line Environment= assignment with no backslash anywhere in
+# it (systemd's continuations, comments in them and escapes, also in single quotes, are not
+# shlex's), or a one-line KEY= in an environment file. Any other line that names the key,
+# a continued one, a comment or another directive included, is left exactly as it is and
+# reported, so a check never calls a file clean that may still load the token: also the
+# key spelled with an escape, a continued EnvironmentFile= (whose path is not guessed), a
+# file that is there but not a regular one under the home and may hold the key or cannot
+# be read, an environment file whose quotes
+# do not close on each line, and a file with a carriage return alone. Lines without the key
+# are never touched. Results: (kind, path, why), kind "unit" or "env" for a
+# file whose assignments were (with "strip") or would be taken out, "skipped" for one that
+# could not be checked or holds the key where it is not changed.
+_glob = __import__("glob")
+KEY = "OPENCLAW_GATEWAY_TOKEN"
+LEFT = "OPENCLAW_GATEWAY_TOKEN on a line left as it is (take it out by hand)"
+def _escaped_key(text):
+    # A backslash that might spell the key some other way: as an escape reads it, as a
+    # continuation joins it, or as a shell-like quote drops it. Any of them: reported.
+    if "\\" not in text:
+        return False
+    joined = re.sub(r"\\\r?\n", "", text)
+    if KEY in joined or KEY in re.sub(r"\\(.)", r"\1", joined) or KEY in text.replace("\\", ""):
+        return True
+    try:
+        return KEY in joined.encode("utf-8", "surrogateescape").decode("unicode_escape")
+    except (UnicodeError, ValueError):
+        return True
+def _quotes_close(line):
+    bare = re.sub(r"\\.", "", line)
+    return bare.count('"') % 2 == 0 and bare.count("'") % 2 == 0
+def _quote(a):
+    return a if re.fullmatch(r"[^\s\"'\\]+", a) else '"' + a.replace('"', '\\"') + '"'
+def _groups(text):
+    # Physical lines grouped as continued lines; a line goes on when it ends (before a
+    # carriage return) in an odd run of backslashes. Wider than systemd on purpose: a
+    # group of several lines is never rewritten, only reported.
+    groups, cur = [], []
+    for raw in text.split("\n"):
+        cur.append(raw)
+        body = raw.rstrip("\r")
+        if (len(body) - len(body.rstrip("\\"))) % 2 == 1:
+            continue
+        groups.append(cur)
+        cur = []
+    if cur:
+        groups.append(cur)
+    return groups
+def _doubtful(groups, i):
+    # After a line that ends in a backslash and then blanks, which some readers take as a
+    # continuation and systemd does not: not rewritten either.
+    if i == 0:
+        return False
+    body = groups[i - 1][-1].rstrip()
+    return (len(body) - len(body.rstrip("\\"))) % 2 == 1
+def _strip_unit(text):
+    out, changed, files, odd = [], False, [], []
+    groups = _groups(text)
+    for i, group in enumerate(groups):
+        if len(group) == 1:
+            k, eq, v = group[0].strip().partition("=")
+            k = k.strip()
+            if eq and k == "EnvironmentFile":
+                files.append(v.strip())
+        elif any(g.strip().startswith("EnvironmentFile") for g in group):
+            odd.append("a continued EnvironmentFile= line, not followed (check its file by hand)")
+        if not any(KEY in g for g in group):
+            if _escaped_key("\n".join(group)):
+                odd.append(LEFT)
+            out.extend(group)
+            continue
+        line = group[0]
+        k, eq, v = line.strip().partition("=")
+        parts = None
+        if (len(group) == 1 and eq and k.strip() == "Environment" and "\\" not in line
+                and not _doubtful(groups, i)):
+            try:
+                parts = shlex.split(v)
+            except ValueError:
+                parts = None
+        if parts is None:
+            odd.append(LEFT)
+            out.extend(group)
+            continue
+        kept = [a for a in parts if a.split("=", 1)[0] != KEY]
+        if len(kept) == len(parts):   # the key only in another name or in a value
+            if any(KEY + "=" in a.split("=", 1)[1] for a in parts if "=" in a):
+                odd.append(LEFT)   # a value that carries KEY=...: maybe the token itself
+            out.append(line)
+            continue
+        changed = True
+        if kept:   # never an empty Environment=, which resets the ones before it
+            lead = line[:len(line) - len(line.lstrip())]
+            cr = "\r" if line.endswith("\r") else ""
+            out.append(lead + "Environment=" + " ".join(_quote(a) for a in kept) + cr)
+    return "\n".join(out), changed, files, odd
+def _strip_env(text):
+    out, changed, odd = [], False, []
+    groups = _groups(text)
+    for i, group in enumerate(groups):
+        if not any(KEY in g for g in group):
+            if _escaped_key("\n".join(group)):
+                odd.append(LEFT)
+            out.extend(group)
+            continue
+        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", group[0])
+        if len(group) == 1 and m and m.group(1) == KEY and "\\" not in group[0] and not _doubtful(groups, i):
+            changed = True
+            continue
+        if not (len(group) == 1 and m and m.group(1) != KEY and "\\" not in group[0]
+                and KEY + "=" not in group[0][m.end():]):   # another name, or a value
+            odd.append(LEFT)
+        out.extend(group)
+    return "\n".join(out), changed, [], odd
+def _ours(path, home):
+    return (os.path.isfile(path) and not os.path.islink(path)
+            and os.path.realpath(path).startswith(os.path.realpath(home) + os.sep))
+def _put_keep(path, text):
+    st = os.stat(path)
+    tmp = path + ".teaport-tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, st.st_mode & 0o7777)   # the file's own mode, whatever the umask
+    with open(fd, "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+        f.write(text)
+    os.replace(tmp, path)
+def gateway_unit_token(mode, home, unit, dropins, state_dir):
+    results = []
+    units = [unit, *sorted(_glob.glob(_glob.escape(unit) + ".d/*.conf")), *dropins,
+             *sorted(_glob.glob(_glob.escape(unit) + ".bak*"))] if unit else list(dropins)
+    envs = [os.path.join(state_dir, "gateway.systemd.env")]
+    def one(kind, path, fn):
+        try:
+            with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+                text = f.read()
+            if re.search(r"\r(?!\n)", text):
+                results.append(("skipped", path, "a carriage return without a line feed, left as it is"))
+                return []
+            if (kind == "env" and (KEY in text or _escaped_key(text))
+                    and not all(_quotes_close(ln) for ln in text.split("\n"))):
+                results.append(("skipped", path, "a quoted value across lines, left as it is"))
+                return []
+            new, changed, files, odd = fn(text)
+            for why in dict.fromkeys(odd):
+                results.append(("skipped", path, why))
+            if changed:
+                if mode == "strip":
+                    _put_keep(path, new)
+                results.append((kind, path, ""))
+            return files
+        except (OSError, UnicodeError) as e:
+            results.append(("skipped", path, type(e).__name__))
+            return []
+    def other(path):
+        # There, but not ours to change: said when it may hold the key (a system-wide
+        # drop-in that names no token, say, is no news), or cannot be read.
+        if not os.path.lexists(path):
+            return
+        try:
+            with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+                text = f.read()
+        except (OSError, UnicodeError):
+            text = None
+        if text is None or KEY in text or _escaped_key(text):
+            results.append(("skipped", path, "not a regular file under the home"))
+    for u in dict.fromkeys(p for p in units if p):
+        if _ours(u, home):
+            envs += one("unit", u, _strip_unit)
+        else:
+            other(u)
+    for e in dict.fromkeys(envs):
+        e = e.lstrip("-").replace("%h", home)
+        if "%" in e or any(c in e for c in "*?["):
+            results.append(("skipped", e, "a pattern"))
+        elif _ours(e, home):
+            one("env", e, _strip_env)
+        else:
+            other(e)
+    return results
+# --- end gateway unit token ---
+home = os.path.dirname(os.path.dirname(path))   # path is <home>/.openclaw/openclaw.json
+gateway_unit_token("strip", home, unit, [], os.path.join(home, ".openclaw"))
 """
 
 
@@ -504,9 +706,11 @@ class Reset:
                 os.replace(tmp, p)
         home = user.pw_dir
         rc = self.ops.as_user(user, ["/usr/bin/python3", "-I", "-c", _SET_TOKENS,
-                                     os.path.join(home, ".openclaw/openclaw.json"), talk, gw,
+                                     os.path.join(home, ".openclaw/openclaw.json"),
                                      os.path.join(home, ".config/teaport/openclaw_token"),
-                                     os.path.join(home, OPENCLAW_UNIT)])
+                                     os.path.join(home, OPENCLAW_UNIT),
+                                     os.path.join(home, ".config/teaport/openclaw-talk-token")],
+                              stdin=f"{talk}\n{gw}\n".encode())
         if rc != 0:
             # not a reason to stop: a box that cannot finish is worse than an agent to pair
             # again (teaport's install repairs it)

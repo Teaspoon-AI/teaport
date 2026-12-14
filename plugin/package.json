@@ -1,6 +1,6 @@
 {
   "name": "@teaspoon-ai/openclaw-teaport-realtime",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "OpenClaw realtime-voice provider bridging gateway-relay to an external Pipecat speech-to-speech server (on-device Voxtral STT + LLM + TTS with heard-grounded barge-in).",
   "license": "MIT",
   "author": "Teaspoon AI",
