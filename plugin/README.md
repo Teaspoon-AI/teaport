@@ -123,11 +123,20 @@ What keeps the brain in step:
   relay reads it. A question about held words that OpenClaw's classifier calls control
   waits with them and is answered once the relay has them; other words are answered at
   once. Every answer carries the classifier's verdict (`"control": true|false`, left out
-  without a classifier). The plugin holds only for a brain whose hello says it waits long
-  enough for an answer (`"run_control": {"claim_wait_ms": 7500}`).
+  without a classifier) and, for control words, the control they read as (`"mode"`:
+  `cancel`, `steer`, `status` or `followup`, from `classifyRealtimeVoiceAgentControlText`;
+  left out when it cannot say). The plugin holds only for a brain whose hello says it
+  waits long enough for an answer (`"run_control": {"claim_wait_ms": 7500}`), and not
+  while a voice confirmation may be pending at the relay (a consult result asked for one
+  within the last 120 s and no call has carried its `confirmationId` yet): a consult
+  started then waits in the relay for the caller's words, which a hold would stall.
   A start that still fails with one of those errors within 15 s of the call is started
-  again by the brain, once, unless the caller said words the classifier calls control
-  since the consult began, or OpenClaw cancelled a run in the session.
+  again by the brain, once. Not when, since the consult began, the caller said words the
+  classifier reads as a cancel or a steer, or words it did not judge in time, gave no
+  verdict or no mode for; not when the model called `openclaw_agent_control` to cancel or
+  steer, or with no mode, whatever came of the call; and not when OpenClaw cancelled a
+  run in the session. A status question ("how's it going?") or a follow-up ("also ...")
+  does not stop the retry.
 - **A consult the brain gave up on stops.** Past its own wait the brain sends
   `{"type": "tool_cancel", "call_id"}`, and the plugin tells the relay the call was
   cancelled (`tool.call.cancelled`), which aborts the run, so the relay's run control

@@ -81,6 +81,11 @@ const FINALS_KEPT = 40;
 // announced as its hello's run_control.claim_wait_ms) must cover this plus CONFIRM_MS,
 // and a brain that does not say so gets nothing held (_startHold).
 export const CONSULT_START_HOLD_MS = 5000;
+// OpenClaw's voice confirmation (2026.10.5, client-voice-confirmation): a consult's result
+// that asks the caller to confirm a risky action carries this mark, and the relay keeps
+// the confirmation pending for up to this long.
+const VOICE_CONFIRMATION_MARK = "VOICE_CONFIRMATION_REQUIRED:";
+const CONFIRMATION_TTL_MS = 120_000;
 
 /**
  * Append OpenClaw-selected TTS voice/language — and the gateway auth token — to the
@@ -576,6 +581,9 @@ class TeaportBridge {
     this._holdTimer = null; // ends the hold CONSULT_START_HOLD_MS after its first start
     this._heldEvents = [];
     this._heldAsks = [];
+    // Until when the relay may be waiting on a spoken voice confirmation (ms since the
+    // epoch): no hold then (_startHold).
+    this._confirmingUntil = 0;
     // The run-control SDK pieces, as a promise (memoRunControl).
     this._runControl = runControl || (() => Promise.resolve({}));
     // The brain's consult calls the relay is running: call_id -> whether the relay has
@@ -753,6 +761,11 @@ class TeaportBridge {
         this._consults.delete(callId);
         // Its run is past its start, admitted or not.
         this._startDone(callId);
+        // A risky action that waits for the caller's spoken "yes" (OpenClaw's voice
+        // confirmation): the relay keeps it pending for up to CONFIRMATION_TTL_MS.
+        if (this._safely(() => JSON.stringify(result).includes(VOICE_CONFIRMATION_MARK))) {
+          this._confirmingUntil = Date.now() + CONFIRMATION_TTL_MS;
+        }
         // The relay's run control cancelled it (buildRealtimeVoiceAgentCancelProviderResult):
         // it acted. A control call's own result never counts; only a consult's.
         if (result && typeof result === "object" && result.status === "cancelled") this._relayActed();
@@ -912,7 +925,10 @@ class TeaportBridge {
           const callId = typeof msg.call_id === "string" && msg.call_id ? msg.call_id : undefined;
           if (msg.name === CONSULT_TOOL_NAME && callId) {
             this._consults.set(callId, false);
-            this._startHold(callId);
+            // The call that carries the caller's confirmation settles it at the relay.
+            const confirming = typeof msg.args?.confirmationId === "string" && msg.args.confirmationId;
+            if (!confirming) this._startHold(callId);
+            else this._confirmingUntil = 0;
           }
           this._req.onToolCall({
             itemId: callId,
@@ -959,15 +975,25 @@ class TeaportBridge {
     }
     // OpenClaw's classifier first: words it does not call control are answered at once,
     // whatever is held (_startHold). Its verdict goes to the brain with the answer
-    // ("control"; left out when there is no classifier to ask), which keeps it for a
-    // consult whose start failed (tools._consult_and_land, #540).
+    // ("control"; left out when there is no classifier to ask), and for control words
+    // which control they read as ("mode", classifyRealtimeVoiceAgentControlText: cancel,
+    // steer, status, followup; left out when it cannot say). The brain keeps both for a
+    // consult whose start failed (tools._consult_and_land, #540): a cancel or a steer
+    // stops its retry, a status question or a follow-up does not.
     this._runControl().then(
       (sdk) => {
         const control =
           typeof sdk.isControl === "function"
             ? this._classify(() => sdk.isControl(text) === true)
             : undefined;
-        this._judge(msg, text, control, sdk);
+        const mode =
+          control === true && typeof sdk.mode === "function"
+            ? this._classify(() => {
+                const m = sdk.mode(text);
+                return typeof m === "string" && m ? m : undefined;
+              })
+            : undefined;
+        this._judge(msg, text, control, sdk, mode);
       },
       () => this._judge(msg, text, undefined, {}),
     );
@@ -982,10 +1008,10 @@ class TeaportBridge {
     }
   }
 
-  // The rest of _answerRunControl, with the classifier's verdict `control` and the SDK
-  // pieces `sdk` ({isEcho}). Synchronous, so a question judged as held words go out
+  // The rest of _answerRunControl, with the classifier's verdict `control`, its `mode`
+  // and the SDK pieces `sdk` ({isEcho}). Synchronous, so a question judged as held words go out
   // (_releaseHeld) is judged on the relay's view of them, right after they went.
-  _judge(msg, text, control, sdk) {
+  _judge(msg, text, control, sdk, mode) {
     const id = msg.id;
     // The final the relay judged, when it has reached it (the two can cross): its echo
     // check and its act are counted from then. Only one newer than what the last answered
@@ -1002,7 +1028,7 @@ class TeaportBridge {
       this._starting.size &&
       (!heard || this._heldEvents.some(([role, said, final]) => final && role === "user" && said === text))
     ) {
-      this._heldAsks.push({ msg, text, control, sdk });
+      this._heldAsks.push({ msg, text, control, sdk, mode });
       return;
     }
     let since = heard ? heard.seq : 0;
@@ -1013,7 +1039,7 @@ class TeaportBridge {
       this._answeredSeq = Math.max(this._answeredSeq, since, late);
       if (!this._ws || this._state !== "open") return;
       try {
-        this._ws.send(JSON.stringify({ type: "run_control_result", id, claimed, control }));
+        this._ws.send(JSON.stringify({ type: "run_control_result", id, claimed, control, mode }));
       } catch {
         /* the brain stops waiting on its own */
       }
@@ -1148,8 +1174,15 @@ class TeaportBridge {
   // for a brain that says it waits that long (its hello's run_control.claim_wait_ms): an
   // older one gives up on a held question first, and its model answers words the relay
   // then acts on too.
+  //
+  // Nor while a voice confirmation may be pending at the relay (_confirmingUntil, or a
+  // call that carries one): a consult started then waits in the relay for the caller's
+  // current words to be stored (its confirmation readiness), and held, they would stall
+  // that start for the whole hold. Those starts go unheld, as before #540; the brain's
+  // retry still covers a race.
   _startHold(callId) {
     if (this._holdMs <= 0 || this._state !== "open") return;
+    if (Date.now() < this._confirmingUntil) return;
     const wait = this._brain?.run_control?.claim_wait_ms;
     if (!(Number(wait) >= this._holdMs + CONFIRM_MS)) return;
     this._starting.add(callId);
@@ -1180,7 +1213,7 @@ class TeaportBridge {
       this._log?.(`teaport-realtime: ${events.length} transcript event(s) held for a consult's start go to the relay (${why})`);
     }
     this._emit(events);
-    for (const { msg, text, control, sdk } of asks) this._judge(msg, text, control, sdk);
+    for (const { msg, text, control, sdk, mode } of asks) this._judge(msg, text, control, sdk, mode);
   }
 
   _emit(events) {

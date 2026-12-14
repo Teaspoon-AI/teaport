@@ -215,6 +215,10 @@ def test_start_raced_reads_only_those_errors():
     assert consult_bridge.start_raced(
         "error", "SessionTranscriptReadFenceError: Transcript read cursor has crossed the "
                  "current-turn admission fence")
+    # As the fence failure reached the gateway log on rc13 (session key invented).
+    assert consult_bridge.start_raced(
+        "error", "agent run failed for agent:main:talk-0000demo: Session transcript changed "
+                 "during context read")
     # The fence's errors that are not a race.
     for other in ("Session transcript is unavailable",
                   "Current-turn transcript admission belongs to a different session key",
@@ -244,6 +248,35 @@ async def test_never_over_the_callers_run_control_words():
         _, landed = await _consult(llm, words=words)
         assert len(llm.calls()) == 1, (verdict, llm.calls())
         assert landed == [(None, "error", RACED)], landed
+
+
+async def test_status_and_followup_words_do_not_stop_the_retry_but_cancel_and_steer_do():
+    # "Is it done yet?" during a long start is not the caller calling it off; "actually
+    # make it Sunday" changes the request, and "cancel that" ends it.
+    for mode, retried in (("status", True), ("followup", True), ("cancel", False),
+                          ("steer", False), (None, False)):
+        words = run_control.ControlWords()
+
+        def said(n, words=words, mode=mode):
+            words.asked("r1")
+            words.decided("r1", True, mode)
+
+        llm = _Relay({"error": RACED}, {"text": "High tide is at 14:05."}, before_result=said)
+        _, landed = await _consult(llm, words=words)
+        assert len(llm.calls()) == (2 if retried else 1), (mode, llm.calls())
+        assert len(landed) == 1, landed
+
+
+async def test_a_cancel_the_model_sent_stops_the_retry_whatever_came_of_it():
+    # "never mind, don't look that up": plain words to the classifier, and the model calls
+    # openclaw_agent_control mode=cancel, which aborts nothing while the run is not counted.
+    for mode, retried in (("cancel", False), ("steer", False), (None, False),
+                          ("status", True)):
+        words = run_control.ControlWords()
+        llm = _Relay({"error": RACED}, {"text": "High tide is at 14:05."},
+                     before_result=lambda n, words=words, mode=mode: words.controlled(mode))
+        _, landed = await _consult(llm, words=words)
+        assert len(llm.calls()) == (2 if retried else 1), (mode, llm.calls())
 
 
 async def test_an_open_question_is_waited_for():

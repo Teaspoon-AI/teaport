@@ -42,11 +42,12 @@
 #
 #   brain -> plugin   {"type":"run_control","id":"r1","text":"cancel that"}
 #   plugin -> brain   {"type":"run_control_result","id":"r1","claimed":true|false,
-#                      "control":true|false}
+#                      "control":true|false[,"mode":"cancel"|"steer"|"status"|"followup"]}
 #
 # "control" is OpenClaw's classifier's verdict on the words, whatever the relay did with
-# them; the brain keeps it (ControlWords) so a consult whose start failed is not started
-# again over a "cancel that" the relay could not act on (tools._consult_and_land, #540).
+# them, and "mode" which control it reads them as; the brain keeps both (ControlWords) so a
+# consult whose start failed is not started again over a "cancel that" or "actually ..."
+# the relay could not act on (tools._consult_and_land, #540).
 #
 # The transcript and the question can cross on the way (UserTranscriptEmitter pushes the
 # final down before its transcript message); the plugin waits for the relay's act from
@@ -142,48 +143,73 @@ class RunControlResultFrame(SystemFrame):
     request_id: str = ""
     claimed: bool = False
     # Whether OpenClaw's classifier calls the words run control, whatever the relay then
-    # did with them (the plugin's "control"); None when the plugin does not say.
+    # did with them (the plugin's "control"); None when the plugin does not say. And, for
+    # control words, which control (its "mode": cancel, steer, status, followup).
     control: bool | None = None
+    mode: str | None = None
+
+
+# The run-control modes (OpenClaw's classifyRealtimeVoiceAgentControlText, 2026.10.5) that
+# leave a request as it was asked: a status question, a follow-up. Every other control --
+# "cancel" and "steer", or a mode not known here -- may call a consult off or change it,
+# and a consult whose start failed is not started again over it (ControlWords).
+LEAVE_MODES = frozenset({"status", "followup"})
 
 
 class ControlWords:
-    """The verdicts on the finals the brain asked the plugin about (RunControlClaims), for
-    a consult whose start failed (tools._consult_and_land, #540): were any of the words
-    said since it began "cancel that" or other run control? Such words can be what broke
-    the start -- the relay stores them in the consult's session -- and the relay may not
-    have acted on them, having no run counted yet; starting the consult again would undo
-    what the caller asked for. Single event loop, no locking."""
+    """What the caller said about a running consult, for one whose start failed
+    (tools._consult_and_land, #540): the plugin's verdict on each final the brain asked it
+    about (RunControlClaims), and each openclaw_agent_control call the model made. Were any
+    of them since the consult began a cancel or a steer? Such words can be what broke the
+    start -- the relay stores them in the consult's session -- and nothing may have acted
+    on them, the relay having no run counted yet (a control the model sent then aborts
+    nothing, and no cancel is ever reported); starting the consult again would undo what
+    the caller asked for. Single event loop, no locking."""
 
     def __init__(self, clock=time.monotonic):
         self._clock = clock
-        # request id -> [asked at, verdict]: None while open, then True (control words),
-        # False (not), or "unknown" (no answer, the session ending, or a plugin that does
-        # not say).
+        # key -> [at, verdict]. A question's verdict is None while open, then "plain" (not
+        # run control), a mode ("cancel", "steer", LEAVE_MODES...), or "unknown": no answer, the
+        # session ending, a plugin that gives no verdict or no mode. A model's control call is recorded with its mode, "unknown" without one
+        # (the relay classifies it from the text, which the brain cannot).
         self._asks: dict = {}
+        self._calls = 0
         self._changed = asyncio.Event()
 
-    def asked(self, request_id: str) -> None:
+    def _add(self, key: str, verdict) -> None:
         now = self._clock()
         self._asks = {k: v for k, v in self._asks.items() if v[0] >= now - _VERDICTS_KEPT_S}
-        self._asks[request_id] = [now, None]
+        self._asks[key] = [now, verdict]
 
-    def decided(self, request_id: str, control) -> None:
+    def asked(self, request_id: str) -> None:
+        self._add(request_id, None)
+
+    def decided(self, request_id: str, control, mode=None) -> None:
+        """The plugin's verdict on question `request_id`: `control` (the classifier's, or a
+        claim's True) and `mode` (classifyRealtimeVoiceAgentControlText's)."""
         entry = self._asks.get(request_id)
         if entry is None or entry[1] is not None:
             return
-        entry[1] = control if isinstance(control, bool) else "unknown"
+        entry[1] = _verdict(control, mode)
         self._changed.set()
         self._changed = asyncio.Event()
 
-    async def control_since(self, since: float, timeout: float | None = None) -> bool:
-        """True when a final asked about at or after `since` (a time.monotonic() reading)
-        was control words, or cannot be told: unanswered, or still open after `timeout`
-        (CLAIM_WAIT_S by default, which every question is decided within). Waits for the
-        open ones, up to `timeout`."""
+    def controlled(self, mode) -> None:
+        """The model called openclaw_agent_control with `mode` (None: none given), now,
+        whatever came of it."""
+        self._calls += 1
+        self._add(f"control-{self._calls}", _verdict(True, mode))
+
+    async def called_off_since(self, since: float, timeout: float | None = None) -> bool:
+        """True when, at or after `since` (a time.monotonic() reading), a final asked about
+        was a cancel, a steer or any control but LEAVE_MODES, or cannot be told: unanswered, or still
+        open after `timeout` (CLAIM_WAIT_S by default, which every question is decided
+        within); or the model called a control that was, or could be, one. Waits for the
+        open questions, up to `timeout`."""
         deadline = self._clock() + (CLAIM_WAIT_S if timeout is None else timeout)
         while True:
             verdicts = [v for t, v in self._asks.values() if t >= since]
-            if any(v is True or v == "unknown" for v in verdicts):
+            if any(v is not None and v != "plain" and v not in LEAVE_MODES for v in verdicts):
                 return True
             if all(v is not None for v in verdicts):
                 return False
@@ -194,6 +220,14 @@ class ControlWords:
                 await asyncio.wait_for(self._changed.wait(), timeout=left)
             except asyncio.TimeoutError:
                 continue
+
+
+def _verdict(control, mode) -> str:
+    if control is False:
+        return "plain"
+    if control is not True:
+        return "unknown"
+    return mode if isinstance(mode, str) and mode else "unknown"
 
 
 class RunControlClaims(FrameProcessor):
@@ -233,7 +267,8 @@ class RunControlClaims(FrameProcessor):
         await super().process_frame(frame, direction)
         if isinstance(frame, RunControlResultFrame):
             async with self._lock:
-                await self._decided(frame.request_id, frame.claimed, control=frame.control)
+                await self._decided(frame.request_id, frame.claimed, control=frame.control,
+                                    mode=frame.mode)
             return  # consumed
         # The STT's frames (endpointing.STT_FRAMES) held together behind a final, so no
         # close, report or turn-text correction overtakes the words it follows.
@@ -281,16 +316,16 @@ class RunControlClaims(FrameProcessor):
                                 why=f"no answer within {self._wait_secs:.1f}s")
 
     async def _decided(self, request_id, claimed: bool, *, why: str = "",
-                       ending: bool = False, control=None):
+                       ending: bool = False, control=None, mode=None):
         """The answer to `request_id` (a stale one is ignored): the held frames go on, the
         final taken when it was claimed. `why`: no answer came; `ending`: the session is
         ending, and what is held goes on ahead of its EndFrame. `control`: the plugin's
-        verdict on the words (RunControlResultFrame.control), for ControlWords; a claim is
-        control words whatever it says."""
+        verdict on the words (RunControlResultFrame.control) and its `mode`, for
+        ControlWords; a claim is control words whatever it says."""
         if request_id is None or request_id != self._id or not self._held:
             return
         if self.verdicts is not None:
-            self.verdicts.decided(request_id, True if claimed else control)
+            self.verdicts.decided(request_id, True if claimed else control, mode)
         timer, self._timer = self._timer, None
         if timer is not None and timer is not asyncio.current_task():
             timer.cancel()

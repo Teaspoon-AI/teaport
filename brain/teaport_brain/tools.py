@@ -977,11 +977,14 @@ def _ran_on(run) -> None:
 #   * when the failure came more than _START_RETRY_WITHIN_S after the call: no start
 #     measured took that long (10.5 s at most on rc13), so the run may have got going,
 #     tools and all, and is not repeated;
-#   * when any final said since the consult began is one OpenClaw's classifier calls run
-#     control, or one the plugin has not judged (ControlWords, waited on up to
+#   * when, since the consult began, the caller said words OpenClaw's classifier reads as a
+#     cancel or a steer, or words the plugin has not judged or gave no mode for, or the
+#     model called openclaw_agent_control to cancel or steer, or with no mode
+#     (run_control.ControlWords, its open questions waited on up to
 #     run_control.CLAIM_WAIT_S): a "cancel that" held through a long start reaches the
 #     relay, breaks the start, and is acted on by no one, the relay having no run counted
-#     yet, so no cancel is ever reported for it;
+#     yet, so no cancel is ever reported for it. "How's it going?" and "also ..." (status,
+#     followup) do not stop it;
 #   * when OpenClaw cancelled a run in this session since the consult began, or within
 #     this grace after its failure (the relay's cancel status can come just after;
 #     Owed.cancelled_since).
@@ -1118,10 +1121,10 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
             logger.info("openclaw_agent_consult(async): the consult's start failed too long "
                         "after its call to be only a start -- not started again")
             return False
-        if await control_words.control_since(started):
-            logger.info("openclaw_agent_consult(async): the caller said run-control words "
-                        "since the consult began (or they are not judged yet) -- not "
-                        "started again")
+        if await control_words.called_off_since(started):
+            logger.info("openclaw_agent_consult(async): the caller may have called it off "
+                        "or changed it since the consult began (a cancel or steer, or words "
+                        "not judged yet) -- not started again")
             return False
         cancelled_since = getattr(owed, "cancelled_since", None)
         if cancelled_since is None:
@@ -1722,11 +1725,17 @@ def _control_result(result, failure) -> dict:
     return out
 
 
-async def _openclaw_agent_control(params: FunctionCallParams, notes=None, owed=None):
+async def _openclaw_agent_control(params: FunctionCallParams, notes=None, owed=None,
+                                  control_words=None):
     args = _control_args(params.arguments)
     if args is None:
         await params.result_callback({"ok": False, "error": "text required"})
         return
+    if control_words is not None:
+        # On record before it is sent, whatever comes of it: a cancel sent while a
+        # consult's run is not counted yet aborts nothing and reports no cancel, and the
+        # consult whose start then fails must not be started again (_consult_and_land).
+        control_words.controlled(args.get("mode"))
 
     async def told_late(result):
         # The call was cancelled (a barge-in) and its result came after: said as the
@@ -2050,7 +2059,7 @@ TOOLS: tuple[Tool, ...] = (
     # ceiling sits above the handler's own wait (CONTROL_TIMEOUT_S).
     Tool(OPENCLAW_AGENT_CONTROL,
          lambda ctx: functools.partial(_openclaw_agent_control, notes=ctx.notes,
-                                       owed=ctx.owed),
+                                       owed=ctx.owed, control_words=ctx.control_words),
          setting("TEAPORT_TOOL_OPENCLAW_AGENT_CONTROL"),
          frozenset({"agent", "consult", "run_control"}),
          timeout_secs=CONTROL_TIMEOUT_S + 5,

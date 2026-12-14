@@ -66,6 +66,9 @@ const STATUS = [
 ].join("\n");
 // A stand-in for the SDK's classifier, over a few synthetic phrasings.
 const isControl = (text) => /^(cancel that|never mind|how's it going\??|actually\b.*)$/i.test(text);
+// And for classifyRealtimeVoiceAgentControlText, over the same phrasings.
+const controlMode = (text) =>
+  /^(cancel that|never mind)$/i.test(text) ? "cancel" : /^actually\b/i.test(text) ? "steer" : "status";
 
 // setImmediate, not setTimeout: the confirmation tests mock the timers.
 const tick = () => new Promise((r) => setImmediate(r));
@@ -75,7 +78,7 @@ const noEcho = () => false;
 // Off by default here: these tests are about a consult the relay has under way; the
 // start's hold has its own section below.
 async function session({
-  runControl = async () => ({ isControl, isEcho: noEcho }),
+  runControl = async () => ({ isControl, mode: controlMode, isEcho: noEcho }),
   hello = true,
   ready = true,
   hold = 0,
@@ -107,13 +110,16 @@ async function session({
 
 const notes = (ws) => ws.sent.filter((m) => m?.type === "context");
 
-// The answers to question `id`, without the classifier's verdict (verdicts() has it).
+// The answers to question `id`, without the classifier's verdict and mode (verdicts() and
+// modes() have them).
 const results = (ws, id) =>
   ws.sent
     .filter((m) => m?.type === "run_control_result" && m.id === id)
-    .map(({ control, ...answer }) => answer);
+    .map(({ control, mode, ...answer }) => answer);
 const verdicts = (ws, id) =>
   ws.sent.filter((m) => m?.type === "run_control_result" && m.id === id).map((m) => m.control);
+const modes = (ws, id) =>
+  ws.sent.filter((m) => m?.type === "run_control_result" && m.id === id).map((m) => m.mode);
 
 async function ask(ws, text, id = "r1") {
   ws.reply({ type: "run_control", id, text });
@@ -535,6 +541,7 @@ test("a cancel said while a consult starts reaches the relay after the hold, and
   // The relay acts on them: claimed.
   bridge.submitToolResult("teaport-consult-a1", { status: "cancelled", message: "Cancelled the active OpenClaw run." });
   assert.deepEqual(results(ws, "r1"), [{ type: "run_control_result", id: "r1", claimed: true }]);
+  assert.deepEqual(modes(ws, "r1"), ["cancel"], "the mode survives the hold");
 });
 
 test("a cancel asked about after its held final is judged when it goes", async (t) => {
@@ -635,6 +642,8 @@ test("a brain that does not wait past the hold gets nothing held", async () => {
   for (const helloMsg of [
     { type: "hello", features: { context: { max_chars: 2000 } } },
     { type: "hello", features: { context: { max_chars: 2000 }, run_control: { claim_wait_ms: 2500 } } },
+    // Past the hold, but not by CONFIRM_MS: a held cancel could still be answered too late.
+    { type: "hello", features: { context: { max_chars: 2000 }, run_control: { claim_wait_ms: HOLD + CONFIRM_MS - 1 } } },
   ]) {
     const { bridge, ws, transcripts } = await session({ hold: HOLD, helloMsg });
     startConsult(ws, bridge);
@@ -701,4 +710,74 @@ test("nothing is held without a relay consult: no relay, a control call, or no c
   said(s.ws, "Still there?");
   assert.deepEqual(s.transcripts, [["user", "Still there?", true]]);
   s.bridge.close();
+});
+
+test("the hold starts for a brain that waits the hold plus CONFIRM_MS", async () => {
+  const helloMsg = { type: "hello", features: { context: { max_chars: 2000 }, run_control: { claim_wait_ms: HOLD + CONFIRM_MS } } };
+  const { bridge, ws, transcripts } = await session({ hold: HOLD, helloMsg });
+  startConsult(ws, bridge);
+  said(ws, "cancel that");
+  assert.deepEqual(transcripts, []);
+  bridge.close();
+  assert.deepEqual(transcripts, [["user", "cancel that", true]]);
+});
+
+test("the answer names the control the words read as", async () => {
+  const { bridge, ws } = await session();
+  startConsult(ws, bridge);
+  for (const [id, text, mode] of [
+    ["r1", "how's it going?", "status"],
+    ["r2", "actually make it Sunday", "steer"],
+    ["r3", "cancel that", "cancel"],
+    ["r4", "What's the weather?", undefined],
+  ]) {
+    said(ws, text);
+    await ask(ws, text, id);
+    bridge.sendUserMessage(STATUS);
+    assert.deepEqual(modes(ws, id), [mode], text);
+  }
+  // A mode reader that throws, or says nothing: left out.
+  for (const mode of [() => { throw new Error("x"); }, () => 7]) {
+    const s2 = await session({ runControl: async () => ({ isControl, mode, isEcho: noEcho }) });
+    startConsult(s2.ws, s2.bridge);
+    said(s2.ws, "cancel that");
+    await ask(s2.ws, "cancel that", "r1");
+    s2.bridge.sendUserMessage(STATUS);
+    assert.deepEqual(verdicts(s2.ws, "r1"), [true]);
+    assert.deepEqual(modes(s2.ws, "r1"), [undefined]);
+  }
+});
+
+test("nothing is held while the relay may wait on a spoken confirmation", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { bridge, ws, transcripts } = await session({ hold: HOLD });
+  // A consult comes back asking the caller to confirm a risky action.
+  startConsult(ws, bridge, "teaport-consult-a1");
+  bridge.submitToolResult("teaport-consult-a1", {
+    text: "VOICE_CONFIRMATION_REQUIRED:c-123 Ask the user for explicit spoken confirmation.",
+  });
+  // Another consult meanwhile, and the confirming call: neither holds.
+  startConsult(ws, bridge, "teaport-consult-a2");
+  said(ws, "Yes, go ahead.");
+  assert.deepEqual(transcripts.at(-1), ["user", "Yes, go ahead.", true]);
+  ws.reply({ type: "tool_call", call_id: "teaport-consult-a3", name: "openclaw_agent_consult", args: { question: "q", confirmationId: "c-123" } });
+  said(ws, "Thanks.");
+  assert.deepEqual(transcripts.at(-1), ["user", "Thanks.", true]);
+  // The confirming call settled it: the next consult holds again.
+  startConsult(ws, bridge, "teaport-consult-a4");
+  said(ws, "One more.");
+  assert.deepEqual(transcripts.at(-1), ["user", "Thanks.", true]);
+  bridge.submitToolResult("teaport-consult-a4", { text: "ok" });
+  assert.deepEqual(transcripts.at(-1), ["user", "One more.", true]);
+  // A confirmation left unanswered stops holding only for the relay's 120 s.
+  startConsult(ws, bridge, "teaport-consult-a5");
+  bridge.submitToolResult("teaport-consult-a5", { text: "VOICE_CONFIRMATION_REQUIRED:c-9 Ask first." });
+  startConsult(ws, bridge, "teaport-consult-a6");
+  said(ws, "Hmm.");
+  assert.deepEqual(transcripts.at(-1), ["user", "Hmm.", true]);
+  bridge.submitToolResult("teaport-consult-a6", { text: "ok" });
+  t.mock.timers.tick(120_000);
+  startConsult(ws, bridge, "teaport-consult-a7");
+  said(ws, "Later words.");
+  assert.deepEqual(transcripts.at(-1), ["user", "Hmm.", true], "held again");
 });

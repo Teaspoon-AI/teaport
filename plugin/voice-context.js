@@ -52,15 +52,17 @@ function importRealtimeVoice() {
  * The pieces of OpenClaw's spoken run control the bridge mirrors (provider.js,
  * answerRunControl), from the realtime-voice SDK (2026.9.7+), each undefined on a host
  * without it: isControl, shouldAutoControlRealtimeVoiceAgentText (whether the relay's run
- * control acts on an utterance while a consult runs), and isEcho,
- * isLikelyRealtimeVoiceAssistantEchoTranscript (whether its echo filter drops the
- * utterance first).
+ * control acts on an utterance while a consult runs); mode,
+ * classifyRealtimeVoiceAgentControlText (which control it reads the words as: cancel,
+ * steer, status or followup); and isEcho, isLikelyRealtimeVoiceAssistantEchoTranscript
+ * (whether its echo filter drops the utterance first).
  */
 export async function realtimeVoiceRunControl() {
   const voice = await importRealtimeVoice();
   const fn = (f) => (typeof f === "function" ? f : undefined);
   return {
     isControl: fn(voice.shouldAutoControlRealtimeVoiceAgentText),
+    mode: fn(voice.classifyRealtimeVoiceAgentControlText),
     isEcho: fn(voice.isLikelyRealtimeVoiceAssistantEchoTranscript),
   };
 }

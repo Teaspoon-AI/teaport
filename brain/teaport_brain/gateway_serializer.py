@@ -21,7 +21,8 @@
 #                                                           the model, which only the
 #                                                           plugin sends: believed only
 #                                                           with ?run_control=1)
-#       text {"type":"run_control_result","id":...,"claimed":bool[,"control":bool]}
+#       text {"type":"run_control_result","id":...,"claimed":bool[,"control":bool]
+#             [,"mode":str]}
 #                                                        -> RunControlResultFrame
 #                                                           (run_control.py: did OpenClaw's
 #                                                           run control take the words)
@@ -210,11 +211,12 @@ class TeaportGatewaySerializer(FrameSerializer):
         if msg.get("type") == "run_control_result":
             from teaport_brain.run_control import RunControlResultFrame
             req = msg.get("id")
-            control = msg.get("control")
+            control, mode = msg.get("control"), msg.get("mode")
             return RunControlResultFrame(request_id=str(req) if req is not None else "",
                                          claimed=msg.get("claimed") is True,
                                          control=control if isinstance(control, bool)
-                                         else None)
+                                         else None,
+                                         mode=mode if isinstance(mode, str) else None)
         # barge_in: the pipeline VAD already interrupts from the forwarded mic
         # audio, so an explicit signal needs no separate injection here.
         return None
