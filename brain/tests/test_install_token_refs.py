@@ -350,7 +350,7 @@ def test_openclaws_copies_of_its_config_lose_the_plain_tokens_too():
     (oc / "openclaw.json.bak.2").write_text("{ json5: 'not for us' }")
     (oc / "openclaw.json.bak.3").symlink_to(oc / "openclaw.json.pre-update")
     # .last-good with the plain tokens: deleted (OpenClaw checks it against a recorded hash,
-    # so it is not rewritten; its next hot reload writes a fresh one).
+    # so it is not rewritten; it writes a fresh one at the gateway's next healthy start).
     (oc / "openclaw.json.last-good").write_text(json.dumps(legacy()))
     (oc / "other.json").write_text(json.dumps(legacy()))                 # not a copy of it
     rc, log, calls, cfg = _run(t, copies=True)
@@ -388,6 +388,23 @@ def test_openclaws_copies_of_its_config_lose_the_plain_tokens_too():
     c = json.loads((t / "home/.openclaw/openclaw.json.bak").read_text())
     assert c["gateway"] == own["gateway"] and c["talk"]["realtime"]["providers"]["teaport"]["apiKey"] == TALK_REF
     assert list(c["secrets"]["providers"]) == ["teaport-talk-token"], c
+    # Its .last-good: deleted for the plain Talk token, ours to move, and kept once it holds
+    # only the Talk reference beside the owner's gateway token (a ${VAR} string is theirs).
+    good = t / "home/.openclaw/openclaw.json.last-good"
+    good.write_text(json.dumps(own | {"talk": legacy()["talk"]}))
+    rc, log, calls, cfg = _run(t, copies=True)
+    assert "copies: 1" in log and not good.exists(), log
+    good.write_text(json.dumps(cfg))
+    rc, log, calls, cfg = _run(t, copies=True)
+    assert "copies: 0" in log and good.exists(), log
+    # A run with the npm plugin keeps the Talk token plain: a healthy .last-good (the
+    # gateway's reference, that plain token) holds no plain token of ours, and stays.
+    t = _box(legacy())
+    rc, log, calls, cfg = _run(t, plugin="npm")
+    good = t / "home/.openclaw/openclaw.json.last-good"
+    good.write_text(json.dumps(cfg))
+    rc, log, calls, cfg = _run(t, plugin="npm", copies=True)
+    assert "copies: 0" in log and json.loads(good.read_text()) == cfg, log
     # Nothing moved (another user's run): the copies stay as they are.
     t = _box(legacy())
     (t / "home/.openclaw/openclaw.json.bak").write_text(json.dumps(legacy()))
@@ -539,7 +556,7 @@ def test_the_footers_hint_follows_where_the_token_is():
     assert f"#token={GW}" in out, out
 
 
-def _audit(rc, findings=None, said=None, secs=None, sleep=0):
+def _audit(rc, findings=None, said=None, secs=None, sleep=0, run_user=None):
     """openclaw_secrets_audit against a stub: its JSON answer (`findings`, or `said`
     verbatim) and exit code. (log, calls)."""
     t = pathlib.Path(tempdir())
@@ -551,13 +568,15 @@ def _audit(rc, findings=None, said=None, secs=None, sleep=0):
                   + f'cat "{t}/answer"\nexit {rc}\n')
     oc.chmod(0o755)
     script = ("set -euo pipefail\n" + _helpers() + "OPENCLAW_AUDIT_SECS=120\n" + _fn("openclaw_secrets_audit")
-              + f'OPENCLAW="{oc}"' + (f" OPENCLAW_AUDIT_SECS={secs}" if secs else "")
+              + f'OPENCLAW="{oc}" RUN_USER="{run_user or "$(id -un)"}"' + (f" OPENCLAW_AUDIT_SECS={secs}" if secs else "")
               + '\nopenclaw_secrets_audit\necho "rc=$?"\n')
     # Something on the installer's stdin: the audit must not read it (</dev/null).
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={**os.environ, "TMPDIR": str(t)},
                        input="installer's stdin\n")
-    assert (t / "stdin").read_text() == "", "the audit read the installer's stdin"
-    return p.stdout + p.stderr, (t / "calls").read_text().splitlines()
+    if (t / "calls").exists():
+        assert (t / "stdin").read_text() == "", "the audit read the installer's stdin"
+    calls = t / "calls"
+    return p.stdout + p.stderr, calls.read_text().splitlines() if calls.exists() else []
 
 
 def test_verify_runs_openclaws_secrets_audit_and_only_warns():
@@ -607,6 +626,14 @@ def test_memory_searchs_key_is_said_not_warned():
                   dict(SHARED_KEY, jsonPath="profiles.openrouter:manual.token")):
         log, calls = _audit(1, [other])
         assert "warn:" in log, (other, log)
+
+
+def test_no_audit_as_root_for_another_user():
+    # Its openclaw would audit root's own config, and could say "clean" over the run user's
+    # plain tokens: not run, and said.
+    log, calls = _audit(0, run_user="someone-else")
+    assert calls == [] and "secrets audit was not run" in log and "as someone-else" in log, log
+    assert "clean" not in log and "rc=0" in log, log
 
 
 def test_an_audit_that_fails_with_no_finding_warns():

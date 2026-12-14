@@ -2875,7 +2875,8 @@ for copy in sorted(glob.glob(glob.escape(path) + ".*")):
     n += 1
 # .last-good with a plain token where openclaw.json now has its reference: deleted. Changed,
 # it would fail OpenClaw's recorded hash; kept, it holds the token. OpenClaw writes a fresh
-# one at its next healthy hot reload. One that holds the references stays.
+# one at the gateway's next healthy start (and healthy hot reload). One that holds the
+# references stays.
 good = path + ".last-good"
 try:
     with open(good) as f:
@@ -5342,6 +5343,11 @@ phase_verify() {
 OPENCLAW_AUDIT_SECS=120
 openclaw_secrets_audit() {
   local out rc=0 verdict
+  # As root for another user, OpenClaw would audit root's own config, not the run user's.
+  if [ "$(id -un)" != "$RUN_USER" ]; then
+    warn "OpenClaw's secrets audit was not run: as $(id -un) it checks that user's OpenClaw, not $RUN_USER's (run openclaw secrets audit as $RUN_USER)"
+    return 0
+  fi
   out="$(mktemp)"
   timeout --kill-after=10 "$OPENCLAW_AUDIT_SECS" "$OPENCLAW" secrets audit --check --json </dev/null >"$out" 2>/dev/null || rc=$?
   if [ "$rc" = 0 ]; then
