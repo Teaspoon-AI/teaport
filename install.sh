@@ -2910,71 +2910,105 @@ import os, re, shlex, sys
 # (<unit>.d/*.conf and any the caller names), the unit's backups beside it (<unit>.bak*),
 # the environment files they name, and OpenClaw's own <state dir>/gateway.systemd.env.
 # Only regular files under the home, never a link. Each file on its own: one that cannot be
-# read, written or parsed is reported and the rest go on. Lines as systemd reads them: a
-# line ending in a backslash goes on in the next. An Environment= line with a backslash
-# other than \\ or \" (a C escape systemd reads its own way), or that does not split, is
-# left as it is and reported. Results: (kind, path, why) with kind "unit" or "env" for a
-# file that holds the token (changed, with mode "strip"), and "skipped" for one not checked.
+# read or written is reported and the rest go on. Nothing is rewritten that systemd might
+# read differently: only a one-line Environment= assignment with no backslash anywhere in
+# it (systemd's continuations, comments in them and escapes, also in single quotes, are not
+# shlex's), or a one-line KEY= in an environment file. Any other line that names the key,
+# a continued one, a comment or another directive included, is left exactly as it is and
+# reported, so a check never calls a file clean that may still load the token. Lines
+# without the key are never touched. Results: (kind, path, why), kind "unit" or "env" for a
+# file whose assignments were (with "strip") or would be taken out, "skipped" for one that
+# could not be checked or holds the key where it is not changed.
 _glob = __import__("glob")
 KEY = "OPENCLAW_GATEWAY_TOKEN"
+LEFT = "OPENCLAW_GATEWAY_TOKEN on a line left as it is (take it out by hand)"
 def _quote(a):
-    return a if re.fullmatch(r"[^\s\"'\\]+", a) else '"' + a.replace("\\", "\\\\").replace('"', '\\"') + '"'
-def _logical(text):
-    lines, cur = [], []
+    return a if re.fullmatch(r"[^\s\"'\\]+", a) else '"' + a.replace('"', '\\"') + '"'
+def _groups(text):
+    # Physical lines grouped as continued lines; a line goes on when it ends (before a
+    # carriage return) in an odd run of backslashes. Wider than systemd on purpose: a
+    # group of several lines is never rewritten, only reported.
+    groups, cur = [], []
     for raw in text.split("\n"):
         cur.append(raw)
-        body = raw.rstrip()
+        body = raw.rstrip("\r")
         if (len(body) - len(body.rstrip("\\"))) % 2 == 1:
             continue
-        lines.append(cur)
+        groups.append(cur)
         cur = []
     if cur:
-        lines.append(cur)
-    return lines
+        groups.append(cur)
+    return groups
+def _doubtful(groups, i):
+    # After a line that ends in a backslash and then blanks, which some readers take as a
+    # continuation and systemd does not: not rewritten either.
+    if i == 0:
+        return False
+    body = groups[i - 1][-1].rstrip()
+    return (len(body) - len(body.rstrip("\\"))) % 2 == 1
 def _strip_unit(text):
     out, changed, files, odd = [], False, [], []
-    for group in _logical(text):
-        joined = " ".join(g.rstrip()[:-1] if i < len(group) - 1 else g for i, g in enumerate(group))
-        k, eq, v = joined.strip().partition("=")
-        k = k.strip()
-        if eq and k == "EnvironmentFile":
-            files.append(v.strip())
-        if eq and k == "Environment" and KEY in v:
-            parts = None
-            if not re.search(r'\\(?!")', v.replace("\\\\", "")):
-                try:
-                    parts = shlex.split(v)
-                except ValueError:
-                    parts = None
-            if parts is None:
-                odd.append("an Environment= line this cannot read safely")
-            else:
-                kept = [a for a in parts if a.split("=", 1)[0] != KEY]
-                if len(kept) != len(parts):
-                    changed = True
-                    if kept:   # never an empty Environment=, which resets the ones before it
-                        lead = group[0][:len(group[0]) - len(group[0].lstrip())]
-                        out.append(lead + "Environment=" + " ".join(_quote(a) for a in kept))
-                    continue
-        out.extend(group)
+    groups = _groups(text)
+    for i, group in enumerate(groups):
+        if len(group) == 1:
+            k, eq, v = group[0].strip().partition("=")
+            k = k.strip()
+            if eq and k == "EnvironmentFile":
+                files.append(v.strip())
+        else:
+            # Only to find environment files: a continued EnvironmentFile= is read loosely.
+            k, eq, v = " ".join(g.rstrip("\r").rstrip("\\") for g in group).strip().partition("=")
+            if eq and k.strip() == "EnvironmentFile":
+                files.append(v.strip())
+        if not any(KEY in g for g in group):
+            out.extend(group)
+            continue
+        line = group[0]
+        k, eq, v = line.strip().partition("=")
+        parts = None
+        if (len(group) == 1 and eq and k.strip() == "Environment" and "\\" not in line
+                and not _doubtful(groups, i)):
+            try:
+                parts = shlex.split(v)
+            except ValueError:
+                parts = None
+        if parts is None:
+            odd.append(LEFT)
+            out.extend(group)
+            continue
+        kept = [a for a in parts if a.split("=", 1)[0] != KEY]
+        if len(kept) == len(parts):   # the key only in another name or in a value
+            out.append(line)
+            continue
+        changed = True
+        if kept:   # never an empty Environment=, which resets the ones before it
+            lead = line[:len(line) - len(line.lstrip())]
+            out.append(lead + "Environment=" + " ".join(_quote(a) for a in kept))
     return "\n".join(out), changed, files, odd
 def _strip_env(text):
-    out, changed = [], False
-    for line in text.split("\n"):
-        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
-        if m and m.group(1) == KEY:
+    out, changed, odd = [], False, []
+    groups = _groups(text)
+    for i, group in enumerate(groups):
+        if not any(KEY in g for g in group):
+            out.extend(group)
+            continue
+        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", group[0])
+        if len(group) == 1 and m and m.group(1) == KEY and "\\" not in group[0] and not _doubtful(groups, i):
             changed = True
             continue
-        out.append(line)
-    return "\n".join(out), changed, [], []
+        if not (len(group) == 1 and m and m.group(1) != KEY and "\\" not in group[0]):   # another name, or a value
+            odd.append(LEFT)
+        out.extend(group)
+    return "\n".join(out), changed, [], odd
 def _ours(path, home):
     return (os.path.isfile(path) and not os.path.islink(path)
             and os.path.realpath(path).startswith(os.path.realpath(home) + os.sep))
 def _put_keep(path, text):
     st = os.stat(path)
     tmp = path + ".teaport-tmp"
-    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, st.st_mode & 0o7777), "w",
-              encoding="utf-8", errors="surrogateescape") as f:
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, st.st_mode & 0o7777)   # the file's own mode, whatever the umask
+    with open(fd, "w", encoding="utf-8", errors="surrogateescape") as f:
         f.write(text)
     os.replace(tmp, path)
 def gateway_unit_token(mode, home, unit, dropins, state_dir):
@@ -2986,7 +3020,7 @@ def gateway_unit_token(mode, home, unit, dropins, state_dir):
         try:
             with open(path, encoding="utf-8", errors="surrogateescape") as f:
                 new, changed, files, odd = fn(f.read())
-            for why in odd:
+            for why in dict.fromkeys(odd):
                 results.append(("skipped", path, why))
             if changed:
                 if mode == "strip":
