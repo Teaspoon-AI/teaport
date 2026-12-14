@@ -167,7 +167,9 @@ def test_the_consent_flag_only_where_openclaw_has_it():
     text = INSTALL.read_text()
     assert not [ln for ln in text.splitlines()   # never passed blind
                 if "plugins " in ln and "--accept-capabilities" in ln and "help" not in ln], text
-    assert text.count('${caps:+"$caps"}') == 6, text.count('${caps:+"$caps"}')
+    # Ours on the host and in the sandbox (a tgz or npm install, and the enable: 3 each),
+    # and the host's install of OpenClaw's Perplexity plugin (openclaw_web_search).
+    assert text.count('${caps:+"$caps"}') == 7, text.count('${caps:+"$caps"}')
 
 
 def test_the_brain_package_ships_the_docs_and_the_script_install_sh_runs():

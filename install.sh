@@ -2973,6 +2973,103 @@ openclaw_memory_embeddings() {
   warn "OpenClaw's memory index could not be built with $MEMORY_EMBED_MODEL (OpenClaw said the above): memory search stays keyword-only. Check the OpenRouter key and credit, then run the installer again"
 }
 
+# Web search for a host OpenClaw: its Perplexity plugin, model sonar, on the brain's OpenRouter
+# key, so web_search works out of the box (OpenClaw ships with no search provider; its
+# keyless DuckDuckGo is bot-blocked on some networks, #530). OpenRouter's Perplexity models
+# answer with a short summary and its sources, about $0.005 a search (#533). The plugin is
+# OpenClaw's own, at the version of the OpenClaw that runs it. The provider is set only where
+# the owner chose none (tools.web.search.provider unset), so an explicit choice stays. The key
+# is a reference to the brain's key file, not a copy, which the gateway reads when it starts
+# (or on `openclaw secrets reload`): a new key needs no new install. The OpenRouter account must allow the Perplexity provider (its settings' allowed
+# providers), or every search fails; OpenClaw says only "provider_error" then.
+WEB_SEARCH_PLUGIN="@openclaw/perplexity-plugin"
+WEB_SEARCH_MODEL="${TEAPORT_WEB_SEARCH_MODEL:-perplexity/sonar}"
+WEB_SEARCH_SECRET="teaport-llm-key"
+
+# write_web_search_patch OUT KEYFILE — the patch that makes Perplexity the search provider,
+# its key a file reference to KEYFILE (the brain's llm_key).
+write_web_search_patch() {
+  python3 -I - "$1" "$2" "$WEB_SEARCH_SECRET" "$WEB_SEARCH_MODEL" <<'PY'
+import json, sys
+out, keyfile, alias, model = sys.argv[1:5]
+patch = {
+    "secrets": {"providers": {alias: {"source": "file", "path": keyfile, "mode": "singleValue"}}},
+    "plugins": {"entries": {"perplexity": {"config": {"webSearch": {
+        "apiKey": {"source": "file", "provider": alias, "id": "value"}, "model": model}}}}},
+    "tools": {"web": {"search": {"provider": "perplexity"}}}}
+with open(out, "w") as f:
+    json.dump(patch, f)
+PY
+}
+
+# installed_plugin_version LIST ID — the version `plugins list --json` (LIST) gives plugin ID,
+# or nothing.
+installed_plugin_version() {
+  python3 -I - "$1" "$2" <<'PY'
+import json, sys
+try:
+    d = json.loads(sys.argv[1])
+except ValueError:
+    sys.exit(0)
+ps = d.get("plugins", []) if isinstance(d, dict) else d
+for p in ps if isinstance(ps, list) else []:
+    if isinstance(p, dict) and p.get("id") == sys.argv[2] and isinstance(p.get("version"), str):
+        print(p["version"])
+        break
+PY
+}
+
+# openclaw_web_search — install the Perplexity plugin and, where no provider is chosen, make it
+# web_search's provider. Called by agent_openclaw while the gateway is stopped, before its one
+# start: a running gateway applies a new plugin only on a full restart. Needs the brain's
+# endpoint and key (phase_credentials). Any failure is said and the install goes on.
+openclaw_web_search() {
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '  [dry-run] openclaw plugins install %s@<OpenClaw version> --pin (when not there)\n' "$WEB_SEARCH_PLUGIN"
+    printf '  [dry-run] openclaw config patch: tools.web.search provider=perplexity model=%s, key = file %s/llm_key (when unset)\n' "$WEB_SEARCH_MODEL" "$SECRETS"
+    return 0
+  fi
+  if ! llm_is_openrouter "${LLM_BASE_URL:-}" || ! grep -q "[^[:space:]]" "$SECRETS/llm_key" 2>/dev/null; then
+    log "OpenClaw web search is not set up: it uses the brain's OpenRouter key, and there is none"
+    return 0
+  fi
+  local version have caps log
+  version="$("$OPENCLAW" --version 2>/dev/null | grep -oE '[0-9]{4}\.[0-9]+\.[0-9]+' | head -1 || true)"
+  if [ -z "$version" ]; then
+    warn "could not read the OpenClaw version: web search is not set up"
+    return 0
+  fi
+  have="$(installed_plugin_version "$("$OPENCLAW" plugins list --json 2>/dev/null || true)" perplexity)"
+  if [ "$have" != "$version" ]; then
+    caps="$(plugin_consent_flag "$OPENCLAW")"
+    log="$(mktemp)"
+    # --force replaces one of another version (an OpenClaw upgrade).
+    if ! openclaw_quiet "$log" timeout --kill-after=30 600 "$OPENCLAW" plugins install \
+        "$WEB_SEARCH_PLUGIN@$version" --pin ${have:+--force} ${caps:+"$caps"}; then
+      openclaw_said "$log"; rm -f "$log"
+      warn "OpenClaw's Perplexity plugin was not installed (OpenClaw said the above): web search is not set up"
+      return 0
+    fi
+    rm -f "$log"
+    log "OpenClaw's Perplexity plugin $version installed, for web search"
+  fi
+  local current
+  current="$("$OPENCLAW" config get tools.web.search.provider --json 2>/dev/null)" || current=""
+  current="$(printf '%s' "$current" | tr -d '[:space:]"')"
+  if [ -n "$current" ] && [ "$current" != null ]; then
+    log "OpenClaw web search keeps its provider ($current)"
+    return 0
+  fi
+  local patch; patch="$(mktemp)"
+  write_web_search_patch "$patch" "$SECRETS/llm_key"
+  if "$OPENCLAW" config patch --file "$patch" >/dev/null; then
+    log "OpenClaw web search: Perplexity ($WEB_SEARCH_MODEL) on the brain's OpenRouter key"
+  else
+    warn "OpenClaw web search was not given a provider"
+  fi
+  rm -f "$patch"
+}
+
 # The published plugin, when there is no local source to pack.
 PLUGIN_NPM_SPEC="@teaspoon-ai/openclaw-teaport-realtime"
 # plugin_tgz — echo the path of a packed local plugin tarball, or nothing when there is no
@@ -3185,6 +3282,7 @@ JSON
   fi
   add_docs_to_openclaw_wiki
   openclaw_memory_embeddings
+  openclaw_web_search
 
   # `openclaw gateway install` installs AND starts the unit. Calling `gateway start` after
   # it restarts the service, killing that first process mid startup-migration and orphaning
