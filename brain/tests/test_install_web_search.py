@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # test_install_web_search.py — the web search install.sh gives a host OpenClaw
 # (openclaw_web_search): OpenClaw's Perplexity plugin at the running OpenClaw's version, and,
-# only where the owner chose no provider, Perplexity as web_search's provider with its key a
-# file reference to the brain's llm_key (#533). The functions are taken out of install.sh as
+# only where the owner chose no provider and OpenClaw shares the brain's key, Perplexity as
+# web_search's provider, pinned to OpenRouter, with its key a file reference to a private
+# copy of the brain's key, openclaw-search-key (#533). The functions are taken out of install.sh as
 # they are and run by bash against a stub `openclaw`. Keys are synthetic.
 #
 # Run: python test_install_web_search.py   (or via pytest test_suite.py)
@@ -34,7 +35,7 @@ def _helpers() -> str:
 
 def _run(provider=None, installed=None, version="2026.10.5", key=KEY, url=OR_URL, fail=(), dry=False,
          entries=None, key_mode=0o600, link=False, plugins_list=None, run_user=None, env_extra=None,
-         brain_env=""):
+         brain_env="", search_key=False):
     """openclaw_web_search against a stub openclaw: (rc, log, calls, patches, tmp dir).
     provider: what tools.web.search.provider is set to (None: unset); installed: the
     perplexity plugin's version in `plugins list --json` (None: not there); version: what
@@ -46,6 +47,8 @@ def _run(provider=None, installed=None, version="2026.10.5", key=KEY, url=OR_URL
     secrets.mkdir()
     (t / "etc").mkdir()
     (t / "etc" / "brain.env").write_text(brain_env)
+    if search_key:   # the installer's, from an earlier run
+        (secrets / "openclaw-search-key").write_text(KEY + "\n")
     if key is not None:
         target = t / "real_key" if link else secrets / "llm_key"
         target.write_text(key + "\n")
@@ -90,11 +93,11 @@ def _run(provider=None, installed=None, version="2026.10.5", key=KEY, url=OR_URL
 
 
 def _expected(secrets):
-    return {"secrets": {"providers": {"teaport-llm-key": {
-                "source": "file", "path": f"{secrets}/llm_key", "mode": "singleValue"}}},
+    return {"secrets": {"providers": {"teaport-search-key": {
+                "source": "file", "path": f"{secrets}/openclaw-search-key", "mode": "singleValue"}}},
             "plugins": {"entries": {"perplexity": {"config": {"webSearch": {
-                "apiKey": {"source": "file", "provider": "teaport-llm-key", "id": "value"},
-                "model": "perplexity/sonar"}}}}},
+                "apiKey": {"source": "file", "provider": "teaport-search-key", "id": "value"},
+                "baseUrl": "https://openrouter.ai/api/v1", "model": "perplexity/sonar"}}}}},
             "tools": {"web": {"search": {"provider": "perplexity"}}}}
 
 
@@ -108,8 +111,11 @@ def test_a_new_box_gets_the_plugin_and_perplexity_on_the_brains_key():
     assert _installs(calls) == ["plugins install @openclaw/perplexity-plugin@2026.10.5 --pin --force --accept-capabilities"], calls
     assert patches == [_expected(t / "s")], patches
     assert "Perplexity (perplexity/sonar)" in log, log
-    # A reference to the key file, never the key: a new key needs no new install.
+    # A reference to the search key file, never the key; the file a private copy of the
+    # brain's, which the brain keeps in step (agent_key.follow_key).
     assert KEY not in json.dumps(patches)
+    sk = t / "s" / "openclaw-search-key"
+    assert sk.read_text() == KEY + "\n" and sk.stat().st_mode & 0o777 == 0o600, oct(sk.stat().st_mode)
     assert "stdin is a terminal" not in calls, calls
     assert not [f for f in t.iterdir() if f.name.startswith("tmp")], "a temp file was left behind"
 
@@ -127,11 +133,12 @@ def test_the_plugin_follows_the_openclaw_that_runs_it():
 
 def test_the_owners_provider_stays():
     for chosen in ("duckduckgo", "brave", "perplexity"):
-        rc, log, calls, patches, _ = _run(provider=chosen)
+        rc, log, calls, patches, t = _run(provider=chosen)
         assert rc == 0 and patches == [], (chosen, patches)
         assert f"keeps its provider ({chosen})" in log, log
-        # The plugin is still there for them to choose.
-        assert len(_installs(calls)) == 1, calls
+        # Nothing installed that would not be used (RAM), and no search key written.
+        assert _installs(calls) == [], calls
+        assert not (t / "s" / "openclaw-search-key").exists()
 
 
 NOT_SHARED = ({"url": "https://api.example.com/v1"}, {"key": None}, {"key": ""},
@@ -152,12 +159,13 @@ def test_no_shared_openrouter_key_no_search_setup():
 
 def test_the_installers_setting_is_taken_back_where_the_key_is_no_longer_shared():
     undo = {"plugins": {"entries": {"perplexity": {"config": {"webSearch": None}}}},
-            "secrets": {"providers": {"teaport-llm-key": None}}}
+            "secrets": {"providers": {"teaport-search-key": None}}}
     for kw in NOT_SHARED:
-        rc, log, calls, patches, _ = _run(entries=OURS, provider="perplexity", **kw)
+        rc, log, calls, patches, t = _run(entries=OURS, provider="perplexity", search_key=True, **kw)
         assert rc == 0 and _installs(calls) == [], (kw, calls)
         assert patches == [{"tools": {"web": {"search": {"provider": None}}}, **undo}], (kw, patches)
         assert "taken out" in log, log
+        assert not (t / "s" / "openclaw-search-key").exists()
     # A provider the owner chose since stays; only the installer's settings go.
     for provider in ("brave", None):
         rc, log, calls, patches, _ = _run(entries=OURS, provider=provider, url="https://api.example.com/v1")
@@ -200,7 +208,7 @@ def test_it_runs_while_the_gateway_is_stopped_after_the_credentials():
     assert main.index("\n  phase_credentials   #") < main.index("\n  phase_agent\n")
 
 
-OURS = {"perplexity": {"config": {"webSearch": {"apiKey": {"source": "file", "provider": "teaport-llm-key",
+OURS = {"perplexity": {"config": {"webSearch": {"apiKey": {"source": "file", "provider": "teaport-search-key",
                                                         "id": "__OPENCLAW_REDACTED__"},
                                              "model": "perplexity/sonar"}}},
         "duckduckgo": {}, "openai": {"config": {"personality": "x"}}}
@@ -242,31 +250,19 @@ def test_the_installers_own_setting_is_brought_up_to_date():
     assert rc == 0 and patches == [] and "keeps its provider (brave)" in log, log
 
 
-def test_the_key_file_is_one_openclaw_will_read():
-    # Too open (a key file written by hand): made private, then used.
-    for mode in (0o644, 0o640, 0o660):
-        rc, log, calls, patches, t = _run(key_mode=mode)
-        assert rc == 0 and patches == [_expected(t / "s")], (oct(mode), log)
-        assert (t / "s" / "llm_key").stat().st_mode & 0o077 == 0, oct(mode)
-    rc, log, calls, patches, t = _run(key_mode=0o400)
-    assert patches and (t / "s" / "llm_key").stat().st_mode & 0o777 == 0o400   # private already: left
-    # A link, or another user's file: OpenClaw refuses it, so nothing is set up.
-    for kw in ({"link": True}, {"run_user": "someone-else"}):
-        rc, log, calls, patches, _ = _run(**kw)
-        assert rc == 0 and calls == [] and patches == [] and "plain file owned by" in log, (kw, log)
-    # A hard link (a second name for the key): refused by OpenClaw as well.
-    real_run = _run
-
-    def linked(**kw):
-        rc, log, calls, patches, t = real_run(**kw)
-        return t
-    t = linked(dry=True)   # a tree with the key file, nothing run
-    os.link(t / "s" / "llm_key", t / "second")
-    script = ("set -euo pipefail\nDRY_RUN=0\n" + _helpers()
-              + "".join(_fn(n) for n in ("llm_is_openrouter", "read_env_file", "env_value", "openclaw_web_search"))
-              + f'OPENCLAW=/bin/false LLM_BASE_URL={OR_URL} SECRETS="{t}/s" ETC="{t}/etc" RUN_USER="$(id -un)"\nopenclaw_web_search\n')
-    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
-    assert p.returncode == 0 and "plain file owned by" in p.stdout + p.stderr, p.stdout + p.stderr
+def test_the_search_key_file_is_one_openclaw_will_read():
+    # Whatever the brain's key file looks like (a hand-written 644 one, a link), the search
+    # key is a private file of its own: OpenClaw reads only such a file.
+    for kw in ({"key_mode": 0o644}, {"link": True}):
+        rc, log, calls, patches, t = _run(**kw)
+        sk = t / "s" / "openclaw-search-key"
+        assert rc == 0 and patches == [_expected(t / "s")], (kw, log)
+        assert not sk.is_symlink() and sk.stat().st_mode & 0o777 == 0o600 and sk.stat().st_nlink == 1
+    assert (t / "real_key").stat().st_mode & 0o777 == 0o600   # the brain's own is left as it is
+    # A run whose files would not be the gateway user's (root for another user): not set up.
+    rc, log, calls, patches, t = _run(run_user="someone-else")
+    assert rc == 0 and patches == [] and _installs(calls) == [], (log, calls)
+    assert "OpenClaw reads only the gateway user's own" in log and not (t / "s" / "openclaw-search-key").exists(), log
 
 
 def test_a_plugin_list_that_cannot_be_read_still_installs_and_sets_up():
@@ -280,7 +276,7 @@ def test_a_plugin_list_that_cannot_be_read_still_installs_and_sets_up():
 def test_installed_plugin_version_reads_both_list_forms():
     fn = "set -euo pipefail\n" + _fn("installed_plugin_version")
     def ver(listed):
-        p = subprocess.run(["bash", "-c", fn + 'installed_plugin_version "$1" perplexity', "-", listed],
+        p = subprocess.run(["bash", "-c", fn + 'installed_plugin_version perplexity'], input=listed,
                            capture_output=True, text=True)
         assert p.returncode == 0, p.stderr
         return p.stdout.strip()
@@ -288,6 +284,26 @@ def test_installed_plugin_version_reads_both_list_forms():
     assert ver(json.dumps([{"id": "x", "version": "1"}, {"id": "perplexity", "version": "2026.9.1"}])) == "2026.9.1"
     assert ver(json.dumps({"plugins": [{"id": "perplexity", "version": 5}]})) == ""
     assert ver(json.dumps({"plugins": "x"})) == "" and ver("[]") == ""
+
+
+def test_a_plugin_list_past_the_argument_limit_is_read():
+    # `plugins list --json` is ~110 KB on 2026.10.5 and grows with each release; one
+    # argument holds 128 KiB. Read on stdin, a 300 KB list is fine.
+    big = {"plugins": [{"id": f"p{i}", "version": "1", "description": "x" * 400} for i in range(700)]
+           + [{"id": "perplexity", "version": "2026.10.5"}]}
+    listed = json.dumps(big)
+    assert len(listed) > 256 * 1024
+    rc, log, calls, patches, t = _run(plugins_list=listed)
+    assert rc == 0 and _installs(calls) == [] and patches == [_expected(t / "s")], log
+    entries = {f"p{i}": {"config": {"note": "x" * 400}} for i in range(400)}
+    rc, log, calls, patches, t = _run(entries=entries)
+    assert rc == 0 and patches == [_expected(t / "s")], log
+
+
+def test_a_failed_update_of_a_plugin_that_is_there_still_sets_up():
+    rc, log, calls, patches, t = _run(installed="2026.9.1", fail=("plugins install",))
+    assert rc == 0 and patches == [_expected(t / "s")], (log, patches)
+    assert "stays at 2026.9.1" in log, log
 
 
 def test_the_plugin_install_is_bounded_in_time():

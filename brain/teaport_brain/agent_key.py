@@ -100,7 +100,7 @@ from dataclasses import dataclass
 from loguru import logger
 
 from teaport_brain import agent_backend, openclaw_client
-from teaport_brain.settings import secret_file, setting, state_dir
+from teaport_brain.settings import ROWS, secret_file, setting, state_dir, write_secret
 
 SHARES = setting("TEAPORT_AGENT_SHARES_KEY")
 PROVIDER = "openrouter"
@@ -426,7 +426,7 @@ async def _paste(key: str) -> Told:
 
 
 async def _reload_secrets() -> Ran:
-    """`openclaw secrets reload`: the one CLI run of reload_secrets."""
+    """`openclaw secrets reload`: follow_key's one CLI run. Replaced in tests."""
     return await _cli(["secrets", "reload"], RELOAD_TIMEOUT_SECS)
 
 
@@ -434,30 +434,66 @@ async def _reload_secrets() -> Ran:
 # ECONNREFUSED without its debug output).
 _NO_GATEWAY = "Couldn't connect to OpenClaw"
 
+# Web search's key (install.sh openclaw_web_search, WEB_SEARCH_KEY_NAME): a copy of the
+# brain's key, beside it, that OpenClaw's Perplexity plugin reads through a file SecretRef.
+SEARCH_KEY_NAME = "openclaw-search-key"
 
-async def reload_secrets(openrouter: bool) -> None:
-    """After the brain's key file changed (a save, or one taken back: ai_account), have the
-    gateway read its file SecretRefs again. Web search's key is one, a reference to the
-    brain's key file that the installer writes only where OpenClaw shares the brain's key
-    (install.sh openclaw_web_search), and the gateway reads it only when it starts or on
-    this reload: the paste's models.authRefresh re-reads model auth alone (OpenClaw
-    2026.10.5). So it runs where sharing applies, once the save is recorded: a reload cut
-    short never undoes the save. No gateway (stopped, or the setup-mode unit's moment)
-    owes nothing: it reads the file when it starts. Any other failure, or a reload cut
-    short, owes a restart."""
-    if skipped(openrouter) is not None or load().get("unshareable"):
+
+def search_key_path() -> str:
+    return os.path.join(os.path.dirname(os.path.expanduser(ROWS["LLM_API_KEY"]["file"])),
+                        SEARCH_KEY_NAME)
+
+
+def _sync_search_key(key: str | None, openrouter: bool) -> bool:
+    """Web search's key file as it should be: the brain's key where OpenClaw shares it,
+    else empty, so search never spends a key the owner keeps from OpenClaw or one of
+    another service. Only a file the installer made is kept (no file: search is not
+    teaport's). Whether it changed."""
+    path = search_key_path()
+    if not os.path.isfile(path):
+        return False
+    want = (key or "").strip() if skipped(openrouter) is None else ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read().strip() == want:
+                return False
+    except OSError:
+        pass
+    write_secret(path, want)
+    return True
+
+
+async def follow_key(key: str | None, openrouter: bool) -> None:
+    """After the brain's key changed (a save, one taken back: ai_account) and once at the
+    brain's start (Restarter): web search's key file follows it (_sync_search_key), and
+    when it changed, the gateway reads its file SecretRefs again (`openclaw secrets
+    reload`). The gateway reads them only when it starts or on this reload: the paste's
+    models.authRefresh re-reads model auth alone (OpenClaw 2026.10.5). Run once a save is
+    recorded, so a reload cut short never undoes it. No gateway (stopped, or the setup-mode
+    unit's moment) owes nothing: it reads the file when it starts. Any other failure, or a
+    reload cut short, owes a restart where the brain restarts OpenClaw (sharing applies);
+    elsewhere it is logged."""
+    if not await asyncio.to_thread(_sync_search_key, key, openrouter):
         return
+    if not agent_backend.HAS_AGENT or not cli_installed() or load().get("unshareable"):
+        return
+    owe = skipped(openrouter) is None
     try:
         ran = await _reload_secrets()
     except BaseException:
-        update(restart=True)
+        if owe:
+            update(restart=True)
         raise
     if ran.rc == 0:
         return
     if _NO_GATEWAY in ran.text or _REFUSED in ran.text:
-        logger.info("agent key: no OpenClaw gateway to reload; it reads the key file when it starts")
+        logger.info("agent key: no OpenClaw gateway to reload; it reads the search key when it starts")
         return
     why = ran.detail or _last_line(ran.err) or f"rc {ran.rc}"
+    if not owe:
+        logger.warning(f"agent key: OpenClaw's secrets were not reloaded ({why}): web search "
+                       "keeps its previous key until OpenClaw restarts")
+        return
     logger.info(f"agent key: OpenClaw's secrets were not reloaded ({why}): it restarts to "
                 "use the new key once nobody is talking")
     await aupdate(restart=True)
@@ -729,6 +765,9 @@ class Restarter:
             self._last_live = self._clock()
         state["was_live"] = now_live
         await asyncio.to_thread(settle_torn)
+        if not state["followed"]:
+            state["followed"] = True   # once per brain: a setting changed while it was down
+            await follow_key(*brain())
         quiet_for = self._clock() - self._last_live
         if not state["looked"] and quiet_for >= IDLE_SECS and not live():
             state["looked"] = True  # once per brain, whatever it shows
@@ -770,7 +809,7 @@ class Restarter:
         if listeners is not None:
             listeners.append(self.poke)
         self._last_live = self._clock()  # a brain that just started waits IDLE_SECS too
-        state = {"looked": brain is None, "retry_at": 0.0}
+        state = {"looked": brain is None, "followed": brain is None, "retry_at": 0.0}
         try:
             while True:
                 try:
