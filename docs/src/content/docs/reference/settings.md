@@ -5,7 +5,7 @@ description: Every setting teaport reads, the file it lives in, its default, and
 
 This page lists every setting teaport reads, the file it lives in, and what it does. See [Configure teaport](/guides/configuration/) for the configuration page, the secret files, and how to apply a change.
 
-<!-- source: brain/teaport_brain/config_schema.toml:1-2913#9525e4aa -->
+<!-- source: brain/teaport_brain/config_schema.toml:1-2913#ba7c098a -->
 
 <!-- generated from brain/teaport_brain/config_schema.toml — edit that, then: python -m teaport_brain.config_schema -->
 
@@ -171,7 +171,7 @@ In `/etc/teaport/brain.env`. TEAPORT_AGENT says whether the box has a co-residen
 | `TEAPORT_FRONTDOOR_CA_NAME` | `Caddy Local Authority` | The name of the box's own certificate authority, the one the pairing pages tell people to look for when they trust the box (a device lists it as `<name> - <year> ECC Root`). The installer names a new one `Teaport <id> Local Authority`, where <id> is the end of the box's Wi-Fi MAC address, and reads an existing one's name back from it. *Set by the installer.* |
 | `TEAPORT_AGENT_FIRST` | **off** | Agent-first routing: install the strict router directive and drop the acknowledgement spoken before each consult. |
 | `TEAPORT_RECALL_TIMEOUT` | **3.0** s (≥ 0.1) | Budget for the background memory search that starts while the user is still speaking. Never awaited on the frame path, so a generous value adds no turn latency; 3 s clears a warm search (0.8-1.5 s on the device) with margin. |
-| `TEAPORT_MEMORY_SEARCH_TIMEOUT` | **6.0** s (≥ 0.5) | Budget for the voice's own memory search (the search_memory tool), which the reply waits on. 6 s clears a cold search (up to ~3.6 s on the device) with margin; past it the voice says it can't check its memory right now. |
+| `TEAPORT_MEMORY_SEARCH_TIMEOUT` | **4.5** s (≥ 0.5) | Budget for the voice's own memory search (the search_memory tool), which the reply waits on. 4.5 s clears a cold search (up to ~3.6 s on the device); past it the voice says it can't check its memory right now. A search still running after 1.6 s says a short line first. |
 | `TEAPORT_CONSULT_TIMEOUT` | **45** s (≥ 5) | Gateway/CLI consult ceiling on the synchronous path (TEAPORT_AGENT_FIRST, or a client with no follow-up injector). Otherwise the async path, SIP included, uses TEAPORT_ASYNC_CONSULT_TIMEOUT instead. The sandbox-exec shim adds ~14 s of spawn tax before the agent turn even starts. |
 | `TEAPORT_NATIVE_CONSULT_ACK_TIMEOUT` | **1.5** s (≥ 0.2) | Talk only: no ack within this means no native runner, so fall back fast instead of burning the full window. A live relay acks within moments. Sessions without a relay (room, phone, Discord) never wait on it. |
 | `TEAPORT_NATIVE_CONSULT_TIMEOUT` | **45** s (≥ 5) | How long to wait on an acked native consult. Useful consults return in ~15–30 s; past ~45 s the voice wait degrades faster than the answer improves. |

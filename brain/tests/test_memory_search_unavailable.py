@@ -141,7 +141,7 @@ def test_a_short_query_is_not_a_failure():
 
 def test_the_tool_and_the_prefetch_have_separate_budgets():
     # Separate schema rows: setting one leaves the other at its default.
-    assert setting("TEAPORT_MEMORY_SEARCH_TIMEOUT", env={"TEAPORT_RECALL_TIMEOUT": "9"}) == 6.0
+    assert setting("TEAPORT_MEMORY_SEARCH_TIMEOUT", env={"TEAPORT_RECALL_TIMEOUT": "9"}) == 4.5
     assert setting("TEAPORT_RECALL_TIMEOUT", env={"TEAPORT_MEMORY_SEARCH_TIMEOUT": "9"}) == 3.0
     assert setting("TEAPORT_MEMORY_SEARCH_TIMEOUT",
                    env={"TEAPORT_MEMORY_SEARCH_TIMEOUT": "8.5"}) == 8.5
@@ -191,10 +191,12 @@ def _spoken(llm):
     return [f.text for f in llm.frames if isinstance(f, TTSSpeakFrame)]
 
 
-def _run_wrapped(secs, spoke=False, fail=False, lang="en"):
-    """tools._wrap around a search_memory handler that answers after `secs`."""
+def _run_wrapped(secs, spoke=False, fail=False, lang="en", captions_ahead=False, llm=None,
+                 calls=1, beside=None):
+    """tools._wrap around a search_memory handler that answers after `secs` (`calls` of them
+    at once, and `beside`: another tool's name called alongside)."""
     from types import SimpleNamespace
-    llm = _Llm(spoke)
+    llm = llm or _Llm(spoke)
     answered = []
 
     async def handler(params):
@@ -205,13 +207,15 @@ def _run_wrapped(secs, spoke=False, fail=False, lang="en"):
 
     async def cb(result, **kw):
         answered.append(result)
-    params = SimpleNamespace(arguments={"query": "an invented query"}, llm=llm, result_callback=cb,
-                             function_name="search_memory", tool_call_id="t1", context=None)
-    wrapped = tools._wrap("search_memory", handler, lambda: lang)
+    def call(name, n):
+        params = SimpleNamespace(arguments={"query": "an invented query"}, llm=llm, result_callback=cb,
+                                 function_name=name, tool_call_id=f"t{n}", context=None)
+        return tools._wrap(name, handler, lambda: lang, captions_ahead=captions_ahead)(params)
 
     async def go():
+        names = ["search_memory"] * calls + ([beside] if beside else [])
         try:
-            await wrapped(params)
+            await asyncio.gather(*(call(nm, i) for i, nm in enumerate(names)))
         except RuntimeError:
             pass
         await asyncio.sleep(0.15)   # past the filler's time, had it not been cancelled
@@ -239,6 +243,27 @@ def test_a_slow_search_says_a_short_line_and_a_quick_one_nothing():
     # In the session's language.
     spoken, _ = _run_wrapped(0.2, lang="es")
     assert spoken == ["Me pongo con ello."], spoken
+
+
+def test_one_cover_line_for_parallel_calls():
+    # Two searches at once: one "On it.", not two.
+    spoken, _ = _run_wrapped(0.2, calls=2)
+    assert spoken == ["On it."], spoken
+    # A search beside a web_search, whose "Looking up ..." went out first: nothing more.
+    spoken, _ = _run_wrapped(0.2, beside="web_search")
+    assert spoken == ["Looking up an invented query."], spoken
+
+
+def test_the_late_line_is_captioned_ahead_on_talk_and_kept_out_of_the_context():
+    from pipecat.frames.frames import TTSSpeakFrame
+    from teaport_brain.captions import CaptionedAheadFrame
+    llm = _Llm()
+    _run_wrapped(0.2, captions_ahead=True, llm=llm)
+    kinds = [type(f).__name__ for f in llm.frames]
+    speak = [f for f in llm.frames if isinstance(f, TTSSpeakFrame)]
+    assert len(speak) == 1 and speak[0].append_to_context is False, kinds
+    i_cap = next(i for i, f in enumerate(llm.frames) if isinstance(f, CaptionedAheadFrame))
+    assert i_cap < llm.frames.index(speak[0]), kinds   # the caption before the audio
 
 
 def test_the_late_line_comes_after_a_warm_search():

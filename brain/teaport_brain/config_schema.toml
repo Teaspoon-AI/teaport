@@ -1396,10 +1396,10 @@ group = "agent"
 type = "float"
 unit = "s"
 min = 0.5
-default = 6.0
+default = 4.5
 read = "startup"
 tier = "tuning"
-help = "Budget for the voice's own memory search (the search_memory tool), which the reply waits on. 6 s clears a cold search (up to ~3.6 s on the device) with margin; past it the voice says it can't check its memory right now."
+help = "Budget for the voice's own memory search (the search_memory tool), which the reply waits on. 4.5 s clears a cold search (up to ~3.6 s on the device); past it the voice says it can't check its memory right now. A search still running after 1.6 s says a short line first."
 
 [[settings]]
 name = "TEAPORT_CONSULT_TIMEOUT"

@@ -2264,11 +2264,13 @@ def _install_spoke_tracker(llm) -> None:
         return
     llm._teaport_spoke_patched = True
     llm._teaport_spoke = False
+    llm._teaport_filled = False   # a filler line of the brain's went out for this completion
     orig_push = llm.push_frame
 
     async def push_frame(frame, direction=FrameDirection.DOWNSTREAM):
         if isinstance(frame, LLMFullResponseStartFrame):
             llm._teaport_spoke = False
+            llm._teaport_filled = False
         elif isinstance(frame, LLMTextFrame):
             if any(c.isalnum() for c in getattr(frame, "text", "")):
                 llm._teaport_spoke = True
@@ -2294,8 +2296,13 @@ LATE_FILLER_SECS = {"search_memory": 1.6}
 
 
 async def _late_filler(llm, secs: float, lang_fn, captions_ahead: bool) -> None:
-    """The slow call's line, after `secs`; cancelled when its result comes (or it fails)."""
+    """The slow call's line, after `secs`; cancelled when its result comes (or it fails).
+    One line per completion: none when the model or another filler has spoken since
+    (parallel calls: two searches, or a search beside a web_search's "Looking up X.")."""
     await asyncio.sleep(secs)
+    if getattr(llm, "_teaport_spoke", False) or getattr(llm, "_teaport_filled", False):
+        return
+    llm._teaport_filled = True
     line = i18n.for_espeak(lang_fn())._("On it.")
     if captions_ahead:
         await caption_ahead(llm, line)
@@ -2323,6 +2330,7 @@ def _wrap(name, handler, lang_fn, captions_ahead: bool = False):
             if not getattr(params.llm, "_teaport_spoke", True):
                 line = _fallback_line(name, args, i18n.for_espeak(lang_fn()))
                 if line:
+                    params.llm._teaport_filled = True
                     # append_to_context=False — same as the consult narrator's
                     # lines: audio-only, never an assistant message the heard
                     # corrector could misanchor on, and marked as a filler

@@ -52,9 +52,10 @@ CONSULT_ERR_FILE = "/tmp/teaport-consult-last.err"
 # rc13. Tune via TEAPORT_RECALL_TIMEOUT.
 #
 # MEMORY_SEARCH_TIMEOUT is the voice's own search_memory tool's, which the reply waits on.
-# It clears a cold search with margin: a search cut short is a failure (memory_search
-# returns None) and the voice says it can't check its memory, which costs more than the
-# wait. Tune via TEAPORT_MEMORY_SEARCH_TIMEOUT.
+# It clears a cold search (3.6 s the slowest measured): a search cut short is a failure
+# (memory_search returns None) and the voice says it can't check its memory. No longer:
+# the reply waits on it, and past "On it." (tools.LATE_FILLER_SECS, 1.6 s) the caller hears
+# silence. Tune via TEAPORT_MEMORY_SEARCH_TIMEOUT.
 RECALL_TIMEOUT = setting("TEAPORT_RECALL_TIMEOUT")
 MEMORY_SEARCH_TIMEOUT = setting("TEAPORT_MEMORY_SEARCH_TIMEOUT")
 
