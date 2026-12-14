@@ -26,6 +26,7 @@ import re
 import shutil
 import signal
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass
@@ -270,26 +271,165 @@ def _clean(text: str) -> str:
     return " ".join(text.split()).strip()
 
 
+# A search provider that answers rather than lists (OpenClaw's perplexity plugin on an
+# OpenRouter key, #533) gives details {"kind": "answer", "content": <answer>,
+# "citations": [{"url": ...}, ...]}: Markdown with [n] citation markers, sometimes a
+# list or a table, 100-1600 characters measured on the bench box. The voice model is to
+# say it in a sentence or two, so it gets the answer as prose: links and web addresses
+# out as owed.clean_outcome takes them (its _MD_LINK, _BRACKET_ADDR and
+# tts_text.strip_urls_for_speech, so an address with http or www; and on a line that
+# lost one as its label's value, the emptied label or a dangling dash, with owed's
+# _EMPTY_LABEL and _DANGLING but stricter than owed: a line ending ":" is otherwise a
+# list's lead-in, and stays), markup, headings, citation markers and tables
+# out, list items as sentences, and a long answer cut, marked " ...". Nothing is cut
+# for its words: an answer can end with an offer of more ("If you'd like, I can also list the late
+# openings."), and ANSWER_NOTE asks the voice model not to repeat it.
+# Telling an offer from an answer by its words lost answers (an offer and a warning on
+# one line).
+ANSWER_MAX_CHARS = 900
+ANSWER_NOTE = ("Sum this answer up in a sentence or two in your own words. Do not repeat "
+               "its own offers of more; offer only what you can do yourself.")
+_CITE = re.compile(r"\s*\[\d{1,3}\](?:\s*\[\d{1,3}\])*")          # [1][12], not [2024]
+# **bold**, *it*, `code`; not __: Perplexity bolds with **, and __init__ is a name
+_MARKUP = re.compile(r"\*\*|`|(?<!\w)\*(?=\S)|(?<=\S)\*(?!\w)")
+# A list item or heading opens its own line; a number that starts a line is an item's
+# only up to two digits ("2023. was ..." is a year).
+_LIST_ITEM = re.compile(r"(?m)^\s*(?:[-*+\u2022]|\d{1,2}[.)]|#{1,6})\s+")
+_RULE = re.compile(r"^[-_*=]{3,}$")                        # ---, ___, ***
+_TABLE_RULE = re.compile(r":?-+:?")                         # a separator row's cell: ---, :-:
+_ENDS = ".!?:;,\u2026\u3002\uff01\uff1f\uff1b\uff0c\uff1a"   # incl. …。！？；，：
+# A list item that runs on into the next takes no stop: "..., or" (and es/it: o, y, e).
+# After a comma only, and a one-letter conjunction in lower case: "Vitamin E" and
+# "vitamins A, C, E" end their items.
+_RUNS_ON = re.compile(r",\s*(?:(?i:or|and|ed|oppure)|o|u|y|e)$")
+# Where a sentence ends: a stop and a space, or a Chinese stop. Not one that looks like
+# an abbreviation's ("U.S.", "vs.", "Dec. 3"): there the text would read whole. A guess
+# (a list cannot hold every language's), so a cut prefers a line's end, and is marked.
+_STOP = re.compile(r"(\S*)[.!?](?= )|[\u3002\uff01\uff1f]")
+_ABBREVIATIONS = {"vs", "etc", "approx", "aprox", "incl", "no", "st", "mr", "mrs", "ms",
+                  "dr", "sept", "corp", "prof", "ca", "tel"}
+_CUT = " ..."
+
+
+def _sentence_end(head: str) -> int:
+    """The index of the last sentence-ending stop in `head`, or -1 (_STOP)."""
+    end = -1
+    for m in _STOP.finditer(head):
+        word = m.group(1) or ""
+        bare = word.strip("([\"'")
+        if (m.group(0)[-1:] == "." and bare
+                and ("." in bare or bare.lower() in _ABBREVIATIONS
+                     or (bare.isalpha() and len(bare) <= 3 and bare[0].isupper()))):
+            continue
+        end = m.end() - 1
+    return end
+
+
+def _spoken_answer(text: str, cap: int = ANSWER_MAX_CHARS) -> str:
+    """A provider's Markdown answer as prose for the voice model (the note above)."""
+    # owed is heavy; only answers need it
+    from teaport_brain.owed import _BRACKET_ADDR, _DANGLING, _EMPTY_LABEL, _MD_LINK
+    from teaport_brain.tts_text import strip_urls_for_speech
+
+    text = _UNTRUSTED.sub(" ", text or "")
+    text = re.sub(r"(?m)^\s*Source: Web Search\s*$", " ", text)
+    text = _MARKUP.sub("", _LIST_ITEM.sub("\n", _MD_LINK.sub(r"\1", _CITE.sub("", text))))
+    lines = []
+    for ln in text.splitlines():
+        bare = _BRACKET_ADDR.sub("", strip_urls_for_speech(ln))
+        if bare != ln:                  # an address went: so do a label or dash it left
+            bare = _DANGLING.sub("", bare.rstrip())
+            label, colon, value = ln.partition(":")
+            # the address was the label's value ("Website: https://..."), not inside a
+            # lead-in ("The library (www.example.org) hours:")
+            if (_EMPTY_LABEL.match(bare.strip()) and colon and value.strip()
+                    and not strip_urls_for_speech(_BRACKET_ADDR.sub("", value)).strip()):
+                continue
+        ln = " ".join(bare.split())
+        if not ln or _RULE.match(ln):
+            continue
+        if ln.startswith("|") and ln.endswith("|"):        # a table row: its cells, listed
+            cells = [c.strip() for c in ln.strip("|").split("|") if c.strip()]
+            if all(_TABLE_RULE.fullmatch(c) for c in cells):   # |---|:--:|
+                continue
+            ln = ", ".join(cells)
+        if ln:
+            # a stop after a line that has none, so the joined text does not run on
+            lines.append(ln if ln[-1] in _ENDS or _RUNS_ON.search(ln) else ln + ".")
+    text = " ".join(lines)
+    if len(text) <= cap:
+        return text
+    # Cut: after the last whole line (a list item, a paragraph) that fits, else at the
+    # last sentence end, else at a word; past the first third. Marked, so the voice
+    # model knows it has not got all of it.
+    room = cap - len(_CUT)
+    kept, size = [], 0
+    for ln in lines:
+        if size + len(ln) + (1 if kept else 0) > room:
+            break
+        kept.append(ln)
+        size += len(ln) + (1 if len(kept) > 1 else 0)
+    if size > cap // 3:
+        return " ".join(kept) + _CUT
+    head = text[:room]
+    end = _sentence_end(head)
+    if end > cap // 3:
+        return head[:end + 1].rstrip() + _CUT
+    return (head.rsplit(" ", 1)[0] if " " in head[cap // 2:] else head) + _CUT
+
+
+def _site(citation) -> str:
+    """A citation's site. OpenClaw 2026.10.5 gives {"url": ...}; a plain URL (a gateway
+    that passes the plugin's own payload on) is read too."""
+    url = citation.get("url") if isinstance(citation, dict) else citation
+    try:
+        host = urllib.parse.urlsplit(url).hostname if isinstance(url, str) else None
+    except ValueError:                  # "http://[::1": no site
+        host = None
+    return (host or "").removeprefix("www.")
+
+
 async def web_search(query: str, *, max_results: int = 4, timeout: float = 8.0) -> list[dict] | None:
     """Web search via the gateway's configured provider. Returns up to `max_results`
-    {title, snippet, site} dicts (cleaned); [] if the search RAN but found nothing;
-    or None if the search itself FAILED (provider down / bot-blocked / timeout), so
-    the caller can surface 'search unavailable' rather than a false 'no results'."""
+    {title, snippet, site} dicts (cleaned), or for a provider that answers (the note
+    above) one {answer, sources, note} dict: the answer as prose, up to three of its
+    sources' sites, and ANSWER_NOTE; [] if the search RAN but found nothing; or None if
+    the search itself FAILED (provider down / bot-blocked / timeout), so the caller can
+    surface 'search unavailable' rather than a false 'no results'."""
     query = (query or "").strip()
     if len(query) < 2:
         return []
     ok, details = await invoke_ok("web_search", {"query": query}, timeout=timeout)
     if not ok:
         return None
-    results = details.get("results") or []
+    results = details.get("results")
+    if not results and isinstance(details.get("content"), str):
+        answer = _spoken_answer(details["content"])
+        if not answer:
+            return []
+        # the citations the answer cites, in the order it first cites them, then the
+        # rest: a voice model that names a source names one the answer rests on
+        citations = details.get("citations") or []
+        order = [int(n) - 1 for n in re.findall(r"\[(\d{1,3})\]", details["content"])]
+        order = list(dict.fromkeys(i for i in order if 0 <= i < len(citations)))
+        order += [i for i in range(len(citations)) if i not in order]
+        sources = []
+        for i in order:
+            site = _site(citations[i])
+            if site and site not in sources:
+                sources.append(site)
+        return [{"answer": answer, "sources": sources[:3], "note": ANSWER_NOTE}]
     out = []
-    for r in results[:max_results]:
+    for r in (results or [])[:max_results]:
         if not isinstance(r, dict):
             continue
+        # OpenClaw's normalizeWebSearchOutput gives every provider's rows as {title, url,
+        # snippet, siteName} (a provider's "description" is its snippet), each wrapped
+        # as external content.
         out.append({
             "title": _clean(r.get("title", ""))[:140],
             "snippet": _clean(r.get("snippet", ""))[:320],
-            "site": r.get("siteName", ""),
+            "site": _clean(r.get("siteName", ""))[:80],
         })
     return out
 

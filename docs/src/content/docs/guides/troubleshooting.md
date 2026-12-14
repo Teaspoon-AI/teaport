@@ -843,7 +843,7 @@ run out, and asks you to connect your own account.
 token. It then skips the memory tools, and logs
 `no gateway token; skipping tool`.
 
-<!-- source: brain/teaport_brain/openclaw_client.py:149#d3cc622a; install.sh:3224-3237#3bb53588; install.sh:3223-3236#e0d335b8 -->
+<!-- source: brain/teaport_brain/openclaw_client.py:150#d3cc622a; install.sh:3224-3237#3bb53588; install.sh:3223-3236#e0d335b8 -->
 
 **Fix**
 

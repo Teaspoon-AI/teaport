@@ -129,8 +129,8 @@ WEB_SEARCH = FunctionSchema(
     description=(
         "Search the web for current or factual information you don't already know — "
         "news, weather, sports, prices, recent events, definitions, or anything you're "
-        "unsure about. Use it instead of guessing. Returns a few top results to "
-        "summarize aloud in one or two sentences."
+        "unsure about. Use it instead of guessing. Returns a few top results, or an "
+        "answer with its sources, to summarize aloud in one or two sentences."
     ),
     properties={"query": {"type": "string", "description": "What to search for"}},
     required=["query"],
@@ -506,6 +506,12 @@ async def _web_search(params: FunctionCallParams):
             {"error": "web search is unavailable right now — the search service did "
                       "not respond. Do not retry; tell the user you can't search at "
                       "the moment."})
+        return
+    if len(results) == 1 and "answer" in results[0]:
+        # A provider that answers (openclaw_client.web_search, #533): the answer is the
+        # result, said in a sentence or two like a summary of results.
+        logger.debug(f"web_search({quoted(query)}) -> answer ({len(results[0]['answer'])} chars)")
+        await params.result_callback(results[0])
         return
     logger.debug(f"web_search({quoted(query)}) -> {len(results)} result(s)")
     await params.result_callback(
