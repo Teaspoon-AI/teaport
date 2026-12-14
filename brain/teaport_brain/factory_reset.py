@@ -194,8 +194,9 @@ def set_env_value(text: str, key: str, value: str) -> str:
 # TALK_TOKEN_SECRET), so a later install sees the references as its own. The file is
 # OpenClaw's own JSON; one that does not parse is left alone (and said so: exit 3).
 _SET_TOKENS = r"""
-import json, os, re, sys
-path, talk, gw, tokfile, unit, talkfile = sys.argv[1:7]
+import json, glob, os, re, shlex, sys
+path, tokfile, unit, talkfile = sys.argv[1:5]
+talk, gw = sys.stdin.read().split("\n")[:2]   # on stdin: never in a process listing
 if not os.path.exists(path):
     sys.exit(0)          # no host OpenClaw on this box: nothing to give a token
 try:
@@ -229,13 +230,61 @@ if isinstance(prov, dict):
     else:
         prov["token"] = talk
 put(path, json.dumps(cfg, indent=2))
-try:
-    with open(unit) as f:
-        text = f.read()
-except OSError:
-    text = None
-if text is not None and "OPENCLAW_GATEWAY_TOKEN=" in text:
-    put(unit, re.sub(r"OPENCLAW_GATEWAY_TOKEN=[^\s\"]*", "OPENCLAW_GATEWAY_TOKEN=" + gw, text))
+# The gateway's service: OPENCLAW_GATEWAY_TOKEN taken out, never a new plain token put in
+# (the reference wins over it, and the agent can read the unit). The same rules as
+# install.sh's gateway_unit_token, which test_install_token_refs holds equal.
+KEY = "OPENCLAW_GATEWAY_TOKEN"
+def quote(a):
+    return a if re.fullmatch(r"[^\s\"'\\]+", a) else '"' + a.replace("\\", "\\\\").replace('"', '\\"') + '"'
+def strip_unit(text):
+    out, changed, files = [], False, []
+    for line in text.split("\n"):
+        k, eq, v = line.strip().partition("=")
+        k = k.strip()
+        if eq and k == "EnvironmentFile":
+            files.append(v.strip().lstrip("-"))
+        if eq and k == "Environment" and KEY in v:
+            try:
+                parts = shlex.split(v)
+            except ValueError:
+                parts = None
+            if parts is not None:
+                kept = [a for a in parts if a.split("=", 1)[0] != KEY]
+                if len(kept) != len(parts):
+                    changed = True
+                    if kept:   # never an empty Environment=, which resets the ones before it
+                        lead = line[:len(line) - len(line.lstrip())]
+                        out.append(lead + "Environment=" + " ".join(quote(a) for a in kept))
+                    continue
+        out.append(line)
+    return "\n".join(out), changed, files
+def strip_env(text):
+    out, changed = [], False
+    for line in text.split("\n"):
+        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+        if m and m.group(1) == KEY:
+            changed = True
+            continue
+        out.append(line)
+    return "\n".join(out), changed, []
+home = os.path.dirname(os.path.dirname(path))   # path is <home>/.openclaw/openclaw.json
+def mine(p):
+    return (os.path.isfile(p) and not os.path.islink(p)
+            and os.path.realpath(p).startswith(os.path.realpath(home) + os.sep))
+envs = [os.path.join(home, ".openclaw", "gateway.systemd.env")]
+for u in [unit, *sorted(glob.glob(glob.escape(unit) + ".d/*.conf"))]:
+    if mine(u):
+        with open(u) as f:
+            new, changed, files = strip_unit(f.read())
+        envs += files
+        if changed:
+            put(u, new)
+for e in dict.fromkeys(e.replace("%h", home) for e in envs):
+    if "%" not in e and mine(e):
+        with open(e) as f:
+            new, changed, _ = strip_env(f.read())
+        if changed:
+            put(e, new)
 """
 
 
@@ -524,10 +573,11 @@ class Reset:
                 os.replace(tmp, p)
         home = user.pw_dir
         rc = self.ops.as_user(user, ["/usr/bin/python3", "-I", "-c", _SET_TOKENS,
-                                     os.path.join(home, ".openclaw/openclaw.json"), talk, gw,
+                                     os.path.join(home, ".openclaw/openclaw.json"),
                                      os.path.join(home, ".config/teaport/openclaw_token"),
                                      os.path.join(home, OPENCLAW_UNIT),
-                                     os.path.join(home, ".config/teaport/openclaw-talk-token")])
+                                     os.path.join(home, ".config/teaport/openclaw-talk-token")],
+                              stdin=f"{talk}\n{gw}\n".encode())
         if rc != 0:
             # not a reason to stop: a box that cannot finish is worse than an agent to pair
             # again (teaport's install repairs it)

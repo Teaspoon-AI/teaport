@@ -103,7 +103,7 @@ only while a USB keyboard is attached, and only when the factory seal left a cop
 device's factory state, readable by `root` alone. The reset erases the owner's login and
 data, puts back that copy, and makes new tokens, which also ends every settings session.
 
-<!-- source: brain/teaport_brain/factory_reset.py:299-325#45083226; brain/teaport_brain/factory_reset.py:388-401#b7cff85e; brain/teaport_brain/factory_reset.py:684-705#45a651be; packaging/deb/teaport-factory-reset.service:16-32#e07c444b -->
+<!-- source: brain/teaport_brain/factory_reset.py:348-374#45083226; brain/teaport_brain/factory_reset.py:437-450#b7cff85e; brain/teaport_brain/factory_reset.py:734-755#45a651be; packaging/deb/teaport-factory-reset.service:16-32#e07c444b -->
 
 The helper finishes what it starts. It blocks every signal it can, and it runs a
 create or a change in a process of its own session, apart from the one that `sudo` started. `sudo`
@@ -273,7 +273,7 @@ network the device is on. So a machine on your network that sends its traffic fo
 guards everything there. `/health`, which takes no token, answers the device itself
 only.
 
-<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:4529-4542#623ec6d0; brain/teaport_brain/gateway_server.py:761-772#bdb551ba -->
+<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:4637-4650#623ec6d0; brain/teaport_brain/gateway_server.py:761-772#bdb551ba -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
@@ -282,7 +282,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1009-1025#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,2951#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4822-4825#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1009-1025#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3057#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:4930-4933#6238ca85 -->
 
 ## OpenClaw's tokens
 
@@ -301,7 +301,10 @@ that the agent reads and changes as its own configuration, and out of every copy
 that OpenClaw keeps beside it. The installer's check runs `openclaw secrets audit --check`, which reports the
 credentials that OpenClaw knows of and stores as text. It doesn't report the Talk token,
 which OpenClaw doesn't know as a credential: when the installer installs the teaport
-plugin from npm, that token stays as text, and the installer warns about it then.
+plugin from npm, that token stays as text, and the installer warns about it then. Nor
+does it read the gateway's systemd service, where OpenClaw put the gateway's token while
+it was text. The installer removes it there, and its check warns when the service still
+holds it.
 
 One credential stays as text, in two places: the brain's OpenRouter key. When the brain
 shares it with OpenClaw (`TEAPORT_AGENT_SHARES_KEY`, on by default), OpenClaw keeps it as
@@ -309,9 +312,9 @@ text in its own auth store. Memory search's key, `memory.search.remote.apiKey` i
 `openclaw.json`, is the same key as text. The agent can read it in both places. The check
 reports both without a warning.
 
-<!-- source: install.sh:5336-5342,5366-5381#d34796a5 -->
+<!-- source: install.sh:5444-5450,5482-5497#d34796a5; install.sh:2895-2904,5459-5467#b7ff0ac3 -->
 
-<!-- source: install.sh:2721-2729,2705-2710,2811-2818,5333#cfcbcaf2 -->
+<!-- source: install.sh:2721-2729,2705-2710,2811-2818,5441#cfcbcaf2 -->
 
 ## Related
 

@@ -274,7 +274,7 @@ def _agent(state, fail="", start_then_fail=False, extra_env=""):
     stubs = "".join(f'{fn}() {{ echo "{fn}" >> "{calls}"; }}\n' for fn in (
         "resolve_gateway_token", "write_talk_patch", "add_docs_to_openclaw_wiki",
         "openclaw_memory_embeddings", "openclaw_web_search", "user_manager", "openclaw_token_refs",
-        "openclaw_token_copies"))
+        "openclaw_token_copies", "openclaw_unit_token"))
     stubs += ('plugin_tgz() { :; }\nplugin_consent_flag() { echo --accept-capabilities; }\n'
               'cap_openclaw_heap() { return 1; }\nas_user() { "$@"; }\ncontains() { case "$2" in *"$1"*) return 0;; esac; return 1; }\n')
     script = ("set -euo pipefail\nDRY_RUN=0\n" + _helpers()

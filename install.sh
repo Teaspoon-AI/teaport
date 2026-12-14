@@ -2892,6 +2892,112 @@ print(n)
 PY
 }
 
+# gateway_unit_token check|strip HOME UNIT... — OPENCLAW_GATEWAY_TOKEN in the gateway's systemd
+# unit, its drop-ins (the UNIT files) and the environment files they name under HOME (and
+# OpenClaw's own, ~/.openclaw/gateway.systemd.env). OpenClaw 2026.10.5's `gateway install`
+# writes the token into the service's environment while gateway.auth.token is plain text
+# (gateway-install-token: none for a reference), and the agent can read the unit there.
+# The token's reference wins over that variable (OpenClaw's own precedence, checked on
+# 2026.10.5), so once it is ours the variable only leaks the token. `strip` takes it out
+# of every assignment, keeping the rest of its line, and prints "unit PATH" or "env PATH"
+# for each file it changed; `check` changes nothing and prints the files that hold it.
+# The brain's factory reset strips it the same way.
+gateway_unit_token() {
+  python3 -I - "$@" <<'PY'
+import os, re, shlex, sys
+mode, home, units = sys.argv[1], sys.argv[2], sys.argv[3:]
+KEY = "OPENCLAW_GATEWAY_TOKEN"
+def quote(a):
+    return a if re.fullmatch(r"[^\s\"'\\]+", a) else '"' + a.replace("\\", "\\\\").replace('"', '\\"') + '"'
+def strip_unit(text):
+    out, changed, files = [], False, []
+    for line in text.split("\n"):
+        k, eq, v = line.strip().partition("=")
+        k = k.strip()
+        if eq and k == "EnvironmentFile":
+            files.append(v.strip().lstrip("-"))
+        if eq and k == "Environment" and KEY in v:
+            try:
+                parts = shlex.split(v)
+            except ValueError:
+                parts = None
+            if parts is not None:
+                kept = [a for a in parts if a.split("=", 1)[0] != KEY]
+                if len(kept) != len(parts):
+                    changed = True
+                    if kept:   # never an empty Environment=, which resets the ones before it
+                        lead = line[:len(line) - len(line.lstrip())]
+                        out.append(lead + "Environment=" + " ".join(quote(a) for a in kept))
+                    continue
+        out.append(line)
+    return "\n".join(out), changed, files
+def strip_env(text):
+    out, changed = [], False
+    for line in text.split("\n"):
+        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+        if m and m.group(1) == KEY:
+            changed = True
+            continue
+        out.append(line)
+    return "\n".join(out), changed, []
+def ours(path):
+    return (os.path.isfile(path) and not os.path.islink(path)
+            and os.path.realpath(path).startswith(os.path.realpath(home) + os.sep))
+def put(path, text):
+    st = os.stat(path)
+    tmp = path + ".teaport-tmp"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, st.st_mode & 0o7777), "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+envs = [os.path.join(os.environ.get("OPENCLAW_STATE_DIR") or os.path.join(home, ".openclaw"),
+                     "gateway.systemd.env")]
+def run(kind, path, fn):
+    with open(path) as f:
+        new, changed, files = fn(f.read())
+    if changed:
+        print(kind, path)
+        if mode == "strip":
+            put(path, new)
+    return files
+for u in dict.fromkeys(units):
+    if ours(u):
+        envs += run("unit", u, strip_unit)
+for e in dict.fromkeys(e.replace("%h", home) for e in envs):
+    if "%" not in e and ours(e):
+        run("env", e, strip_env)
+PY
+}
+
+# gateway_unit_files — the gateway unit's file and drop-ins, as its user manager has them.
+gateway_unit_files() {
+  local unit drop
+  unit="$(systemctl --user show -p FragmentPath --value openclaw-gateway.service 2>/dev/null || true)"
+  drop="$(systemctl --user show -p DropInPaths --value openclaw-gateway.service 2>/dev/null || true)"
+  printf '%s\n' $unit $drop
+}
+
+# openclaw_unit_token — once gateway.auth.token is this installer's reference, the plain
+# token out of the gateway's systemd unit (gateway_unit_token). As the run user only, with
+# the gateway stopped (agent_openclaw), and reloaded so OpenClaw, which reads the loaded unit
+# back when it rewrites it, does not put the old one back.
+openclaw_unit_token() {
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '  [dry-run] remove OPENCLAW_GATEWAY_TOKEN from the gateway'"'"'s systemd unit and its environment files, where the token is a reference\n'
+    return 0
+  fi
+  [ "$(id -un)" = "$RUN_USER" ] || return 0
+  [ "$(gateway_token_setup < "$RUN_HOME/.openclaw/openclaw.json" 2>/dev/null || true)" = ours ] || return 0
+  local files changed
+  mapfile -t files < <(gateway_unit_files)
+  changed="$(gateway_unit_token strip "$RUN_HOME" "${files[@]}" 2>/dev/null)" \
+    || { warn "could not check the gateway's systemd unit for a plain token"; return 0; }
+  [ -n "$changed" ] || return 0
+  log "  OPENCLAW_GATEWAY_TOKEN out of the gateway's service: ${changed//$'\n'/, } (the token's reference wins over it)"
+  case "$changed" in
+    *unit\ *) systemctl --user daemon-reload || warn "systemctl --user daemon-reload failed: the gateway's unit may still carry the old token" ;;
+  esac
+}
+
 # openclaw_token_refs PLUGIN — the two tokens into their files and openclaw.json's gateway
 # token a reference to its file, a plain token there moved out; sets TALK_TOKEN_FIELDS for
 # the talk patch. PLUGIN is where this run's teaport plugin comes from: "local" (packed from
@@ -3640,6 +3746,8 @@ agent_openclaw() {
       ""|0) ;;
       *) log "  OpenClaw's copies of openclaw.json: $copies had a token in plain text, now its reference" ;;
     esac
+    # And from the gateway's unit, while the gateway is stopped, before its one start.
+    openclaw_unit_token
     # phase_frontdoor puts Caddy in front of the gateway on the same host. Caddy injects
     # X-Forwarded-* headers, and the gateway refuses to treat a forwarded connection as local
     # unless the proxy is trusted — logging "Proxy headers detected from untrusted address" on
@@ -5347,6 +5455,14 @@ openclaw_secrets_audit() {
   if [ "$(id -un)" != "$RUN_USER" ]; then
     warn "OpenClaw's secrets audit was not run: as $(id -un) it checks that user's OpenClaw, not $RUN_USER's (run openclaw secrets audit as $RUN_USER)"
     return 0
+  fi
+  # OpenClaw's audit reads openclaw.json, its stores and ~/.openclaw/.env, never the
+  # gateway's systemd unit: a token left there (gateway_unit_token) is said here.
+  local unitfiles held
+  mapfile -t unitfiles < <(gateway_unit_files)
+  held="$(gateway_unit_token check "$RUN_HOME" "${unitfiles[@]}" 2>/dev/null || true)"
+  if [ -n "$held" ]; then
+    warn "the gateway's service holds OPENCLAW_GATEWAY_TOKEN in plain text, which the agent can read and OpenClaw's audit does not check: ${held//$'\n'/, } (run the installer again as $RUN_USER, which takes it out where the token is a reference)"
   fi
   out="$(mktemp)"
   timeout --kill-after=10 "$OPENCLAW_AUDIT_SECS" "$OPENCLAW" secrets audit --check --json </dev/null >"$out" 2>/dev/null || rc=$?

@@ -184,7 +184,12 @@ def make_box(tmp_path, baseline=True, sealed=SEALED_OPENCLAW, **kw):
             "./.config/teaport/llm_key": "starter-key-000",
             "./.config/teaport/openclaw_token": OLD_GW,
             "./.config/systemd/user/openclaw-gateway.service":
+                f"[Service]\nEnvironment=OPENCLAW_GATEWAY_TOKEN={OLD_GW}\n"
+                f'Environment=HOME=/h OPENCLAW_GATEWAY_TOKEN={OLD_GW} "OPENCLAW_X=a b"\n'
+                "EnvironmentFile=-%h/.openclaw/gateway.systemd.env\n",
+            "./.config/systemd/user/openclaw-gateway.service.d/override.conf":
                 f"[Service]\nEnvironment=OPENCLAW_GATEWAY_TOKEN={OLD_GW}\n",
+            "./.openclaw/gateway.systemd.env": f"OPENCLAW_GATEWAY_TOKEN={OLD_GW}\nOPENCLAW_Y=1\n",
             "./.local/state/teaport/starter_key_sha256": "abc",
             "./.bashrc": "factory\n"}))
         write(b / "etc/brain.env", f"GATEWAY_TOKEN={OLD_TALK}\nTEAPORT_SETUP_ON_FIRST_BOOT=1\n",
@@ -268,7 +273,15 @@ def test_a_reset_erases_the_owner_and_restores_the_factory_state(tmp_path):
     assert '\nGATEWAY_TOKEN_SECRET="teaport-gateway-token"\n' in install
     assert '\nTALK_TOKEN_SECRET="teaport-talk-token"\n' in install
     assert '\nTALK_TOKEN_NAME="openclaw-talk-token"\n' in install
-    assert unit == f"[Service]\nEnvironment=OPENCLAW_GATEWAY_TOKEN={gw}\n"
+    # The gateway's service loses the token rather than getting the new one (the reference
+    # wins over it, and the agent can read the unit), keeping the rest of each line.
+    assert unit == ('[Service]\nEnvironment=HOME=/h "OPENCLAW_X=a b"\n'
+                    "EnvironmentFile=-%h/.openclaw/gateway.systemd.env\n"), unit
+    assert (home / ".config/systemd/user/openclaw-gateway.service.d/override.conf").read_text() == "[Service]\n"
+    assert (home / ".openclaw/gateway.systemd.env").read_text() == "OPENCLAW_Y=1\n"
+    # And the tokens reached it on stdin, never in a process listing.
+    for call in ops.calls:
+        assert not any(talk in str(a) or gw in str(a) or OLD_GW in str(a) for a in call), call
     assert "owner" not in cfg
     # the license: the owner's records gone, the engine's files kept
     state = root / "var/lib/teaport"
