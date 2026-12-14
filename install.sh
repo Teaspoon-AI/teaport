@@ -2779,6 +2779,20 @@ else:
 ' "$GATEWAY_TOKEN_SECRET"
 }
 
+# talk_ref_is_ours — whether openclaw.json (on stdin) has this installer's reference as the
+# teaport Talk provider's apiKey.
+talk_ref_is_ours() {
+  python3 -I -c '
+import json, sys
+try:
+    c = json.load(sys.stdin)
+    k = c["talk"]["realtime"]["providers"]["teaport"]["apiKey"]
+except (ValueError, KeyError, TypeError):
+    sys.exit(1)
+sys.exit(0 if isinstance(k, dict) and k.get("provider") == sys.argv[1] else 1)
+' "$TALK_TOKEN_SECRET"
+}
+
 # put_openclaw_secret PATH VALUE — VALUE (never empty) into PATH, one line, private to the
 # gateway's user (umask 077, a temporary file moved over it). 1: not written; 2: written,
 # but the file is not the run user's (so taken away again).
@@ -2874,6 +2888,11 @@ openclaw_token_refs() {
   if [ "${1:-}" != local ]; then
     talkref=""
     TALK_TOKEN_FIELDS=""
+    # A reference from an earlier run with this checkout's plugin goes, or the plugin would
+    # read it before the plain token.
+    if [ "$DRY_RUN" != 1 ] && talk_ref_is_ours < "$cfg" 2>/dev/null; then
+      TALK_TOKEN_FIELDS="\"token\": \"$GATEWAY_TOKEN\", \"apiKey\": null"
+    fi
     warn "the Talk token stays plain text in openclaw.json: this run installs the teaport plugin from npm ($PLUGIN_NPM_SPEC), and one that reads it from a file reference (0.1.1 or later) may not be published yet"
   fi
   if [ "$DRY_RUN" = 1 ]; then
@@ -5292,10 +5311,11 @@ phase_verify() {
 
 # openclaw_secrets_audit — OpenClaw's own check that no credential it knows of is plain text
 # in its config or stores, and that every reference resolves (#544). A warning, never a
-# stop: what it finds is said with where it is, never its value. One finding is known and
-# only said: an OpenRouter key in OpenClaw's auth store (an api-key profile), which is how
-# OpenClaw keeps the brain's key when the brain shares it (agent_key, #281, `openclaw
-# models auth paste-api-key`); OpenClaw has no reference for it there.
+# stop: what it finds is said with where it is, never its value. Two findings are known and
+# only said, both the brain's OpenRouter key: in OpenClaw's auth store (an api-key profile),
+# which is how OpenClaw keeps it when the brain shares it (agent_key, #281, `openclaw
+# models auth paste-api-key`), with no reference for it there; and memory search's
+# memory.search.remote.apiKey in openclaw.json (openclaw_memory_embeddings).
 OPENCLAW_AUDIT_SECS=120
 openclaw_secrets_audit() {
   local out rc=0 verdict
@@ -5307,37 +5327,47 @@ openclaw_secrets_audit() {
     warn "OpenClaw's secrets audit did not finish in ${OPENCLAW_AUDIT_SECS} s: run it by hand (openclaw secrets audit)"
   else
     verdict="$(python3 -I -c '
-import json, sys
+import json, os, sys
 try:
     d = json.load(open(sys.argv[1]))
     found = d["findings"]
 except (OSError, ValueError, KeyError, TypeError):
     print("unreadable")
     sys.exit(0)
-known = 0
+store = memory = 0
 for f in found if isinstance(found, list) else []:
     if not isinstance(f, dict):
         continue
     path = str(f.get("jsonPath", ""))
-    if (f.get("code") == "PLAINTEXT_FOUND" and f.get("provider") == "openrouter"
+    plain = f.get("code") == "PLAINTEXT_FOUND"
+    if (plain and f.get("provider") == "openrouter"
             and path.startswith("profiles.openrouter:") and path.endswith(".key")):
-        known += 1
+        store += 1
+    elif (plain and path == "memory.search.remote.apiKey"
+            and os.path.basename(str(f.get("file", ""))) == "openclaw.json"):
+        memory += 1
     else:
         print("-", f.get("code", "?"), "%s:%s" % (f.get("file", "?"), path), f.get("message", ""))
-print("known", known)
+print("store", store)
+print("memory", memory)
 ' "$out" 2>/dev/null)" || verdict="unreadable"
     local others; others="$(printf '%s\n' "$verdict" | grep '^- ' || true)"
     if [ "$verdict" = unreadable ]; then
       warn "OpenClaw's secrets audit failed and its answer could not be read (openclaw secrets audit)"
     else
+      local known=""
       case "$verdict" in
-        *"known 0") ;;
-        *) log "OpenClaw secrets audit: the OpenRouter key in OpenClaw's own auth store is plain text there, which the agent can read: OpenClaw keeps a key shared with it that way (TEAPORT_AGENT_SHARES_KEY)" ;;
+        *"store 0"*) ;;
+        *) known=1; log "OpenClaw secrets audit: the OpenRouter key in OpenClaw's own auth store is plain text there, which the agent can read: OpenClaw keeps a key shared with it that way (TEAPORT_AGENT_SHARES_KEY)" ;;
+      esac
+      case "$verdict" in
+        *"memory 0"*) ;;
+        *) known=1; log "OpenClaw secrets audit: memory search's OpenRouter key (memory.search.remote.apiKey, the brain's key) is plain text in openclaw.json, which the agent can read" ;;
       esac
       if [ -n "$others" ]; then
         printf '%s\n' "$others" | sed -e 's/^/    /' >&2
         warn "OpenClaw's secrets audit found the above (openclaw secrets audit): a credential the agent can read in plain text, or a reference that does not resolve"
-      elif [ "$verdict" = "known 0" ]; then
+      elif [ -z "$known" ]; then
         warn "OpenClaw's secrets audit failed with no finding (openclaw secrets audit)"
       fi
     fi
@@ -5378,7 +5408,9 @@ usage_footer() {
         # The sandbox owns the OpenClaw CLI; there is no `openclaw` on the host to run.
         printf '           you will need the gateway auth token — see: %s %s exec -- openclaw dashboard --no-open\n' "$NEMOCLAW" "$SANDBOX"
       else
-        printf '           you will need the gateway auth token — see: openclaw dashboard --no-open\n'
+        # openclaw dashboard prints no token for a gateway whose token is a reference.
+        printf '           you will need the gateway auth token: open %s/#token=<token>, the token in %s\n' "$url" "$SECRETS/openclaw_token"
+        printf '           (missing or empty, the gateway does not start: run the installer again as %s)\n' "$RUN_USER"
       fi
     fi
     # Phones need saying out loud. The mobile app cannot click through 'tls internal' the way

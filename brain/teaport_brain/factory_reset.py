@@ -36,9 +36,10 @@
 #     are the baseline's again, and the Settings backups of them (*.bak-*) go;
 #   * new tokens: GATEWAY_TOKEN, which also ends every Settings session (they are keyed
 #     on it, settings_access.py), and OpenClaw's own gateway.auth.token, written
-#     everywhere the installer writes them (brain.env, bridge.env, and OpenClaw's token
-#     files ~/.config/teaport/openclaw_token and openclaw-talk-token, which openclaw.json
-#     refers to);
+#     everywhere the installer writes them (brain.env, bridge.env, OpenClaw's token file
+#     ~/.config/teaport/openclaw_token, which openclaw.json refers to, and the Talk token
+#     in the shape openclaw.json has it: openclaw-talk-token where it refers to that file,
+#     else a plain token);
 #   * the license (#465): the owner's acceptance, a queued one and the link state go, and
 #     the license step's pending marker is written again. The box's engine key and its
 #     link secret stay (the server moves the link to the next owner's acceptance). A
@@ -188,8 +189,8 @@ def set_env_value(text: str, key: str, value: str) -> str:
 
 # Run as the run user: OpenClaw's config gets the new tokens, the way install.sh writes them
 # (openclaw_token_refs, #544): each in a private file of its own, openclaw.json holding a
-# file reference to it, never the token. The files first, so no reference ever points at
-# a missing one. The providers' names are install.sh's (GATEWAY_TOKEN_SECRET,
+# file reference to it, never the token; the Talk token only where it is one already. The
+# files first, so no reference ever points at a missing one. The providers' names are install.sh's (GATEWAY_TOKEN_SECRET,
 # TALK_TOKEN_SECRET), so a later install sees the references as its own. The file is
 # OpenClaw's own JSON; one that does not parse is left alone (and said so: exit 3).
 _SET_TOKENS = r"""
@@ -216,10 +217,17 @@ for f in (tokfile, talkfile):
 put(tokfile, gw + "\n")
 cfg.setdefault("gateway", {}).setdefault("auth", {})["token"] = ref("teaport-gateway-token", tokfile)
 prov = cfg.get("talk", {}).get("realtime", {}).get("providers", {}).get("teaport")
+# The Talk token keeps the shape the box has: a reference only where the installer wrote
+# one, with the plugin that reads it. A box updated through the brain package alone keeps
+# the plugin it had, which may read only a plain `token`.
 if isinstance(prov, dict):
-    put(talkfile, talk + "\n")
-    prov.pop("token", None)
-    prov["apiKey"] = ref("teaport-talk-token", talkfile)
+    key = prov.get("apiKey")
+    if isinstance(key, dict) and key.get("provider") == "teaport-talk-token":
+        put(talkfile, talk + "\n")
+        prov.pop("token", None)
+        prov["apiKey"] = ref("teaport-talk-token", talkfile)
+    else:
+        prov["token"] = talk
 put(path, json.dumps(cfg, indent=2))
 try:
     with open(unit) as f:

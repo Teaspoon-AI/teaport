@@ -129,11 +129,19 @@ SEALED_OPENCLAW = {"gateway": {"auth": {"token": OLD_GW}},
                                                                     "token": OLD_TALK}}}}}
 
 
-def make_box(tmp_path, baseline=True, **kw):
+# The same box after an install from #544 on, with this checkout's plugin: the Talk token a
+# file reference (install.sh openclaw_token_refs).
+TALK_REF = {"source": "file", "provider": "teaport-talk-token", "id": "value"}
+SEALED_REFS = {"gateway": {"auth": {"token": {"source": "file", "provider": "teaport-gateway-token", "id": "value"}}},
+               "secrets": {"providers": {"teaport-talk-token": {"source": "file", "path": "/old", "mode": "singleValue"}}},
+               "talk": {"realtime": {"providers": {"teaport": {"url": "ws://x", "apiKey": TALK_REF}}}}}
+
+
+def make_box(tmp_path, baseline=True, sealed=SEALED_OPENCLAW, **kw):
     """A box an owner has used: their data everywhere, the seal's baseline beside it."""
     root = tmp_path / "root"
     home = root / "home" / RUN
-    write(home / ".openclaw/openclaw.json", json.dumps(SEALED_OPENCLAW | {"owner": 1}))
+    write(home / ".openclaw/openclaw.json", json.dumps(sealed | {"owner": 1}))
     write(home / ".openclaw/workspace/MEMORY.md", "the owner's memory")
     write(home / ".config/teaport/llm_key", "owner-key-000")
     write(home / ".config/teaport/teaport-sip.conf", "sip secret")
@@ -170,7 +178,7 @@ def make_box(tmp_path, baseline=True, **kw):
         b.chmod(0o700)
         write(b / "baseline.json", json.dumps({"format": 1, "run_user": RUN}))
         (b / "home.tar").write_bytes(home_tar({
-            "./.openclaw/openclaw.json": json.dumps(SEALED_OPENCLAW),
+            "./.openclaw/openclaw.json": json.dumps(sealed),
             "./.config/teaport/llm_key": "starter-key-000",
             "./.config/teaport/openclaw_token": OLD_GW,
             "./.config/systemd/user/openclaw-gateway.service":
@@ -182,6 +190,27 @@ def make_box(tmp_path, baseline=True, **kw):
         write(b / "etc/engine.env", "ENGINE=factory\n")
         write(b / "etc/local-audio.env", "LOCAL_AUDIO_DEVICE=hw:0\n")
     return root, FakeOps(root, **kw)
+
+
+def test_a_reset_keeps_a_talk_token_reference(tmp_path):
+    # A box whose installer wrote the Talk token as a reference (with the plugin that reads
+    # it): the new token goes into its file, and openclaw.json holds no token at all.
+    root, ops = make_box(tmp_path, sealed=SEALED_REFS)
+    home = root / "home" / RUN
+    fr.Reset(ops, say=lambda t: None).run()
+    talk = fr.env_value((root / "etc/teaport/brain.env").read_text(), "GATEWAY_TOKEN")
+    cfg = json.loads((home / ".openclaw/openclaw.json").read_text())
+    tokfile, talkfile = home / ".config/teaport/openclaw_token", home / ".config/teaport/openclaw-talk-token"
+    gw = tokfile.read_text().removesuffix("\n")
+    assert talk and talk != OLD_TALK and talkfile.read_text() == talk + "\n"
+    for f in (tokfile, talkfile):
+        assert f.stat().st_mode & 0o777 == 0o600, f
+    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": "ws://x", "apiKey": TALK_REF}
+    assert cfg["secrets"]["providers"] == {
+        "teaport-gateway-token": {"source": "file", "path": str(tokfile), "mode": "singleValue"},
+        "teaport-talk-token": {"source": "file", "path": str(talkfile), "mode": "singleValue"}}
+    raw = (home / ".openclaw/openclaw.json").read_text()
+    assert gw not in raw and talk not in raw
 
 
 def test_a_reset_erases_the_owner_and_restores_the_factory_state(tmp_path):
@@ -219,22 +248,20 @@ def test_a_reset_erases_the_owner_and_restores_the_factory_state(tmp_path):
     # new tokens, the same wherever the installer writes each
     talk = fr.env_value((etc / "brain.env").read_text(), "GATEWAY_TOKEN")
     cfg = json.loads((home / ".openclaw/openclaw.json").read_text())
-    # In files of their own, openclaw.json holding file references to them (#544), named
-    # as install.sh names them, so a later install takes them as its own.
+    # The gateway's in a file of its own, openclaw.json holding a file reference to it
+    # (#544), named as install.sh names it, so a later install takes it as its own. The Talk
+    # token keeps this box's shape, a plain `token` (the plugin it has may read only that):
+    # test_a_reset_keeps_a_talk_token_reference has the other one.
     tokfile, talkfile = home / ".config/teaport/openclaw_token", home / ".config/teaport/openclaw-talk-token"
     gw = tokfile.read_text().removesuffix("\n")
     assert talk and talk != OLD_TALK and gw and gw != OLD_GW
-    assert talkfile.read_text() == talk + "\n"
-    for f in (tokfile, talkfile):
-        assert f.stat().st_mode & 0o777 == 0o600, f
+    assert tokfile.stat().st_mode & 0o777 == 0o600
     assert cfg["gateway"]["auth"]["token"] == {"source": "file", "provider": "teaport-gateway-token", "id": "value"}
-    prov = cfg["talk"]["realtime"]["providers"]["teaport"]
-    assert prov == {"url": "ws://x", "apiKey": {"source": "file", "provider": "teaport-talk-token", "id": "value"}}
+    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": "ws://x", "token": talk}
     assert cfg["secrets"]["providers"] == {
-        "teaport-gateway-token": {"source": "file", "path": str(tokfile), "mode": "singleValue"},
-        "teaport-talk-token": {"source": "file", "path": str(talkfile), "mode": "singleValue"}}
-    raw = (home / ".openclaw/openclaw.json").read_text()
-    assert gw not in raw and talk not in raw
+        "teaport-gateway-token": {"source": "file", "path": str(tokfile), "mode": "singleValue"}}
+    assert not talkfile.exists()
+    assert gw not in (home / ".openclaw/openclaw.json").read_text()
     install = (pathlib.Path(__file__).resolve().parents[2] / "install.sh").read_text()
     assert '\nGATEWAY_TOKEN_SECRET="teaport-gateway-token"\n' in install
     assert '\nTALK_TOKEN_SECRET="teaport-talk-token"\n' in install

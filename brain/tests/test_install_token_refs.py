@@ -84,7 +84,8 @@ def _box(cfg):
     return t
 
 
-def _run(t, dry=False, run_user=None, fail=(), gateway_token=TALK, copies=False, refuse_refs=False, plugin="local"):
+def _run(t, dry=False, run_user=None, fail=(), gateway_token=TALK, copies=False, refuse_refs=False, plugin="local",
+         no_chmod=False):
     """agent_openclaw's part for the tokens against a stub openclaw on box t: the token refs,
     then the talk patch with what they leave for it. (rc, log, calls, config or None)."""
     calls = t / "calls"
@@ -102,7 +103,7 @@ def _run(t, dry=False, run_user=None, fail=(), gateway_token=TALK, copies=False,
     oc.chmod(0o755)
     script = (f"set -euo pipefail\nDRY_RUN={1 if dry else 0}\n" + _helpers()
               + "".join(_fn(n) for n in ("write_talk_patch", "gateway_token_setup", "put_openclaw_secret",
-                                         "openclaw_token_refs", "openclaw_token_copies"))
+                                         "openclaw_token_refs", "openclaw_token_copies", "talk_ref_is_ours"))
               + f'OPENCLAW="{oc}" RUN_HOME="{t}/home" SECRETS="{t}/home/.config/teaport" '
               + f'RUN_USER="{run_user or "$(id -un)"}" GATEWAY_TOKEN="{gateway_token}" FRONTDOOR_HOST=teaport.local '
               + 'PLUGIN_NPM_SPEC=@teaspoon-ai/openclaw-teaport-realtime\n'
@@ -113,6 +114,11 @@ def _run(t, dry=False, run_user=None, fail=(), gateway_token=TALK, copies=False,
               + (f'  echo "copies: $(openclaw_token_copies "{cfg}")"\n' if copies else "")
               + "fi\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith("TEAPORT_")}
+    if no_chmod:   # what a file is when it is made, with no chmod after
+        (t / "bin").mkdir()
+        (t / "bin/chmod").write_text("#!/bin/bash\nexit 0\n")
+        (t / "bin/chmod").chmod(0o755)
+        env["PATH"] = f"{t}/bin:{env['PATH']}"
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                        env={**env, "TMPDIR": str(t)}, stdin=subprocess.DEVNULL)
     read = lambda f: f.read_text().splitlines() if f.exists() else []
@@ -283,6 +289,10 @@ def test_a_run_for_another_user_changes_nothing_and_still_gives_the_brain_its_to
     gwfile, talkfile = _files(t)
     assert gwfile.read_text() == GW and not talkfile.exists()
     assert gwfile.stat().st_mode & 0o777 == 0o600, oct(gwfile.stat().st_mode)
+    # Private from the moment it is made, not only after a chmod.
+    t = _box(legacy())
+    rc, log, calls, cfg = _run(t, run_user="someone-else", no_chmod=True)
+    assert _files(t)[0].stat().st_mode & 0o077 == 0, oct(_files(t)[0].stat().st_mode)
     # On a box that has the references already: they stay, and no plain token comes back.
     t = _box(legacy())
     _run(t)
@@ -377,6 +387,18 @@ def test_with_the_npm_plugin_the_talk_token_stays_plain():
     assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": TALK}
     assert list(cfg["secrets"]["providers"]) == ["teaport-gateway-token"]
     assert not _files(t)[1].exists()
+    # A box an earlier run gave the reference: it goes, so the plain token is the only one.
+    t = _box(legacy())
+    _run(t)
+    rc, log, calls, cfg = _run(t, plugin="npm", gateway_token="synthetic-talk-token-0005")
+    assert cfg["talk"]["realtime"]["providers"]["teaport"] == {"url": URL, "token": "synthetic-talk-token-0005"}, cfg["talk"]
+    assert cfg["gateway"]["auth"]["token"] == GW_REF
+    # Only this installer's reference goes: one the owner set (another provider) stays.
+    own = legacy()
+    own["talk"]["realtime"]["providers"]["teaport"]["apiKey"] = {"source": "file", "provider": "vault", "id": "value"}
+    t = _box(own)
+    rc, log, calls, cfg = _run(t, plugin="npm")
+    assert cfg["talk"]["realtime"]["providers"]["teaport"]["apiKey"] == {"source": "file", "provider": "vault", "id": "value"}
     rc, log, calls, cfg = _run(t, plugin="npm", dry=True)
     assert "openclaw-talk-token" not in log and "apiKey" not in log, log
 
@@ -433,11 +455,19 @@ def test_the_installer_wires_it_in_once():
     # The sandbox keeps writing its own plain token.
     assert 'write_talk_patch "$patch" "$brain_ws"\n' in _fn("agent_nemoclaw")
     assert "openclaw_secrets_audit" in _fn("phase_verify")
+    # openclaw dashboard prints no token for a gateway whose token is a reference: the
+    # footer's hint for a host OpenClaw names the token's file instead.
+    footer = _fn("usage_footer")
+    assert footer.count("dashboard --no-open") == 1 and "exec -- openclaw dashboard --no-open" in footer
+    assert '/#token=<token>, the token in %s' in footer
 
 
 SHARED_KEY = {"code": "PLAINTEXT_FOUND", "severity": "warn", "file": "/h/.openclaw/state/openclaw.sqlite",
               "jsonPath": "profiles.openrouter:manual.key", "message": "Auth profile API key is stored as plaintext.",
               "provider": "openrouter", "profileId": "openrouter:manual"}
+MEMORY_KEY = {"code": "PLAINTEXT_FOUND", "severity": "warn", "file": "/h/.openclaw/openclaw.json",
+              "jsonPath": "memory.search.remote.apiKey", "message": "memory.search.remote.apiKey is stored as plaintext.",
+              "provider": None}
 OTHER = {"code": "PLAINTEXT_FOUND", "severity": "warn", "file": "/h/.openclaw/openclaw.json",
          "jsonPath": "channels.discord.token", "message": "channels.discord.token is stored as plaintext."}
 
@@ -450,13 +480,16 @@ def _audit(rc, findings=None, said=None, secs=None, sleep=0):
         said = json.dumps({"version": 1, "status": "findings" if findings else "clean", "findings": findings or []})
     (t / "answer").write_text(said)
     oc = t / "openclaw"
-    oc.write_text(f'#!/bin/bash\necho "$*" >> "{t}/calls"\n' + (f"sleep {sleep}\n" if sleep else "")
+    oc.write_text(f'#!/bin/bash\necho "$*" >> "{t}/calls"\ncat > "{t}/stdin"\n' + (f"sleep {sleep}\n" if sleep else "")
                   + f'cat "{t}/answer"\nexit {rc}\n')
     oc.chmod(0o755)
     script = ("set -euo pipefail\n" + _helpers() + "OPENCLAW_AUDIT_SECS=120\n" + _fn("openclaw_secrets_audit")
               + f'OPENCLAW="{oc}"' + (f" OPENCLAW_AUDIT_SECS={secs}" if secs else "")
               + '\nopenclaw_secrets_audit\necho "rc=$?"\n')
-    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={**os.environ, "TMPDIR": str(t)})
+    # Something on the installer's stdin: the audit must not read it (</dev/null).
+    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={**os.environ, "TMPDIR": str(t)},
+                       input="installer's stdin\n")
+    assert (t / "stdin").read_text() == "", "the audit read the installer's stdin"
     return p.stdout + p.stderr, (t / "calls").read_text().splitlines()
 
 
@@ -490,10 +523,37 @@ def test_the_shared_openrouter_key_is_said_not_warned():
         assert "warn:" in log, (other, log)
 
 
+def test_memory_searchs_key_is_said_not_warned():
+    # openclaw_memory_embeddings writes the brain's key as memory.search.remote.apiKey in
+    # openclaw.json: every box with memory embeddings has this finding.
+    log, calls = _audit(1, [MEMORY_KEY])
+    assert "warn:" not in log and "rc=0" in log, log
+    assert "memory.search.remote.apiKey, the brain's key) is plain text in openclaw.json" in log, log
+    assert "auth store" not in log, log
+    log, calls = _audit(1, [MEMORY_KEY, SHARED_KEY])
+    assert "warn:" not in log and "auth store" in log and "memory.search.remote.apiKey" in log, log
+    # Only that path, only in openclaw.json; any other key there warns, OpenRouter's included.
+    for other in (dict(MEMORY_KEY, file="/h/.openclaw/.env"),
+                  dict(MEMORY_KEY, jsonPath="agents.entries.main.memory.search.remote.apiKey"),
+                  dict(MEMORY_KEY, jsonPath="models.providers.openrouter.apiKey", provider="openrouter"),
+                  dict(MEMORY_KEY, code="REF_UNRESOLVED"),
+                  dict(SHARED_KEY, jsonPath="profiles.openrouter:manual.token")):
+        log, calls = _audit(1, [other])
+        assert "warn:" in log, (other, log)
+
+
+def test_an_audit_that_fails_with_no_finding_warns():
+    log, calls = _audit(1, [])
+    assert "failed with no finding" in log and "rc=0" in log, log
+
+
 def test_the_audit_is_bounded_in_time():
     assert "OPENCLAW_AUDIT_SECS=120" in INSTALL.read_text().splitlines()
     log, calls = _audit(0, secs=1, sleep=30)
     assert "did not finish in 1 s" in log and "rc=0" in log, log
+    # Killed after its grace (timeout's 137) is the same.
+    log, calls = _audit(137)
+    assert "did not finish in 120 s" in log and "rc=0" in log, log
 
 
 if __name__ == "__main__":
