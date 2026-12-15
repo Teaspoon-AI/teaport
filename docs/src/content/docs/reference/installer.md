@@ -100,7 +100,7 @@ A full install writes every unit and env file and restarts the engine and the br
 
 The installer honors the overrides in this table; the default applies when the variable is unset. `TEAPORT_CHANNEL`, `TEAPORT_REPO`, and `TEAPORT_REF` belong to the one-line form alone.
 
-<!-- source: install.sh:100-147,161-182,930,4121,4980,4987,5483,5491,5506#1f81fc0f -->
+<!-- source: install.sh:100-147,161-182,930,4122,4981,4988,5484,5492,5507#1f81fc0f -->
 
 | Variable | Default | Controls |
 | --- | --- | --- |
@@ -133,7 +133,7 @@ The installer honors the overrides in this table; the default applies when the v
 | `TEAPORT_TLS_CERT`, `TEAPORT_TLS_KEY` | The certificate an earlier run was given, else none | Your own certificate and key for the front door, in place of the device's own. Set both empty to go back to the device's own. See [Use your own certificate](#use-your-own-certificate). |
 | `TEAPORT_REGENERATE_CA` | `0` | `1` replaces the device's own certificate authority, on every run where it is set. See [Replace the device's certificate](#replace-the-devices-certificate). |
 
-<!-- source: install.sh:140-146,4442-4493#4e549714; install.sh:140-146,4424-4427,4442-4497#6cb2aadd -->
+<!-- source: install.sh:140-146,4443-4494#4e549714; install.sh:140-146,4425-4428,4443-4498#6cb2aadd -->
 
 ## The OpenClaw agent's model
 
@@ -141,17 +141,17 @@ The OpenClaw agent answers with its own model, chosen apart from the voice model
 
 The installer sets the model only while the agent has no default model of its own. A model that you chose with `openclaw models set` stays on later runs. To replace it from the installer, set `TEAPORT_AGENT_MODEL`. With a language model that is not on OpenRouter, the installer leaves the agent's model to you.
 
-<!-- source: install.sh:137-139,3454,3888-3914#d78d7ca6 -->
+<!-- source: install.sh:137-139,3455,3889-3915#d78d7ca6 -->
 
 ## OpenClaw's OpenRouter key
 
-With OpenClaw on the device, the installer gives OpenClaw the device's OpenRouter key as a file, `openclaw-openrouter-key` in the secrets directory, beside the brain's key file, and never as text in `openclaw.json`. The brain's own code writes the file, `python -m teaport_brain.agent_key write`, so the installer and the brain follow one rule: the key that the brain uses (`LLM_API_KEY` in `brain.env`, or else its key file) when its language model is on OpenRouter, and otherwise a placeholder, `teaport-openrouter-not-shared`. The file is never empty, because OpenClaw does not start a gateway whose key file is empty. It belongs to the user that runs OpenClaw, with mode 600, as OpenClaw requires.
+With OpenClaw on the device, the installer gives OpenClaw the device's OpenRouter key as a file, `~/.config/teaport/openclaw-openrouter-key` beside the brain's key file, and never as text in `openclaw.json`. The path is the brain's own, so the installer writes the file where the brain looks for it. The brain's own code writes the file, `python -m teaport_brain.agent_key write`, so the installer and the brain follow one rule: the key that the brain uses (`LLM_API_KEY` in `brain.env`, or else its key file) when its language model is on OpenRouter, and otherwise a placeholder, `teaport-openrouter-not-shared`. The file is never empty, because OpenClaw does not start a gateway whose key file is empty. It belongs to the user that runs OpenClaw, with mode 600, as OpenClaw requires.
 
 `openclaw.json` names the file one time, under `secrets.providers.teaport-openrouter-key`, and three settings refer to it: OpenClaw's model calls (`models.providers.openrouter.apiKey`), memory search, and web search. The installer sets the model calls' reference only where that setting is empty or already the installer's, and OpenClaw has no OpenRouter sign-in of its own. A key that you gave OpenClaw stays.
 
 The installer makes no file for a gateway on another host (`gateway.mode` is `remote`), which can't read it, or when it runs as root for another user, because the file then belongs to root, which OpenClaw refuses. Only the full installer sets this up: `teaport update` and `install.sh --only brain` don't change OpenClaw's configuration.
 
-<!-- source: install.sh:3340-3358#bc36eed8; install.sh:3393-3440#6885ff39; brain/teaport_brain/agent_key.py:85-123#01123c91 -->
+<!-- source: install.sh:3340-3358#8abe2de9; install.sh:3393-3441#8accbf6a; brain/teaport_brain/agent_key.py:85-123#01123c91 -->
 
 ## OpenClaw memory search
 
@@ -179,7 +179,7 @@ The Talk token moves to its file only when the installer installs the teaport pl
 
 Because the gateway reads its token only when it starts, the configuration page does not change `OPENCLAW_GATEWAY_TOKEN`. A new token in the file reaches the brain right away and the gateway only at its next start. The file must never be empty or missing: then the gateway does not start.
 
-<!-- source: install.sh:3148-3157,3845#2ceeec44; brain/teaport_brain/config_schema.toml:1277-1285#87f92fb9 -->
+<!-- source: install.sh:3148-3157,3846#2ceeec44; brain/teaport_brain/config_schema.toml:1277-1285#87f92fb9 -->
 
 <!-- source: install.sh:2721-2744#6d262028; plugin/provider.js:455-468#d72aed9f -->
 
@@ -246,7 +246,7 @@ Renewal is up to you. Replace both files, then reload Caddy:
 sudo systemctl reload caddy.service
 ```
 
-<!-- source: install.sh:140-146,4442-4493,4497-4522#6f73b485; install.sh:140-146,4424-4427,4442-4497,4501-4526#dd05c827 -->
+<!-- source: install.sh:140-146,4443-4494,4498-4523#6f73b485; install.sh:140-146,4425-4428,4443-4498,4502-4527#dd05c827 -->
 
 ### Replace the device's certificate
 
@@ -347,13 +347,13 @@ A run downloads the engine files and models that differ from the manifest into `
 
 The non-secret configuration. The installer writes `engine.env` and `brain.env` here, group-readable with mode 640.
 
-<!-- source: install.sh:163,4191,4783,4814#33a4a431 -->
+<!-- source: install.sh:163,4192,4784,4815#33a4a431 -->
 
 **`~/.config/teaport/`**
 
 The secrets directory, created with mode 700. The installer seeds `persona.md` when it is absent and never overwrites it, and keeps the `openclaw_token`, `openclaw-talk-token` and `discord_bot_token` files at mode 600.
 
-<!-- source: install.sh:170,2801,3193,4066,5002#cec04072; install.sh:4830-4835#a0504365 -->
+<!-- source: install.sh:170,2801,3193,4067,5003#cec04072; install.sh:4830-4835#a0504365 -->
 
 **`/var/lib/teaport/`**
 
@@ -417,7 +417,7 @@ The owner's login marker, `pending`, and the setup marker for the engine license
 
 Smaller system configuration lands outside these trees: a journald drop-in, a systemd-resolved drop-in, a sysctl drop-in (`/etc/sysctl.d/60-teaport-multihome.conf`) so that Ethernet and Wi-Fi on one subnet each answer ARP only for their own addresses, and the polkit rule that lets the user that runs the brain scan for Wi-Fi networks, and nothing else.
 
-<!-- source: install.sh:1031,1059,2336,2381,5442-5447#41b1eb60; packaging/wifi-setup/50-teaport-wifi-setup.rules.in:14-19#029e8371 -->
+<!-- source: install.sh:1031,1059,2336,2381,5443-5448#41b1eb60; packaging/wifi-setup/50-teaport-wifi-setup.rules.in:14-19#029e8371 -->
 
 ## systemd units
 
@@ -429,13 +429,13 @@ The installer renders the templates in `systemd/*.service.in` into `/etc/systemd
 
 The speech engine: Voxtral for speech-to-text and Kokoro for text-to-speech. Rendered on every install and enabled. It doesn't restart a start that the engine refused for want of a valid license key, exit status 78.
 
-<!-- source: install.sh:4845,4856#fc2fd203; systemd/teaport-engine.service.in:5#5e0b3478 -->
+<!-- source: install.sh:4846,4857#fc2fd203; systemd/teaport-engine.service.in:5#5e0b3478 -->
 
 **`teaport-brain.service`**
 
 The voice pipeline. The brain serves Talk and the phone line's front end. Rendered on every install and enabled.
 
-<!-- source: install.sh:29,4846,4856#bd4f4709; systemd/teaport-brain.service.in:6#dd1fa334 -->
+<!-- source: install.sh:29,4847,4857#bd4f4709; systemd/teaport-brain.service.in:6#dd1fa334 -->
 
 **`teaport-sandbox-recover.service`**
 

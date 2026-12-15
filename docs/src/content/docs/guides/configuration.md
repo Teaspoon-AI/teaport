@@ -144,7 +144,7 @@ The [Settings reference](/reference/settings/) names the file that holds each se
 
 The env files are root-owned, so edit them with sudo. Keep one `KEY=value` line per setting; comments and blank lines are fine. A boolean reads `0`, `false`, `no`, or `off` as off, and `1`, `true`, `yes`, or `on` as on. An empty value means the setting is unset, and the default applies; space around the value is not part of it. A flag that is off says so in the journal at startup. A few settings treat an empty value as a value in its own right, off for example; the Settings reference marks them.
 
-<!-- source: brain/teaport_brain/settings.py:26-44#2c73b0c4; install.sh:4278#f2ca1efb -->
+<!-- source: brain/teaport_brain/settings.py:26-44#2c73b0c4; install.sh:4279#f2ca1efb -->
 
 To change a setting this way:
 
@@ -176,7 +176,7 @@ One engine setting takes no other value than the ones it names: `VOX_LICENSE_MOD
 
 The secret files live in `~/.config/teaport/`: `llm_key`, `openclaw_token`, `openclaw-talk-token`, `discord_bot_token`, `persona.md`, and `teaport-sip.conf`. The installer creates the directory with mode 700 and writes each secret with mode 600, and it keeps the secrets out of the units and images.
 
-<!-- source: install.sh:4821,4978#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2801-2803,4065-4066,4110-4112#ff1a95ff -->
+<!-- source: install.sh:4821,4978#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2801-2803,4066-4067,4111-4113#ff1a95ff -->
 
 You edit `persona.md` whenever you like. A repair writes the starter persona only when the file is missing, so your changes to it survive.
 
@@ -322,7 +322,7 @@ To give OpenClaw a key of its own for its answers, save it in OpenClaw, for exam
 
 The file exists only where the installer set up OpenClaw on the same device. A gateway on another host (`gateway.mode` is `remote`) or a NemoClaw sandbox can't read the device's files, so it gets no file, and it keeps its own keys.
 
-<!-- source: install.sh:3393-3440#6885ff39 -->
+<!-- source: install.sh:3393-3441#8accbf6a -->
 
 ## Web search
 

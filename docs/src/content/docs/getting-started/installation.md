@@ -14,7 +14,7 @@ This page walks you through installing teaport on a Jetson Orin Nano Dev Kit (8 
 - A **phone or laptop with a browser** on the same network. Its microphone and speaker carry the audio. Nothing to plug in: the device is already powered and on the network.
 - About **15 GB** of free disk space for the engine and its models. The installer warns when it finds less.
 
-<!-- source: install.sh:910-916,921-927,941-942,4068-4108#e7a81f24 -->
+<!-- source: install.sh:910-916,921-927,941-942,4069-4109#e7a81f24 -->
 
 ## Install JetPack 7.2
 
@@ -208,7 +208,7 @@ The installer asks you:
 3. **Your Discord server and user IDs, and the bot token.** The installer asks these only
    when you set `TEAPORT_ENABLE_BRIDGE=1` to add the Discord bridge.
 
-<!-- source: install.sh:109-112,172-174,599-622,798-808,4033-4063,4086-4108#437535c2 -->
+<!-- source: install.sh:109-112,172-174,599-622,798-808,4034-4064,4087-4109#437535c2 -->
 
 :::caution[OpenRouter needs the full model name]
 OpenRouter names a model with its maker, `openai/gpt-oss-120b`. The bare `gpt-oss-120b`
@@ -227,13 +227,13 @@ naming the version its title shows, and `TEAPORT_LLM_BASE_URL`, `TEAPORT_LLM_MOD
 and `TEAPORT_LLM_API_KEY` preset the LLM answers. The flags and variables are in
 [Installer reference](/reference/installer/).
 
-<!-- source: install.sh:109-112,172-174,4068-4071#f1f3b5e5 -->
+<!-- source: install.sh:109-112,172-174,4069-4072#f1f3b5e5 -->
 
 You can run the installer again at any time. A re-run repairs the existing installation; it
 does not create a second one. It keeps settings that you added to `/etc/teaport/brain.env`
 yourself.
 
-<!-- source: install.sh:5,163,4195,4220-4247#49c391aa -->
+<!-- source: install.sh:5,163,4196,4221-4248#49c391aa -->
 
 The installer does these tasks:
 
@@ -266,7 +266,7 @@ teaport has three optional components. The installer sets up none of them by def
   and speaks without a phone. Turn it on with `TEAPORT_ENABLE_LOCAL_AUDIO=1`. See
   [Use a microphone on the device](/guides/local-audio/).
 
-<!-- source: install.sh:120,123,5488#2f2e05c5; cli/teaport:621#2b50b5c9; systemd/teaport-local-audio.service.in:14#c9bc2a05 -->
+<!-- source: install.sh:120,123,5489#2f2e05c5; cli/teaport:621#2b50b5c9; systemd/teaport-local-audio.service.in:14#c9bc2a05 -->
 
 ## Check the installation
 

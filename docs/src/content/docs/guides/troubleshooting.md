@@ -571,7 +571,7 @@ when `engine.env` sets `VOX_TTS_WATERMARK=0`. If `engine.env` sets
 watermark, and the installer's checks report `running WITHOUT the AI
 watermark`.
 
-<!-- source: install.sh:1533-1535,4376-4380,5551-5553,1703-1705#41f37ed9 -->
+<!-- source: install.sh:1533-1535,4377-4381,5552-5554,1703-1705#41f37ed9 -->
 
 **Fix**
 
