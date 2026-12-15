@@ -272,7 +272,10 @@ The dashboard shows no error.
 **Fix**
 
 1. Use the address that the installer printed at the end of the install,
-   `https://teaport.local/#token=` followed by the gateway's token.
+   `https://teaport.local/#token=` followed by the gateway's token. The installer
+   prints the token only to a terminal. When its output goes anywhere else, and the
+   gateway uses the token that the installer made, it prints the path of the token's
+   file instead.
 
 2. If you lost it, put it together from the token file:
 
@@ -283,7 +286,7 @@ The dashboard shows no error.
    `openclaw dashboard` does not help here: the gateway's token is a reference to
    that file, and the command leaves it out of the address it prints.
 
-<!-- source: install.sh:5700-5707#f2ecf8b4 -->
+<!-- source: install.sh:5700-5712#ccc86a68 -->
 
 :::caution[The token must follow a `#`]
 A `#` makes a fragment, and the browser keeps a fragment. A `?` makes a query:
@@ -623,7 +626,7 @@ reads any value other than `off`, `warn`, or `on` as `on`.
    sudo systemctl restart teaport-engine
    ```
 
-<!-- source: install.sh:5865-5875#f16ef6c7; brain/teaport_brain/license_key.py:798-845#9b57e143 -->
+<!-- source: install.sh:5873-5883#f16ef6c7; brain/teaport_brain/license_key.py:798-845#9b57e143 -->
 
 ## The installer can't get a license key
 
