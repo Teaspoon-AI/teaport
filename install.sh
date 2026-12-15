@@ -3414,7 +3414,9 @@ openclaw_key_refs() {
     return 0
   fi
   local out holds
-  if ! out="$(env -i HOME="$RUN_HOME" PATH=/usr/bin:/bin "$BRAIN_PY" -I -m teaport_brain.agent_key write --etc "$ETC" --create)"; then
+  # The endpoint this run chose: brain.env is written later (phase_services), and the
+  # brain's rule judges it (agent_key.target).
+  if ! out="$(env -i HOME="$RUN_HOME" PATH=/usr/bin:/bin "$BRAIN_PY" -I -m teaport_brain.agent_key write --etc "$ETC" --base-url "${LLM_BASE_URL:-}" --create)"; then
     warn "could not write $keyfile: OpenClaw is not given the device's OpenRouter key"
     return 0
   fi
@@ -3448,8 +3450,12 @@ openclaw_key_refs() {
 # no new run and no new index (OpenClaw leaves the key out of its index's identity).
 # A remote embedding provider fails closed: while OpenRouter is unreachable or out of credit,
 # memory_search errors instead of falling back to keyword search. On a box whose voice and
-# agent already run on OpenRouter that is the same outage. So it is set only where the key
-# file holds a key now: a placeholder would fail every search.
+# agent already run on OpenRouter that is the same outage. Set where the brain's endpoint is
+# OpenRouter's, with a key in the file or not yet (a factory box gets its key later, from
+# `teaport key set --starter`). OpenClaw 2026.10.5 pauses vector search after a provider
+# change until an explicit index build, and a build on the placeholder fails: with no key
+# yet, the index is owed to the brain instead (agent_key owe-index), which builds it once the
+# file holds a key, while nobody is talking.
 MEMORY_EMBED_MODEL="${TEAPORT_MEMORY_EMBED_MODEL:-baai/bge-m3}"
 MEMORY_EMBED_BASE_URL="https://openrouter.ai/api/v1"
 AGENT_MODEL="${TEAPORT_AGENT_MODEL:-deepseek/deepseek-v4.1-flash}"
@@ -3493,10 +3499,11 @@ openclaw_memory_embeddings() {
     current) log "OpenClaw memory search: $MEMORY_EMBED_MODEL via OpenRouter, on the device key"; return 0 ;;
     theirs*) log "OpenClaw memory search keeps its provider (${setup#theirs })"; return 0 ;;
   esac
-  if [ "$OPENROUTER_KEY_HOLDS" != key ]; then
-    log "OpenClaw memory search stays keyword-only: no OpenRouter key to embed with"
-    return 0
-  fi
+  case "$OPENROUTER_KEY_HOLDS" in
+    key|none) ;;
+    other) log "OpenClaw memory search stays keyword-only: the brain's AI service is not OpenRouter"; return 0 ;;
+    *) log "OpenClaw memory search stays keyword-only: OpenClaw does not read the device key file"; return 0 ;;
+  esac
   local patch; patch="$(mktemp)"
   printf '{ "memory": { "search": { "provider": "openai-compatible", "model": "%s", "remote": { "baseUrl": "%s", "apiKey": %s } } } }\n' \
     "$MEMORY_EMBED_MODEL" "$MEMORY_EMBED_BASE_URL" "$OPENROUTER_KEY_REF" > "$patch"
@@ -3505,6 +3512,15 @@ openclaw_memory_embeddings() {
     rm -f "$patch"; return 0
   fi
   rm -f "$patch"
+  if [ "$OPENROUTER_KEY_HOLDS" = none ]; then
+    # No index build on the placeholder: the brain builds it once the device has a key.
+    if env -i HOME="$RUN_HOME" PATH=/usr/bin:/bin "$BRAIN_PY" -I -m teaport_brain.agent_key owe-index; then
+      log "OpenClaw memory search: $MEMORY_EMBED_MODEL via OpenRouter, on the device key once it has one; the brain builds its index then"
+    else
+      warn "OpenClaw memory search waits for a key, but its index build could not be recorded for the brain: after the key is saved, run openclaw memory index --force"
+    fi
+    return 0
+  fi
   log "OpenClaw memory search embeds with $MEMORY_EMBED_MODEL via OpenRouter, on the device key; rebuilding its index"
   local log; log="$(mktemp)"
   # --kill-after: a command that ignores the TERM is killed 30 s later. With no gateway
@@ -3915,8 +3931,9 @@ JSON
     fi
   fi
   add_docs_to_openclaw_wiki
-  # The device's OpenRouter key: one file, and the references to it (needs the brain's
-  # endpoint and key, so phase_credentials runs before phase_agent).
+  # The device's OpenRouter key: one file, and the references to it. It needs the endpoint
+  # and key file phase_credentials set (LLM_BASE_URL, llm_key), so that phase runs first;
+  # brain.env itself is written later, by phase_services.
   openclaw_key_refs
   openclaw_memory_embeddings
   openclaw_web_search

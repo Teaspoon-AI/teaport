@@ -37,7 +37,7 @@ OURS = {"provider": "openai-compatible", "model": "baai/bge-m3",
         "remote": {"baseUrl": OR_URL, "apiKey": REF}}
 
 
-def _phase(current=None, fail=(), holds="key", env_extra=None):
+def _phase(current=None, fail=(), holds="key", env_extra=None, owe_fails=False):
     """openclaw_memory_embeddings against a stub openclaw: (rc, log, calls, patches, tmp).
     current: memory.search as `config get --json` prints it (None: unset); holds:
     OPENROUTER_KEY_HOLDS (openclaw_key_refs)."""
@@ -54,10 +54,13 @@ def _phase(current=None, fail=(), holds="key", env_extra=None):
                   f'if [ "$1 $2" = "config patch" ]; then cat "$4" >> "{patches}"; echo >> "{patches}"; fi\n'
                   "exit 0\n")
     oc.chmod(0o755)
+    py = t / "brain-python"   # the brain's writer, recorded
+    py.write_text(f'#!/bin/bash\necho "brain $*" >> "{calls}"\nexit {1 if owe_fails else 0}\n')
+    py.chmod(0o755)
     script = ("set -euo pipefail\nDRY_RUN=0\n" + _helpers()
               + _fn("memory_search_setup") + _fn("openclaw_quiet") + _fn("openclaw_said")
               + _fn("openclaw_memory_embeddings")
-              + f'OPENCLAW="{oc}" OPENROUTER_KEY_HOLDS="{holds}"\n'
+              + f'OPENCLAW="{oc}" OPENROUTER_KEY_HOLDS="{holds}" BRAIN_PY="{py}" RUN_HOME="{t}"\n'
               + "openclaw_memory_embeddings\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith("TEAPORT_")}
     env.update(env_extra or {})
@@ -99,12 +102,24 @@ def test_the_owners_setting_is_never_touched():
         assert f"keeps its provider ({cur['provider']})" in log, log
 
 
-def test_no_key_in_the_device_file_no_embeddings():
-    # A placeholder (no key yet, another endpoint) or no file at all: memory search would
-    # fail closed on every search, so it stays keyword-only.
-    for holds in ("none", "other", ""):
+def test_no_key_yet_sets_it_up_and_owes_the_index_to_the_brain():
+    # A factory box gets its key later (`teaport key set --starter`): memory search is set
+    # up on the placeholder, and its index is not built on it (it would fail); the brain
+    # builds it once the device has a key (agent_key owe-index).
+    rc, log, calls, patches, _ = _phase(holds="none")
+    assert rc == 0 and patches == [{"memory": {"search": OURS}}], (log, patches)
+    assert "memory index --force" not in calls, calls
+    assert calls[-1] == "brain -I -m teaport_brain.agent_key owe-index", calls
+    assert "the brain builds its index then" in log, log
+    rc, log, calls, patches, _ = _phase(holds="none", owe_fails=True)
+    assert rc == 0 and "warn:" in log and "openclaw memory index --force" in log, log
+
+
+def test_off_openrouter_or_without_the_key_file_no_embeddings():
+    for holds, why in (("other", "not OpenRouter"), ("", "does not read the device key file")):
         rc, log, calls, patches, _ = _phase(holds=holds)
-        assert rc == 0 and patches == [] and "keyword-only" in log, (holds, log)
+        assert rc == 0 and patches == [] and "keyword-only" in log and why in log, (holds, log)
+        assert not [c for c in calls if c.startswith("brain ")], calls
 
 
 def test_a_failure_never_fails_the_install():

@@ -25,7 +25,11 @@
 # finish); after the last, a gateway that answered owes a restart, made once nobody is
 # talking (Restarter); one that never answered reads the file when it starts. The
 # Restarter also brings the file in step while nobody is talking, so a key or endpoint
-# changed while the brain was down, or by another process, follows too.
+# changed while the brain was down, or by another process, follows too. Where the
+# installer set memory search up before the box had a key (a factory box), its index is
+# owed (`owe-index`): OpenClaw pauses vector search until an explicit build, so the
+# Restarter runs `openclaw memory index --force` once the file holds a key, while nobody
+# is talking. A later key change needs none: the key is not part of the index's identity.
 #
 # An owner who gives OpenClaw a key of its own (`openclaw models auth paste-api-key`)
 # replaces the model reference; memory and web search stay on the device key. Status
@@ -58,6 +62,8 @@ PLACEHOLDER = "teaport-openrouter-not-shared"   # not a key: OpenRouter refuses 
 STATE_FILE = "openclaw_key.json"
 RELOAD_TIMEOUT_SECS = 30.0    # `openclaw secrets reload`: an RPC to the gateway
 LOOK_TIMEOUT_SECS = 60.0      # `openclaw config get`: a cold CLI
+INDEX_TIMEOUT_SECS = 900.0    # `openclaw memory index --force`: install.sh's bound
+INDEX_TRIES = 3
 RESTART_TIMEOUT_SECS = 60.0   # a cold CLI, a 5 s metadata refresh and the 10 s RPC
 RELOAD_RETRIES = 5
 RELOAD_RETRY_SECS = 60.0      # between tries of an owed reload, while nobody is talking
@@ -82,10 +88,11 @@ def cli_installed() -> bool:
     return os.access(openclaw_client.OPENCLAW_BIN, os.X_OK)
 
 
-def target(etc: str | None = None) -> tuple[str | None, bool]:
+def target(etc: str | None = None, base_url: str | None = None) -> tuple[str | None, bool]:
     """The brain's key and whether its endpoint is OpenRouter's, as brain.env has them now
     (the config page's reading: brain.env's value, else this process's), never only this
-    process's, which changes only when it restarts."""
+    process's, which changes only when it restarts. `base_url`: the endpoint the caller
+    knows better (the installer, before it writes brain.env)."""
     from teaport_brain.ai_account import is_openrouter   # it imports this module
     if etc is None:
         cu = sys.modules.get("teaport_brain.config_ui")   # its ETC_DIR where it is loaded
@@ -97,7 +104,7 @@ def target(etc: str | None = None) -> tuple[str | None, bool]:
         env = {}
     key = ((env.get("LLM_API_KEY") or "").strip() or setting("LLM_API_KEY")
            or secret_file("LLM_API_KEY"))
-    return key or None, is_openrouter(env.get("LLM_BASE_URL") or os.getenv("LLM_BASE_URL"))
+    return key or None, is_openrouter(base_url or env.get("LLM_BASE_URL") or os.getenv("LLM_BASE_URL"))
 
 
 def holds(key: str | None, openrouter: bool) -> str:
@@ -219,14 +226,13 @@ async def follow(retry: bool = True) -> None:
             await asyncio.to_thread(update, reload=None)
             logger.info("agent key: OpenClaw reads the key again")
             return
-        no_gateway = any(s in ran.text for s in _NO_GATEWAY)
         left = tries - 1
-        if left > 0:
-            await asyncio.to_thread(update, reload=left)
-            logger.info(f"agent key: OpenClaw did not reload its key ({ran.why()}); tried again later")
-        elif no_gateway:
+        if any(s in ran.text for s in _NO_GATEWAY):
             await asyncio.to_thread(update, reload=None)
             logger.info("agent key: no OpenClaw gateway answers; it reads the key when it starts")
+        elif left > 0:
+            await asyncio.to_thread(update, reload=left)
+            logger.info(f"agent key: OpenClaw did not reload its key ({ran.why()}); tried again later")
         else:
             await asyncio.to_thread(update, reload=None, restart=True)
             logger.warning(f"agent key: OpenClaw did not reload its key ({ran.why()}): it "
@@ -321,7 +327,7 @@ class Restarter:
         self._wake: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._last_live = clock()
-        self._reload_at = self._retry_at = 0.0
+        self._reload_at = self._retry_at = self._index_at = 0.0
         self._look = True
 
     def poke(self) -> None:
@@ -344,6 +350,29 @@ class Restarter:
         if any(s in ran.text for s in _NO_GATEWAY):
             return True, "not running"   # it reads the key when it starts
         return False, ran.why()
+
+    async def _index(self) -> None:
+        """The memory index the installer owed (it set memory search up on the placeholder:
+        OpenClaw 2026.10.5 pauses vector search until an explicit build, and a build on
+        the placeholder fails): built once the file holds a key, where memory search is
+        still the installer's (its key the reference to ALIAS). INDEX_TRIES at most."""
+        ref = await _cli(["config", "get", "memory.search.remote.apiKey", "--json"], LOOK_TIMEOUT_SECS)
+        ref = openclaw_client.cli_json(ref.out, lambda d: "source" in d) if ref.rc == 0 else None
+        if not ref or ref.get("provider") != ALIAS:
+            await asyncio.to_thread(update, index=None)
+            logger.info("agent key: memory search is not the installer's any more; no index built")
+            return
+        ran = await _cli(["memory", "index", "--force"], INDEX_TIMEOUT_SECS)
+        if ran.rc == 0:
+            await asyncio.to_thread(update, index=None)
+            logger.info("agent key: OpenClaw's memory index is built on the device key")
+            return
+        left = int(load().get("index") or 1) - 1
+        self._index_at = self._clock() + RETRY_SECS
+        await asyncio.to_thread(update, index=left or None)
+        logger.warning(f"agent key: OpenClaw's memory index was not built ({ran.why()})"
+                       + (f"; trying again in {RETRY_SECS:.0f} s" if left else
+                          "; memory search stays paused until `openclaw memory index --force`"))
 
     async def _pass(self, live) -> float:
         now_live = live()
@@ -375,7 +404,11 @@ class Restarter:
                 logger.warning(f"agent key: restarting OpenClaw failed ({why}); trying again "
                                f"in {RETRY_SECS:.0f} s")
             return 0.0
-        if (self._look or load().get("restart")) and quiet < IDLE_SECS:
+        if (load().get("index") and idle and self._clock() >= self._index_at
+                and holds(*target()) == KEY):
+            await self._index()
+            return 0.0
+        if (self._look or load().get("restart") or load().get("index")) and quiet < IDLE_SECS:
             return min(POLL_SECS, IDLE_SECS - quiet + 0.1)
         return POLL_SECS
 
@@ -407,15 +440,22 @@ RESTARTER = Restarter()
 
 
 def main(argv=None) -> int:
-    """`python -m teaport_brain.agent_key write --etc DIR [--create]`: the installer's way
-    to write the view file (install.sh openclaw_key_refs), as the run user. Prints what it
-    holds (KEY, NO_KEY or NOT_OPENROUTER) and, on the next line, its path; never the key."""
+    """The installer's calls (install.sh), as the run user. `write --etc DIR [--base-url
+    URL] [--create]`: the view file (openclaw_key_refs), for the endpoint the installer is
+    about to write (brain.env may not be there yet); prints what it holds (KEY, NO_KEY or
+    NOT_OPENROUTER) and, on the next line, its path, never the key. `owe-index`: memory
+    search was set up on the placeholder, so the Restarter builds its index once there is
+    a key (openclaw_memory_embeddings)."""
     ap = argparse.ArgumentParser(prog="python -m teaport_brain.agent_key")
-    ap.add_argument("cmd", choices=["write"])
+    ap.add_argument("cmd", choices=["write", "owe-index"])
     ap.add_argument("--etc", default="/etc/teaport")
+    ap.add_argument("--base-url")
     ap.add_argument("--create", action="store_true")
     args = ap.parse_args(argv)
-    key, openrouter = target(args.etc)
+    if args.cmd == "owe-index":
+        update(index=INDEX_TRIES)
+        return 0
+    key, openrouter = target(args.etc, args.base_url)
     try:
         write_view(key, openrouter, create=args.create)
     except OSError as e:

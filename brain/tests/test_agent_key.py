@@ -40,15 +40,17 @@ for _name in ("LLM_API_KEY", "LLM_BASE_URL", "TEAPORT_URL"):
     os.environ.pop(_name, None)
 
 OPENROUTER = "https://openrouter.ai/api/v1"
+MODEL = "cfg.models.providers.openrouter.apiKey"
+MEMORY = "cfg.memory.search.remote.apiKey"
 
 
 def fake_key() -> str:
     return "-".join(("sk", "or", "v1", secrets.token_hex(24)))
 
 
-# The fake `openclaw`: $d/reload says how `secrets reload` answers, $d/model what `config
-# get models.providers.openrouter.apiKey --json` prints (none: unset), $d/restart how
-# `gateway restart` answers.
+# The fake `openclaw`: $d/reload says how `secrets reload` answers, $d/cfg.<path> what
+# `config get <path> --json` prints (none: unset), $d/restart and $d/index how `gateway
+# restart` and `memory index` answer.
 FAKE_CLI = r"""#!/bin/bash
 d="$FAKE_OPENCLAW_DIR"
 printf '%s\n' "$*" >> "$d/argv"
@@ -59,8 +61,10 @@ case "$1 $2" in
       nogw) echo "Couldn't connect to OpenClaw." >&2; exit 1 ;;
     esac; exit 0 ;;
   "config get")
-    if [ -s "$d/model" ]; then echo "[plugins] loaded"; cat "$d/model"; exit 0; fi
+    if [ -s "$d/cfg.$3" ]; then echo "[plugins] loaded"; cat "$d/cfg.$3"; exit 0; fi
     echo '{"ok": false, "error": {"message": "Config path is valid but unset"}}' >&2; exit 1 ;;
+  "memory index")
+    [ "$(cat "$d/index" 2>/dev/null)" = fail ] && { echo "Error: HTTP 402" >&2; exit 1; }; exit 0 ;;
   "gateway restart")
     [ "$(cat "$d/restart" 2>/dev/null)" = fail ] && { echo "Error: busy" >&2; exit 1; }; exit 0 ;;
 esac
@@ -222,14 +226,64 @@ def test_a_failed_reload_is_tried_again_then_owes_a_restart():
     assert not agent_key.load().get("reload")
 
 
-def test_no_gateway_owes_nothing_after_the_last_try():
+def test_no_gateway_owes_nothing():
+    # A stopped gateway reads the file when it starts: nothing owed, at once (status and
+    # doctor do not say "reload" for minutes).
     box = Box(key=fake_key())
     box.answer("reload", "nogw")
     _save(fake_key())
-    for _ in range(agent_key.RELOAD_RETRIES - 1):
-        _run(agent_key.follow())
     state = agent_key.load()
-    assert not state.get("reload") and not state.get("restart"), state   # it reads the file at start
+    assert not state.get("reload") and not state.get("restart"), state
+    assert _status()["state"] == agent_key.SHARED, _status()
+
+
+def _idle_restarter():
+    """A Restarter that has been quiet long enough, its look taken."""
+    now = [1000.0]
+    r = agent_key.Restarter(clock=lambda: now[0])
+    r._was_live, r._look = False, False
+    now[0] += agent_key.IDLE_SECS + 1
+
+    def one():
+        return _run(r._pass(lambda: False))
+    return r, now, one
+
+
+def test_the_index_owed_on_the_placeholder_is_built_once_a_key_arrives():
+    # The installer set memory search up before the box had a key (a factory box): it owes
+    # the index build (OpenClaw pauses vector search until one), which needs a real key.
+    box = Box(key=None)
+    assert agent_key.main(["owe-index"]) == 0 and agent_key.load()["index"] == agent_key.INDEX_TRIES
+    box.answer(MEMORY, json.dumps({"source": "file", "provider": agent_key.ALIAS, "id": "x"}))
+    r, now, one = _idle_restarter()
+    one()
+    assert not [a for a in box.argv if a.startswith("memory index")], box.argv   # the placeholder
+    ai_account.store_key(fake_key())   # `teaport key set --starter`, in another process
+    one()
+    assert box.argv[-1] == "memory index --force", box.argv
+    assert not agent_key.load().get("index")
+    box.clear()
+    one()
+    assert not [a for a in box.argv if a.startswith("memory")], box.argv          # once
+
+
+def test_an_owed_index_that_fails_is_tried_a_few_times_then_left():
+    box = Box(key=fake_key())
+    agent_key.main(["owe-index"])
+    box.answer(MEMORY, json.dumps({"source": "file", "provider": agent_key.ALIAS, "id": "x"}))
+    box.answer("index", "fail")
+    r, now, one = _idle_restarter()
+    for _ in range(agent_key.INDEX_TRIES):
+        one()
+        now[0] += agent_key.RETRY_SECS + 1
+    assert [a for a in box.argv if a.startswith("memory index")] == ["memory index --force"] * agent_key.INDEX_TRIES
+    assert not agent_key.load().get("index")
+    # Memory search changed hands since (the owner's provider): nothing built.
+    box = Box(key=fake_key())
+    agent_key.main(["owe-index"])
+    r, now, one = _idle_restarter()
+    one()
+    assert not [a for a in box.argv if a.startswith("memory index")] and not agent_key.load().get("index")
 
 
 def test_the_restarter_follows_retries_and_restarts_only_while_idle():
@@ -266,9 +320,9 @@ def test_status_says_when_openclaw_answers_on_a_key_of_its_own():
     box = Box(key=fake_key())
     _run(agent_key.follow())
     assert "not checked yet" in _status()["reason"]
-    box.answer("model", json.dumps({"source": "file", "provider": agent_key.ALIAS, "id": "__OPENCLAW_REDACTED__"}))
+    box.answer(MODEL, json.dumps({"source": "file", "provider": agent_key.ALIAS, "id": "__OPENCLAW_REDACTED__"}))
     assert _run(agent_key.look()) == "ours" and _status()["state"] == agent_key.SHARED
-    box.answer("model", '"__OPENCLAW_REDACTED__"\n')          # the owner's paste
+    box.answer(MODEL, '"__OPENCLAW_REDACTED__"\n')          # the owner's paste
     assert _run(agent_key.look()) == "theirs"
     s = _status()
     assert s["state"] == agent_key.OWN and "web and memory search use the device key" in s["reason"], s

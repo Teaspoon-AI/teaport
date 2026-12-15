@@ -43,17 +43,20 @@ def _helpers() -> str:
 
 
 def _run(key=None, url=OR_URL, brain_env="", model_key=None, profiles=None, mode=None,
-         fail=(), dry=False, run_user=None, view=None):
+         fail=(), dry=False, run_user=None, view=None, installer_url=None):
     """openclaw_key_refs: (rc, log, calls, patches, holds, home). key: the brain's key file
     (None: none); url: brain.env's LLM_BASE_URL; model_key: models.providers.openrouter.
     apiKey as `config get --json` prints it (None: unset); profiles: auth.profiles; mode:
-    gateway.mode; view: what the device key file is before the run ("link", "644", None)."""
+    gateway.mode; view: what the device key file is before the run ("link", "644", None);
+    brain_env None: no brain.env at all (a first install: phase_services writes it later);
+    installer_url: the endpoint phase_credentials chose (LLM_BASE_URL in the installer)."""
     t = pathlib.Path(tempdir())
     home, etc = t / "home", t / "etc"
     sec = home / ".config" / "teaport"
     sec.mkdir(parents=True)
     etc.mkdir()
-    (etc / "brain.env").write_text((f"LLM_BASE_URL={url}\n" if url else "") + brain_env)
+    if brain_env is not None:
+        (etc / "brain.env").write_text((f"LLM_BASE_URL={url}\n" if url else "") + brain_env)
     if key is not None:
         (sec / "llm_key").write_text(key + "\n")
     if view == "link":
@@ -85,7 +88,7 @@ def _run(key=None, url=OR_URL, brain_env="", model_key=None, profiles=None, mode
     script = (f"set -euo pipefail\nDRY_RUN={1 if dry else 0}\n" + _helpers()
               + _fn("openclaw_field_owner") + _fn("openclaw_has_openrouter_profile") + _fn("openclaw_key_refs")
               + f'OPENCLAW="{oc}" SECRETS="{sec}" RUN_HOME="{home}" ETC="{etc}" BRAIN_PY="{py}" '
-              + f'RUN_USER="{run_user or "$(id -un)"}"\n'
+              + f'RUN_USER="{run_user or "$(id -un)"}" LLM_BASE_URL="{installer_url or ""}"\n'
               + 'openclaw_key_refs\necho "holds=$OPENROUTER_KEY_HOLDS"\n')
     env = {k: v for k, v in os.environ.items() if not k.startswith(("TEAPORT_", "LLM_"))}
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={**env, "TMPDIR": str(t)})
@@ -126,6 +129,25 @@ def test_the_file_holds_a_placeholder_until_there_is_an_openrouter_key():
         text = _view(home).read_text().strip()
         assert text == "teaport-openrouter-not-shared", (kw, text)   # never empty
         assert "placeholder" in log, log
+
+
+def test_a_first_install_with_no_brain_env_yet_uses_the_installers_endpoint():
+    # phase_agent runs before phase_services writes brain.env: the endpoint is the one
+    # phase_credentials chose, judged by the brain's rule.
+    key = fake_key()
+    rc, log, calls, patches, holds, home = _run(key=key, brain_env=None, installer_url=OR_URL)
+    assert rc == 0 and holds == "key" and _view(home).read_text() == key + "\n", log
+    assert patches == [_expected(home)], patches
+    for url, want in (("https://eu.openrouter.ai/api/v1", "key"), ("https://api.example.com/v1", "other")):
+        rc, log, calls, patches, holds, home = _run(key=fake_key(), brain_env=None, installer_url=url)
+        assert holds == want, (url, log)
+    # No key yet (a factory box, keyed later by `teaport key set --starter`): the placeholder.
+    rc, log, calls, patches, holds, home = _run(key=None, brain_env=None, installer_url=OR_URL)
+    assert holds == "none" and _view(home).read_text().strip() == "teaport-openrouter-not-shared", log
+    # The installer's endpoint wins over brain.env's older one (it is about to write it).
+    rc, log, calls, patches, holds, home = _run(key=fake_key(), url="https://api.example.com/v1",
+                                                installer_url=OR_URL)
+    assert holds == "key", log
 
 
 def test_brain_envs_copy_of_the_key_is_the_one_the_brain_uses():
@@ -192,7 +214,7 @@ def test_a_dry_run_changes_nothing():
 def test_the_writer_is_the_brains():
     # One writer of the file: install.sh runs the brain's, never a copy of its rule in bash.
     body = _fn("openclaw_key_refs")
-    assert '-m teaport_brain.agent_key write --etc "$ETC" --create' in body, body
+    assert '-m teaport_brain.agent_key write --etc "$ETC" --base-url "${LLM_BASE_URL:-}" --create' in body, body
     assert "llm_key" not in body
     # The endpoint is the one rule: no key-prefix test anywhere in the installer.
     assert '#sk-or-' not in INSTALL.read_text()
