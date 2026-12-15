@@ -630,6 +630,17 @@ def test_status_words_are_the_owners():
     assert pf(b"Error: HTTP 402 Payment Required") == "the AI account is out of credit"
     assert pf(b"request timed out after 30000ms") == "the AI service could not be reached"
     assert pf(b"upstream answered 503") == "the AI service could not be reached"
+    # status shapes as services write them
+    for err in (b"HTTP 401", b"status 403", b"(403)", b"403: forbidden", b'{"error":{"code":401}}',
+                b"status=401", b"Error: 401 Unauthorized"):
+        assert pf(err) == "the AI service refused the key", err
+    for err in (b"HTTP/1.1 503", b"status:503", b"error 503."):
+        assert pf(err) == "the AI service could not be reached", err
+    for err in (b"v1.403 build", b"took 1401 ms", b"127.0.0.1:4030", b"x.js:401:7"):
+        assert pf(err) == "the agent reported an error", err
+    # a rate limit or a too-long context is not an empty account
+    for err in (b"429 rate limit exceeded", b"context length limit exceeded"):
+        assert pf(err) == "the agent reported an error", err
 
 
 def test_a_debt_of_a_shape_this_code_never_wrote_is_cleared():

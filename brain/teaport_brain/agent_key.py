@@ -354,10 +354,12 @@ def plain_failure(ran: "Ran") -> str:
 
     def http(*codes: str) -> bool:
         # an HTTP status, not any run of digits (a stack trace's line:column, a port)
-        return any(re.search(rf"(?<![\w.:/-]){c}(?![\w.:/-])", text) for c in codes)
+        # not inside a longer number, word or version, nor a port or line:column after a
+        # digit; ":", "." or "-" may follow when no word goes on after them ("403:", "503.")
+        return any(re.search(rf"(?<![\w.-])(?<!\d[:/.]){c}(?!\w|[.:/-]\w)", text) for c in codes)
 
     # before "refused": OpenRouter says a spent key's limit with a 403 (the 10-17 outage)
-    if http("402") or any(w in text for w in ("credit", "key limit", "limit exceeded")):
+    if http("402") or any(w in text for w in ("credit", "key limit")):
         return "the AI account is out of credit"
     if http("401", "403") or any(w in text for w in ("unauthorized", "forbidden",
                                                         "invalid api key")):
