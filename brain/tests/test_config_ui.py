@@ -40,7 +40,7 @@ import subprocess
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from teaport_brain import agent_key, ai_account, config_ui, settings, settings_access, updates
+from teaport_brain import ai_account, config_ui, settings, settings_access, updates
 import appliance
 from tempdirs import tempdir
 
@@ -70,8 +70,7 @@ _REAL_WIFI_SETUP_BUSY = config_ui._wifi_setup_busy
 # (xunit-style); a run as a script has nothing after it to leak into.
 _ENV = ("HOME", "GATEWAY_TOKEN", "LLM_API_KEY", "OPENCLAW_GATEWAY_TOKEN")
 _ATTRS = ((config_ui, ("ETC_DIR", "SIP_CONF", "_privileged", "_unit_states", "_wifi_setup_busy",
-                       "check_key")),
-          (agent_key, ("SHARES",)))
+                       "check_key")),)
 _FILES = ("LLM_API_KEY", "OPENCLAW_GATEWAY_TOKEN", "DISCORD_BOT_TOKEN")
 _SAVED: dict = {}
 
@@ -134,9 +133,8 @@ def setup():
         return ai_account.Check(ai_account.WORKS)
 
     config_ui.check_key = works
-    # A saved key is not handed to an OpenClaw on the machine running the tests
-    # (test_agent_key.py has that path, with a fake CLI).
-    agent_key.SHARES = False
+    # A saved key reaches no OpenClaw on the machine running the tests: no device key file
+    # in the test HOME (test_agent_key.py has that path, with a fake CLI).
 
     # The secret file the schema names for LLM_API_KEY, relative to $HOME.
     rows = config_ui._rows()

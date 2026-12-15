@@ -52,7 +52,7 @@
 #      Settings origin, and the live Pending's nonce. The Pending is spent there, success
 #      or not: a code works once. The code and the verifier are exchanged for a key, and
 #      the key is saved as a pasted one is (config_ui.save_values: checked with check_key,
-#      then ai_account.save_key, which hands OpenClaw the same key and ends the
+#      then ai_account.save_key, which OpenClaw's key file follows, and which ends the
 #      trial-credit warnings). A check that gets no answer does not stop it: OpenRouter
 #      gave the key a moment ago.
 #   4. The code pasted in Settings (POST /settings/api/openrouter/code, the session): the
@@ -60,8 +60,8 @@
 #      could not send the phone on. It finishes the same live Pending, the same way; a
 #      paste that is no code spends nothing.
 #
-# A key the sign-in gave that could not be saved (OpenClaw did not take it: both or
-# neither, ai_account.save_key; or the env file could not be written) is the owner's new
+# A key the sign-in gave that could not be saved (the env file or the key file could not
+# be written) is the owner's new
 # key at OpenRouter all the same, and signing in again would make another. So it is held,
 # in this process's memory only, for HELD_SECS, as the setup page holds a typed key until
 # the box is online: Settings offers "Save it again" for that key (POST
@@ -378,7 +378,7 @@ async def _save(request: Request, key: str) -> tuple[bool, str]:
     if check:  # refused (or set elsewhere): this key will not do
         _held = None
         reason = check.get("reason") or ""
-    else:  # OpenClaw did not take it, or the save broke: the key is good, keep it a while
+    else:  # the save broke: the key is good, keep it a while
         _held = (key, _clock() + HELD_SECS)
         conversation_log.never_log(key, secs=HELD_SECS + 60)
         reason = " ".join(content.get("errors", {}).values()) or " ".join(

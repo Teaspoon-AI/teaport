@@ -21,7 +21,7 @@ You need:
   repository, and the service runs `~/teaport-sip/build/teaport-sip`.
 - Access to the device as the user the teaport services run as.
 
-<!-- source: install.sh:5379-5380#439739d4; cli/teaport:37-39#8d57683f -->
+<!-- source: install.sh:5358-5359#439739d4; cli/teaport:37-39#8d57683f -->
 
 ## Turn on telephony
 
@@ -49,13 +49,13 @@ To configure the line, follow these steps:
    password, and enables the service. If the registration fails, the wizard
    writes nothing and telephony stays off.
 
-<!-- source: cli/teaport:963-971#27174433; cli/teaport:30,37#80224d4c; cli/teaport:1877-1886#938e530e; cli/teaport:2077-2078#fed8b523 -->
+<!-- source: cli/teaport:952-960#27174433; cli/teaport:30,37#80224d4c; cli/teaport:1866-1875#938e530e; cli/teaport:2066-2067#fed8b523 -->
 
 Run the wizard as the user the services run as. As root, add `sudo -E`: a plain
 `sudo` resets `HOME`, so the wizard writes a configuration the gateway never
 reads, and it refuses to.
 
-<!-- source: cli/teaport:1394-1400,1415#f979126a -->
+<!-- source: cli/teaport:1383-1389,1404#f979126a -->
 
 ### Turn it on without prompts
 
@@ -73,7 +73,7 @@ Replace the following:
 - `SIP_USER`: the username the trunk assigns you.
 - `SIP_PASSWORD`: the trunk password.
 
-<!-- source: cli/teaport:1834-1841#3a2472e8 -->
+<!-- source: cli/teaport:1823-1830#3a2472e8 -->
 
 ### Use an existing gateway configuration
 
@@ -92,7 +92,7 @@ the brain answers the call, after a couple of rings. If a gateway or SIP
 front-end launched by hand is still running, the command refuses and names it:
 the service it is about to enable needs port 5060 and the socket.
 
-<!-- source: cli/teaport:1703-1706#bafef1f1; cli/teaport:1912-1922#f6ff2e6c; cli/teaport:1944-1947#e22022c1 -->
+<!-- source: cli/teaport:1692-1695#bafef1f1; cli/teaport:1901-1911#f6ff2e6c; cli/teaport:1933-1936#e22022c1 -->
 
 ### Change the trunk later
 
@@ -105,7 +105,7 @@ does not know. Before the test registration, the wizard lists by name the
 settings it keeps. To keep nothing and write a fresh template, run
 `teaport sip configure --fresh`.
 
-<!-- source: cli/teaport:980-983#c26fec26; cli/teaport:984-1001#e3a362d0; cli/teaport:1111-1117#b5bd2dd5 -->
+<!-- source: cli/teaport:969-972#c26fec26; cli/teaport:973-990#e3a362d0; cli/teaport:1100-1106#b5bd2dd5 -->
 
 ## Check the line
 
@@ -117,7 +117,7 @@ in it, and the registration from this run:
 teaport sip status
 ```
 
-<!-- source: cli/teaport:2024-2051#e661c53b; cli/teaport:1216-1224#9fceb4c7 -->
+<!-- source: cli/teaport:2013-2040#e661c53b; cli/teaport:1205-1213#9fceb4c7 -->
 
 To follow the gateway's journal:
 
@@ -127,7 +127,7 @@ teaport logs sip -f
 
 The call's own lines are in the brain's journal, `teaport logs brain`.
 
-<!-- source: cli/teaport:19,949-953#0ac45871; brain/teaport_brain/sip_server.py:497#f51c16f8 -->
+<!-- source: cli/teaport:19,938-942#0ac45871; brain/teaport_brain/sip_server.py:497#f51c16f8 -->
 
 ## Keep the line running
 
@@ -139,7 +139,7 @@ the call at the gateway, which hands it to the restarted brain, and the caller
 hears a short "sorry, I lost you for a moment". The brain picks up a restarted
 gateway within a couple of seconds.
 
-<!-- source: systemd/teaport-sip.service.in:38,47,49#9bb6f61f; systemd/teaport-sip.service.in:18-24#ae006ccc; brain/teaport_brain/sip_server.py:16-18,45-52#a8cd7d23; brain/teaport_brain/config_schema.toml:2011-2020#52b15746 -->
+<!-- source: systemd/teaport-sip.service.in:38,47,49#9bb6f61f; systemd/teaport-sip.service.in:18-24#ae006ccc; brain/teaport_brain/sip_server.py:16-18,45-52#a8cd7d23; brain/teaport_brain/config_schema.toml:2001-2010#52b15746 -->
 
 To restart the gateway, for example after editing its configuration by hand:
 
@@ -149,7 +149,7 @@ teaport sip restart
 
 The command waits for the trunk's `200 OK`; the brain reconnects on its own.
 
-<!-- source: cli/teaport:1989-1995,2085#a48b0483 -->
+<!-- source: cli/teaport:1978-1984,2074#a48b0483 -->
 
 The gateway cancels echo for the caller. `teaport sip aec` prints the current
 acoustic echo cancellation (AEC) setting:
@@ -166,7 +166,7 @@ teaport sip aec off
 teaport sip aec on
 ```
 
-<!-- source: cli/teaport:1997-2012,2020-2021,2084#6acaab27 -->
+<!-- source: cli/teaport:1986-2001,2009-2010,2073#6acaab27 -->
 
 To turn telephony off:
 
@@ -178,7 +178,7 @@ The command stops and disables the gateway. The configuration stays at
 `~/.config/teaport/teaport-sip.conf`; add `--purge` to remove it too. Run the
 wizard again to turn telephony back on.
 
-<!-- source: cli/teaport:2054-2061,2086#4454f6b2 -->
+<!-- source: cli/teaport:2043-2050,2075#4454f6b2 -->
 
 The configuration is the gateway's own `key=value` format: `registrar_uri`,
 `id_uri`, `username`, `password`, `uds_path`, `aec`, `auto_answer`, and more.
@@ -188,7 +188,7 @@ confirmed, because the gateway still runs the configuration it started with.
 Nothing about the line lives in `/tmp`: the configuration is in
 `~/.config/teaport`, the socket in `/run/teaport`, and the logs in journald.
 
-<!-- source: cli/teaport:37,39#1bfec8de; cli/teaport:1028-1047#50069afa; systemd/teaport-sip.service.in:9-11,30-36#29a2dda2; cli/teaport:980-983#c26fec26; cli/teaport:1253-1265#399f6773 -->
+<!-- source: cli/teaport:37,39#1bfec8de; cli/teaport:1017-1036#50069afa; systemd/teaport-sip.service.in:9-11,30-36#29a2dda2; cli/teaport:969-972#c26fec26; cli/teaport:1242-1254#399f6773 -->
 
 ## A call during a conversation
 
@@ -203,7 +203,7 @@ The brain answers the call, not the gateway. The delay is a setting,
 pipeline and words its greeting during the ring, so the greeting plays as
 soon as the caller is connected. See [the settings reference](/reference/settings/#sip-front-end).
 
-<!-- source: brain/teaport_brain/sip_server.py:27-34#aa05fcee; brain/teaport_brain/config_schema.toml:1973-1983#a986d676; cli/teaport:1918-1920#ba0dcf82 -->
+<!-- source: brain/teaport_brain/sip_server.py:27-34#aa05fcee; brain/teaport_brain/config_schema.toml:1963-1973#a986d676; cli/teaport:1907-1909#ba0dcf82 -->
 
 While the call rings, the agent asks the live conversation, in the
 conversation's language: *"Someone's calling me — Ann Smith. Should I step away
@@ -241,13 +241,13 @@ applies. The waiting time still counts from the ring, so with the question
 asked twice and nobody answering, the call is picked up about 16 to 18 seconds
 after it rings.
 
-<!-- source: brain/teaport_brain/session_arbiter.py:25-31,614-688#68c78975; brain/teaport_brain/call_prompt.py:25-56,67-92#b0101221; brain/teaport_brain/config_schema.toml:1986-2008#1d703178 -->
+<!-- source: brain/teaport_brain/session_arbiter.py:25-31,614-688#68c78975; brain/teaport_brain/call_prompt.py:25-56,67-92#b0101221; brain/teaport_brain/config_schema.toml:1976-1998#1d703178 -->
 
 With `TEAPORT_TOOL_ANSWER_PHONE_CALL=0`, nobody is asked. A Talk session hears
 *"Sorry, a phone call is coming in and I have to take it…"* and closes; a
 conversation at the device keeps it, and the caller hears the busy line.
 
-<!-- source: brain/teaport_brain/config_schema.toml:1778-1785#20ccb9f2; brain/teaport_brain/session_arbiter.py:40-43,573-576#56213afb -->
+<!-- source: brain/teaport_brain/config_schema.toml:1768-1775#20ccb9f2; brain/teaport_brain/session_arbiter.py:40-43,573-576#56213afb -->
 
 A call that is already connected is not asked about, because the caller waits on
 a silent line: a configuration with `auto_answer=true`, or a call that was up
@@ -276,7 +276,7 @@ sound through the wait. A phone call plays none unless you turn the typing on
 for calls with `SIP_THINKING_SOUND`. To change the setting and apply it, see
 [Configure teaport](/guides/configuration/).
 
-<!-- source: brain/teaport_brain/thinking_sound.py:4-5#9004854f; brain/teaport_brain/config_schema.toml:1536-1545#d88774b0 -->
+<!-- source: brain/teaport_brain/thinking_sound.py:4-5#9004854f; brain/teaport_brain/config_schema.toml:1526-1535#d88774b0 -->
 
 Three other settings decide the typing on calls as well:
 
@@ -296,7 +296,7 @@ there the brain doesn't hear the caller while the typing plays, the same as
 while the agent speaks. An OLED face on the device doesn't type along to a
 call.
 
-<!-- source: brain/teaport_brain/thinking_sound.py:503-512#a874901e; brain/teaport_brain/config_schema.toml:1547-1557#82e31268; brain/teaport_brain/config_schema.toml:1935-1943#ac57e09d; brain/teaport_brain/sip_server.py:221-223,246-248#56c85e58; brain/teaport_brain/thinking_sound.py:19#bc22d5e4 -->
+<!-- source: brain/teaport_brain/thinking_sound.py:503-512#a874901e; brain/teaport_brain/config_schema.toml:1537-1547#82e31268; brain/teaport_brain/config_schema.toml:1925-1933#ac57e09d; brain/teaport_brain/sip_server.py:221-223,246-248#56c85e58; brain/teaport_brain/thinking_sound.py:19#bc22d5e4 -->
 
 Before you turn the typing on for calls, listen to it on a call. The typing is
 made at 24 kHz, and a phone line carries 8 kHz audio, which keeps little of the
@@ -343,7 +343,7 @@ consent of one party to the call, California and about a dozen others need every
 other countries have their own rules. You choose the setting and are
 responsible for it; this page is not legal advice.
 
-<!-- source: brain/teaport_brain/call_recording.py:4-9#26b6c6b3; brain/teaport_brain/config_schema.toml:2035-2088#f8d0c8d5 -->
+<!-- source: brain/teaport_brain/call_recording.py:4-9#26b6c6b3; brain/teaport_brain/config_schema.toml:2025-2078#f8d0c8d5 -->
 
 Each call's files are named by the time the call started and its call id, for
 example `20261102-141503-abc123.wav`, in `TEAPORT_CALL_RECORDING_DIR`
@@ -384,7 +384,7 @@ The brain needs nothing: its SIP front-end looks for the socket every 2 seconds,
 `TEAPORT_SIP_SOCKET`, `/run/teaport/teaport-sip.sock` by default, and takes
 calls from whatever serves it.
 
-<!-- source: systemd/teaport-brain.service.in:22#3f95ac55; brain/teaport_brain/sip_server.py:5-7,258#de2d5741; brain/teaport_brain/config_schema.toml:2011-2020#52b15746 -->
+<!-- source: systemd/teaport-brain.service.in:22#3f95ac55; brain/teaport_brain/sip_server.py:5-7,258#de2d5741; brain/teaport_brain/config_schema.toml:2001-2010#52b15746 -->
 
 To test the phone path, follow these steps:
 
@@ -482,7 +482,7 @@ fake refuses to bind a path that something already listens on, compares real
 paths, so a symlink such as `/var/run` does not pass, and without
 `--allow-live-path` it refuses the default path as well.
 
-<!-- source: brain/teaport_brain/config_schema.toml:2011-2020#52b15746; brain/tests/fake_sip_gateway.py:186-189,417-428,810-811#63009a0e -->
+<!-- source: brain/teaport_brain/config_schema.toml:2001-2010#52b15746; brain/tests/fake_sip_gateway.py:186-189,417-428,810-811#63009a0e -->
 
 Any 16-bit WAV works as the caller's audio; other sample rates and stereo are
 converted to the 16 kHz mono the gateway speaks. For a call that exercises a

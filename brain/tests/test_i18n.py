@@ -52,7 +52,6 @@ DYNAMIC = {
     },
     "config_ui.py": {
         "t._(v)",                            # ACCOUNT_TEXT's values: N_() there (#279)
-        "_reader(request)._(e.reason)",      # ai_account.NotSaved: N_() there (#281)
         "_reader(request)._(check.note)",    # ai_account.NO_ACCOUNT_CREDIT: N_() there (#282)
         "t._(ai_account.RAN_OUT_OF_CREDIT)",  # N_() there
     },

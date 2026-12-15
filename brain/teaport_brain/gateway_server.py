@@ -702,13 +702,12 @@ async def _lifespan(_app):
     # The voices the engine's model holds (engine_tts.served_voices), asked here so no
     # session blocks on the question: a few seconds' asks until the engine is up.
     voices = asyncio.create_task(prefetch_served_voices())
-    # OpenClaw's restart for a key it was given, and the first look at whether it already
-    # has the brain's (agent_key.py, #281): only while nothing is live -- a call asking for
-    # the engine counts as live already.
+    # OpenClaw's key file kept in step with the brain's key, and its reload or restart when
+    # one is owed (agent_key.py, #281): a CLI only while nothing is live -- a call asking
+    # for the engine counts as live already.
     restarter = asyncio.create_task(agent_key.RESTARTER.run(
         live=lambda: arb.ARBITER.anything_live() or arb.ARBITER.status()["call"],
-        listeners=arb.ARBITER.listeners, brain=ai_account.brain_key,
-        search=ai_account.search_key_target))
+        listeners=arb.ARBITER.listeners))
     try:
         yield
     finally:
@@ -754,10 +753,10 @@ def health_body() -> dict:
     # "update": whether a newer release is out on the box's channel (updates.MONITOR.status):
     # off, unknown, current or available, with the channel, when it was last read, and
     # which components differ. `teaport status` prints it.
-    # "agent_key": whether OpenClaw uses the brain's key (agent_key.status, #281): off,
-    # absent, other, none, unsynced (not known yet), separate, shared, restart (owed, once
-    # nobody is talking) or mismatch (a failed change left the two on different keys),
-    # with a reason.
+    # "agent_key": whether OpenClaw uses the device key (agent_key.status, #281): off,
+    # absent (it reads no key file of the box's), other, none, own (its answers on a key of
+    # its own; its searches on the device key), shared, reload or restart (owed, once
+    # nobody is talking), with a reason.
     return {"ok": True, "tts": "engine", "sip": sip_server.status(),
             "tts_pacing": pacing_status(), "answers": answers_status(),
             "credit": credit.MONITOR.status(), "update": updates.MONITOR.status(),

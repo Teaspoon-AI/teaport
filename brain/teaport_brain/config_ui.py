@@ -35,8 +35,8 @@ from "open my settings" or the token as a bearer header gets in (settings_access
 Saving LLM_API_KEY checks the key with the provider first (ai_account.check_key, the
 one way every page takes a key): one that is refused or cannot be checked is not saved
 unless the save says so again (force_key), and the answer says why. It is saved through
-ai_account.save_key, which gives OpenClaw the same key (#281); a key OpenClaw does not
-take is not saved either, and the answer's errors say so. GET /api/account is
+ai_account.save_key, after brain.env's own changes, and OpenClaw's key file follows it
+(agent_key.py, #281). GET /api/account is
 the owner's "AI account" step: whether a key is set, and its words in the phone's
 language.
 
@@ -78,7 +78,7 @@ from loguru import logger
 
 from teaport_brain.i18n import N_
 
-from teaport_brain import ai_account, config_schema, credit, i18n, licenses, settings, settings_access, updates
+from teaport_brain import agent_key, ai_account, config_schema, credit, i18n, licenses, settings, settings_access, updates
 
 ETC_DIR = "/etc/teaport"
 # The root-owned copy of config_apply.py the sudoers line trusts: the package ships it
@@ -721,35 +721,19 @@ async def save_values(request: Request, body: dict, issued: bool = False) -> tup
                 issued and check.state == ai_account.UNKNOWN):
             return 400, {"key_check": check.public(_reader(request))}
 
-    # The key first, through the one save (ai_account.save_key: the brain's file and
-    # OpenClaw's, both or neither, #281); if what follows fails, it is taken back.
-    saved = None
+    # brain.env first, a copy of the key it held dropped with it: then the key file, through
+    # the one save (ai_account.save_key), is the key every reader takes.
+    if env_updates:
+        new_text = render_env(current, env_updates)
+        if new_text != current:
+            await _privileged("write", STORE_FILES[store], stdin=new_text)
+            logger.info(f"config: {STORE_FILES[store]} updated — {', '.join(sorted(env_updates))}")
+    if "LLM_API_KEY" in superseded:
+        ai_account.forget_env_copy()  # this brain reads the new file from the next session
     if "LLM_API_KEY" in secret_updates:
-        try:
-            saved = await ai_account.save_key(secret_updates["LLM_API_KEY"], base)
-        except ai_account.NotSaved as e:
-            return 400, {"errors": {"LLM_API_KEY": _reader(request)._(e.reason)}}  # N_() in ai_account
-    try:
-        if env_updates:
-            new_text = render_env(current, env_updates)
-            if new_text != current:
-                await _privileged("write", STORE_FILES[store], stdin=new_text)
-                logger.info(f"config: {STORE_FILES[store]} updated — {', '.join(sorted(env_updates))}")
-    except BaseException as e:
-        # Failed or cancelled: the key goes back too (Saved.undo records a mismatch where
-        # OpenClaw cannot follow), and this exception, not undo's, is what goes on.
-        if saved is not None:
-            try:
-                await saved.undo()
-            except Exception as undo_error:  # noqa: BLE001 -- Busy included
-                # The page then reports the env-file error, as a failed save; the new key
-                # stays in the key file and OpenClaw, and the state says brain.env's copy
-                # still differs (Saved.unfinished), which `teaport status` shows.
-                logger.warning(f"config: taking the new key back failed: {undo_error!r} "
-                               f"(after {e!r})")
-                saved.unfinished(type(undo_error).__name__,
-                                 env_copy="LLM_API_KEY" in superseded)
-        raise
+        await ai_account.save_key(secret_updates["LLM_API_KEY"])
+    elif "LLM_BASE_URL" in env_updates or "LLM_API_KEY" in superseded:
+        agent_key.follow_soon()   # OpenClaw's key file follows brain.env as it is now
     for name, value in secret_updates.items():
         if name == "LLM_API_KEY":
             continue  # saved above
@@ -757,11 +741,6 @@ async def save_values(request: Request, body: dict, issued: bool = False) -> tup
         await asyncio.to_thread(settings.write_secret, spath, value)
         logger.info(f"config: secret {name} written to {spath}")
 
-    if "LLM_API_KEY" in superseded:
-        ai_account.forget_env_copy()  # this brain reads the new file from the next session
-    if saved is not None or "LLM_BASE_URL" in env_updates or "LLM_API_KEY" in superseded:
-        # brain.env as it is now, a copy of the key dropped: web search's key follows.
-        ai_account.follow_soon()
     if superseded:
         logger.info(f"config: {STORE_FILES[store]} copy of {', '.join(superseded)} dropped — the file wins now")
     answer = {"ok": True, "written": sorted(n for n in env_updates if n not in superseded),

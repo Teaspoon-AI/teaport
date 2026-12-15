@@ -226,7 +226,7 @@ Only root writes the engine license key and its link secret, through `license_ke
 - It runs the engine's checks as the user that runs the engine, with that user's groups. The values in `engine.env`, which the run user's configuration page can change, reach only the engine itself, as its environment: no process that runs as root has them in its environment, and no process has them on its command line, which any user can read. `teaport status` and `teaport doctor` run the engine the same way.
 - `teaport-license-renew.service` runs it with the rest of the system read-only, except `/etc/teaport` and `/var/lib/teaport`, with home folders hidden, a private `/tmp`, and no way to gain privileges.
 
-<!-- source: brain/teaport_brain/license_key.py:20-45#dbecb607; brain/teaport_brain/license_key.py:357-442#54484ecf; brain/teaport_brain/license_key.py:219-240#09bd9b08; cli/teaport:317-346#4675915b; packaging/deb/teaport-license-renew.service:21-29#a98de37a -->
+<!-- source: brain/teaport_brain/license_key.py:20-45#dbecb607; brain/teaport_brain/license_key.py:357-442#54484ecf; brain/teaport_brain/license_key.py:219-240#09bd9b08; cli/teaport:307-336#4675915b; packaging/deb/teaport-license-renew.service:21-29#a98de37a -->
 
 ## The known window
 
@@ -273,7 +273,7 @@ network the device is on. So a machine on your network that sends its traffic fo
 guards everything there. `/health`, which takes no token, answers the device itself
 only.
 
-<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:4773-4786#623ec6d0; brain/teaport_brain/gateway_server.py:767-778#bdb551ba -->
+<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:4752-4765#623ec6d0; brain/teaport_brain/gateway_server.py:766-777#bdb551ba -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
@@ -282,7 +282,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1015-1031#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3193#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:5066-5069#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1014-1030#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3193#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:5045-5048#6238ca85 -->
 
 ## OpenClaw's tokens
 
@@ -306,15 +306,17 @@ does it read the gateway's systemd service, where OpenClaw put the gateway's tok
 it was text. The installer removes it there, and its check warns when the service still
 holds it.
 
-One credential stays as text, in two places: the brain's OpenRouter key. When the brain
-shares it with OpenClaw (`TEAPORT_AGENT_SHARES_KEY`, on by default), OpenClaw keeps it as
-text in its own auth store. Memory search's key, `memory.search.remote.apiKey` in
-`openclaw.json`, is the same key as text. The agent can read it in both places. The check
-reports both without a warning.
+The device's OpenRouter key is a file too, `openclaw-openrouter-key` beside the brain's
+key file, which OpenClaw's answers, memory search and web search read through one
+reference. The brain writes it when you save a key, and OpenClaw reads it again with
+`openclaw secrets reload`. The agent runs as the same user, so it can still read the file
+with its own tools; what the file keeps out is the copy in `openclaw.json` and its
+backups, which go into the agent's context whenever it reads its configuration. Any
+credential that the check finds as text is a warning.
 
-<!-- source: install.sh:5580-5586,5626-5641#d34796a5; install.sh:2895-2904,5595-5610#237bdcac -->
+<!-- source: install.sh:3340-3358#bc36eed8; install.sh:5559-5615#610250f0 -->
 
-<!-- source: install.sh:2721-2729,2705-2710,2811-2818,5577#cfcbcaf2 -->
+<!-- source: install.sh:2721-2729,2705-2710,2811-2818,5556#748f0346 -->
 
 ## Related
 

@@ -589,7 +589,7 @@ async def _run_openclaw(args: list[str], *, timeout: float, capture: bool,
                         stdin: bytes | None = None) -> tuple[int, bytes, bytes]:
     """Run the `openclaw` CLI as a subprocess, returning (returncode, stdout, stderr).
     Every openclaw CLI run in the brain comes through here (the cold consult, the memory
-    reindex, pairing's device and setup-code calls, the shared model key: agent_key.py).
+    reindex, pairing's device and setup-code calls, the device key's reload: agent_key.py).
     `stdin`: what the CLI reads on its standard input -- a secret goes this way, never as
     an argument (an argument is in every process listing).
     Adds the CLI's dir to PATH (it needs its sibling node). Cancellable — on
