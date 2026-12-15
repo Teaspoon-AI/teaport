@@ -249,7 +249,7 @@ The installer does these tasks:
   its Wi-Fi address, the same name as its Wi-Fi setup network.
 - It starts the services and checks the installation.
 
-<!-- source: install.sh:162,962,2273,3983,3997,5536,5956,5962,4146,4720#50e075ca; manifest/stable.json:13-29#7ead3b8d -->
+<!-- source: install.sh:162,962,2273,3983,3997,5536,5964,5970,4146,4720#50e075ca; manifest/stable.json:13-29#7ead3b8d -->
 <!-- source: install.sh:4414-4425,4463-4514#8a545f5c; install.sh:4418-4429,4445-4448,4463-4518#b3f0a18e -->
 
 ## Optional components
@@ -312,7 +312,12 @@ The installer printed a web address at the end, similar to the following:
 browser: open https://teaport.local/#token=a-long-token from a LAN device (accept the one-time cert).
 ```
 
-<!-- source: install.sh:5692-5693#561957fe -->
+<!-- source: install.sh:5698-5699#561957fe -->
+
+The installer prints the token only to a terminal. Run any other way, for example by a
+systemd service, its output goes to the journal, which the device keeps. So the installer
+prints the path of the token's file instead, and you put the address together as described
+in the following caution.
 
 Open that address on the phone or laptop. Accept the certificate warning once: the device
 signs its own certificate, and the browser needs HTTPS before it allows the microphone.
@@ -329,7 +334,7 @@ If you lose the address, put it together on the Jetson from the token file:
 On a NemoClaw device, run the sandbox command that the installer printed instead.
 :::
 
-<!-- source: install.sh:5697-5699,3145,3209#18c30a9c -->
+<!-- source: install.sh:5703-5705,3145,3209#18c30a9c -->
 
 Start a Talk session in the page and speak. The device answers through the phone or the
 laptop's microphone and speaker.

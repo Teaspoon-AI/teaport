@@ -532,8 +532,9 @@ OTHER = {"code": "PLAINTEXT_FOUND", "severity": "warn", "file": "/h/.openclaw/op
          "jsonPath": "channels.discord.token", "message": "channels.discord.token is stored as plaintext."}
 
 
-def _footer(cfg, secrets_token=None):
-    """usage_footer for a host OpenClaw, its token file absent unless given: the output."""
+def _footer(cfg, secrets_token=None, tty=True):
+    """usage_footer for a host OpenClaw, its token file absent unless given, its output on a
+    terminal unless tty=False (footer_on_terminal stubbed): the output."""
     t = _box(cfg)
     sec = t / "home/.config/teaport"
     if secrets_token is not None:
@@ -541,6 +542,7 @@ def _footer(cfg, secrets_token=None):
         (sec / "openclaw_token").write_text(secrets_token)
     script = ("set -euo pipefail\n" + _helpers() + _fn("gateway_token_setup") + _fn("usage_footer")
               + 'openclaw_spec() { echo openclaw; }\n'
+              + f'footer_on_terminal() {{ {"true" if tty else "false"}; }}\n'
               + f'DRY_RUN=0 AGENT_MODE=openclaw FRONTDOOR_HOST=teaport.local TLS_CERT= SECRETS="{sec}" '
               + f'RUN_HOME="{t}/home" RUN_USER=someone FRONTDOOR_CA_NAME=x BRAIN_PORT=7861 NEMOCLAW= SANDBOX=\n'
               + "usage_footer\n")
@@ -557,6 +559,19 @@ def test_the_footers_hint_follows_where_the_token_is():
     assert "with the token the gateway signs in with" in out and "does not start" not in out, out
     out = _footer(ref, secrets_token=GW)
     assert f"#token={GW}" in out, out
+
+
+def test_with_no_terminal_the_footer_names_the_tokens_file_and_prints_no_token():
+    # #549: a factory first boot (or any install systemd runs) writes this to the journal,
+    # which is kept and which the run user, and so the agent, can read.
+    ref = onboarded(token=GW_REF)
+    out = _footer(ref, secrets_token=GW, tty=False)
+    assert GW not in out and "#token=<token>, the token in" in out, out
+    assert "does not start" not in out, out   # the file is there: nothing is wrong
+    out = _footer(ref, tty=False)              # and is not: that is still said
+    assert "the gateway does not start" in out, out
+    # The real check is stdout's, nothing else: a pipe is no terminal.
+    assert "\nfooter_on_terminal() { [ -t 1 ]; }\n" in INSTALL.read_text()
 
 
 def _audit(rc, findings=None, said=None, secs=None, sleep=0, run_user=None, unit=None, cfg=None,
