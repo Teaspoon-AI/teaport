@@ -163,7 +163,7 @@ A device installed without a key, such as one that gets its key later from `teap
 
 While OpenRouter is unreachable, OpenClaw's memory search returns an error instead of results. The language model is unreachable at the same time when it also runs on OpenRouter.
 
-<!-- source: install.sh:3449-3532#78cb878c; brain/teaport_brain/agent_key.py:382-562#5871b40b -->
+<!-- source: install.sh:3449-3532#78cb878c; brain/teaport_brain/agent_key.py:383-563#5871b40b -->
 
 ## OpenClaw web search
 

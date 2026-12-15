@@ -314,7 +314,7 @@ On a device with OpenClaw beside the brain, OpenClaw also pays at OpenRouter: fo
 
 When you save a key on the configuration page, on the setup page, or with `teaport key set`, the brain writes its own key file, then OpenClaw's, and then runs `openclaw secrets reload`, so OpenClaw uses the new key with no restart. If the reload fails, the brain tries again while nobody is talking. After the last try, it restarts the gateway with `openclaw gateway restart --safe`, but only after no conversation has been live for 30 seconds: not in the room, in Talk, or on a phone call. A gateway that is not running reads the file when it starts. The brain also brings the file up to date while nobody is talking, so a change of `LLM_BASE_URL` in `brain.env`, or a key written while the brain was stopped, reaches OpenClaw too.
 
-<!-- source: brain/teaport_brain/ai_account.py:607-622#7d09adc5; brain/teaport_brain/agent_key.py:227-263#3b265dc1; brain/teaport_brain/agent_key.py:382-562#5871b40b -->
+<!-- source: brain/teaport_brain/ai_account.py:607-622#7d09adc5; brain/teaport_brain/agent_key.py:227-263#3b265dc1; brain/teaport_brain/agent_key.py:383-563#5871b40b -->
 
 To give OpenClaw a key of its own for its answers, save it in OpenClaw, for example with `openclaw models auth paste-api-key --provider openrouter`. That replaces the reference for OpenClaw's answers only. Memory search and web search stay on the device key, because another account might not offer them. `teaport status` shows where OpenClaw stands as `OpenClaw key`.
 
@@ -332,7 +332,7 @@ On a device with OpenClaw beside the brain, the installer sets up web search for
 
 The installer sets the provider only when you have not chosen one: OpenClaw has no search provider set, and no plugin has search settings of its own. A provider that you chose stays, and the installer does not install the plugin for it. A device installed without a key gets web search and memory search too: they work after you save a key, and the brain then builds the memory index one time, while nobody is talking. Where the brain uses another service, the installer leaves OpenClaw's search as it is. A later run of the installer keeps its own setting up to date.
 
-<!-- source: install.sh:3626-3702#f6418942; brain/teaport_brain/agent_key.py:382-562#5871b40b -->
+<!-- source: install.sh:3626-3702#f6418942; brain/teaport_brain/agent_key.py:383-563#5871b40b -->
 
 Your OpenRouter account must allow the Perplexity provider. When you limit the account to some providers in OpenRouter's settings, add Perplexity, or every search fails. See [teaport says it can't search the web right now](/guides/troubleshooting/#teaport-says-it-cant-search-the-web-right-now).
 
