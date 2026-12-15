@@ -756,7 +756,8 @@ def health_body() -> dict:
     # "agent_key": whether OpenClaw uses the device key (agent_key.status, #281): off,
     # absent (it reads no key file of the box's), other, none, own (its answers on a key of
     # its own; its searches on the device key), shared, reload or restart (owed, once
-    # nobody is talking), with a reason.
+    # nobody is talking), with a reason; and "memory_index" while memory search waits to
+    # build its index (a factory box's, owed until the device has a key).
     return {"ok": True, "tts": "engine", "sip": sip_server.status(),
             "tts_pacing": pacing_status(), "answers": answers_status(),
             "credit": credit.MONITOR.status(), "update": updates.MONITOR.status(),

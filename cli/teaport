@@ -183,7 +183,8 @@ print("%s\t%s" % (st, text))' 2>/dev/null)" || return 0
 }
 # Whether OpenClaw is on the device key (/health "agent_key", issue #281), as
 # "<state>\t<text>": off | absent | other | none | own | shared | reload | restart, or
-# "unknown" when the brain does not say.
+# "unknown" when the brain does not say; "index" in place of own or shared while memory
+# search waits to build its index (its words appended).
 brain_agent_key() {
   brain_health | python3 -I -c 'import json, sys
 k = json.load(sys.stdin).get("agent_key")
@@ -194,12 +195,15 @@ text = {
     "none": "nothing to share: the brain has no key",
     "restart": why + (" (last try: %s)" % k["last_error"] if k.get("last_error") else ""),
 }.get(st, why if st in ("own", "shared", "reload") else "not on the device key: " + why)
+if k.get("memory_index"):
+    text += "; " + k["memory_index"]
+    st = "index" if st in ("own", "shared") else st
 print("%s\t%s" % (st, text))' 2>/dev/null || printf 'unknown\t'
 }
 agent_key_line() {  # the device key in OpenClaw, as a status line; nothing where the brain does not say
   local line st col; line="$(brain_agent_key)"; st="${line%%$'\t'*}"
   case "$line" in unknown$'\t') return 0 ;; esac
-  case "$st" in shared) col="$GREEN" ;; reload|restart) col="$YEL" ;; *) col="0" ;; esac
+  case "$st" in shared) col="$GREEN" ;; reload|restart|index) col="$YEL" ;; *) col="0" ;; esac
   printf '  %-28s %s\n' "OpenClaw key" "$(c "$col" "${line#*$'\t'}")"
 }
 installed() { systemctl cat "$1.service" >/dev/null 2>&1; }
@@ -474,12 +478,12 @@ credit_check() {
   esac
 }
 # agent_key_check — OpenClaw on the device key (brain_agent_key, #281): a warning while it
-# has not read a new key yet.
+# has not read a new key yet, or while memory search waits to build its index.
 agent_key_check() {
   local line; line="$(brain_agent_key)"
   case "$line" in
     shared$'\t'*|own$'\t'*) ok "OpenClaw key: ${line#*$'\t'}" ;;
-    reload$'\t'*|restart$'\t'*) warnc "OpenClaw key: ${line#*$'\t'}" ;;
+    reload$'\t'*|restart$'\t'*|index$'\t'*) warnc "OpenClaw key: ${line#*$'\t'}" ;;
   esac
 }
 

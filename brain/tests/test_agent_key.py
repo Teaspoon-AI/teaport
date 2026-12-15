@@ -41,7 +41,9 @@ for _name in ("LLM_API_KEY", "LLM_BASE_URL", "TEAPORT_URL"):
 
 OPENROUTER = "https://openrouter.ai/api/v1"
 MODEL = "cfg.models.providers.openrouter.apiKey"
-MEMORY = "cfg.memory.search.remote.apiKey"
+MEMORY = "cfg.memory.search"
+EMBED = "test/embed"
+
 
 
 def fake_key() -> str:
@@ -64,7 +66,10 @@ case "$1 $2" in
     if [ -s "$d/cfg.$3" ]; then echo "[plugins] loaded"; cat "$d/cfg.$3"; exit 0; fi
     echo '{"ok": false, "error": {"message": "Config path is valid but unset"}}' >&2; exit 1 ;;
   "memory index")
-    [ "$(cat "$d/index" 2>/dev/null)" = fail ] && { echo "Error: HTTP 402" >&2; exit 1; }; exit 0 ;;
+    case "$(cat "$d/index" 2>/dev/null)" in
+      fail) echo "Error: HTTP 402" >&2; exit 1 ;;
+      slow) sleep 30 ;;
+    esac; exit 0 ;;
   "gateway restart")
     [ "$(cat "$d/restart" 2>/dev/null)" = fail ] && { echo "Error: busy" >&2; exit 1; }; exit 0 ;;
 esac
@@ -249,41 +254,188 @@ def _idle_restarter():
     return r, now, one
 
 
+def _memory(box, **change):
+    """memory.search as the installer sets it up (memory_setup "current"), as `config get`
+    prints it, with `change` over it."""
+    search = {"provider": "openai-compatible", "model": EMBED,
+              "remote": {"baseUrl": agent_key.MEMORY_BASE_URL,
+                         "apiKey": {"source": "file", "provider": agent_key.ALIAS,
+                                    "id": "__OPENCLAW_REDACTED__"}}}
+    search.update(change)
+    box.answer(MEMORY, json.dumps(search))
+
+
+def _owe():
+    assert agent_key.main(["owe-index", "--model", EMBED]) == 0
+
+
+def _builds(box):
+    return [a for a in box.argv if a.startswith("memory index")]
+
+
+def _passes(r, n, live=lambda: False, between=None, settle=0.3):
+    """`n` Restarter passes in one event loop (a build is a task of the loop that started
+    it), `between(i)` after each, the loop's own wait `settle` seconds."""
+    async def go():
+        for i in range(n):
+            await r._pass(live)
+            if between:
+                between(i)
+            await asyncio.sleep(settle)
+        if r._build is not None and not r._build.done():   # what run()'s end does
+            r._build.cancel()
+            await asyncio.gather(r._build, return_exceptions=True)
+    _run(go())
+
+
 def test_the_index_owed_on_the_placeholder_is_built_once_a_key_arrives():
     # The installer set memory search up before the box had a key (a factory box): it owes
     # the index build (OpenClaw pauses vector search until one), which needs a real key.
     box = Box(key=None)
-    assert agent_key.main(["owe-index"]) == 0 and agent_key.load()["index"] == agent_key.INDEX_TRIES
-    box.answer(MEMORY, json.dumps({"source": "file", "provider": agent_key.ALIAS, "id": "x"}))
+    _owe()
+    _memory(box)
+    assert _status().get("memory_index") is None    # no key: "the brain has no key" says it
     r, now, one = _idle_restarter()
-    one()
-    assert not [a for a in box.argv if a.startswith("memory index")], box.argv   # the placeholder
+    _passes(r, 2)
+    assert _builds(box) == [], box.argv              # the placeholder: nothing built on it
     ai_account.store_key(fake_key())   # `teaport key set --starter`, in another process
-    one()
-    assert box.argv[-1] == "memory index --force", box.argv
-    assert not agent_key.load().get("index")
+    assert agent_key.WAITING_INDEX in _status()["memory_index"]
+    _passes(r, 4)
+    assert _builds(box) == ["memory index --force"], box.argv
+    assert not agent_key.load().get("index") and "memory_index" not in _status()
     box.clear()
-    one()
-    assert not [a for a in box.argv if a.startswith("memory")], box.argv          # once
+    _passes(r, 2)
+    assert _builds(box) == [], box.argv              # once
 
 
-def test_an_owed_index_that_fails_is_tried_a_few_times_then_left():
+def test_no_build_while_a_reload_or_restart_is_owed():
+    # `openclaw memory index` resolves the key through the running gateway: one that has not
+    # read the key yet would build on the placeholder (item 1 of the #552 review).
+    box = Box(key=None)
+    _owe()
+    _memory(box)
+    box.answer("reload", "fail")
+    r, now, one = _idle_restarter()
+    ai_account.store_key(fake_key())
+    _passes(r, 3)
+    assert agent_key.load().get("reload") and _builds(box) == [], box.argv
+    agent_key.update(reload=None, restart=True)
+    r._retry_at = now[0] + 10_000                    # the restart waits: no build meanwhile
+    _passes(r, 3)
+    assert _builds(box) == [], box.argv
+    r._retry_at = 0.0
+    box.answer("reload", "ok")
+    _passes(r, 4)
+    assert box.argv.count("gateway restart --safe") == 1 and _builds(box) == ["memory index --force"], box.argv
+
+
+def test_a_failed_build_is_retried_for_good_with_backoff_and_said():
     box = Box(key=fake_key())
-    agent_key.main(["owe-index"])
-    box.answer(MEMORY, json.dumps({"source": "file", "provider": agent_key.ALIAS, "id": "x"}))
+    _owe()
+    _memory(box)
     box.answer("index", "fail")
     r, now, one = _idle_restarter()
-    for _ in range(agent_key.INDEX_TRIES):
-        one()
-        now[0] += agent_key.RETRY_SECS + 1
-    assert [a for a in box.argv if a.startswith("memory index")] == ["memory index --force"] * agent_key.INDEX_TRIES
+    waits = []
+    for _ in range(5):
+        start = now[0]
+        _passes(r, 2)
+        waits.append(r._index_at - start)
+        now[0] = r._index_at + 1
+    assert len(_builds(box)) == 5, box.argv
+    assert [round(w, -1) for w in waits] == [600, 1800, 3600, 3600, 3600], waits
+    debt = agent_key.load()["index"]
+    assert debt["fails"] == 5 and "HTTP 402" in debt["error"], debt
+    shown = _status()["memory_index"]
+    assert shown.startswith("memory search is waiting to build its index") and "HTTP 402" in shown
+    line = [ln for ln in _cli("cmd_doctor", {"ok": True, "agent_key": _status()}).splitlines()
+            if "OpenClaw key:" in ln]
+    assert len(line) == 1 and line[0].lstrip().startswith("!") and "waiting to build its index" in line[0], line
+    # It works again (credit added): built, and the debt goes.
+    box.answer("index", "ok")
+    _passes(r, 2)
     assert not agent_key.load().get("index")
-    # Memory search changed hands since (the owner's provider): nothing built.
+
+
+def test_only_unset_or_another_setting_drops_the_debt():
+    # A check that fails for another reason (a slow CLI, a broken config read) is not
+    # known: the debt stays (item 3).
     box = Box(key=fake_key())
-    agent_key.main(["owe-index"])
+    _owe()
+    real = agent_key._cli
+
+    async def flaky(args, t):
+        if args[:3] == ["config", "get", "memory.search"]:
+            return agent_key.Ran(None, detail="the openclaw command took too long")
+        return await real(args, t)
+    agent_key._cli = flaky
+    try:
+        r, now, one = _idle_restarter()
+        _passes(r, 2)
+    finally:
+        agent_key._cli = real
+    assert agent_key.load().get("index") and _builds(box) == [], box.argv
+    # Unset (no provider any more): dropped, nothing built.
+    now[0] = r._index_at + 1
+    _passes(r, 2)
+    assert not agent_key.load().get("index") and _builds(box) == []
+
+
+def test_the_owners_own_memory_setting_gets_no_build():
+    # The same full shape as the installer's check (item 5): another provider (local,
+    # ollama), another model, another address, or a key that is not the device's.
+    for change in ({"provider": "local"}, {"provider": "ollama"}, {"model": "other/embed"},
+                   {"remote": {"baseUrl": "https://embed.example.com/v1",
+                               "apiKey": {"source": "file", "provider": agent_key.ALIAS}}},
+                   {"remote": {"baseUrl": agent_key.MEMORY_BASE_URL, "apiKey": "__OPENCLAW_REDACTED__"}}):
+        box = Box(key=fake_key())
+        _owe()
+        _memory(box, **change)
+        r, now, one = _idle_restarter()
+        _passes(r, 2)
+        assert _builds(box) == [] and not agent_key.load().get("index"), (change, box.argv)
+    # The installer asks the same function (memory-setup), so the two never differ.
+    brain = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for search, want in (({}, "none"), ({"provider": "ollama"}, "theirs ollama")):
+        p = subprocess.run([sys.executable, "-m", "teaport_brain.agent_key", "memory-setup", "--model", EMBED],
+                           input=json.dumps(search), capture_output=True, text=True,
+                           env={"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "PYTHONPATH": brain})
+        assert p.returncode == 0 and p.stdout.strip() == want, (search, p.stdout, p.stderr)
+
+
+def test_a_conversation_stops_a_build_and_none_starts_during_one():
+    # item 4: live() is asked again after the follow (it can take seconds), and a build
+    # under way is cancelled when a conversation starts; that is no try.
+    box = Box(key=fake_key())
+    _owe()
+    _memory(box)
+    live = [False]
+    real = agent_key._cli
+
+    async def rings_during_reload(args, t):
+        if args[:2] == ["secrets", "reload"]:
+            live[0] = True            # a call rings while the follow reloads
+        return await real(args, t)
+    agent_key._cli = rings_during_reload
+    try:
+        r, now, one = _idle_restarter()
+        agent_key.write_view(None, True)   # the file out of step: the pass follows first
+        _passes(r, 1, live=lambda: live[0])
+    finally:
+        agent_key._cli = real
+    assert "secrets reload" in box.argv and _builds(box) == [], box.argv
+    # A build under way, then a conversation: stopped, not counted, built again later.
+    live[0] = False
+    box.answer("index", "slow")
     r, now, one = _idle_restarter()
-    one()
-    assert not [a for a in box.argv if a.startswith("memory index")] and not agent_key.load().get("index")
+    _passes(r, 3, live=lambda: live[0], between=lambda i: live.__setitem__(0, i >= 1))
+    assert _builds(box) == ["memory index --force"] and r._build is None, box.argv
+    debt = agent_key.load()["index"]
+    assert debt["fails"] == 0 and not debt.get("error"), debt
+    box.answer("index", "ok")
+    live[0] = False
+    _passes(r, 4, live=lambda: live[0],
+            between=lambda i: now.__setitem__(0, now[0] + agent_key.IDLE_SECS + 1))
+    assert len(_builds(box)) == 2 and not agent_key.load().get("index"), box.argv
 
 
 def test_the_restarter_follows_retries_and_restarts_only_while_idle():

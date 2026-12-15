@@ -11,11 +11,13 @@ import json
 import os
 import pathlib
 import subprocess
+import sys
 
 import appliance
 from tempdirs import tempdir
 
 INSTALL = pathlib.Path(__file__).resolve().parents[2] / "install.sh"
+BRAIN = pathlib.Path(__file__).resolve().parents[1]
 OR_URL = "https://openrouter.ai/api/v1"
 
 
@@ -54,8 +56,10 @@ def _phase(current=None, fail=(), holds="key", env_extra=None, owe_fails=False):
                   f'if [ "$1 $2" = "config patch" ]; then cat "$4" >> "{patches}"; echo >> "{patches}"; fi\n'
                   "exit 0\n")
     oc.chmod(0o755)
-    py = t / "brain-python"   # the brain's writer, recorded
-    py.write_text(f'#!/bin/bash\necho "brain $*" >> "{calls}"\nexit {1 if owe_fails else 0}\n')
+    py = t / "brain-python"   # the brain's python: its memory check is the real one; owe-index recorded
+    py.write_text(f'#!/bin/bash\n'
+                  f'if [ "$4" = memory-setup ]; then shift; PYTHONPATH="{BRAIN}" exec "{sys.executable}" "$@"; fi\n'
+                  f'echo "brain $*" >> "{calls}"\nexit {1 if owe_fails else 0}\n')
     py.chmod(0o755)
     script = ("set -euo pipefail\nDRY_RUN=0\n" + _helpers()
               + _fn("memory_search_setup") + _fn("openclaw_quiet") + _fn("openclaw_said")
@@ -91,6 +95,7 @@ def test_the_installers_own_setting_stays_and_follows_the_model():
 
 def test_the_owners_setting_is_never_touched():
     owners = [{"provider": "none"}, {"provider": "openai", "model": "text-embedding-3-small"},
+              {"provider": "local"}, {"provider": "ollama", "model": "nomic-embed-text"},
               {"provider": "openrouter", "model": "baai/bge-m3"},
               {"provider": "openai-compatible", "model": "baai/bge-m3",
                "remote": {"baseUrl": OR_URL, "apiKey": "__OPENCLAW_REDACTED__"}},
@@ -109,7 +114,7 @@ def test_no_key_yet_sets_it_up_and_owes_the_index_to_the_brain():
     rc, log, calls, patches, _ = _phase(holds="none")
     assert rc == 0 and patches == [{"memory": {"search": OURS}}], (log, patches)
     assert "memory index --force" not in calls, calls
-    assert calls[-1] == "brain -I -m teaport_brain.agent_key owe-index", calls
+    assert calls[-1] == "brain -I -m teaport_brain.agent_key owe-index --model baai/bge-m3 --base-url https://openrouter.ai/api/v1", calls
     assert "the brain builds its index then" in log, log
     rc, log, calls, patches, _ = _phase(holds="none", owe_fails=True)
     assert rc == 0 and "warn:" in log and "openclaw memory index --force" in log, log

@@ -3462,26 +3462,12 @@ AGENT_MODEL="${TEAPORT_AGENT_MODEL:-deepseek/deepseek-v4.1-flash}"
 
 # memory_search_setup — whose memory.search (`config get memory.search --json`, on stdin) is:
 # "none" (no provider), "current" (this installer's, as it would write it now), "ours" (the
-# installer's, by its key reference, with another model) or "theirs <provider>".
+# installer's, by its key reference, with another model) or "theirs <provider>". The brain's
+# check (agent_key.memory_setup), which also decides whether a memory index it owes is
+# still the installer's: one rule for both.
 memory_search_setup() {
-  python3 -I -c '
-import json, sys
-alias, model, base = sys.argv[1:4]
-try:
-    s = json.loads(sys.stdin.read() or "{}")
-except ValueError:
-    s = {}
-s = s if isinstance(s, dict) else {}
-if not s.get("provider"):
-    print("none")
-    sys.exit(0)
-r = s.get("remote") if isinstance(s.get("remote"), dict) else {}
-k = r.get("apiKey")
-if s["provider"] == "openai-compatible" and isinstance(k, dict) and k.get("provider") == alias:
-    print("current" if s.get("model") == model and r.get("baseUrl") == base else "ours")
-else:
-    print("theirs", s["provider"])
-' "$OPENROUTER_KEY_SECRET" "$MEMORY_EMBED_MODEL" "$MEMORY_EMBED_BASE_URL"
+  env -i HOME="$RUN_HOME" PATH=/usr/bin:/bin "$BRAIN_PY" -I -m teaport_brain.agent_key memory-setup \
+    --model "$MEMORY_EMBED_MODEL" --base-url "$MEMORY_EMBED_BASE_URL"
 }
 
 # openclaw_memory_embeddings — give a host OpenClaw's memory_search the embedding model,
@@ -3514,7 +3500,8 @@ openclaw_memory_embeddings() {
   rm -f "$patch"
   if [ "$OPENROUTER_KEY_HOLDS" = none ]; then
     # No index build on the placeholder: the brain builds it once the device has a key.
-    if env -i HOME="$RUN_HOME" PATH=/usr/bin:/bin "$BRAIN_PY" -I -m teaport_brain.agent_key owe-index; then
+    if env -i HOME="$RUN_HOME" PATH=/usr/bin:/bin "$BRAIN_PY" -I -m teaport_brain.agent_key owe-index \
+        --model "$MEMORY_EMBED_MODEL" --base-url "$MEMORY_EMBED_BASE_URL"; then
       log "OpenClaw memory search: $MEMORY_EMBED_MODEL via OpenRouter, on the device key once it has one; the brain builds its index then"
     else
       warn "OpenClaw memory search waits for a key, but its index build could not be recorded for the brain: after the key is saved, run openclaw memory index --force"

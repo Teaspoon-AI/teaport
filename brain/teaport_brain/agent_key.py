@@ -63,7 +63,10 @@ STATE_FILE = "openclaw_key.json"
 RELOAD_TIMEOUT_SECS = 30.0    # `openclaw secrets reload`: an RPC to the gateway
 LOOK_TIMEOUT_SECS = 60.0      # `openclaw config get`: a cold CLI
 INDEX_TIMEOUT_SECS = 900.0    # `openclaw memory index --force`: install.sh's bound
-INDEX_TRIES = 3
+INDEX_BACKOFF_SECS = (600.0, 1800.0, 3600.0)   # after a failed build: then hourly, for good
+BUILD_POLL_SECS = 5.0         # how often a running build is checked (a conversation stops it)
+MEMORY_BASE_URL = "https://openrouter.ai/api/v1"   # install.sh MEMORY_EMBED_BASE_URL
+WAITING_INDEX = "memory search is waiting to build its index"
 RESTART_TIMEOUT_SECS = 60.0   # a cold CLI, a 5 s metadata refresh and the 10 s RPC
 RELOAD_RETRIES = 5
 RELOAD_RETRY_SECS = 60.0      # between tries of an owed reload, while nobody is talking
@@ -109,6 +112,22 @@ def target(etc: str | None = None, base_url: str | None = None) -> tuple[str | N
 
 def holds(key: str | None, openrouter: bool) -> str:
     return NOT_OPENROUTER if not openrouter else KEY if key else NO_KEY
+
+
+def memory_setup(search, model: str, base: str = MEMORY_BASE_URL) -> str:
+    """Whose OpenClaw memory.search (as `config get memory.search --json` prints it) is:
+    "none" (no provider), "current" (the installer's, as it writes it for `model` on
+    `base`), "ours" (the installer's by its key reference, another model or address) or
+    "theirs <provider>". The one check, the installer's too (install.sh
+    memory_search_setup runs `memory-setup`)."""
+    s = search if isinstance(search, dict) else {}
+    if not s.get("provider"):
+        return "none"
+    r = s.get("remote") if isinstance(s.get("remote"), dict) else {}
+    k = r.get("apiKey")
+    if s["provider"] == "openai-compatible" and isinstance(k, dict) and k.get("provider") == ALIAS:
+        return "current" if s.get("model") == model and r.get("baseUrl") == base else "ours"
+    return f"theirs {s['provider']}"
 
 
 def write_view(key: str | None, openrouter: bool, create: bool = False) -> bool:
@@ -300,6 +319,15 @@ def status(key: str | None, openrouter: bool) -> dict:
     if not key:
         return {"state": NONE, "reason": "the brain has no key"}
     data = load()
+    out = _status(data)
+    debt = data.get("index")
+    if isinstance(debt, dict):   # a factory box's memory index, owed until it is built
+        out["memory_index"] = WAITING_INDEX + (
+            f" (the last build failed: {debt['error']}; tried again later)" if debt.get("error") else "")
+    return out
+
+
+def _status(data: dict) -> dict:
     if data.get("restart"):
         return {"state": RESTART, "reason": "OpenClaw restarts to use the key once nobody is "
                 "talking", "since": data.get("at"), "last_error": data.get("restart_error")}
@@ -329,6 +357,7 @@ class Restarter:
         self._last_live = clock()
         self._reload_at = self._retry_at = self._index_at = 0.0
         self._look = True
+        self._build: asyncio.Task | None = None
 
     def poke(self) -> None:
         """Something happened (the arbiter's holder changed, a save): counts as activity,
@@ -351,34 +380,71 @@ class Restarter:
             return True, "not running"   # it reads the key when it starts
         return False, ran.why()
 
-    async def _index(self) -> None:
+    async def _owe_index(self, debt: dict, live) -> None:
         """The memory index the installer owed (it set memory search up on the placeholder:
-        OpenClaw 2026.10.5 pauses vector search until an explicit build, and a build on
-        the placeholder fails): built once the file holds a key, where memory search is
-        still the installer's (its key the reference to ALIAS). INDEX_TRIES at most."""
-        ref = await _cli(["config", "get", "memory.search.remote.apiKey", "--json"], LOOK_TIMEOUT_SECS)
-        ref = openclaw_client.cli_json(ref.out, lambda d: "source" in d) if ref.rc == 0 else None
-        if not ref or ref.get("provider") != ALIAS:
-            await asyncio.to_thread(update, index=None)
-            logger.info("agent key: memory search is not the installer's any more; no index built")
+        OpenClaw 2026.10.5 pauses vector search after a provider change until an explicit
+        build, and a build on the placeholder fails). Called only while nothing else is
+        owed: `openclaw memory index` resolves the key through the running gateway, so a
+        gateway that has not read the key yet would build on the placeholder. Built where
+        memory search is still the installer's, as it set it up (memory_setup "current");
+        anything else (the owner's provider, none, another model) drops the debt. A check
+        that fails otherwise is not known, and keeps it. The build runs in a task of its
+        own (_build_index), which a conversation that starts cancels."""
+        ran = await _cli(["config", "get", "memory.search", "--json"], LOOK_TIMEOUT_SECS)
+        if ran.rc == 1 and _UNSET in ran.text:
+            setup = "none"
+        elif ran.rc != 0:
+            self._index_at = self._clock() + INDEX_BACKOFF_SECS[0]
+            logger.info(f"agent key: memory search's setting could not be read ({ran.why()}); "
+                        "its index is built later")
             return
-        ran = await _cli(["memory", "index", "--force"], INDEX_TIMEOUT_SECS)
+        else:
+            setup = memory_setup(openclaw_client.cli_json(ran.out), debt.get("model") or "",
+                                 debt.get("base") or MEMORY_BASE_URL)
+        if setup != "current":
+            await asyncio.to_thread(update, index=None)
+            logger.info(f"agent key: memory search is not the installer's as it set it up "
+                        f"({setup}); no index built")
+            return
+        if live():
+            return   # a conversation started meanwhile: the next quiet pass
+        self._build = asyncio.get_running_loop().create_task(self._build_index(debt))
+
+    async def _build_index(self, debt: dict) -> None:
+        try:
+            ran = await _cli(["memory", "index", "--force"], INDEX_TIMEOUT_SECS)
+        except asyncio.CancelledError:
+            logger.info("agent key: the memory index build stopped for a conversation; it "
+                        "runs again once nobody is talking")
+            raise
         if ran.rc == 0:
             await asyncio.to_thread(update, index=None)
             logger.info("agent key: OpenClaw's memory index is built on the device key")
             return
-        left = int(load().get("index") or 1) - 1
-        self._index_at = self._clock() + RETRY_SECS
-        await asyncio.to_thread(update, index=left or None)
-        logger.warning(f"agent key: OpenClaw's memory index was not built ({ran.why()})"
-                       + (f"; trying again in {RETRY_SECS:.0f} s" if left else
-                          "; memory search stays paused until `openclaw memory index --force`"))
+        fails = int(debt.get("fails") or 0) + 1
+        wait = INDEX_BACKOFF_SECS[min(fails, len(INDEX_BACKOFF_SECS)) - 1]
+        self._index_at = self._clock() + wait
+        await asyncio.to_thread(update, index=dict(debt, fails=fails, error=ran.why()))
+        logger.warning(f"agent key: OpenClaw's memory index was not built ({ran.why()}); "
+                       f"trying again in {wait:.0f} s")
 
     async def _pass(self, live) -> float:
         now_live = live()
         if now_live or self._was_live:
             self._last_live = self._clock()
         self._was_live = now_live
+        if self._build is not None:
+            # A build under way holds the pass: a conversation stops it at once (not a
+            # try); else it is looked at again shortly. Nothing else is owed while it runs
+            # (it started only then), and a key saved meanwhile is followed by the save.
+            if not self._build.done():
+                if not live():
+                    return BUILD_POLL_SECS
+                self._build.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._build
+            self._build = None
+            return 0.0
         quiet = self._clock() - self._last_live
         idle = quiet >= IDLE_SECS and not live()
         if idle:   # a save follows the key itself; this is the catching up
@@ -388,6 +454,7 @@ class Restarter:
             await follow(retry=retry)
         if not os.path.isfile(view_path()) or not cli_installed():
             return POLL_SECS
+        idle = idle and not live()   # again: the follow can take seconds
         if self._look and idle:
             self._look = False
             await look()
@@ -404,9 +471,11 @@ class Restarter:
                 logger.warning(f"agent key: restarting OpenClaw failed ({why}); trying again "
                                f"in {RETRY_SECS:.0f} s")
             return 0.0
-        if (load().get("index") and idle and self._clock() >= self._index_at
-                and holds(*target()) == KEY):
-            await self._index()
+        owed = load()
+        debt = owed.get("index")
+        if (isinstance(debt, dict) and idle and not owed.get("reload") and not owed.get("restart")
+                and self._clock() >= self._index_at and holds(*target()) == KEY and not live()):
+            await self._owe_index(debt, live)
             return 0.0
         if (self._look or load().get("restart") or load().get("index")) and quiet < IDLE_SECS:
             return min(POLL_SECS, IDLE_SECS - quiet + 0.1)
@@ -431,6 +500,11 @@ class Restarter:
                         await asyncio.wait_for(wake.wait(), timeout)
                     wake.clear()
         finally:
+            if self._build is not None:
+                self._build.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await self._build
+                self._build = None
             if listeners is not None and self.poke in listeners:
                 listeners.remove(self.poke)
             self._loop = self._wake = None
@@ -443,17 +517,27 @@ def main(argv=None) -> int:
     """The installer's calls (install.sh), as the run user. `write --etc DIR [--base-url
     URL] [--create]`: the view file (openclaw_key_refs), for the endpoint the installer is
     about to write (brain.env may not be there yet); prints what it holds (KEY, NO_KEY or
-    NOT_OPENROUTER) and, on the next line, its path, never the key. `owe-index`: memory
-    search was set up on the placeholder, so the Restarter builds its index once there is
-    a key (openclaw_memory_embeddings)."""
+    NOT_OPENROUTER) and, on the next line, its path, never the key. `owe-index --model M
+    [--base-url B]`: memory search was set up on the placeholder, so the Restarter builds
+    its index once there is a key (openclaw_memory_embeddings). `memory-setup --model M
+    [--base-url B]`: memory_setup for memory.search's JSON on stdin (memory_search_setup)."""
     ap = argparse.ArgumentParser(prog="python -m teaport_brain.agent_key")
-    ap.add_argument("cmd", choices=["write", "owe-index"])
+    ap.add_argument("cmd", choices=["write", "owe-index", "memory-setup"])
     ap.add_argument("--etc", default="/etc/teaport")
     ap.add_argument("--base-url")
+    ap.add_argument("--model", default="")
     ap.add_argument("--create", action="store_true")
     args = ap.parse_args(argv)
+    if args.cmd == "memory-setup":   # memory.search's JSON on stdin
+        text = sys.stdin.read()
+        try:
+            search = json.loads(text) if text.strip() else {}
+        except ValueError:
+            search = {}
+        print(memory_setup(search, args.model, args.base_url or MEMORY_BASE_URL))
+        return 0
     if args.cmd == "owe-index":
-        update(index=INDEX_TRIES)
+        update(index={"model": args.model, "base": args.base_url or MEMORY_BASE_URL, "fails": 0})
         return 0
     key, openrouter = target(args.etc, args.base_url)
     try:
