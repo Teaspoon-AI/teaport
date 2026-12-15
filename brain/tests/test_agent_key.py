@@ -623,11 +623,11 @@ def test_status_words_are_the_owners():
     assert agent_key.plain_failure(agent_key.Ran(1, err=b"something odd")) == "the agent reported an error"
     pf = lambda err: agent_key.plain_failure(agent_key.Ran(1, err=err))  # noqa: E731
     refused, credit = "the AI service refused the key", "the AI account is out of credit"
-    unreachable, busy = "the AI service could not be reached", "the AI service is busy; it tries again later"
+    unreachable, busy = "the AI service could not be reached", "the AI service is busy"
     other = "the agent reported an error"
     # a status is one only where it is said to be: after HTTP, status, code or error
     for err in (b"HTTP 401", b"status 403", b"Error: 403", b'{"error":{"code":401}}', b"status=401",
-                b"status-403", b"error_401", b'"statusCode": 403', b"403: Forbidden", b"Error: 401 Unauthorized"):
+                b"status-403", b"error_401", b"error_code: 401", b'"statusCode": 403', b"403: Forbidden", b"Error: 401 Unauthorized"):
         assert pf(err) == refused, err
     for err in (b"HTTP/1.1 503", b"status:503", b"error 503.", b"Service Unavailable"):
         assert pf(err) == unreachable, err
@@ -637,7 +637,7 @@ def test_status_words_are_the_owners():
         assert pf(err) == credit, err
     # a rate limit is not an empty account, even OpenRouter's free-model one that names credits
     for err in (b"429 Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 "
-                b"free model requests per day", b"HTTP 429 Too Many Requests"):
+                b"free model requests per day", b"HTTP 429 Too Many Requests", b"rate_limit_exceeded", b"rate-limited"):
         assert pf(err) == busy, err
     assert pf(b"request timed out after 30000ms") == unreachable
     # numbers that are no status: line numbers, ports, pids, counts, versions, times

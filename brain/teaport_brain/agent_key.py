@@ -354,15 +354,16 @@ def plain_failure(ran: "Ran") -> str:
 
     # a status counts only where it is said to be one: after HTTP, status, code or error
     # (JSON fields too), so a line number, a port, a pid or a count is never taken for it
-    said = set(re.findall(r'(?:\bhttp(?:/[\d.]+)?|\bstatus(?:code)?|\bcode|\berror)'
+    said = set(re.findall(r'(?:\bhttp(?:/[\d.]+)?|\bstatus(?:code)?|\bcode|\berror(?:_code)?)'
                           r'["\'\s:=_-]{0,4}\(?(\d{3})\b', text))
 
     def http(*codes: str) -> bool:
         return bool(said.intersection(codes))
 
     # first: a rate limit is not an empty account (OpenRouter's free-model 429 mentions credits)
-    if http("429") or "rate limit" in text or "too many requests" in text:
-        return "the AI service is busy; it tries again later"
+    if http("429") or any(w in text for w in ("rate limit", "rate_limit", "rate-limit",
+                                               "too many requests")):
+        return "the AI service is busy"
     # OpenRouter says a spent key's limit with a 403 (the 10-17 outage)
     if http("402") or any(w in text for w in ("key limit", "insufficient credit",
                                                "out of credit", "payment required")):
