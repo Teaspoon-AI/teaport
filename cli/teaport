@@ -192,9 +192,9 @@ if not isinstance(k, dict) or not k.get("state"):
     raise SystemExit(1)
 st, why = k["state"], k.get("reason") or ""
 text = {
-    "none": "nothing to share: the brain has no key",
+    "none": "no AI key is set on this device yet",
     "restart": why + (" (last try: %s)" % k["last_error"] if k.get("last_error") else ""),
-}.get(st, why if st in ("own", "shared", "reload") else "not on the device key: " + why)
+}.get(st, why if st in ("own", "shared", "reload") else "not using the device key: " + why)
 if k.get("memory_index"):
     text += "; " + k["memory_index"]
     st = "index" if st in ("own", "shared") else st

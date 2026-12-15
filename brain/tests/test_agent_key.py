@@ -297,7 +297,7 @@ def test_the_index_owed_on_the_placeholder_is_built_once_a_key_arrives():
     box = Box(key=None)
     _owe()
     _memory(box)
-    assert _status().get("memory_index") is None    # no key: "the brain has no key" says it
+    assert _status().get("memory_index") is None    # no key: "no AI key is set" says it
     r, now, one = _idle_restarter()
     _passes(r, 2)
     assert _builds(box) == [], box.argv              # the placeholder: nothing built on it
@@ -347,9 +347,11 @@ def test_a_failed_build_is_retried_for_good_with_backoff_and_said():
     assert len(_builds(box)) == 5, box.argv
     assert [round(w, -1) for w in waits] == [600, 1800, 3600, 3600, 3600], waits
     debt = agent_key.load()["index"]
-    assert debt["fails"] == 5 and "HTTP 402" in debt["error"], debt
+    assert debt["fails"] == 5 and debt["error"] == "the AI account is out of credit", debt
     shown = _status()["memory_index"]
-    assert shown.startswith("memory search is waiting to build its index") and "HTTP 402" in shown
+    # In the owner's words: OpenClaw's own error text stays in the journal.
+    assert shown == ("memory search is waiting to build its index (the last try failed: the AI "
+                     "account is out of credit; it tries again later)"), shown
     line = [ln for ln in _cli("cmd_doctor", {"ok": True, "agent_key": _status()}).splitlines()
             if "OpenClaw key:" in ln]
     assert len(line) == 1 and line[0].lstrip().startswith("!") and "waiting to build its index" in line[0], line
@@ -524,6 +526,76 @@ def test_a_conversation_cancelling_a_build_through_the_real_cli_ends_its_process
     assert r._build is None and _gone(int(open(pidfile).read())), box.argv
 
 
+def test_a_build_whose_state_write_fails_backs_off_all_the_same():
+    # #552 review 4, item 1 (hot_loop.py): a build that went through, then a full disk when
+    # its debt is cleared, did not set the next try, and the passes rebuilt back to back.
+    box = Box(key=None)
+    _owe()
+    _memory(box)
+    ai_account.store_key(fake_key())
+    r, now, one = _idle_restarter()
+    real = agent_key.update
+
+    def full_disk(**v):
+        if "index" in v and v["index"] is None:
+            raise OSError(28, "No space left on device")
+        return real(**v)
+    agent_key.update = full_disk
+    try:
+        _passes(r, 8)
+    finally:
+        agent_key.update = real
+    assert len(_builds(box)) == 1, box.argv
+    assert r._index_at >= now[0] + agent_key.INDEX_BACKOFF_SECS[0] - 1
+
+
+def test_a_look_that_cannot_tell_is_taken_again_later():
+    # #552 review 4, item 4: a first look that failed left "not checked yet" until a save.
+    box = Box(key=fake_key())
+    _run(agent_key.follow())
+    real = agent_key._cli
+    calls = []
+
+    async def slow_once(args, t):
+        if args[:3] == ["config", "get", "models.providers.openrouter.apiKey"]:
+            calls.append(args)
+            if len(calls) == 1:
+                return agent_key.Ran(None, detail="the openclaw command took too long")
+        return await real(args, t)
+    agent_key._cli = slow_once
+    try:
+        now = [1000.0]
+        r = agent_key.Restarter(clock=lambda: now[0])
+        r._was_live = False
+        now[0] += agent_key.IDLE_SECS + 1
+        _passes(r, 2)
+        assert len(calls) == 1 and r._look and "not checked yet" in _status()["reason"], calls
+        now[0] += agent_key.LOOK_RETRY_SECS + 1
+        _passes(r, 1)
+    finally:
+        agent_key._cli = real
+    assert len(calls) == 2 and not r._look and agent_key.load()["model"] == "unset", calls
+    assert _status()["state"] == agent_key.OWN
+
+
+def test_status_words_are_the_owners():
+    from teaport_brain import agent_backend as ab
+    Box(key=fake_key(), view=False)
+    assert _status()["reason"].startswith("OpenClaw keeps its own keys here")
+    ab.HAS_AGENT = False
+    try:
+        assert _status()["reason"] == "this device has no OpenClaw agent"
+    finally:
+        ab.HAS_AGENT = True
+    for text in (_status()["reason"],):
+        assert "TEAPORT_" not in text and "NemoClaw" not in text and "brain" not in text, text
+    ran = agent_key.Ran(1, err=b"Error: HTTP 401 Unauthorized for sk-or-v1-x")
+    assert agent_key.plain_failure(ran) == "the AI service refused the key"
+    assert agent_key.plain_failure(agent_key.Ran(1, err=b"fetch failed: ECONNREFUSED")) == \
+        "the AI service could not be reached"
+    assert agent_key.plain_failure(agent_key.Ran(1, err=b"something odd")) == "the agent reported an error"
+
+
 def test_a_debt_of_a_shape_this_code_never_wrote_is_cleared():
     box = Box(key=fake_key())
     agent_key.update(index=3)
@@ -610,8 +682,9 @@ def test_health_status_and_doctor_say_where_it_stands():
         ({"state": "reload", "reason": "OpenClaw has not read the new key yet"}, "not read the new key", "!"),
         ({"state": "restart", "reason": "OpenClaw restarts to use the key", "last_error": "Error: busy"},
          "restarts to use the key (last try: Error: busy)", "!"),
-        ({"state": "absent", "reason": "this box's OpenClaw does not read Teaport's key file"},
-         "not on the device key: this box's OpenClaw", None),
+        ({"state": "absent", "reason": "OpenClaw keeps its own keys here"},
+         "not using the device key: OpenClaw keeps its own keys here", None),
+        ({"state": "none", "reason": "x"}, "no AI key is set on this device yet", None),
     )
     for health, words, mark in cases:
         status = [ln for ln in _cli("cmd_status", {"ok": True, "agent_key": health}).splitlines()

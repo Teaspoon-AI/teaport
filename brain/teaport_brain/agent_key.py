@@ -63,6 +63,8 @@ PLACEHOLDER = "teaport-openrouter-not-shared"   # not a key: OpenRouter refuses 
 STATE_FILE = "openclaw_key.json"
 RELOAD_TIMEOUT_SECS = 30.0    # `openclaw secrets reload`: an RPC to the gateway
 LOOK_TIMEOUT_SECS = 60.0      # `openclaw config get`: a cold CLI
+LOOK_RETRY_SECS = 600.0       # a look that could not tell, tried again: doubling, to
+LOOK_RETRY_MAX_SECS = 3600.0  # hourly at most
 INDEX_TIMEOUT_SECS = 900.0    # `openclaw memory index --force`: install.sh's bound
 INDEX_BACKOFF_SECS = (600.0, 1800.0, 3600.0)   # after a failed build: then hourly, for good
 BUILD_POLL_SECS = 5.0         # how often a running build is checked (a conversation stops it)
@@ -311,20 +313,20 @@ async def look() -> str | None:
 def status(key: str | None, openrouter: bool) -> dict:
     """/health "agent_key": whether OpenClaw is on the device key."""
     if not agent_backend.HAS_AGENT:
-        return {"state": OFF, "reason": "no OpenClaw on this box (TEAPORT_AGENT=none)"}
+        return {"state": OFF, "reason": "this device has no OpenClaw agent"}
     if not os.path.isfile(view_path()):
-        return {"state": ABSENT, "reason": "this box's OpenClaw does not read Teaport's key file "
-                "(a gateway on another host, a NemoClaw sandbox, or not set up by the installer)"}
+        return {"state": ABSENT, "reason": "OpenClaw keeps its own keys here: it runs on another "
+                "device, or was set up without Teaport's installer"}
     if not openrouter:
-        return {"state": OTHER, "reason": "the brain's AI service is not OpenRouter"}
+        return {"state": OTHER, "reason": "this device's AI service is not OpenRouter"}
     if not key:
-        return {"state": NONE, "reason": "the brain has no key"}
+        return {"state": NONE, "reason": "no AI key is set on this device yet"}
     data = load()
     out = _status(data)
     debt = data.get("index")
     if isinstance(debt, dict):   # a factory box's memory index, owed until it is built
         out["memory_index"] = WAITING_INDEX + (
-            f" (the last build failed: {debt['error']}; tried again later)" if debt.get("error") else "")
+            f" (the last try failed: {debt['error']}; it tries again later)" if debt.get("error") else "")
     return out
 
 
@@ -333,13 +335,29 @@ def _status(data: dict) -> dict:
         return {"state": RESTART, "reason": "OpenClaw restarts to use the key once nobody is "
                 "talking", "since": data.get("at"), "last_error": data.get("restart_error")}
     if data.get("reload"):
-        return {"state": RELOAD, "reason": "OpenClaw has not read the new key yet; tried again "
-                "while nobody is talking", "since": data.get("at")}
+        return {"state": RELOAD, "reason": "OpenClaw has not read the new key yet; it tries again "
+                "when nobody is talking", "since": data.get("at")}
     if data.get("model") in ("theirs", "unset"):
         return {"state": OWN, "reason": "OpenClaw answers with a key of its own; its web and "
                 "memory search use the device key"}
     return {"state": SHARED, "reason": "OpenClaw uses the device key"
-            + ("" if data.get("model") else " for web and memory search (its model key not checked yet)")}
+            + ("" if data.get("model") else " for web and memory search (its answers not checked yet)")}
+
+
+def plain_failure(ran: "Ran") -> str:
+    """A failed CLI run in an owner's words (status shows it; the journal keeps OpenClaw's
+    own, redacted)."""
+    text = ran.text.lower()
+    if ran.rc is None:
+        return "it took too long" if "too long" in ran.detail else "the agent could not be started"
+    if any(w in text for w in ("401", "403", "unauthorized", "forbidden", "invalid api key")):
+        return "the AI service refused the key"
+    if "402" in text or "credit" in text:
+        return "the AI account is out of credit"
+    if any(w in text for w in ("econnrefused", "enotfound", "etimedout", "timeout", "fetch failed",
+                               "502", "503", "504", "network")):
+        return "the AI service could not be reached"
+    return "the agent reported an error"
 
 
 # ------------------------------------------------------------------ the Restarter
@@ -358,6 +376,7 @@ class Restarter:
         self._last_live = clock()
         self._reload_at = self._retry_at = self._index_at = 0.0
         self._look = True
+        self._look_at, self._look_fails = 0.0, 0
         self._build: asyncio.Task | None = None
 
     def poke(self) -> None:
@@ -370,7 +389,7 @@ class Restarter:
                 loop.call_soon_threadsafe(wake.set)
 
     def look_again(self) -> None:
-        self._look = True
+        self._look, self._look_at, self._look_fails = True, 0.0, 0
         self.poke()
 
     async def _restart(self) -> tuple[bool, str]:
@@ -379,7 +398,8 @@ class Restarter:
             return True, ""
         if any(s in ran.text for s in _NO_GATEWAY):
             return True, "not running"   # it reads the key when it starts
-        return False, ran.why()
+        logger.warning(f"agent key: `openclaw gateway restart` failed: {ran.why()}")
+        return False, plain_failure(ran)
 
     async def _owe_index(self, debt: dict, live) -> None:
         """The memory index the installer owed (it set memory search up on the placeholder:
@@ -412,9 +432,13 @@ class Restarter:
         self._build = asyncio.get_running_loop().create_task(self._build_index(debt))
 
     async def _build_index(self, debt: dict) -> None:
+        # Backed off before anything else: a build that ends with any error (its state
+        # write failing on a full disk, say) is not started again at once.
+        self._index_at = self._clock() + INDEX_BACKOFF_SECS[0]
         try:
             ran = await _cli(["memory", "index", "--force"], INDEX_TIMEOUT_SECS)
         except asyncio.CancelledError:
+            self._index_at = 0.0   # stopped for a conversation: no try, no wait
             logger.info("agent key: the memory index build stopped for a conversation; it "
                         "runs again once nobody is talking")
             raise
@@ -425,7 +449,7 @@ class Restarter:
         fails = int(debt.get("fails") or 0) + 1
         wait = INDEX_BACKOFF_SECS[min(fails, len(INDEX_BACKOFF_SECS)) - 1]
         self._index_at = self._clock() + wait
-        await asyncio.to_thread(update, index=dict(debt, fails=fails, error=ran.why()))
+        await asyncio.to_thread(update, index=dict(debt, fails=fails, error=plain_failure(ran)))
         logger.warning(f"agent key: OpenClaw's memory index was not built ({ran.why()}); "
                        f"trying again in {wait:.0f} s")
 
@@ -458,9 +482,13 @@ class Restarter:
         if not os.path.isfile(view_path()) or not cli_installed():
             return POLL_SECS
         idle = idle and not live()   # again: the follow can take seconds
-        if self._look and idle:
-            self._look = False
-            await look()
+        if self._look and idle and self._clock() >= self._look_at:
+            if await look() is None:   # not known (a slow CLI, a config it could not read)
+                self._look_fails += 1
+                self._look_at = self._clock() + min(LOOK_RETRY_SECS * 2 ** (self._look_fails - 1),
+                                                    LOOK_RETRY_MAX_SECS)
+            else:
+                self._look, self._look_fails = False, 0
             return 0.0
         if load().get("restart") and idle and self._clock() >= self._retry_at and not live():
             ok, why = await self._restart()

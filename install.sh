@@ -3413,7 +3413,8 @@ openclaw_key_refs() {
     log "OpenClaw's gateway runs on another host (gateway.mode remote): it cannot read this box's key file, so it keeps its own keys"
     return 0
   fi
-  local out holds
+  local out holds made=""
+  [ -e "$keyfile" ] || made=1
   # The endpoint this run chose: brain.env is written later (phase_services), and the
   # brain's rule judges it (agent_key.target).
   if ! out="$(env -i HOME="$RUN_HOME" PATH=/usr/bin:/bin "$BRAIN_PY" -I -m teaport_brain.agent_key write --etc "$ETC" --base-url "${LLM_BASE_URL:-}" --create)"; then
@@ -3437,6 +3438,9 @@ openclaw_key_refs() {
     OPENROUTER_KEY_HOLDS="$holds"
     log "OpenClaw's OpenRouter key: the file $keyfile$([ "$holds" = key ] && echo ", the device key" || echo ", a placeholder until the device has an OpenRouter key")${model:+ (its model calls too)}"
   else
+    # A file this run made goes again: with no reference to it, the brain would keep it in
+    # step and reload for nothing, and status would say OpenClaw reads it.
+    [ -z "$made" ] || rm -f "$keyfile"
     warn "openclaw config patch failed: OpenClaw is not given the device's OpenRouter key"
   fi
   rm -f "$patch"

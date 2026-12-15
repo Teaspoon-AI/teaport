@@ -189,8 +189,14 @@ def test_a_run_as_another_user_writes_nothing():
 
 
 def test_a_failed_patch_leaves_no_setting_to_follow():
+    # No reference to it: a file this run made goes again (the brain would follow and
+    # reload it for nothing, and status would say OpenClaw reads it).
     rc, log, calls, patches, holds, home = _run(key=fake_key(), fail=("config patch",))
     assert rc == 0 and holds == "" and "warn" in log.lower(), log
+    assert not _view(home).exists(), log
+    # One from an earlier run stays: openclaw.json still refers to it.
+    rc, log, calls, patches, holds, home = _run(key=fake_key(), fail=("config patch",), view="644")
+    assert _view(home).exists(), log
 
 
 def test_the_file_is_one_openclaw_will_read():
