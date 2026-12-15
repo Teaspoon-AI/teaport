@@ -622,25 +622,30 @@ def test_status_words_are_the_owners():
         "the AI service could not be reached"
     assert agent_key.plain_failure(agent_key.Ran(1, err=b"something odd")) == "the agent reported an error"
     pf = lambda err: agent_key.plain_failure(agent_key.Ran(1, err=err))  # noqa: E731
-    # digits that are no HTTP status: a stack trace's line:column, a port, a count
-    assert pf(b"SQLITE_FULL: disk is full\n    at memory-4a1.js:1401:17") == "the agent reported an error"
-    assert pf(b"listening on 127.0.0.1:4030 failed") == "the agent reported an error"
+    refused, credit = "the AI service refused the key", "the AI account is out of credit"
+    unreachable, busy = "the AI service could not be reached", "the AI service is busy; it tries again later"
+    other = "the agent reported an error"
+    # a status is one only where it is said to be: after HTTP, status, code or error
+    for err in (b"HTTP 401", b"status 403", b"Error: 403", b'{"error":{"code":401}}', b"status=401",
+                b"status-403", b"error_401", b'"statusCode": 403', b"403: Forbidden", b"Error: 401 Unauthorized"):
+        assert pf(err) == refused, err
+    for err in (b"HTTP/1.1 503", b"status:503", b"error 503.", b"Service Unavailable"):
+        assert pf(err) == unreachable, err
     # OpenRouter's spent key is a 403 with its limit: credit, not a refused key
-    assert pf(b"Error: 403 Key limit exceeded (total limit)") == "the AI account is out of credit"
-    assert pf(b"Error: HTTP 402 Payment Required") == "the AI account is out of credit"
-    assert pf(b"request timed out after 30000ms") == "the AI service could not be reached"
-    assert pf(b"upstream answered 503") == "the AI service could not be reached"
-    # status shapes as services write them
-    for err in (b"HTTP 401", b"status 403", b"(403)", b"403: forbidden", b'{"error":{"code":401}}',
-                b"status=401", b"Error: 401 Unauthorized"):
-        assert pf(err) == "the AI service refused the key", err
-    for err in (b"HTTP/1.1 503", b"status:503", b"error 503."):
-        assert pf(err) == "the AI service could not be reached", err
-    for err in (b"v1.403 build", b"took 1401 ms", b"127.0.0.1:4030", b"x.js:401:7"):
-        assert pf(err) == "the agent reported an error", err
-    # a rate limit or a too-long context is not an empty account
-    for err in (b"429 rate limit exceeded", b"context length limit exceeded"):
-        assert pf(err) == "the agent reported an error", err
+    for err in (b"Error: 403 Key limit exceeded (total limit)", b"HTTP 402 Payment Required",
+                b"insufficient credits"):
+        assert pf(err) == credit, err
+    # a rate limit is not an empty account, even OpenRouter's free-model one that names credits
+    for err in (b"429 Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 "
+                b"free model requests per day", b"HTTP 429 Too Many Requests"):
+        assert pf(err) == busy, err
+    assert pf(b"request timed out after 30000ms") == unreachable
+    # numbers that are no status: line numbers, ports, pids, counts, versions, times
+    for err in (b"SQLITE_FULL: disk is full\n    at memory-4a1.js:1401:17", b"127.0.0.1:4030",
+                b'File "x.py", line 401, in f', b"at f (/opt/x.js:401)", b"connect localhost:403",
+                b"took 402 ms", b"5,503 tokens", b"pid 403", b"/api/503", b"v1.403 build",
+                b"context length limit exceeded", b"sk-or-v1-403abc"):
+        assert pf(err) == other, err
 
 
 def test_a_debt_of_a_shape_this_code_never_wrote_is_cleared():

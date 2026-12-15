@@ -352,21 +352,27 @@ def plain_failure(ran: "Ran") -> str:
     if ran.rc is None:
         return "it took too long" if "too long" in ran.detail else "the agent could not be started"
 
-    def http(*codes: str) -> bool:
-        # an HTTP status, not any run of digits (a stack trace's line:column, a port)
-        # not inside a longer number, word or version, nor a port or line:column after a
-        # digit; ":", "." or "-" may follow when no word goes on after them ("403:", "503.")
-        return any(re.search(rf"(?<![\w.-])(?<!\d[:/.]){c}(?!\w|[.:/-]\w)", text) for c in codes)
+    # a status counts only where it is said to be one: after HTTP, status, code or error
+    # (JSON fields too), so a line number, a port, a pid or a count is never taken for it
+    said = set(re.findall(r'(?:\bhttp(?:/[\d.]+)?|\bstatus(?:code)?|\bcode|\berror)'
+                          r'["\'\s:=_-]{0,4}\(?(\d{3})\b', text))
 
-    # before "refused": OpenRouter says a spent key's limit with a 403 (the 10-17 outage)
-    if http("402") or any(w in text for w in ("credit", "key limit")):
+    def http(*codes: str) -> bool:
+        return bool(said.intersection(codes))
+
+    # first: a rate limit is not an empty account (OpenRouter's free-model 429 mentions credits)
+    if http("429") or "rate limit" in text or "too many requests" in text:
+        return "the AI service is busy; it tries again later"
+    # OpenRouter says a spent key's limit with a 403 (the 10-17 outage)
+    if http("402") or any(w in text for w in ("key limit", "insufficient credit",
+                                               "out of credit", "payment required")):
         return "the AI account is out of credit"
     if http("401", "403") or any(w in text for w in ("unauthorized", "forbidden",
-                                                        "invalid api key")):
+                                                      "invalid api key")):
         return "the AI service refused the key"
     if http("502", "503", "504") or any(w in text for w in (
             "econnrefused", "enotfound", "etimedout", "timeout", "timed out", "fetch failed",
-            "network")):
+            "network", "service unavailable", "bad gateway")):
         return "the AI service could not be reached"
     return "the agent reported an error"
 
