@@ -91,8 +91,8 @@ msgstr "スマートフォンで、次のワイファイのネットワークに
 msgid "On your phone, join the Wi-Fi network shown on my screen, using the password shown there. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
 msgstr "スマートフォンで、画面に表示されているワイファイのネットワークに、そこに表示されているパスワードで接続してください。次に、スマートフォンのブラウザで画面に表示されているアドレスを開き、お使いのワイファイを選んでください。詳しい情報を読み上げてほしい場合は「もう一度」と言ってください。"
 
-msgid "Scan the code on my screen with your phone's camera to join my setup network. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
-msgstr "スマートフォンのカメラで画面のコードを読み取って、設定用のネットワークに接続してください。次に、スマートフォンのブラウザで画面に表示されているアドレスを開き、お使いのワイファイを選んでください。詳しい情報を読み上げてほしい場合は「もう一度」と言ってください。"
+msgid "Open the camera app on your phone and point it at the code on my screen to join my setup network. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
+msgstr "スマートフォンのカメラアプリを開いて、画面のコードに向けてください。設定用のネットワークに接続できます。次に、スマートフォンのブラウザで画面に表示されているアドレスを開き、お使いのワイファイを選んでください。詳しい情報を読み上げてほしい場合は「もう一度」と言ってください。"
 
 msgid "the saved settings for it did not work"
 msgstr "保存されていた設定では接続できませんでした"
@@ -498,8 +498,8 @@ msgstr "入力された AI アカウントのキーが使えなかったため�
 msgid "I need to be online for that. Say \"set up Wi-Fi\" to get me online."
 msgstr "それにはオンラインになる必要があります。オンラインにするには「ワイファイを設定して」と言ってください。"
 
-msgid "I've put a code on my screen. Scan it with your phone's camera, then tap the link that appears to get to my settings."
-msgstr "画面にコードを表示しました。スマートフォンのカメラで読み取り、表示されたリンクをタップして、設定ページに進んでください。"
+msgid "I've put a code on my screen. Open the camera app on your phone and point it at the code, then tap the link that appears to get to my settings."
+msgstr "画面にコードを表示しました。スマートフォンのカメラアプリを開いてコードに向け、表示されたリンクをタップして、設定ページに進んでください。"
 
 msgid "If your phone warns that the connection is not private, install {certificate} first, then ask Teaport for a new code."
 msgstr "接続が安全ではないという警告がスマートフォンに出る場合は、先に {certificate} をインストールしてから、Teaport に新しいコードをもらってください。"
@@ -809,8 +809,8 @@ msgstr "うまくいかない場合は、このコードをコピーし、この
 msgid "If your phone warns that the connection isn't private, it's the same warning you saw when you opened Teaport's settings."
 msgstr "接続がプライベートではないと電話に警告が表示された場合、それは Teaport の設定を開いたときと同じ警告です。"
 
-msgid "Now let's connect your OpenRouter account. I've put a code on my screen. Scan it with your phone's camera, tap the link that appears, and follow the steps on your phone."
-msgstr "では、OpenRouter アカウントを接続しましょう。画面にコードを表示しました。電話のカメラで読み取り、表示されたリンクをタップして、電話に表示される手順に従ってください。"
+msgid "Now let's connect your OpenRouter account. I've put a code on my screen. Open the camera app on your phone and point it at the code, tap the link that appears, and follow the steps on your phone."
+msgstr "では、OpenRouter アカウントを接続しましょう。画面にコードを表示しました。電話のカメラアプリを開いてコードに向け、表示されたリンクをタップして、電話に表示される手順に従ってください。"
 
 msgid "Now let's connect your OpenRouter account. In your phone's browser, go to {address}, enter the code {code}, and follow the steps there. The code works once, for the next five minutes."
 msgstr "では、OpenRouter アカウントを接続しましょう。電話のブラウザで {address} を開き、コード {code} を入力して、表示される手順に従ってください。コードは 1 回だけ、5 分間使えます。"

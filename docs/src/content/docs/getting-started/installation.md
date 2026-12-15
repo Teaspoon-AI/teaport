@@ -348,8 +348,9 @@ token or a terminal.
 
 1. In a conversation with the device, say "add my laptop" or "connect my phone". The
    request works in the room and in a Talk session. It does not work on a phone call.
-2. The device shows a QR code on its screen. Point the laptop's or the phone's camera at
-   the screen, and open the link.
+2. The device shows a QR code on its screen. Open the camera app on the laptop or the
+   phone, point it at the screen, and open the link. Use the camera app even to add the
+   OpenClaw app: the app's own QR scanner can't read this code.
 3. The page in the browser offers two choices. Nothing is used until you press one.
    - **Open the dashboard here** opens the dashboard in this browser and pairs it.
    - **Use the OpenClaw app** shows a setup code for the app. Press **Copy code**, open

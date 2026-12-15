@@ -394,8 +394,9 @@ PAIR_DEVICE = FunctionSchema(
     name="pair_device",
     description=(
         "Connect the user's laptop, phone or tablet to you, when they ask to add, pair or "
-        "connect one. It shows a code on the box's screen for the device's camera to scan; "
-        "the code is never read out. cancel=true takes the code off the screen again, "
+        "connect one. It shows a code on the box's screen for the device's own camera app "
+        "to scan (never the OpenClaw app's scanner: it can't read this code); the code is "
+        "never read out. cancel=true takes the code off the screen again, "
         "when the user says to stop or never mind, or says their device is now "
         "connected (not merely that they scanned it)."
     ),
@@ -2038,7 +2039,7 @@ async def _open_settings(params: FunctionCallParams, open_settings=None):
         return
     outcome = await open_settings()
     if outcome in (sa.OPENED_SHOWN, sa.OPENED_READ_OUT):
-        how = ("a code on your screen for their phone's camera" if outcome == sa.OPENED_SHOWN
+        how = ("a code on your screen for their phone's camera app" if outcome == sa.OPENED_SHOWN
                else "an address and a code, read out, for their phone's browser")
         result = {"ok": True, "note": f"Done: you gave the user {how}, and told them what "
                                       "to do. Never repeat a code or an address. Say "
@@ -2071,9 +2072,12 @@ async def _pair_device(params: FunctionCallParams, pairing=None, front_end=None)
     outcome, info = await pairing.start()
     if outcome == pd.SHOWN:
         note = (f"Your screen on the box is showing a code for the next {info['minutes']} "
-                "minutes. Tell the user, in plain words, to point their phone or laptop "
-                "camera at your screen and open what it finds. Never read out a code or a "
-                "link, and use no technical words.")
+                "minutes. Tell the user, in plain words, to open the camera app on their "
+                "phone or laptop, point it at your screen, and tap the link it finds. Even "
+                "to add the OpenClaw app, they start with the camera app, not the OpenClaw "
+                "app's own scanner, which can't read this code; the page the link opens "
+                "takes them to the app. Never read out a code or a link, and use no "
+                "technical words.")
         if front_end == "talk":
             note += (" The user is talking to you from elsewhere: say that whoever scans "
                      "has to be at the box.")
@@ -2190,7 +2194,7 @@ TOOLS: tuple[Tool, ...] = (
                                                     front_end=ctx.front_end),
          setting("TEAPORT_TOOL_PAIR_DEVICE"), frozenset({"agent", "room_or_talk", "host:pairing"}),
          hint="pair_device (connect the user's laptop or phone to you: it shows a code on "
-              "your screen for its camera)"),
+              "your screen for its camera app)"),
     # room_or_talk + host:settings -- where "open my settings" is usable (the owner's
     # surfaces, the Settings site set up): the same opening, for any wording.
     Tool(OPEN_SETTINGS, lambda ctx: functools.partial(_open_settings,

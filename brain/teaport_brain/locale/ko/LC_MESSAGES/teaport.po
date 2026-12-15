@@ -94,8 +94,8 @@ msgstr "휴대폰에서 다음 와이파이 네트워크에 연결해 주세요.
 msgid "On your phone, join the Wi-Fi network shown on my screen, using the password shown there. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
 msgstr "휴대폰에서 제 화면에 나온 와이파이 네트워크에, 화면에 나온 비밀번호로 연결해 주세요. 그다음 휴대폰 브라우저에서 제 화면에 있는 주소로 접속해 와이파이를 골라 주세요. 정보를 읽어 드리길 원하시면 '다시 말해 줘'라고 말해 주세요."
 
-msgid "Scan the code on my screen with your phone's camera to join my setup network. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
-msgstr "휴대폰 카메라로 제 화면의 코드를 스캔해서 제 연결용 네트워크에 접속해 주세요. 그다음 휴대폰 브라우저에서 제 화면에 있는 주소로 접속해 와이파이를 골라 주세요. 정보를 읽어 드리길 원하시면 '다시 말해 줘'라고 말해 주세요."
+msgid "Open the camera app on your phone and point it at the code on my screen to join my setup network. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
+msgstr "휴대폰에서 카메라 앱을 열고 제 화면의 코드를 비추면 제 연결용 네트워크에 접속돼요. 그다음 휴대폰 브라우저에서 제 화면에 있는 주소로 접속해 와이파이를 골라 주세요. 정보를 읽어 드리길 원하시면 '다시 말해 줘'라고 말해 주세요."
 
 msgid "the saved settings for it did not work"
 msgstr "저장된 설정으로는 연결하지 못했어요"
@@ -607,8 +607,8 @@ msgstr "입력하신 AI 계정 키를 쓸 수 없어서 저장하지 않았어�
 msgid "I need to be online for that. Say \"set up Wi-Fi\" to get me online."
 msgstr "그러려면 인터넷에 연결되어 있어야 해요. 저를 인터넷에 연결하려면 '와이파이 설정해 줘'라고 말해 주세요."
 
-msgid "I've put a code on my screen. Scan it with your phone's camera, then tap the link that appears to get to my settings."
-msgstr "제 화면에 코드를 띄웠어요. 휴대폰 카메라로 스캔한 다음, 나타나는 링크를 누르면 제 설정으로 들어갈 수 있어요."
+msgid "I've put a code on my screen. Open the camera app on your phone and point it at the code, then tap the link that appears to get to my settings."
+msgstr "제 화면에 코드를 띄웠어요. 휴대폰에서 카메라 앱을 열고 코드를 비춘 다음, 나타나는 링크를 누르면 제 설정으로 들어갈 수 있어요."
 
 msgid "If your phone warns that the connection is not private, install {certificate} first, then ask Teaport for a new code."
 msgstr "휴대폰에서 비공개 연결이 아니라는 경고가 뜨면, 먼저 {certificate}를 설치한 다음 Teaport에게 새 코드를 요청하세요."
@@ -813,8 +813,8 @@ msgstr "잘 안 되면 이 코드를 복사하고, 이 휴대폰에서 Teaport �
 msgid "If your phone warns that the connection isn't private, it's the same warning you saw when you opened Teaport's settings."
 msgstr "휴대폰에서 연결이 비공개가 아니라는 경고가 나오면, Teaport 설정을 열 때 본 것과 같은 경고예요."
 
-msgid "Now let's connect your OpenRouter account. I've put a code on my screen. Scan it with your phone's camera, tap the link that appears, and follow the steps on your phone."
-msgstr "이제 OpenRouter 계정을 연결해 볼게요. 제 화면에 코드를 띄웠어요. 휴대폰 카메라로 스캔하고, 나타나는 링크를 탭한 다음 휴대폰에 나오는 단계를 따라 하세요."
+msgid "Now let's connect your OpenRouter account. I've put a code on my screen. Open the camera app on your phone and point it at the code, tap the link that appears, and follow the steps on your phone."
+msgstr "이제 OpenRouter 계정을 연결해 볼게요. 제 화면에 코드를 띄웠어요. 휴대폰에서 카메라 앱을 열고 코드를 비춘 다음, 나타나는 링크를 탭하고 휴대폰에 나오는 단계를 따라 하세요."
 
 msgid "Now let's connect your OpenRouter account. In your phone's browser, go to {address}, enter the code {code}, and follow the steps there. The code works once, for the next five minutes."
 msgstr "이제 OpenRouter 계정을 연결해 볼게요. 휴대폰 브라우저에서 {address}로 가서 코드 {code}를 입력하고, 거기 나오는 단계를 따라 하세요. 코드는 한 번만, 5분 동안 쓸 수 있어요."

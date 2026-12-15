@@ -858,7 +858,7 @@ can't search at the moment, not that nothing was found. It does not try again by
 - The account behind the key is out of credit.
 - The provider blocks the device's network. DuckDuckGo, which needs no key, does this on some networks.
 
-<!-- source: brain/teaport_brain/tools.py:500-509#b330f880 -->
+<!-- source: brain/teaport_brain/tools.py:501-510#b330f880 -->
 
 **Fix**
 
