@@ -101,7 +101,7 @@ openclaw gateway status
 
 The line `Runtime:` must say `running`, and `Connectivity probe:` must say `ok`. The gateway listens on `127.0.0.1:18789`; the installer fronts it with Caddy.
 
-<!-- source: install.sh:3868,4120#9ad55e01 -->
+<!-- source: install.sh:3869,4121#9ad55e01 -->
 
 ### Option B — NemoClaw
 
@@ -117,7 +117,7 @@ Run NemoClaw as your own user. Do not use `sudo`. The installer looks for `~/.ne
 
 You can skip both. The installer then finishes in voice-only mode. To add an agent later, run the installer again with `--install-agent`, or install NemoClaw and run the installer again.
 
-<!-- source: install.sh:3714-3722#a2e03485 -->
+<!-- source: install.sh:3715-3723#a2e03485 -->
 
 ## Install teaport
 
@@ -249,7 +249,7 @@ The installer does these tasks:
   its Wi-Fi address, the same name as its Wi-Fi setup network.
 - It starts the services and checks the installation.
 
-<!-- source: install.sh:162,962,2273,3983,3997,5536,5964,5970,4146,4720#50e075ca; manifest/stable.json:13-29#7ead3b8d -->
+<!-- source: install.sh:162,962,2273,3963,3977,5516,5915,5921,4126,4700#50e075ca; manifest/stable.json:13-29#7ead3b8d -->
 <!-- source: install.sh:4394-4405,4443-4494#8a545f5c; install.sh:4398-4409,4425-4428,4443-4498#b3f0a18e -->
 
 ## Optional components
@@ -312,14 +312,14 @@ The installer printed a web address at the end, similar to the following:
 browser: open https://teaport.local/#token=a-long-token from a LAN device (accept the one-time cert).
 ```
 
-<!-- source: install.sh:5698-5699#561957fe -->
+<!-- source: install.sh:5649-5650#561957fe -->
 
 The installer prints the token only to a terminal. When its output goes anywhere else,
 such as a pipe, a file or the journal of a systemd service, and the gateway uses the token
 that the installer made, the installer prints the path of the token's file instead. Put the
 address together as described in the following caution.
 
-<!-- source: install.sh:5668#40982ca5 -->
+<!-- source: install.sh:5619#40982ca5 -->
 
 Open that address on the phone or laptop. Accept the certificate warning once: the device
 signs its own certificate, and the browser needs HTTPS before it allows the microphone.
@@ -336,7 +336,7 @@ If you lose the address, put it together on the Jetson from the token file:
 On a NemoClaw device, run the sandbox command that the installer printed instead.
 :::
 
-<!-- source: install.sh:5703-5705,3145,3209#18c30a9c -->
+<!-- source: install.sh:5654-5656,3145,3209#18c30a9c -->
 
 Start a Talk session in the page and speak. The device answers through the phone or the
 laptop's microphone and speaker.
@@ -382,8 +382,8 @@ installer was given your own certificate (see
 [Use your own certificate](/reference/installer/#use-your-own-certificate)), there is
 nothing to trust, and the page leaves the step out.
 
-<!-- source: install.sh:4665-4669#3c1e6011 -->
-<!-- source: install.sh:4442-4493#01140e93; brain/teaport_brain/pairing.py:132-135,911-914#5e7da7f2; install.sh:4424-4427,4442-4497#4ad6d148 -->
+<!-- source: install.sh:4666-4670#3c1e6011 -->
+<!-- source: install.sh:4443-4494#01140e93; brain/teaport_brain/pairing.py:132-135,911-914#5e7da7f2; install.sh:4425-4428,4443-4498#4ad6d148 -->
 
 ## What's next
 

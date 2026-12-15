@@ -90,7 +90,7 @@ The parser exits with status 2 on an unknown argument, a missing value, `--only`
 | `--license-file` | A license key file | Installs the engine license key that Teaspoon AI sent you, after the engine checks it on this device, in place of asking the license server for one. It goes with a full run, `--only engine`, or `--only license`. See [The engine license key](#the-engine-license-key). |
 | `-h`, `--help` | None | Prints the usage text from the header comment and exits. |
 
-<!-- source: install.sh:9-73,195-206,242-249,796#6f2e2c95; install.sh:5873-5883#f16ef6c7 -->
+<!-- source: install.sh:9-73,195-206,242-249,796#6f2e2c95; install.sh:5824-5834#f16ef6c7 -->
 
 A full install writes every unit and env file and restarts the engine and the brain in one step. It has no automatic rollback, but `--rollback brain` and `--rollback engine` still work after it.
 
@@ -161,7 +161,7 @@ The installer then rebuilds OpenClaw's memory index. If the index cannot be buil
 
 While OpenRouter is unreachable, OpenClaw's memory search returns an error instead of results. The language model is unreachable at the same time when it also runs on OpenRouter.
 
-<!-- source: install.sh:3442-3524#79e26cca -->
+<!-- source: install.sh:3443-3525#79e26cca -->
 
 ## OpenClaw web search
 
@@ -169,7 +169,7 @@ With OpenClaw on the device, the installer sets up web search where you have not
 
 Where the device has no key yet, the installer sets up web search all the same, and it works after you save a key. Where the brain uses another service, or OpenClaw has no key file, the installer sets nothing up. A later run brings the installer's own setting up to date, for example to a new `TEAPORT_WEB_SEARCH_MODEL`. If the plugin cannot be installed, the installer says so and goes on. See [Web search](/guides/configuration/#web-search).
 
-<!-- source: install.sh:3526-3542#17e2329e; install.sh:3618-3694#f6418942 -->
+<!-- source: install.sh:3527-3543#17e2329e; install.sh:3619-3695#f6418942 -->
 
 ## OpenClaw's tokens
 
@@ -185,13 +185,13 @@ Because the gateway reads its token only when it starts, the configuration page 
 
 On a device where `openclaw.json` holds a token as text, the installer moves the token to its file and puts the reference in its place, and does the same in OpenClaw's own copies of the file beside it, such as `openclaw.json.bak`. A copy that OpenClaw keeps for recovery, `openclaw.json.last-good`, is deleted when it holds a token as text; OpenClaw writes a new one later. OpenClaw's `openclaw gateway install` also put the gateway's token, while it was text, in the gateway's service as `OPENCLAW_GATEWAY_TOKEN`: in `~/.config/systemd/user/openclaw-gateway.service`, its drop-ins and backups, the environment files it names, or `~/.openclaw/gateway.systemd.env`. The reference wins over that variable, so when the token is a reference, the installer removes the variable from those files and reloads the user's systemd manager, before the gateway starts. It changes only a one-line assignment with no backslash. A file it can't read, or a line that names the variable in any other form, such as a continued line or one with a backslash, is left as it is and named in a warning, and the rest are still done. If the gateway's token file is missing or empty, the installer makes a new token; phones and browsers then sign in again. A gateway token that you set up yourself, such as another reference, a `${VAR}` value or password sign-in, stays as it is. Each file must belong to the user that runs OpenClaw, and a run as root for another user changes OpenClaw's configuration in root's home, not that user's. So such a run changes no token and no copy, and says to run the installer as that user to move the tokens. `teaport update` and `install.sh --only brain` don't take this step either, and run no audit: on a device installed before this change, run the full installer one time, as the user that runs OpenClaw, to move both tokens.
 
-<!-- source: install.sh:2750-2780,3170-3178#6b609182; install.sh:2811-2821,2876-2890,3857-3861#82767d9a; install.sh:5931,5962#409780d8; install.sh:2895-2904,2908-2925,3109-3135#045078c7 -->
+<!-- source: install.sh:2750-2780,3170-3178#6b609182; install.sh:2811-2821,2876-2890,3857-3861#82767d9a; install.sh:5882,5913#409780d8; install.sh:2895-2904,2908-2925,3109-3135#045078c7 -->
 
 After the install, the check runs `openclaw secrets audit --check`, OpenClaw's own check for credentials stored as text and references that do not resolve. If it finds something, the installer shows what it found and where, never the value, and the install goes on.
 
 Any finding is a warning.
 
-<!-- source: install.sh:5559-5615#610250f0 -->
+<!-- source: install.sh:5560-5616#610250f0 -->
 
 ## The front door's certificate
 
@@ -261,7 +261,7 @@ After the replacement, no phone or laptop trusts the device until it installs an
 trusts the new certificate. Remove the old entry from each one.
 :::
 
-<!-- source: install.sh:4528-4538#48dc5507 -->
+<!-- source: install.sh:4529-4539#48dc5507 -->
 
 ## The engine license key
 
@@ -275,7 +275,7 @@ Before a new or renewed key goes in, the engine checks it on this device. A key 
 
 <!-- source: brain/teaport_brain/license_key.py:20-29#c8fecb1c; brain/teaport_brain/license_key.py:422-438#5fc06822; brain/teaport_brain/license_key.py:619-650#95c19b6b -->
 
-<!-- source: brain/teaport_brain/license_key.py:1-60#4cdc672a; install.sh:836-877#39bf4ef5; install.sh:4784-4787#3c305b83; install.sh:5859-5861#3edf53f1 -->
+<!-- source: brain/teaport_brain/license_key.py:1-60#4cdc672a; install.sh:836-877#39bf4ef5; install.sh:4784-4787#3c305b83; install.sh:5810-5812#3edf53f1 -->
 
 A key that Teaspoon AI sends you by hand, such as a commercial license key, goes in with `--license-file`:
 
@@ -310,7 +310,7 @@ The installer writes each file whole: a new file next to it, created with its fi
 
 The engine reads any other value as `on`, so the installer writes only these three, and `teaport doctor` reports any other value in `engine.env`. A full run writes `TEAPORT_LICENSE_MODE` over the value in `engine.env`. `--only engine` adds it only when `engine.env` has no `VOX_LICENSE_MODE`, and `--only license` never writes it.
 
-<!-- source: install.sh:222-224#37221a18; install.sh:4381-4386#e055a2e2; systemd/teaport-engine.service.in:23-27#02f1867c -->
+<!-- source: install.sh:222-224#37221a18; install.sh:4382-4387#e055a2e2; systemd/teaport-engine.service.in:23-27#02f1867c -->
 
 ## Files and directories
 
@@ -353,7 +353,7 @@ The non-secret configuration. The installer writes `engine.env` and `brain.env` 
 
 The secrets directory, created with mode 700. The installer seeds `persona.md` when it is absent and never overwrites it, and keeps the `openclaw_token`, `openclaw-talk-token` and `discord_bot_token` files at mode 600.
 
-<!-- source: install.sh:170,2801,3193,4066,5002#cec04072; install.sh:4829-4834#a0504365 -->
+<!-- source: install.sh:170,2801,3193,4066,5002#cec04072; install.sh:4830-4835#a0504365 -->
 
 **`/var/lib/teaport/`**
 
@@ -375,7 +375,7 @@ The last `teaport update` run: `run.json`, its state, and `log`, its output. The
 
 Root-owned helpers that run outside the brain: the Wi-Fi setup helper and its captive DNS configuration. The brain package does not install anything here.
 
-<!-- source: install.sh:5450#40276f47 -->
+<!-- source: install.sh:5451#40276f47 -->
 
 **`/usr/bin/teaport` and `/usr/lib/teaport/`**
 
@@ -423,7 +423,7 @@ Smaller system configuration lands outside these trees: a journald drop-in, a sy
 
 The installer renders the templates in `systemd/*.service.in` into `/etc/systemd/system/`, as root-owned files with mode 644.
 
-<!-- source: install.sh:1020-1026#eca2a531; install.sh:4155-4190#5225fc85 -->
+<!-- source: install.sh:1020-1026#eca2a531; install.sh:4156-4191#5225fc85 -->
 
 **`teaport-engine.service`**
 
@@ -441,46 +441,46 @@ The voice pipeline. The brain serves Talk and the phone line's front end. Render
 
 NemoClaw sandbox recovery at boot. Rendered and enabled only when the install has a NemoClaw sandbox.
 
-<!-- source: install.sh:4847,4867#c4ac276c; systemd/teaport-sandbox-recover.service.in:6#32a2e52e -->
+<!-- source: install.sh:4848,4868#c4ac276c; systemd/teaport-sandbox-recover.service.in:6#32a2e52e -->
 
 **`teaport-discord-bridge.service`**
 
 The Discord voice bridge. It runs on the host, owns the media leg, and pipes audio to the brain's `/talk` endpoint. The installer renders it when `TEAPORT_ENABLE_BRIDGE=1` or a bot token is already present, and enables it; the unit starts only after the guild, followed user, and token are configured.
 
-<!-- source: install.sh:4975,4980,5050,5052-5060#fb1ef353; systemd/teaport-discord-bridge.service.in:8#f85a03b3 -->
+<!-- source: install.sh:4976,4981,5051,5053-5061#fb1ef353; systemd/teaport-discord-bridge.service.in:8#f85a03b3 -->
 
 **`teaport-sip.service`**
 
 The SIP front end for phone calls. Rendered on every run, never enabled by the installer: the unit carries a `ConditionPathExists` on the SIP configuration, and `teaport sip configure` is what registers a trunk and turns it on. A repair re-renders the unit and leaves its enabled state alone. The gateway binary itself comes from the separate teaport-sip repository. While it renders the SIP unit, the installer also removes a leftover `teaport-sip-brain` unit from older installs.
 
-<!-- source: install.sh:5142-5153,5358-5365,5370-5380#5faac737; systemd/teaport-sip.service.in:13,17#65131321 -->
+<!-- source: install.sh:5143-5154,5359-5366,5371-5381#5faac737; systemd/teaport-sip.service.in:13,17#65131321 -->
 
 **`teaport-local-audio.service`**
 
 The local microphone and speaker bridge for a USB mic array, piping audio to the brain's `/talk` endpoint. Rendered on every install but inert until `.env` exists. `TEAPORT_ENABLE_LOCAL_AUDIO=1` seeds that file and enables the unit; a repair without it leaves the enabled state alone, so a bridge the operator disabled stays off.
 
-<!-- source: install.sh:5384-5388,5489,5508#df1caeef; systemd/teaport-local-audio.service.in:14,18#e3a2bd5b -->
+<!-- source: install.sh:5385-5389,5490,5509#df1caeef; systemd/teaport-local-audio.service.in:14,18#e3a2bd5b -->
 
 **`teaport-wifi-setup.service`**
 
 The Wi-Fi setup flow: a temporary setup network and a page where a phone enters the password. The brain starts it when the user asks for setup. Rendered when NetworkManager and iptables are present; never enabled by the installer. It runs as the run user. Its changes to the Wi-Fi, such as the setup network and joining your network, go through `wifi_apply.py` under `sudo`.
 
-<!-- source: install.sh:5430-5434,5437-5439#37beefe0; systemd/teaport-wifi-setup.service.in:30-33,37#6beef5ed; systemd/teaport-wifi-setup.service.in:13-15#43d7126a; brain/teaport_brain/wifi.py:25-27#7524bbbc -->
+<!-- source: install.sh:5431-5435,5438-5440#37beefe0; systemd/teaport-wifi-setup.service.in:30-33,37#6beef5ed; systemd/teaport-wifi-setup.service.in:13-15#43d7126a; brain/teaport_brain/wifi.py:25-27#7524bbbc -->
 
 **`teaport-wifi-setup-net.service`**
 
 The root side of Wi-Fi setup: the rule that sends port 80 on the setup network to the page, and the captive DNS file. It starts before `teaport-wifi-setup.service` and stops after it, however that ends. It loads no settings file: the settings in `/etc/teaport` are written on the run user's behalf, so no command that runs as root takes its environment from them. The brain package installs it in `/usr/lib/systemd/system`, and the installer also renders it into `/etc/systemd/system`.
 
-<!-- source: systemd/teaport-wifi-setup-net.service.in:1-25#ca2eede8; install.sh:5437-5438#4a54cd32; packaging/nfpm.yaml:292-293#7b0f03ce -->
+<!-- source: systemd/teaport-wifi-setup-net.service.in:1-25#ca2eede8; install.sh:5438-5439#4a54cd32; packaging/nfpm.yaml:292-293#7b0f03ce -->
 
 Teaspoon AI appliances come with an OLED face; this installer does not install it, and leaves one that is already on the box alone.
 
-<!-- source: install.sh:5479-5486#6384d3ce -->
+<!-- source: install.sh:5480-5487#6384d3ce -->
 
 The installer also enables `avahi-daemon` and `caddy`.
 
-<!-- source: install.sh:4943#e72e75fe -->
+<!-- source: install.sh:4944#e72e75fe -->
 
 When the front door is a `.local` name, the installer also makes it the machine's host name and adds a `127.0.1.1` line for it to `/etc/hosts`. It does this only when the current host name is unset, `localhost`, or one the installer set, such as `teaport-ab12`. A machine with any other host name keeps it, and avahi still publishes the front door's name.
 
-<!-- source: install.sh:4718-4741#fcfb9d36; install.sh:4940#fc49d783 -->
+<!-- source: install.sh:4719-4742#fcfb9d36; install.sh:4941#fc49d783 -->

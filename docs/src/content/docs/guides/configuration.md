@@ -15,7 +15,7 @@ You can make the edit in two places: the brain's configuration page, or the conf
 - The gateway token `GATEWAY_TOKEN`: the shared secret that clients use at `/talk`. The installer writes it to `/etc/teaport/brain.env`. You enter it on the page once, and the browser remembers it after that. The installer writes the same token into the plugin configuration.
 - An SSH connection to the device, for the procedure that edits files. On a device that ships ready to set up, sign in as `teaport`, the login you created during setup; see [Create your login in the settings](#create-your-login-in-the-settings) if you have none yet.
 
-<!-- source: brain/teaport_brain/config_ui.py:25-33#6f064266; brain/teaport_brain/config_schema.toml:2246-2255#e0f3e036; install.sh:4778#31d4462b -->
+<!-- source: brain/teaport_brain/config_ui.py:25-33#6f064266; brain/teaport_brain/config_schema.toml:2246-2255#e0f3e036; install.sh:4779#31d4462b -->
 
 ## Change a setting in the configuration page
 
@@ -176,11 +176,11 @@ One engine setting takes no other value than the ones it names: `VOX_LICENSE_MOD
 
 The secret files live in `~/.config/teaport/`: `llm_key`, `openclaw_token`, `openclaw-talk-token`, `discord_bot_token`, `persona.md`, and `teaport-sip.conf`. The installer creates the directory with mode 700 and writes each secret with mode 600, and it keeps the secrets out of the units and images.
 
-<!-- source: install.sh:4820,4977#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2801-2803,4065-4066,4110-4112#ff1a95ff -->
+<!-- source: install.sh:4821,4978#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2801-2803,4065-4066,4110-4112#ff1a95ff -->
 
 You edit `persona.md` whenever you like. A repair writes the starter persona only when the file is missing, so your changes to it survive.
 
-<!-- source: install.sh:4830-4843#7403c329 -->
+<!-- source: install.sh:4831-4844#7403c329 -->
 
 For every secret, an environment variable that is set wins over the file: every reader checks the environment first. A secret that is also set in an env file is a trap, because a new value in the file changes nothing while the variable is set. If you edit the file, remove the matching line from the env file too, or empty its value. The configuration page does this for you: saving a secret writes the file and drops the env-file copy of the same name. The units that read the secret at startup then show as pending, because their environment holds the old value until the restart.
 
@@ -277,7 +277,7 @@ In a terminal on the device, the command asks for the key without showing it. It
 
    The mode keeps the file readable only by you, as the installer writes it. A key written this way is not checked, and OpenClaw doesn't get it; [teaport key set](/reference/cli/#teaport-key-set) checks it and, where OpenClaw shares the brain's key, gives it to OpenClaw too.
 
-   <!-- source: install.sh:4110-4112#37da8b7d -->
+   <!-- source: install.sh:4111-4113#37da8b7d -->
 
 4. If `brain.env` also sets `LLM_API_KEY`, remove that line or empty its value; the environment wins over the file.
 5. Restart the brain as [Apply the change](/guides/configuration/#apply-the-change) describes.
@@ -328,11 +328,11 @@ The file exists only where the installer set up OpenClaw on the same device. A g
 
 On a device with OpenClaw beside the brain, the installer sets up web search for you. It makes Perplexity's `perplexity/sonar` model OpenClaw's search provider, through OpenRouter, on the device key, and installs OpenClaw's Perplexity plugin for it, at the version of the OpenClaw that runs it. Perplexity answers a search with a short summary and its sources, at about half a cent a search on that key's balance.
 
-<!-- source: install.sh:3526-3542#17e2329e -->
+<!-- source: install.sh:3527-3543#17e2329e -->
 
 The installer sets the provider only when you have not chosen one: OpenClaw has no search provider set, and no plugin has search settings of its own. A provider that you chose stays, and the installer does not install the plugin for it. A device installed without a key gets web search too: it works after you save a key. Where the brain uses another service, the installer leaves OpenClaw's search as it is. A later run of the installer keeps its own setting up to date.
 
-<!-- source: install.sh:3618-3694#f6418942 -->
+<!-- source: install.sh:3619-3695#f6418942 -->
 
 Your OpenRouter account must allow the Perplexity provider. When you limit the account to some providers in OpenRouter's settings, add Perplexity, or every search fails. See [teaport says it can't search the web right now](/guides/troubleshooting/#teaport-says-it-cant-search-the-web-right-now).
 
