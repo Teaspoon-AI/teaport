@@ -318,6 +318,8 @@ The installer prints the token only to a terminal. When its output goes anywhere
 such as a pipe, a file or the journal of a systemd service, the installer prints the path of
 the token's file instead. Put the address together as described in the following caution.
 
+<!-- source: install.sh:5668#40982ca5 -->
+
 Open that address on the phone or laptop. Accept the certificate warning once: the device
 signs its own certificate, and the browser needs HTTPS before it allows the microphone.
 
