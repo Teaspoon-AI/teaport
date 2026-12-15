@@ -570,8 +570,15 @@ def test_with_no_terminal_the_footer_names_the_tokens_file_and_prints_no_token()
     assert "does not start" not in out, out   # the file is there: nothing is wrong
     out = _footer(ref, tty=False)              # and is not: that is still said
     assert "the gateway does not start" in out, out
-    # The real check is stdout's, nothing else: a pipe is no terminal.
+    # The real check, unstubbed: captured output is a pipe, and a pipe is no terminal.
+    script = ("set -euo pipefail\n" + _helpers() + "\nfooter_on_terminal() { [ -t 1 ]; }\n"
+              + 'if footer_on_terminal; then echo TTY; else echo PIPE; fi\n')
     assert "\nfooter_on_terminal() { [ -t 1 ]; }\n" in INSTALL.read_text()
+    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert p.stdout.strip() == "PIPE", p.stdout + p.stderr
+    # The owner's own token, no terminal: neither the token nor a path.
+    out = _footer(onboarded(token="${OPENCLAW_GATEWAY_TOKEN}"), secrets_token=GW, tty=False)
+    assert GW not in out and "with the token the gateway signs in with" in out, out
 
 
 def _audit(rc, findings=None, said=None, secs=None, sleep=0, run_user=None, unit=None, cfg=None,

@@ -314,10 +314,9 @@ browser: open https://teaport.local/#token=a-long-token from a LAN device (accep
 
 <!-- source: install.sh:5698-5699#561957fe -->
 
-The installer prints the token only to a terminal. Run any other way, for example by a
-systemd service, its output goes to the journal, which the device keeps. So the installer
-prints the path of the token's file instead, and you put the address together as described
-in the following caution.
+The installer prints the token only to a terminal. When its output goes anywhere else,
+such as a pipe, a file or the journal of a systemd service, the installer prints the path of
+the token's file instead. Put the address together as described in the following caution.
 
 Open that address on the phone or laptop. Accept the certificate warning once: the device
 signs its own certificate, and the browser needs HTTPS before it allows the microphone.
