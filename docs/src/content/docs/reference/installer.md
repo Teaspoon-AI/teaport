@@ -90,7 +90,7 @@ The parser exits with status 2 on an unknown argument, a missing value, `--only`
 | `--license-file` | A license key file | Installs the engine license key that Teaspoon AI sent you, after the engine checks it on this device, in place of asking the license server for one. It goes with a full run, `--only engine`, or `--only license`. See [The engine license key](#the-engine-license-key). |
 | `-h`, `--help` | None | Prints the usage text from the header comment and exits. |
 
-<!-- source: install.sh:9-73,195-206,242-249,796#6f2e2c95; install.sh:5815-5825#f16ef6c7 -->
+<!-- source: install.sh:9-73,195-206,242-249,796#6f2e2c95; install.sh:5873-5883#f16ef6c7 -->
 
 A full install writes every unit and env file and restarts the engine and the brain in one step. It has no automatic rollback, but `--rollback brain` and `--rollback engine` still work after it.
 
@@ -185,7 +185,7 @@ Because the gateway reads its token only when it starts, the configuration page 
 
 On a device where `openclaw.json` holds a token as text, the installer moves the token to its file and puts the reference in its place, and does the same in OpenClaw's own copies of the file beside it, such as `openclaw.json.bak`. A copy that OpenClaw keeps for recovery, `openclaw.json.last-good`, is deleted when it holds a token as text; OpenClaw writes a new one later. OpenClaw's `openclaw gateway install` also put the gateway's token, while it was text, in the gateway's service as `OPENCLAW_GATEWAY_TOKEN`: in `~/.config/systemd/user/openclaw-gateway.service`, its drop-ins and backups, the environment files it names, or `~/.openclaw/gateway.systemd.env`. The reference wins over that variable, so when the token is a reference, the installer removes the variable from those files and reloads the user's systemd manager, before the gateway starts. It changes only a one-line assignment with no backslash. A file it can't read, or a line that names the variable in any other form, such as a continued line or one with a backslash, is left as it is and named in a warning, and the rest are still done. If the gateway's token file is missing or empty, the installer makes a new token; phones and browsers then sign in again. A gateway token that you set up yourself, such as another reference, a `${VAR}` value or password sign-in, stays as it is. Each file must belong to the user that runs OpenClaw, and a run as root for another user changes OpenClaw's configuration in root's home, not that user's. So such a run changes no token and no copy, and says to run the installer as that user to move the tokens. `teaport update` and `install.sh --only brain` don't take this step either, and run no audit: on a device installed before this change, run the full installer one time, as the user that runs OpenClaw, to move both tokens.
 
-<!-- source: install.sh:2750-2780,3170-3178#6b609182; install.sh:2811-2821,2876-2890,3856-3860#82767d9a; install.sh:5873,5904#409780d8; install.sh:2895-2904,2908-2925,3109-3135#045078c7 -->
+<!-- source: install.sh:2750-2780,3170-3178#6b609182; install.sh:2811-2821,2876-2890,3857-3861#82767d9a; install.sh:5931,5962#409780d8; install.sh:2895-2904,2908-2925,3109-3135#045078c7 -->
 
 After the install, the check runs `openclaw secrets audit --check`, OpenClaw's own check for credentials stored as text and references that do not resolve. If it finds something, the installer shows what it found and where, never the value, and the install goes on.
 
@@ -275,7 +275,7 @@ Before a new or renewed key goes in, the engine checks it on this device. A key 
 
 <!-- source: brain/teaport_brain/license_key.py:20-29#c8fecb1c; brain/teaport_brain/license_key.py:422-438#5fc06822; brain/teaport_brain/license_key.py:619-650#95c19b6b -->
 
-<!-- source: brain/teaport_brain/license_key.py:1-60#4cdc672a; install.sh:836-877#39bf4ef5; install.sh:4783-4786#3c305b83; install.sh:5801-5803#3edf53f1 -->
+<!-- source: brain/teaport_brain/license_key.py:1-60#4cdc672a; install.sh:836-877#39bf4ef5; install.sh:4784-4787#3c305b83; install.sh:5859-5861#3edf53f1 -->
 
 A key that Teaspoon AI sends you by hand, such as a commercial license key, goes in with `--license-file`:
 

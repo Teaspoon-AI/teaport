@@ -5615,6 +5615,9 @@ for f in found if isinstance(found, list) else []:
   rm -f "$out"
 }
 
+# footer_on_terminal — whether the closing lines reach a person at a terminal, not a log.
+footer_on_terminal() { [ -t 1 ]; }
+
 usage_footer() {
   log "done."
   if [ -n "$AGENT_MODE" ]; then
@@ -5633,9 +5636,12 @@ usage_footer() {
         # reports and CI logs. Show the URL's shape only: a real run's token at least reaches
         # just the operator who installed the box, while a pasted preview travels.
         octok="<gateway-token>"
-      else
+      elif footer_on_terminal; then
         octok="$(cat "$SECRETS/openclaw_token" 2>/dev/null || true)"
       fi
+      # With no terminal (a factory first boot, any install systemd runs) this output goes
+      # to the journal, which is kept, and which the run user, and so the agent, can read:
+      # the token stays in its file, and the hint below says which (#549).
     fi
     # With the operator's certificate (#249) nothing needs accepting or installing.
     local accept=" (accept the one-time cert)"; if [ -n "$TLS_CERT" ]; then accept=""; fi
@@ -5652,7 +5658,9 @@ usage_footer() {
         # Only where the gateway reads it from that file: an owner's own token is not there.
         if [ "$(gateway_token_setup < "$RUN_HOME/.openclaw/openclaw.json" 2>/dev/null || true)" = ours ]; then
           printf '           you will need the gateway auth token: open %s/#token=<token>, the token in %s\n' "$url" "$SECRETS/openclaw_token"
-          printf '           (missing or empty, the gateway does not start: run the installer again as %s)\n' "$RUN_USER"
+          if [ ! -s "$SECRETS/openclaw_token" ]; then
+            printf '           (missing or empty, the gateway does not start: run the installer again as %s)\n' "$RUN_USER"
+          fi
         else
           printf '           you will need the gateway auth token: open %s/#token=<token>, with the token the gateway signs in with\n' "$url"
         fi
