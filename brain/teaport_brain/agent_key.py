@@ -45,6 +45,7 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -315,8 +316,8 @@ def status(key: str | None, openrouter: bool) -> dict:
     if not agent_backend.HAS_AGENT:
         return {"state": OFF, "reason": "this device has no OpenClaw agent"}
     if not os.path.isfile(view_path()):
-        return {"state": ABSENT, "reason": "OpenClaw keeps its own keys here: it runs on another "
-                "device, or was set up without Teaport's installer"}
+        return {"state": ABSENT, "reason": "OpenClaw keeps its own keys here (it runs on another "
+                "device, or was set up without Teaport's installer)"}
     if not openrouter:
         return {"state": OTHER, "reason": "this device's AI service is not OpenRouter"}
     if not key:
@@ -350,12 +351,20 @@ def plain_failure(ran: "Ran") -> str:
     text = ran.text.lower()
     if ran.rc is None:
         return "it took too long" if "too long" in ran.detail else "the agent could not be started"
-    if any(w in text for w in ("401", "403", "unauthorized", "forbidden", "invalid api key")):
-        return "the AI service refused the key"
-    if "402" in text or "credit" in text:
+
+    def http(*codes: str) -> bool:
+        # an HTTP status, not any run of digits (a stack trace's line:column, a port)
+        return any(re.search(rf"(?<![\w.:/-]){c}(?![\w.:/-])", text) for c in codes)
+
+    # before "refused": OpenRouter says a spent key's limit with a 403 (the 10-17 outage)
+    if http("402") or any(w in text for w in ("credit", "key limit", "limit exceeded")):
         return "the AI account is out of credit"
-    if any(w in text for w in ("econnrefused", "enotfound", "etimedout", "timeout", "fetch failed",
-                               "502", "503", "504", "network")):
+    if http("401", "403") or any(w in text for w in ("unauthorized", "forbidden",
+                                                        "invalid api key")):
+        return "the AI service refused the key"
+    if http("502", "503", "504") or any(w in text for w in (
+            "econnrefused", "enotfound", "etimedout", "timeout", "timed out", "fetch failed",
+            "network")):
         return "the AI service could not be reached"
     return "the agent reported an error"
 
@@ -483,11 +492,12 @@ class Restarter:
             return POLL_SECS
         idle = idle and not live()   # again: the follow can take seconds
         if self._look and idle and self._clock() >= self._look_at:
-            if await look() is None:   # not known (a slow CLI, a config it could not read)
-                self._look_fails += 1
-                self._look_at = self._clock() + min(LOOK_RETRY_SECS * 2 ** (self._look_fails - 1),
-                                                    LOOK_RETRY_MAX_SECS)
-            else:
+            # the next try is set first: a look that raises (its state write on a full disk)
+            # waits like one that could not tell, never the pass error's minute
+            self._look_fails += 1
+            self._look_at = self._clock() + min(LOOK_RETRY_SECS * 2 ** (self._look_fails - 1),
+                                                LOOK_RETRY_MAX_SECS)
+            if await look() is not None:
                 self._look, self._look_fails = False, 0
             return 0.0
         if load().get("restart") and idle and self._clock() >= self._retry_at and not live():

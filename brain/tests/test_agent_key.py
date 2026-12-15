@@ -22,6 +22,7 @@
 # Run: python test_agent_key.py   (or via pytest)
 #
 import asyncio
+import contextlib
 import json
 import os
 import secrets
@@ -578,6 +579,32 @@ def test_a_look_that_cannot_tell_is_taken_again_later():
     assert _status()["state"] == agent_key.OWN
 
 
+def test_a_look_that_raises_waits_like_one_that_cannot_tell():
+    # #552 review 5: a look whose state write fails (a full disk) retried every pass error
+    box = Box(key=fake_key())
+    _run(agent_key.follow())
+    real, tries = agent_key.look, []
+
+    async def broken():
+        tries.append(1)
+        raise OSError("disk is full")
+    agent_key.look = broken
+    try:
+        now = [1000.0]
+        r = agent_key.Restarter(clock=lambda: now[0])
+        r._was_live = False
+        now[0] += agent_key.IDLE_SECS + 1
+        for _ in range(3):
+            with contextlib.suppress(OSError):
+                _run(r._pass(lambda: False))
+            now[0] += agent_key.ERROR_BACKOFF_SECS + 1
+        assert len(tries) == 1, tries          # no new try before LOOK_RETRY_SECS
+        assert r._look_at >= 1000.0 + agent_key.IDLE_SECS + agent_key.LOOK_RETRY_SECS
+    finally:
+        agent_key.look = real
+    del box
+
+
 def test_status_words_are_the_owners():
     from teaport_brain import agent_backend as ab
     Box(key=fake_key(), view=False)
@@ -594,6 +621,15 @@ def test_status_words_are_the_owners():
     assert agent_key.plain_failure(agent_key.Ran(1, err=b"fetch failed: ECONNREFUSED")) == \
         "the AI service could not be reached"
     assert agent_key.plain_failure(agent_key.Ran(1, err=b"something odd")) == "the agent reported an error"
+    pf = lambda err: agent_key.plain_failure(agent_key.Ran(1, err=err))  # noqa: E731
+    # digits that are no HTTP status: a stack trace's line:column, a port, a count
+    assert pf(b"SQLITE_FULL: disk is full\n    at memory-4a1.js:1401:17") == "the agent reported an error"
+    assert pf(b"listening on 127.0.0.1:4030 failed") == "the agent reported an error"
+    # OpenRouter's spent key is a 403 with its limit: credit, not a refused key
+    assert pf(b"Error: 403 Key limit exceeded (total limit)") == "the AI account is out of credit"
+    assert pf(b"Error: HTTP 402 Payment Required") == "the AI account is out of credit"
+    assert pf(b"request timed out after 30000ms") == "the AI service could not be reached"
+    assert pf(b"upstream answered 503") == "the AI service could not be reached"
 
 
 def test_a_debt_of_a_shape_this_code_never_wrote_is_cleared():
