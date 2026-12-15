@@ -786,12 +786,12 @@ _FOLLOWS: set = set()
 
 def follow_soon() -> None:
     """After the key file changed (a save, an undo, or a caller's own step after one:
-    config_ui's brain.env write): web search's key file follows it (agent_key.follow_key)
-    in a task of its own, under the save lock -- so after the save that asked for it --
-    and judged as the Restarter judges it (search_key_target). The save never waits for
-    it: its `openclaw secrets reload` takes seconds, and a save cancelled then would
-    leave its caller's next step undone. A failure is logged; the Restarter's next pass
-    tries again."""
+    config_ui's brain.env write): the search key file, web and memory search's, follows
+    it (agent_key.follow_key) in a task of its own, under the save lock -- so after the
+    save that asked for it -- and judged as the Restarter judges it (search_key_target).
+    The save never waits for it: its `openclaw secrets reload` takes seconds, and a save
+    cancelled then would leave its caller's next step undone. A failure is logged; the
+    Restarter's next pass tries again."""
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -803,15 +803,15 @@ def follow_soon() -> None:
 
 async def _follow_now() -> None:
     if not os.path.isfile(agent_key.search_key_path()):
-        return   # web search is not teaport's: nothing to follow, nothing read
+        return   # neither search is teaport's: nothing to follow, nothing read
     try:
         async with agent_key.save_lock():
             await agent_key.follow_key(*(await search_key_target()))
     except agent_key.Busy:
-        logger.info("ai account: web search's key file follows at the Restarter's next pass "
+        logger.info("ai account: the search key file follows at the Restarter's next pass "
                     "(another key change is running)")
     except Exception as e:  # noqa: BLE001
-        logger.warning(f"ai account: web search's key file could not follow the key ({e!r})")
+        logger.warning(f"ai account: the search key file could not follow the key ({e!r})")
 
 
 async def settle_follows() -> None:
@@ -894,7 +894,7 @@ def adopt_blocking(key: str, base_url: str | None, issued: bool = False) -> Chec
         try:
             return await adopt(key, base_url, issued=issued)
         finally:
-            await settle_follows()    # web search's key follows before the loop goes
+            await settle_follows()    # the search key follows before the loop goes
             await agent_key.settle()  # a stopped CLI's end, before the loop goes
     return asyncio.run(run())
 
@@ -906,7 +906,7 @@ def brain_key() -> tuple[str | None, bool]:
 
 
 async def search_key_target() -> tuple[str | None, bool]:
-    """The key and endpoint web search's key file follows (agent_key.follow_key, the
+    """The key and endpoint the search key file follows (agent_key.follow_key, the
     Restarter): the endpoint as brain.env has it now, as a save on the config page judges
     it (config_ui.endpoint: brain.env's LLM_BASE_URL, else this process's), not this
     process's alone, which changes only when the brain restarts. Read alike, the two never

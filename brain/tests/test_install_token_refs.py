@@ -60,7 +60,7 @@ def _fn(name: str) -> str:
 def _helpers() -> str:
     return "".join(ln + "\n" for ln in INSTALL.read_text().splitlines()
                    if ln.startswith(("log() ", "warn() ", "GATEWAY_TOKEN_SECRET=", "TALK_TOKEN_SECRET=",
-                                     "TALK_TOKEN_NAME=", "TALK_TOKEN_FIELDS=")))
+                                     "TALK_TOKEN_NAME=", "TALK_TOKEN_FIELDS=", "SEARCH_KEY_SECRET=")))
 
 
 def onboarded(token=GW, **auth):
@@ -421,6 +421,59 @@ def test_openclaws_copies_of_its_config_lose_the_plain_tokens_too():
         assert json.loads((t / "home/.openclaw" / name).read_text()) == legacy(), name
 
 
+SEARCH_REF = {"source": "file", "provider": "teaport-search-key", "id": "value"}
+
+
+def merge(a, b):
+    """b deep-merged into a copy of a."""
+    out = dict(a)
+    for k, v in b.items():
+        out[k] = merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def _memory(key, base="https://openrouter.ai/api/v1", provider="openai-compatible"):
+    return {"memory": {"search": {"provider": provider, "model": "baai/bge-m3",
+                                  "remote": {"baseUrl": base, "apiKey": key}}}}
+
+
+def test_openclaws_copies_lose_memory_searchs_key_as_text():
+    # Memory search's key moved to the search key file (openclaw_memory_embeddings): the
+    # copies from before hold it as text, until the copies step takes it out.
+    plain = "-".join(("sk", "or", "v1", "synthetic", "memory"))
+    entry = {"source": "file", "path": "/h/.config/teaport/openclaw-search-key", "mode": "singleValue"}
+    now = merge(legacy(), _memory(SEARCH_REF)) | {"secrets": {"providers": {"teaport-search-key": entry}}}
+    t = _box(now)
+    oc = t / "home/.openclaw"
+    (oc / "openclaw.json.bak").write_text(json.dumps(merge(legacy(), _memory(plain))))
+    (oc / "openclaw.json.last-good").write_text(json.dumps(merge(legacy(), _memory(plain))))
+    rc, log, calls, cfg = _run(t, copies=True)
+    assert rc == 0 and "copies: 2" in log, log
+    c = json.loads((oc / "openclaw.json.bak").read_text())
+    assert c["memory"]["search"]["remote"]["apiKey"] == SEARCH_REF, c
+    assert c["secrets"]["providers"]["teaport-search-key"] == entry, c   # a working restore point
+    assert not (oc / "openclaw.json.last-good").exists()
+    for f in oc.glob("openclaw.json*"):
+        assert plain not in f.read_text(), f
+    # The installer took its setting out (the key is not shared): a copy's key as text in
+    # its shape goes, setting and all; an owner's own embedding provider's stays.
+    t = _box(merge(legacy(), {"memory": {"search": {}}}))
+    oc = t / "home/.openclaw"
+    (oc / "openclaw.json.bak").write_text(json.dumps(merge(legacy(), _memory(plain))))
+    owners = merge(legacy(), _memory(plain, base="https://embed.example.com/v1"))
+    (oc / "openclaw.json.bak.1").write_text(json.dumps(owners))
+    rc, log, calls, cfg = _run(t, copies=True)
+    assert rc == 0 and "copies: 2" in log, log   # both had the tokens as text, too
+    assert json.loads((oc / "openclaw.json.bak").read_text())["memory"] == {"search": {}}
+    assert json.loads((oc / "openclaw.json.bak.1").read_text())["memory"] == owners["memory"]
+    # The owner's own key as text in openclaw.json: theirs, in the copies too.
+    t = _box(merge(legacy(), _memory(plain)))
+    (t / "home/.openclaw/openclaw.json.bak").write_text(json.dumps(merge(legacy(), _memory(plain))))
+    rc, log, calls, cfg = _run(t, copies=True)
+    c = json.loads((t / "home/.openclaw/openclaw.json.bak").read_text())
+    assert c["memory"]["search"]["remote"]["apiKey"] == plain, c
+
+
 def test_with_the_npm_plugin_the_talk_token_stays_plain():
     # The published plugin may read only `token`: the Talk token stays plain text, said; the
     # gateway's moves all the same.
@@ -507,9 +560,11 @@ def test_the_installer_wires_it_in_once():
     # The unit's plain token out after the copies, while the gateway is stopped, before its start.
     assert body.index("openclaw_token_copies") < body.index("openclaw_unit_token") < body.index("gateway install")
     assert body.index("openclaw_unit_token") < body.index("cap_openclaw_heap")
-    # The copies after the talk patch, the last write that keeps a plain token.
+    # The copies after the talk patch and memory search's, the last writes that keep a
+    # plain token or key (web search's never held one as text).
     talk = body.index('write_talk_patch "$patch" "$brain_ws" "$TALK_TOKEN_FIELDS"')
-    assert talk < body.index("openclaw_token_copies") < body.index("gateway install")
+    memory = body.index("\n  openclaw_memory_embeddings\n")
+    assert talk < memory < body.index("openclaw_token_copies") < body.index("gateway install")
     # openclaw.json is no longer where the brain's copy comes from.
     assert 'get("token","")' not in text and "auth\",{}).get(\"token\"" not in text
     # The sandbox keeps writing its own plain token.
@@ -630,21 +685,14 @@ def test_the_shared_openrouter_key_is_said_not_warned():
         assert "warn:" in log, (other, log)
 
 
-def test_memory_searchs_key_is_said_not_warned():
-    # openclaw_memory_embeddings writes the brain's key as memory.search.remote.apiKey in
-    # openclaw.json: every box with memory embeddings has this finding.
+def test_memory_searchs_key_as_text_is_warned():
+    # Memory search's key is a reference to the search key file (#546): one as text in
+    # openclaw.json is a finding like any other, beside the shared key's or alone.
     log, calls = _audit(1, [MEMORY_KEY])
-    assert "warn:" not in log and "rc=0" in log, log
-    assert "memory.search.remote.apiKey, the brain's key) is plain text in openclaw.json" in log, log
-    assert "auth store" not in log, log
+    assert "warn:" in log and "rc=0" in log and "memory.search.remote.apiKey" in log, log
     log, calls = _audit(1, [MEMORY_KEY, SHARED_KEY])
-    assert "warn:" not in log and "auth store" in log and "memory.search.remote.apiKey" in log, log
-    # Only that path, only in openclaw.json; any other key there warns, OpenRouter's included.
-    for other in (dict(MEMORY_KEY, file="/h/.openclaw/.env"),
-                  dict(MEMORY_KEY, jsonPath="agents.entries.main.memory.search.remote.apiKey"),
-                  dict(MEMORY_KEY, jsonPath="models.providers.openrouter.apiKey", provider="openrouter"),
-                  dict(MEMORY_KEY, code="REF_UNRESOLVED"),
-                  dict(SHARED_KEY, jsonPath="profiles.openrouter:manual.token")):
+    assert "warn:" in log and "auth store" in log and "memory.search.remote.apiKey" in log, log
+    for other in (dict(MEMORY_KEY, code="REF_UNRESOLVED"), dict(SHARED_KEY, jsonPath="profiles.openrouter:manual.token")):
         log, calls = _audit(1, [other])
         assert "warn:" in log, (other, log)
 

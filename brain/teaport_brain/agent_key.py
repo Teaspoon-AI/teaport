@@ -435,13 +435,16 @@ async def _reload_secrets() -> Ran:
 # ECONNREFUSED without its debug output).
 _NO_GATEWAY = "Couldn't connect to OpenClaw"
 
-# Web search's key (install.sh openclaw_web_search, WEB_SEARCH_KEY_NAME): a copy of the
-# brain's key, beside it, that OpenClaw's Perplexity plugin reads through a file SecretRef.
+# OpenClaw's search key (install.sh SEARCH_KEY_NAME): a copy of the brain's key, beside it,
+# that both of OpenClaw's searches on it read through a file SecretRef -- web search's
+# Perplexity plugin (openclaw_web_search) and memory search's embeddings
+# (openclaw_memory_embeddings, #546). One file, one rule, one reload.
 SEARCH_KEY_NAME = "openclaw-search-key"
 # What the file holds where OpenClaw does not share the brain's key: not a key (OpenRouter,
-# the only place search sends it, refuses it), and not empty -- OpenClaw 2026.10.5 refuses
-# to start a gateway whose web search key resolves empty ("required secrets are
-# unavailable"), and to reload one.
+# the only place either search sends it, refuses it), and not empty -- OpenClaw 2026.10.5
+# refuses to start a gateway whose search key resolves empty ("required secrets are
+# unavailable"), and to reload one. Memory search fails closed on it (memory_search errors),
+# which is why the installer takes its own memory setting out where the key is not shared.
 SEARCH_KEY_OFF = "teaport-search-not-shared"
 OPENROUTER_KEY_PREFIX = "sk-or-"   # install.sh openclaw_web_search copies only such a key
 # A reload not done yet -- no gateway answered (a gateway that read its secrets before it
@@ -458,9 +461,9 @@ def search_key_path() -> str:
 
 
 def _sync_search_key(key: str | None, openrouter: bool) -> bool:
-    """Web search's key file as it should be: the brain's key where OpenClaw shares it,
+    """The search key file as it should be: the brain's key where OpenClaw shares it,
     else SEARCH_KEY_OFF, so search never spends a key the owner keeps from OpenClaw or one
-    of another service. Only a file the installer made is kept (no file: search is not
+    of another service. Only a file the installer made is kept (no file: neither search is
     teaport's). Whether it changed."""
     path = search_key_path()
     if not os.path.isfile(path):
@@ -482,7 +485,7 @@ def _sync_search_key(key: str | None, openrouter: bool) -> bool:
 
 async def follow_key(key: str | None, openrouter: bool, retry: bool = True) -> None:
     """After the brain's key changed (a save, one taken back: ai_account.follow_soon) and on
-    every Restarter pass (a changed LLM_BASE_URL, a brain start): web search's key file
+    every Restarter pass (a changed LLM_BASE_URL, a brain start): the search key file
     follows it (_sync_search_key), and when it changed, or a reload is still owed, the
     gateway reads its file SecretRefs again (`openclaw secrets reload`). The gateway reads
     them only when it starts or on this reload: the paste's models.authRefresh re-reads
@@ -518,8 +521,8 @@ async def follow_key(key: str | None, openrouter: bool, retry: bool = True) -> N
     why = ran.detail or _last_line(ran.err) or f"rc {ran.rc}"
     if not owe:
         update(search_reload=left)
-        logger.warning(f"agent key: OpenClaw's secrets were not reloaded ({why}): web search "
-                       "keeps its previous key until a reload goes through or OpenClaw "
+        logger.warning(f"agent key: OpenClaw's secrets were not reloaded ({why}): web and "
+                       "memory search keep their previous key until a reload goes through or OpenClaw "
                        "restarts (openclaw gateway restart)")
         return
     logger.info(f"agent key: OpenClaw's secrets were not reloaded ({why}): it restarts to "
@@ -789,7 +792,7 @@ class Restarter:
         way a save on the config page judges it (ai_account.search_key_target) -- under the
         save lock, so a save never meets it halfway; a save in progress follows the key
         itself. Changes nothing (no write, no reload) while the file is in step, and reads
-        nothing where web search is not teaport's (no file)."""
+        nothing where neither search is teaport's (no file)."""
         if not os.path.isfile(search_key_path()):
             return
         # An owed reload is tried again only while nothing is live, and not more often than
@@ -803,7 +806,7 @@ class Restarter:
         except Busy:
             pass
         except Exception as e:  # noqa: BLE001 -- the restarter's own work goes on
-            logger.warning(f"agent key: web search's key file could not be brought in step ({e!r})")
+            logger.warning(f"agent key: the search key file could not be brought in step ({e!r})")
 
     async def _pass(self, live, brain, state: dict) -> float:
         """One look at what is owed; how long to wait before the next. Quiet is counted
@@ -853,7 +856,7 @@ class Restarter:
         """`live()`: is a conversation live anywhere (or a call asking for the engine)?
         `listeners`: the session arbiter's, which tell it a holder changed. `brain()`: the
         brain's key and whether its endpoint is OpenRouter's (ai_account.brain_key; None:
-        no first look). `search()`: async, the key and endpoint web search's key file follows
+        no first look). `search()`: async, the key and endpoint the search key file follows
         (ai_account.search_key_target; None: not kept in step here)."""
         self._loop, self._wake = asyncio.get_running_loop(), asyncio.Event()
         wake = self._wake

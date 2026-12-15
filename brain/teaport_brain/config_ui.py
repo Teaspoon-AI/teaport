@@ -760,7 +760,7 @@ async def save_values(request: Request, body: dict, issued: bool = False) -> tup
     if "LLM_API_KEY" in superseded:
         ai_account.forget_env_copy()  # this brain reads the new file from the next session
     if saved is not None or "LLM_BASE_URL" in env_updates or "LLM_API_KEY" in superseded:
-        # brain.env as it is now, a copy of the key dropped: web search's key follows.
+        # brain.env as it is now, a copy of the key dropped: the search key file follows.
         ai_account.follow_soon()
     if superseded:
         logger.info(f"config: {STORE_FILES[store]} copy of {', '.join(superseded)} dropped — the file wins now")

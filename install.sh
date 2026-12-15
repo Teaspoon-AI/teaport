@@ -2810,18 +2810,21 @@ put_openclaw_secret() {
 
 # openclaw_token_copies — OpenClaw's own copies of openclaw.json beside it (its .bak ring of
 # five, the .pre-update, .clobbered.* and .rejected.* ones) given the references
-# openclaw.json now holds in place of a plain token: each config write keeps the one before
-# it, so after a move the plain tokens stay in the copies, which the agent can read as
-# well, until five more writes push them out. Run after the talk patch, the last write that
-# keeps one. A copy stays a working restore point: it gets the references' providers too.
-# A .last-good holding a plain token is deleted instead (see below). Prints how many
-# copies changed.
+# openclaw.json now holds in place of a plain token or key: each config write keeps the one
+# before it, so after a move the plain ones stay in the copies, which the agent can read as
+# well, until five more writes push them out. Run after the last config write that keeps
+# one: the talk patch for the tokens, memory search's for its key. A copy stays a working
+# restore point: it gets the references' providers too. Memory search's key as text, where
+# openclaw.json has no key there at all (the installer took its setting out), goes with
+# the setting of the installer's shape it is in. A .last-good holding one is deleted
+# instead (see below). Prints how many copies changed.
 openclaw_token_copies() {
   # Not as root for another user: it moved nothing, and a copy it rewrote would be root's.
   if [ "$(id -un)" != "$RUN_USER" ]; then echo 0; return 0; fi
-  python3 -I - "$1" "$GATEWAY_TOKEN_SECRET" "$TALK_TOKEN_SECRET" <<'PY'
+  python3 -I - "$1" "$GATEWAY_TOKEN_SECRET" "$TALK_TOKEN_SECRET" "$SEARCH_KEY_SECRET" <<'PY'
 import glob, json, os, re, sys
-path, gw_alias, talk_alias = sys.argv[1:4]
+path, gw_alias, talk_alias, search_alias = sys.argv[1:5]
+OR_URL = "https://openrouter.ai/api/v1"
 def get(d, *keys):
     for k in keys:
         d = d.get(k) if isinstance(d, dict) else None
@@ -2836,6 +2839,17 @@ except (OSError, ValueError):
     sys.exit(0)
 gwref = ours(get(cur, "gateway", "auth", "token"), gw_alias)
 talkref = ours(get(cur, "talk", "realtime", "providers", "teaport", "apiKey"), talk_alias)
+memkey = get(cur, "memory", "search", "remote", "apiKey")
+memref = ours(memkey, search_alias)
+memgone = memkey is None   # no key there now: one as text in a copy is a leftover
+def plain_memkey(c):
+    """A copy's memory search key as text that goes: any, where openclaw.json has the
+    reference; where it has no key, one in the installer's shape (OpenRouter's endpoint)."""
+    search = get(c, "memory", "search")
+    if not isinstance(get(search, "remote", "apiKey"), str):
+        return False
+    return bool(memref) or (memgone and search.get("provider") == "openai-compatible"
+                            and get(search, "remote", "baseUrl") == OR_URL)
 providers = get(cur, "secrets", "providers") or {}
 n = 0
 # The copies OpenClaw keeps of it, by name. Never .last-good: OpenClaw checks it against a
@@ -2863,17 +2877,27 @@ for copy in sorted(glob.glob(glob.escape(path) + ".*")):
         del prov["token"]
         prov["apiKey"] = talkref
         changed.append(talk_alias)
+    if plain_memkey(c):
+        search = c["memory"]["search"]
+        if memref:
+            search["remote"]["apiKey"] = memref
+            changed.append(search_alias)
+        else:
+            for k in ("provider", "model", "remote"):
+                search.pop(k, None)
+            changed.append(None)
     if not changed:
         continue
     for alias in changed:
-        if alias in providers:
+        if alias and alias in providers:
             c.setdefault("secrets", {}).setdefault("providers", {})[alias] = providers[alias]
     tmp = copy + ".teaport-tmp"
     with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         json.dump(c, f, indent=2)
     os.replace(tmp, copy)
     n += 1
-# .last-good with a plain token where openclaw.json now has its reference: deleted. Changed,
+# .last-good with a plain token or key where openclaw.json now has its reference (or, for
+# memory search's, none): deleted. Changed,
 # it would fail OpenClaw's recorded hash; kept, it holds the token. OpenClaw writes a fresh
 # one at the gateway's next healthy start (and healthy hot reload). One that holds the
 # references stays.
@@ -2885,7 +2909,8 @@ except (OSError, ValueError):
     c = None
 if isinstance(c, dict) and not os.path.islink(good) and (
         (gwref and isinstance(get(c, "gateway", "auth", "token"), str))
-        or (talkref and isinstance(get(c, "talk", "realtime", "providers", "teaport", "token"), str))):
+        or (talkref and isinstance(get(c, "talk", "realtime", "providers", "teaport", "token"), str))
+        or plain_memkey(c)):
     os.unlink(good)
     n += 1
 print(n)
@@ -3337,6 +3362,55 @@ write_openclaw_cli_record() {
     || warn "could not record the openclaw path in $dir: package upgrades may not refresh the docs"
 }
 
+# OpenClaw's search key: the one key file both of a host OpenClaw's searches that run on the
+# brain's OpenRouter key read through a file SecretRef (secrets.providers.<SEARCH_KEY_SECRET>,
+# the reference {source:"file", provider, id:"value"}), never the key as text in
+# openclaw.json, which the agent reads with its ordinary file tools (#538, #546): web
+# search's Perplexity key and memory search's embedding key. One rule for both, the brain's
+# for sharing its key with OpenClaw (agent_key.skipped: an OpenRouter endpoint,
+# TEAPORT_AGENT_SHARES_KEY on, an OpenRouter key): $SECRETS/openclaw-search-key holds the
+# brain's key where OpenClaw shares it, else the placeholder. The brain keeps it in step on
+# every save and at its start (agent_key.follow_key) and has the gateway read it again
+# (`openclaw secrets reload`). Never empty: OpenClaw 2026.10.5 will not start a gateway with
+# an empty one ("required secrets are unavailable"), memory search's included; a missing
+# one leaves that search without a key. Private to the gateway's user, which OpenClaw
+# requires of a key file (readSecureFile: owner, no group or other bits, no link).
+SEARCH_KEY_SECRET="teaport-search-key"
+SEARCH_KEY_NAME="openclaw-search-key"   # agent_key.SEARCH_KEY_NAME
+SEARCH_KEY_OFF="teaport-search-not-shared"   # agent_key.SEARCH_KEY_OFF
+SEARCH_KEY=""        # set by search_key_value: what the file is to hold
+SEARCH_KEY_WHY=""    # set by search_key_value: why it is not the brain's key ("" when it is)
+
+# search_key_value — SEARCH_KEY and SEARCH_KEY_WHY from the key the brain uses (brain.env's
+# LLM_API_KEY, else its key file: ai_account.current_key) and its endpoint, as the brain
+# judges them (agent_key._sync_search_key).
+search_key_value() {
+  local shares benv key why=""
+  benv="$(read_env_file "$ETC/brain.env" --lenient)"
+  shares="$(env_value "$benv" TEAPORT_AGENT_SHARES_KEY)"
+  key="$(env_value "$benv" LLM_API_KEY)"
+  [ -n "$key" ] || key="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$SECRETS/llm_key" 2>/dev/null | head -n 1 || true)"
+  # Sharing off first: with it off, a key saved later never reaches the file either.
+  if ! llm_is_openrouter "${LLM_BASE_URL:-}"; then why="the brain's AI service is not OpenRouter"
+  else
+    case "${shares,,}" in 0|false|no|n|off) why="the brain's key is not shared with OpenClaw (TEAPORT_AGENT_SHARES_KEY)" ;; esac
+    if [ -z "$why" ]; then
+      if [ -z "$key" ]; then why="there is no OpenRouter key yet"
+      elif [ "${key#sk-or-}" = "$key" ]; then why="the brain's key is not an OpenRouter key"; fi
+    fi
+  fi
+  [ -z "$why" ] || key="$SEARCH_KEY_OFF"
+  SEARCH_KEY="$key" SEARCH_KEY_WHY="$why"
+}
+
+# put_search_key — SEARCH_KEY (search_key_value) into the search key file. put_openclaw_secret's
+# answers; 2 too, with nothing written, for a run as another user (root with TEAPORT_USER),
+# whose file would be its own, which OpenClaw refuses.
+put_search_key() {
+  [ "$(id -un)" = "$RUN_USER" ] || return 2
+  put_openclaw_secret "$SECRETS/$SEARCH_KEY_NAME" "$SEARCH_KEY"
+}
+
 # Memory embeddings for a host OpenClaw: semantic memory_search (paraphrases, other languages)
 # on top of the keyword index. bge-m3 on OpenRouter: multilingual, 1024 dims, $0.01 per
 # million tokens; a box's whole memory is cents to index. Set only where the owner chose no
@@ -3344,33 +3418,40 @@ write_openclaw_cli_record() {
 # A remote embedding provider fails closed: while OpenRouter is unreachable or out of credit,
 # memory_search errors instead of falling back to keyword search. On a box whose voice and
 # agent already run on OpenRouter that is the same outage, which is why the key comes from
-# there, never from anywhere else.
+# there, never from anywhere else. The brain's key is used only where OpenClaw shares it, as
+# the search key file (search_key_value), the same file as web search's.
 MEMORY_EMBED_MODEL="${TEAPORT_MEMORY_EMBED_MODEL:-baai/bge-m3}"
 AGENT_MODEL="${TEAPORT_AGENT_MODEL:-deepseek/deepseek-v4.1-flash}"
 
-# write_memory_embed_patch OUT CURRENT PROVIDERS LLM_URL KEYFILE RECORD CONFIG — the
+# write_memory_embed_patch OUT CURRENT PROVIDERS SHARED KEYFILE RECORD CONFIG — the
 # memory.search patch, from what is there: CURRENT is OpenClaw's memory.search and PROVIDERS
-# its models.providers (`config get --json`, keys redacted; "" when unset), LLM_URL the
-# brain's endpoint, KEYFILE the brain's key, RECORD the installer's note that it wrote the
-# setting with that key (MEMORY_EMBED_RECORD: the key's sha256), CONFIG openclaw.json, for
-# the key as written there (`config get` has already put a ${VAR}'s value in its place).
-# Prints the provider id, then, when the setting carries the brain's key, that key's sha256
-# for the record. Exits
+# its models.providers (`config get --json`, keys redacted; "" when unset), SHARED 1 where
+# the search key file holds the brain's key (search_key_value), KEYFILE that file, RECORD
+# an older installer's note that it wrote the setting with the brain's key as text (the
+# key's sha256: MEMORY_EMBED_RECORD), CONFIG openclaw.json, for the key as written there
+# (`config get` has already put a ${VAR}'s value in its place). The brain's key goes in only
+# as a file reference to KEYFILE (alias SEARCH_KEY_SECRET), never as text. Prints the
+# provider id, then "key" when the patch refers to KEYFILE (written before the patch goes
+# in). Exits
 #   0  a new setting: an OpenClaw provider on openrouter.ai by its id, so OpenClaw resolves
-#      its own key (a literal, a profile); else, when the brain's endpoint is OpenRouter, an
-#      openai-compatible entry with the brain's key;
+#      its own key (a literal, a profile); else, where SHARED, an openai-compatible entry on
+#      OpenRouter with the reference;
 #   3  nothing written: no OpenRouter to use;
-#   4  nothing written: the owner's provider, or ours with the brain's key as it is. Ours is
-#      only a setting whose key, as written in openclaw.json, is the one the record says this
-#      installer put there: a ${VAR}, a SecretRef or a key of the owner's own is theirs;
-#   5  ours, with the key the brain has now (a rotated key would otherwise leave memory
-#      search failing closed for good).
-# The patch is written mode 600: it can hold a key.
+#   4  nothing written: the owner's provider. Ours is only the openai-compatible entry on
+#      OpenRouter whose key is this installer's reference, or the key as text that RECORD
+#      says an older installer wrote: a ${VAR}, another SecretRef or a key of the owner's
+#      own is theirs;
+#   5  ours, its key the reference (a key as text moved to it; the provider entry up to
+#      date): the embeddings do not change, so the index stands (OpenClaw leaves the key
+#      out of its index's provider identity);
+#   6  ours, where the brain's key is not shared: the setting taken out, so memory search
+#      is keyword-only instead of failing on the placeholder.
 write_memory_embed_patch() {
-  ( umask 077; python3 -I - "$@" "$MEMORY_EMBED_MODEL" <<'PY'
+  ( umask 077; python3 -I - "$@" "$SEARCH_KEY_SECRET" "$MEMORY_EMBED_MODEL" <<'PY'
 import hashlib, json, sys, urllib.parse
-out, current, providers, llm_url, keyfile, record, config, model = sys.argv[1:9]
+out, current, providers, shared, keyfile, record, config, alias, model = sys.argv[1:10]
 OR_URL = "https://openrouter.ai/api/v1"
+REF = {"source": "file", "provider": alias, "id": "value"}
 def openrouter(url):
     host = urllib.parse.urlsplit(url if isinstance(url, str) else "").hostname or ""
     return host == "openrouter.ai" or host.endswith(".openrouter.ai")
@@ -3380,59 +3461,57 @@ def parse(text):
     except ValueError:
         return {}
     return v if isinstance(v, dict) else {}
-def brain_key():
-    if not openrouter(llm_url):
-        return ""
-    try:
-        return open(keyfile).read().strip()
-    except OSError:
-        return ""
-def write(search):
+def write(search, ref=True):
+    patch = {"memory": {"search": search}}
+    if ref:
+        patch["secrets"] = {"providers": {alias: {"source": "file", "path": keyfile, "mode": "singleValue"}}}
     with open(out, "w") as f:
-        json.dump({"memory": {"search": search}}, f)
+        json.dump(patch, f)
 def digest(key):
     return hashlib.sha256(key.encode()).hexdigest()
 try:
     recorded = open(record).read().strip()
 except OSError:
     recorded = ""
-def written_key():
-    """memory.search.remote.apiKey as openclaw.json has it, when it is a plain string."""
+def written():
+    """memory.search.remote.apiKey as openclaw.json has it (None: not there)."""
     try:
-        cfg = json.load(open(config))
-        key = cfg["memory"]["search"]["remote"]["apiKey"]
+        return json.load(open(config))["memory"]["search"]["remote"]["apiKey"]
     except (OSError, ValueError, KeyError, TypeError):
-        return ""
-    return key if isinstance(key, str) and "${" not in key else ""
+        return None
 current, providers = parse(current), parse(providers)
+shared = shared == "1"
 if current.get("provider"):
     remote = current.get("remote") if isinstance(current.get("remote"), dict) else {}
-    written = written_key()
-    ours = (bool(recorded) and current["provider"] == "openai-compatible"
-            and remote.get("baseUrl") == OR_URL and current.get("model") == model
-            and bool(written) and digest(written) == recorded)
-    key = brain_key() if ours else ""
+    key = written()
+    ref = isinstance(key, dict) and key.get("provider") == alias
+    plain = (bool(recorded) and isinstance(key, str) and bool(key) and "${" not in key
+             and digest(key) == recorded and current.get("model") == model)
+    ours = (current["provider"] == "openai-compatible" and remote.get("baseUrl") == OR_URL
+            and (ref or plain))
     print(current["provider"])
-    if not key or digest(key) == recorded:
+    if not ours:
         sys.exit(4)
-    write({"remote": {"apiKey": key}})
-    print(digest(key))
+    if not shared:
+        write({"provider": None, "model": None, "remote": None}, ref=False)
+        sys.exit(6)
+    write({"remote": {"apiKey": REF}})
+    print("key")
     sys.exit(5)
 search = None
 for pid, p in sorted(providers.items()):
     if isinstance(p, dict) and openrouter(p.get("baseUrl")):
         search = {"provider": pid, "model": model}
         break
-key = brain_key()
-if search is None and key:
+if search is None and shared:
     search = {"provider": "openai-compatible", "model": model,
-              "remote": {"baseUrl": OR_URL, "apiKey": key}}
+              "remote": {"baseUrl": OR_URL, "apiKey": REF}}
 if search is None:
     sys.exit(3)
-write(search)
+write(search, ref="remote" in search)
 print(search["provider"])
 if "remote" in search:
-    print(digest(key))
+    print("key")
 PY
   )
 }
@@ -3441,17 +3520,19 @@ PY
 # then rebuild its index (a changed provider pauses vector search until then). Called by
 # agent_openclaw while the gateway is stopped, before its one start: OpenClaw applies a
 # memory.search change by restarting the gateway. Needs the brain's endpoint and key, so
-# phase_credentials runs before phase_agent. A setting this installer wrote with the brain's
-# key follows that key when it changes, and the new key goes through the same check. An
-# index that cannot be built takes the setting back out. Any failure is said and the install
-# goes on.
-MEMORY_EMBED_RECORD="$SECRETS/openclaw-memory-embeddings"
+# phase_credentials runs before phase_agent. A setting with the brain's key refers to the
+# search key file, which the brain keeps in step with its key: a key saved later reaches
+# memory search with no new run, and with no new index. An older install's key as text is
+# moved to the file (openclaw_token_copies takes it out of OpenClaw's copies of the file).
+# An index that cannot be built takes the setting back out. Any failure is said and the
+# install goes on.
+MEMORY_EMBED_RECORD="$SECRETS/openclaw-memory-embeddings"   # an older installer's; read once, then removed
 openclaw_memory_embeddings() {
   if [ "$DRY_RUN" = 1 ]; then
-    printf '  [dry-run] openclaw config patch: memory.search provider=<OpenRouter> model=%s (when unset; the key follows the brain'"'"'s when ours); openclaw memory index --force\n' "$MEMORY_EMBED_MODEL"
+    printf '  [dry-run] openclaw config patch: memory.search provider=<OpenRouter> model=%s (when unset), key = file %s where it is the brain'"'"'s; openclaw memory index --force\n' "$MEMORY_EMBED_MODEL" "$SECRETS/$SEARCH_KEY_NAME"
     return 0
   fi
-  local current providers patch rc=0 out pid keyhash
+  local current providers patch rc=0 out pid wants
   current="$("$OPENCLAW" config get memory.search --json 2>/dev/null || true)"
   providers="$("$OPENCLAW" config get models.providers --json 2>/dev/null || true)"
   patch="$(mktemp)"
@@ -3459,43 +3540,55 @@ openclaw_memory_embeddings() {
   # unreadable, the setting is not taken for ours.
   local config_file
   config_file="$("$OPENCLAW" config file 2>/dev/null | tail -n 1 || true)"
-  out="$(write_memory_embed_patch "$patch" "$current" "$providers" "$LLM_BASE_URL" "$SECRETS/llm_key" \
-    "$MEMORY_EMBED_RECORD" "${config_file:-$RUN_HOME/.openclaw/openclaw.json}")" || rc=$?
-  pid="$(printf '%s\n' "$out" | sed -n 1p)"; keyhash="$(printf '%s\n' "$out" | sed -n 2p)"
+  search_key_value
+  out="$(write_memory_embed_patch "$patch" "$current" "$providers" "$([ -z "$SEARCH_KEY_WHY" ] && echo 1 || echo 0)" \
+    "$SECRETS/$SEARCH_KEY_NAME" "$MEMORY_EMBED_RECORD" "${config_file:-$RUN_HOME/.openclaw/openclaw.json}")" || rc=$?
+  pid="$(printf '%s\n' "$out" | sed -n 1p)"; wants="$(printf '%s\n' "$out" | sed -n 2p)"
   case "$rc" in
-    3) log "OpenClaw memory search stays keyword-only: no OpenRouter account to embed with"
+    3) log "OpenClaw memory search stays keyword-only: no OpenRouter account to embed with${SEARCH_KEY_WHY:+ ($SEARCH_KEY_WHY)}"
        rm -f "$patch"; return 0 ;;
     4) log "OpenClaw memory search keeps its provider ($pid)"
        rm -f "$patch"; return 0 ;;
-    0|5) ;;
+    0|5|6) ;;
     *) warn "OpenClaw memory search was not given an embedding model"
        rm -f "$patch"; return 0 ;;
   esac
+  # The key file before the reference to it: a gateway with a reference to an empty file
+  # does not start.
+  if [ "$wants" = key ]; then
+    local krc=0
+    put_search_key || krc=$?
+    if [ "$krc" != 0 ]; then
+      rm -f "$patch"
+      if [ "$krc" = 2 ]; then
+        warn "OpenClaw memory search is left as it is: its key file would not be $RUN_USER's, and OpenClaw reads only the gateway user's own (run the installer as $RUN_USER)"
+      else
+        warn "could not write $SECRETS/$SEARCH_KEY_NAME: OpenClaw memory search is left as it is"
+      fi
+      return 0
+    fi
+  fi
   if ! "$OPENCLAW" config patch --file "$patch" >/dev/null; then
     warn "OpenClaw memory search was not given an embedding model"
     rm -f "$patch"; return 0
   fi
   rm -f "$patch"
-  if [ "$rc" = 5 ]; then
-    log "OpenClaw memory search: $MEMORY_EMBED_MODEL via OpenRouter, now with the brain's current key; rebuilding its index"
-  else
-    log "OpenClaw memory search embeds with $MEMORY_EMBED_MODEL via $pid; rebuilding its index"
-  fi
+  rm -f "$MEMORY_EMBED_RECORD"   # the reference now says the setting is the installer's
+  case "$rc" in
+    5) log "OpenClaw memory search: $MEMORY_EMBED_MODEL via OpenRouter, its key the file $SECRETS/$SEARCH_KEY_NAME (the brain's, kept in step)"
+       return 0 ;;
+    6) log "OpenClaw memory search stays keyword-only: $SEARCH_KEY_WHY (the installer's embedding model was taken out)"
+       return 0 ;;
+  esac
+  log "OpenClaw memory search embeds with $MEMORY_EMBED_MODEL via $pid; rebuilding its index"
   local log; log="$(mktemp)"
-  # --kill-after: a command that ignores the TERM is killed 30 s later.
+  # --kill-after: a command that ignores the TERM is killed 30 s later. With no gateway
+  # running, the CLI reads the key file itself.
   if openclaw_quiet "$log" timeout --kill-after=30 900 "$OPENCLAW" memory index --force; then
     rm -f "$log"
-    # The record that this setting, and the key in it, are the installer's (not the key).
-    if [ -n "$keyhash" ]; then
-      ( umask 077; printf '%s\n' "$keyhash" > "$MEMORY_EMBED_RECORD" ) \
-        || warn "could not write $MEMORY_EMBED_RECORD: a later change of the key will not reach memory search"
-    else
-      rm -f "$MEMORY_EMBED_RECORD"   # OpenClaw's own provider: no key of the brain's in it
-    fi
     return 0
   fi
   openclaw_said "$log"; rm -f "$log"
-  rm -f "$MEMORY_EMBED_RECORD"
   # The embedding provider fails closed: left set, a key or account that cannot embed would
   # make every memory_search fail, not fall back. So it goes again, and memory search stays
   # keyword-only until the next install finds the account working.
@@ -3512,12 +3605,10 @@ openclaw_memory_embeddings() {
 # answer with a short summary and its sources, about $0.005 a search (#533). The plugin is
 # OpenClaw's own, at the version of the OpenClaw that runs it, installed only where the
 # installer's setting is used. The provider is set only where the owner chose none, so an
-# explicit choice stays. Search spends the brain's key only where OpenClaw shares it
-# (agent_key: an OpenRouter endpoint, TEAPORT_AGENT_SHARES_KEY on), so its key is a file of
-# its own, $SECRETS/openclaw-search-key: a copy of the brain's key that the brain keeps in
-# step on every save and at its start, and gives a placeholder where sharing does not apply
-# (agent_key.follow_key), and the gateway reads when it starts or on `openclaw secrets
-# reload` (which the brain runs when it changes the file). baseUrl pins it to OpenRouter:
+# explicit choice stays. Search spends the brain's key only where OpenClaw shares it, so its
+# key is the search key file (SEARCH_KEY_NAME, above), which the gateway reads when it
+# starts or on `openclaw secrets reload` (which the brain runs when it changes the file).
+# baseUrl pins it to OpenRouter:
 # the plugin otherwise sends a key that is not an OpenRouter one to Perplexity's own API.
 # The setting is this installer's while its key is that file (the reference's provider
 # alias): a later run brings it up to date (TEAPORT_WEB_SEARCH_MODEL). Where the box
@@ -3528,15 +3619,12 @@ openclaw_memory_embeddings() {
 # "provider_error" then.
 WEB_SEARCH_PLUGIN="@openclaw/perplexity-plugin"
 WEB_SEARCH_MODEL="${TEAPORT_WEB_SEARCH_MODEL:-perplexity/sonar}"
-WEB_SEARCH_SECRET="teaport-search-key"
-WEB_SEARCH_KEY_NAME="openclaw-search-key"   # agent_key.SEARCH_KEY_NAME
-WEB_SEARCH_KEY_OFF="teaport-search-not-shared"   # agent_key.SEARCH_KEY_OFF
 WEB_SEARCH_BASE_URL="https://openrouter.ai/api/v1"
 
 # write_web_search_patch OUT KEYFILE — the patch that makes Perplexity the search provider,
 # its key a file reference to KEYFILE (the search key file), pinned to OpenRouter.
 write_web_search_patch() {
-  python3 -I - "$1" "$2" "$WEB_SEARCH_SECRET" "$WEB_SEARCH_MODEL" "$WEB_SEARCH_BASE_URL" <<'PY'
+  python3 -I - "$1" "$2" "$SEARCH_KEY_SECRET" "$WEB_SEARCH_MODEL" "$WEB_SEARCH_BASE_URL" <<'PY'
 import json, sys
 out, keyfile, alias, model, base = sys.argv[1:6]
 patch = {
@@ -3597,7 +3685,7 @@ for pid in (["perplexity"] if mine else []) + sorted(entries):
         print("theirs", pid)
         sys.exit(0)
 print("none")
-' "$WEB_SEARCH_SECRET"
+' "$SEARCH_KEY_SECRET"
 }
 
 # openclaw_web_search — where no provider is chosen, make OpenClaw's Perplexity plugin
@@ -3609,7 +3697,7 @@ print("none")
 # in the gateway's environment (BRAVE_API_KEY and the like); that one is not seen here, so
 # the switch is said.
 openclaw_web_search() {
-  local keyfile="$SECRETS/llm_key" searchkey="$SECRETS/$WEB_SEARCH_KEY_NAME"
+  local searchkey="$SECRETS/$SEARCH_KEY_NAME"
   if [ "$DRY_RUN" = 1 ]; then
     printf '  [dry-run] openclaw config patch: tools.web.search provider=perplexity model=%s on OpenRouter, key = file %s (when no provider is chosen, or the setting is ours)\n' "$WEB_SEARCH_MODEL" "$searchkey"
     printf '  [dry-run] openclaw plugins install %s@<OpenClaw version> --pin --force (then, when not there at that version)\n' "$WEB_SEARCH_PLUGIN"
@@ -3620,26 +3708,10 @@ openclaw_web_search() {
   current="$("$OPENCLAW" config get tools.web.search.provider --json 2>/dev/null)" || current=""
   current="$(printf '%s' "$current" | tr -d '[:space:]"')"
   [ "$current" != null ] || current=""
-  # The key the brain uses: brain.env's LLM_API_KEY, else its key file (ai_account.current_key).
-  # Search spends it only where OpenClaw shares it (agent_key.skipped: an OpenRouter endpoint,
-  # TEAPORT_AGENT_SHARES_KEY on) and it is an OpenRouter key; else the file holds the
-  # placeholder (agent_key.SEARCH_KEY_OFF: never empty, which OpenClaw 2026.10.5 will not
-  # start with), and the brain fills the key in when that changes (agent_key.follow_key).
-  local why="" shares benv key
-  benv="$(read_env_file "$ETC/brain.env" --lenient)"
-  shares="$(env_value "$benv" TEAPORT_AGENT_SHARES_KEY)"
-  key="$(env_value "$benv" LLM_API_KEY)"
-  [ -n "$key" ] || key="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$keyfile" 2>/dev/null | head -n 1 || true)"
-  # Sharing off first: with it off, a key saved later never reaches search either.
-  if ! llm_is_openrouter "${LLM_BASE_URL:-}"; then why="the brain's AI service is not OpenRouter"
-  else
-    case "${shares,,}" in 0|false|no|n|off) why="the brain's key is not shared with OpenClaw (TEAPORT_AGENT_SHARES_KEY)" ;; esac
-    if [ -z "$why" ]; then
-      if [ -z "$key" ]; then why="there is no OpenRouter key yet"
-      elif [ "${key#sk-or-}" = "$key" ]; then why="the brain's key is not an OpenRouter key"; fi
-    fi
-  fi
-  [ -z "$why" ] || key="$WEB_SEARCH_KEY_OFF"
+  # The key the brain uses, where OpenClaw shares it; else the placeholder, which the brain
+  # replaces with the key once that changes (search_key_value, agent_key.follow_key).
+  search_key_value
+  local why="$SEARCH_KEY_WHY"
   # A box that will not share by itself (another service, a key of one, sharing off) gets no
   # new setting: a provider set here turns OpenClaw's own detection off (a search key in the
   # gateway's environment) and fails every search. No key yet is different: one saved later
@@ -3666,10 +3738,8 @@ openclaw_web_search() {
     warn "OpenClaw web search is not set up: its key file would not be $RUN_USER's, and OpenClaw reads only the gateway user's own (run the installer as $RUN_USER)"
     return 0
   fi
-  # The search key: the brain's, in a file of its own, private to the gateway's user, which
-  # OpenClaw requires of a key file (readSecureFile: owner, no group or other bits, no link).
   local rc=0
-  put_openclaw_secret "$searchkey" "$key" || rc=$?
+  put_search_key || rc=$?
   if [ "$rc" = 2 ]; then
     warn "OpenClaw web search is not set up: its key file would not be $RUN_USER's, and OpenClaw reads only the gateway user's own (run the installer as $RUN_USER)"
     return 0
@@ -3877,13 +3947,6 @@ agent_openclaw() {
     local patch; patch="$(mktemp)"
     write_talk_patch "$patch" "$brain_ws" "$TALK_TOKEN_FIELDS"
     "$OPENCLAW" config patch --file "$patch"
-    local copies; copies="$(openclaw_token_copies "$RUN_HOME/.openclaw/openclaw.json" 2>/dev/null)" || copies=""
-    case "$copies" in
-      ""|0) ;;
-      *) log "  OpenClaw's copies of openclaw.json: $copies had a token in plain text, now its reference" ;;
-    esac
-    # And from the gateway's unit, while the gateway is stopped, before its one start.
-    openclaw_unit_token
     # phase_frontdoor puts Caddy in front of the gateway on the same host. Caddy injects
     # X-Forwarded-* headers, and the gateway refuses to treat a forwarded connection as local
     # unless the proxy is trusted — logging "Proxy headers detected from untrusted address" on
@@ -3940,6 +4003,16 @@ JSON
   add_docs_to_openclaw_wiki
   openclaw_memory_embeddings
   openclaw_web_search
+  if [ "$DRY_RUN" != 1 ]; then
+    # After the last write that keeps a token or key as text (the talk patch, memory search's).
+    local copies; copies="$(openclaw_token_copies "$RUN_HOME/.openclaw/openclaw.json" 2>/dev/null)" || copies=""
+    case "$copies" in
+      ""|0) ;;
+      *) log "  OpenClaw's copies of openclaw.json: $copies had a token or key in plain text, now its reference" ;;
+    esac
+    # And from the gateway's unit, while the gateway is stopped, before its one start.
+    openclaw_unit_token
+  fi
 
   # `openclaw gateway install` installs AND starts the unit. Calling `gateway start` after
   # it restarts the service, killing that first process mid startup-migration and orphaning
@@ -5579,11 +5652,10 @@ phase_verify() {
 
 # openclaw_secrets_audit — OpenClaw's own check that no credential it knows of is plain text
 # in its config or stores, and that every reference resolves (#544). A warning, never a
-# stop: what it finds is said with where it is, never its value. Two findings are known and
-# only said, both the brain's OpenRouter key: in OpenClaw's auth store (an api-key profile),
-# which is how OpenClaw keeps it when the brain shares it (agent_key, #281, `openclaw
-# models auth paste-api-key`), with no reference for it there; and memory search's
-# memory.search.remote.apiKey in openclaw.json (openclaw_memory_embeddings).
+# stop: what it finds is said with where it is, never its value. One finding is known and
+# only said: the brain's OpenRouter key in OpenClaw's auth store (an api-key profile), which
+# is how OpenClaw keeps it when the brain shares it (agent_key, #281, `openclaw models auth
+# paste-api-key`), with no reference for it there.
 OPENCLAW_AUDIT_SECS=120
 openclaw_secrets_audit() {
   local out rc=0 verdict
@@ -5616,14 +5688,14 @@ openclaw_secrets_audit() {
     warn "OpenClaw's secrets audit did not finish in ${OPENCLAW_AUDIT_SECS} s: run it by hand (openclaw secrets audit)"
   else
     verdict="$(python3 -I -c '
-import json, os, sys
+import json, sys
 try:
     d = json.load(open(sys.argv[1]))
     found = d["findings"]
 except (OSError, ValueError, KeyError, TypeError):
     print("unreadable")
     sys.exit(0)
-store = memory = 0
+store = 0
 for f in found if isinstance(found, list) else []:
     if not isinstance(f, dict):
         continue
@@ -5632,13 +5704,9 @@ for f in found if isinstance(found, list) else []:
     if (plain and f.get("provider") == "openrouter"
             and path.startswith("profiles.openrouter:") and path.endswith(".key")):
         store += 1
-    elif (plain and path == "memory.search.remote.apiKey"
-            and os.path.basename(str(f.get("file", ""))) == "openclaw.json"):
-        memory += 1
     else:
         print("-", f.get("code", "?"), "%s:%s" % (f.get("file", "?"), path), f.get("message", ""))
 print("store", store)
-print("memory", memory)
 ' "$out" 2>/dev/null)" || verdict="unreadable"
     local others; others="$(printf '%s\n' "$verdict" | grep '^- ' || true)"
     if [ "$verdict" = unreadable ]; then
@@ -5648,10 +5716,6 @@ print("memory", memory)
       case "$verdict" in
         *"store 0"*) ;;
         *) known=1; log "OpenClaw secrets audit: the OpenRouter key in OpenClaw's own auth store is plain text there, which the agent can read: OpenClaw keeps a key shared with it that way (TEAPORT_AGENT_SHARES_KEY)" ;;
-      esac
-      case "$verdict" in
-        *"memory 0"*) ;;
-        *) known=1; log "OpenClaw secrets audit: memory search's OpenRouter key (memory.search.remote.apiKey, the brain's key) is plain text in openclaw.json, which the agent can read" ;;
       esac
       if [ -n "$others" ]; then
         printf '%s\n' "$others" | sed -e 's/^/    /' >&2
