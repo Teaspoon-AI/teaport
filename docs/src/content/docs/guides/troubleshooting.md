@@ -878,7 +878,7 @@ can't search at the moment, not that nothing was found. It does not try again by
    log level. `http=-` means that the provider sent no status, for example when it
    is blocked or has no key.
 
-<!-- source: install.sh:3622-3698#f6418942; brain/teaport_brain/agent_key.py:223-259#3b265dc1; brain/teaport_brain/agent_key.py:292-341#2849a3b4; brain/teaport_brain/openclaw_client.py:191-195#410cd2d9 -->
+<!-- source: install.sh:3622-3698#f6418942; brain/teaport_brain/agent_key.py:224-260#3b265dc1; brain/teaport_brain/agent_key.py:293-342#2849a3b4; brain/teaport_brain/openclaw_client.py:191-195#410cd2d9 -->
 
 ## The gateway does not start: required secrets are unavailable
 

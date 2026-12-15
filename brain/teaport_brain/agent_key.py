@@ -55,6 +55,7 @@ from loguru import logger
 
 from teaport_brain import agent_backend, openclaw_client
 from teaport_brain.settings import ROWS, parse_env, secret_file, setting, state_dir, write_secret
+from teaport_brain.tasks import cancel_and_wait, wait_ended
 
 VIEW_NAME = "openclaw-openrouter-key"       # install.sh OPENROUTER_KEY_NAME
 ALIAS = "teaport-openrouter-key"            # install.sh OPENROUTER_KEY_SECRET
@@ -440,10 +441,12 @@ class Restarter:
             if not self._build.done():
                 if not live():
                     return BUILD_POLL_SECS
-                self._build.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await self._build
+                err = await cancel_and_wait(self._build)   # a cancel of this pass propagates
+            else:
+                err = await wait_ended(self._build)
             self._build = None
+            if err is not None:
+                logger.warning(f"agent key: the memory index build ended with {err!r}")
             return 0.0
         quiet = self._clock() - self._last_live
         idle = quiet >= IDLE_SECS and not live()
@@ -473,7 +476,10 @@ class Restarter:
             return 0.0
         owed = load()
         debt = owed.get("index")
-        if (isinstance(debt, dict) and idle and not owed.get("reload") and not owed.get("restart")
+        if debt is not None and not isinstance(debt, dict):
+            await asyncio.to_thread(update, index=None)   # a shape this code never wrote
+            debt = None
+        if (debt and idle and not owed.get("reload") and not owed.get("restart")
                 and self._clock() >= self._index_at and holds(*target()) == KEY and not live()):
             await self._owe_index(debt, live)
             return 0.0
@@ -501,10 +507,10 @@ class Restarter:
                     wake.clear()
         finally:
             if self._build is not None:
-                self._build.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await self._build
-                self._build = None
+                build, self._build = self._build, None
+                err = await cancel_and_wait(build)
+                if err is not None:
+                    logger.warning(f"agent key: the memory index build ended with {err!r}")
             if listeners is not None and self.poke in listeners:
                 listeners.remove(self.poke)
             self._loop = self._wake = None
@@ -528,12 +534,10 @@ def main(argv=None) -> int:
     ap.add_argument("--model", default="")
     ap.add_argument("--create", action="store_true")
     args = ap.parse_args(argv)
-    if args.cmd == "memory-setup":   # memory.search's JSON on stdin
-        text = sys.stdin.read()
-        try:
-            search = json.loads(text) if text.strip() else {}
-        except ValueError:
-            search = {}
+    if args.cmd == "memory-setup":   # `config get memory.search --json`'s output on stdin
+        # The same parser as the Restarter's (cli_json: plugin and proxy banners before the
+        # JSON are skipped). Output that holds no object is no setting at all.
+        search = openclaw_client.cli_json(sys.stdin.buffer.read())
         print(memory_setup(search, args.model, args.base_url or MEMORY_BASE_URL))
         return 0
     if args.cmd == "owe-index":

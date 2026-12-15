@@ -68,7 +68,7 @@ case "$1 $2" in
   "memory index")
     case "$(cat "$d/index" 2>/dev/null)" in
       fail) echo "Error: HTTP 402" >&2; exit 1 ;;
-      slow) sleep 30 ;;
+      slow) echo $$ > "$d/index.pid"; sleep 30 ;;
     esac; exit 0 ;;
   "gateway restart")
     [ "$(cat "$d/restart" 2>/dev/null)" = fail ] && { echo "Error: busy" >&2; exit 1; }; exit 0 ;;
@@ -273,14 +273,17 @@ def _builds(box):
     return [a for a in box.argv if a.startswith("memory index")]
 
 
-def _passes(r, n, live=lambda: False, between=None, settle=0.3):
+def _passes(r, n, live=lambda: False, between=None, settle=0.3, abetween=None):
     """`n` Restarter passes in one event loop (a build is a task of the loop that started
-    it), `between(i)` after each, the loop's own wait `settle` seconds."""
+    it), `between(i)` (or the coroutine `abetween(i)`) after each, the loop's own wait
+    `settle` seconds."""
     async def go():
         for i in range(n):
             await r._pass(live)
             if between:
                 between(i)
+            if abetween:
+                await abetween(i)
             await asyncio.sleep(settle)
         if r._build is not None and not r._build.done():   # what run()'s end does
             r._build.cancel()
@@ -395,11 +398,13 @@ def test_the_owners_own_memory_setting_gets_no_build():
         assert _builds(box) == [] and not agent_key.load().get("index"), (change, box.argv)
     # The installer asks the same function (memory-setup), so the two never differ.
     brain = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    for search, want in (({}, "none"), ({"provider": "ollama"}, "theirs ollama")):
+    for text, want in (("", "none"), ('{"provider": "ollama"}', "theirs ollama"),
+                       ('[plugins] loaded\n{\n  "provider": "ollama"\n}\n', "theirs ollama"),
+                       ('{"ok": false, "error": {"message": "Config path is valid but unset"}}', "none")):
         p = subprocess.run([sys.executable, "-m", "teaport_brain.agent_key", "memory-setup", "--model", EMBED],
-                           input=json.dumps(search), capture_output=True, text=True,
+                           input=text, capture_output=True, text=True,
                            env={"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "PYTHONPATH": brain})
-        assert p.returncode == 0 and p.stdout.strip() == want, (search, p.stdout, p.stderr)
+        assert p.returncode == 0 and p.stdout.strip() == want, (text, p.stdout, p.stderr)
 
 
 def test_a_conversation_stops_a_build_and_none_starts_during_one():
@@ -436,6 +441,95 @@ def test_a_conversation_stops_a_build_and_none_starts_during_one():
     _passes(r, 4, live=lambda: live[0],
             between=lambda i: now.__setitem__(0, now[0] + agent_key.IDLE_SECS + 1))
     assert len(_builds(box)) == 2 and not agent_key.load().get("index"), box.argv
+
+
+def _gone(pid, secs=10.0):
+    import time
+    end = time.monotonic() + secs
+    while time.monotonic() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_a_key_saved_while_a_build_runs_is_followed_and_the_build_goes_on():
+    box = Box(key=fake_key())
+    _owe()
+    _memory(box)
+    box.answer("index", "slow")
+    r, now, one = _idle_restarter()
+    new = fake_key()
+
+    async def save(i):
+        if i == 0:
+            await ai_account.save_key(new)   # the page saves; the save follows the key itself
+    _passes(r, 3, abetween=save)
+    assert _view() == new + "\n" and "secrets reload" in box.argv, box.argv
+    assert _builds(box) == ["memory index --force"], box.argv   # the one build, not restarted
+    # (the helper cancels the slow build at its end, as run()'s end does: still owed)
+    assert agent_key.load()["index"]["fails"] == 0
+
+
+def test_a_brain_stopping_during_a_build_stops_at_once_and_ends_the_cli():
+    # The Restarter's own cancellation (the brain stopping) passes through a build it
+    # cancels, and the CLI's process goes with it (the real _run_openclaw, a fake CLI that
+    # sleeps): #552 review 3, item 2.
+    box = Box(key=fake_key())
+    _owe()
+    _memory(box)
+    box.answer("index", "slow")
+    saved = (agent_key.IDLE_SECS, agent_key.POLL_SECS, agent_key.BUILD_POLL_SECS)
+    agent_key.IDLE_SECS, agent_key.POLL_SECS, agent_key.BUILD_POLL_SECS = 0.2, 0.2, 0.1
+    pidfile = os.path.join(box.dir, "index.pid")
+
+    async def go():
+        r = agent_key.Restarter()
+        r._look = False
+        task = asyncio.get_running_loop().create_task(r.run(lambda: False))
+        for _ in range(200):
+            if os.path.exists(pidfile) and os.path.getsize(pidfile):
+                break
+            await asyncio.sleep(0.05)
+        assert r._build is not None and not r._build.done(), box.argv
+        task.cancel()
+        done, _ = await asyncio.wait({task}, timeout=10)
+        assert done and task.cancelled(), "the Restarter did not stop"
+    try:
+        _run(go())
+    finally:
+        agent_key.IDLE_SECS, agent_key.POLL_SECS, agent_key.BUILD_POLL_SECS = saved
+    assert _gone(int(open(pidfile).read())), "the build's CLI kept running"
+    assert agent_key.load()["index"]["fails"] == 0   # a stop is no try
+
+
+def test_a_conversation_cancelling_a_build_through_the_real_cli_ends_its_process():
+    box = Box(key=fake_key())
+    _owe()
+    _memory(box)
+    box.answer("index", "slow")
+    pidfile = os.path.join(box.dir, "index.pid")
+    live = [False]
+    r, now, one = _idle_restarter()
+
+    async def wait_started(i):
+        for _ in range(200):
+            if os.path.exists(pidfile) and os.path.getsize(pidfile):
+                break
+            await asyncio.sleep(0.05)
+        live[0] = True
+    _passes(r, 2, live=lambda: live[0], abetween=wait_started)
+    assert r._build is None and _gone(int(open(pidfile).read())), box.argv
+
+
+def test_a_debt_of_a_shape_this_code_never_wrote_is_cleared():
+    box = Box(key=fake_key())
+    agent_key.update(index=3)
+    r, now, one = _idle_restarter()
+    _passes(r, 1)
+    assert agent_key.load().get("index") is None and _builds(box) == [], box.argv
 
 
 def test_the_restarter_follows_retries_and_restarts_only_while_idle():

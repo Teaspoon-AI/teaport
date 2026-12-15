@@ -39,7 +39,7 @@ OURS = {"provider": "openai-compatible", "model": "baai/bge-m3",
         "remote": {"baseUrl": OR_URL, "apiKey": REF}}
 
 
-def _phase(current=None, fail=(), holds="key", env_extra=None, owe_fails=False):
+def _phase(current=None, fail=(), holds="key", env_extra=None, owe_fails=False, banner=""):
     """openclaw_memory_embeddings against a stub openclaw: (rc, log, calls, patches, tmp).
     current: memory.search as `config get --json` prints it (None: unset); holds:
     OPENROUTER_KEY_HOLDS (openclaw_key_refs)."""
@@ -47,12 +47,13 @@ def _phase(current=None, fail=(), holds="key", env_extra=None, owe_fails=False):
     calls, patches = t / "calls", t / "patches"
     oc = t / "openclaw"
     fails = " ".join(f'"{f}"' for f in fail)
-    shown = json.dumps(current) if current is not None else ""
+    shown = (banner + json.dumps(current, indent=2)) if current is not None else ""
+    (t / "shown").write_text(shown)
     oc.write_text("#!/bin/bash\n"
                   f'echo "$*" >> "{calls}"\n'
                   f'[ -t 0 ] && echo "stdin is a terminal" >> "{calls}"\n'
                   f'for f in {fails}; do [ "$1 $2" = "$f" ] && {{ echo "Reason: the embeddings provider said 402" >&2; exit 1; }}; done\n'
-                  f'if [ "$*" = "config get memory.search --json" ]; then [ -n {json.dumps(shown)} ] && {{ printf %s {json.dumps(shown)}; exit 0; }}; exit 1; fi\n'
+                  f'if [ "$*" = "config get memory.search --json" ]; then [ -s "{t}/shown" ] && {{ cat "{t}/shown"; exit 0; }}; exit 1; fi\n'
                   f'if [ "$1 $2" = "config patch" ]; then cat "$4" >> "{patches}"; echo >> "{patches}"; fi\n'
                   "exit 0\n")
     oc.chmod(0o755)
@@ -105,6 +106,18 @@ def test_the_owners_setting_is_never_touched():
         rc, log, calls, patches, _ = _phase(current=cur)
         assert rc == 0 and patches == [] and "memory index --force" not in calls, (cur, calls)
         assert f"keeps its provider ({cur['provider']})" in log, log
+
+
+def test_a_banner_before_the_json_still_reads_the_owners_setting():
+    # OpenClaw's CLI can print plugin or proxy lines before its JSON: the brain's parser
+    # (cli_json) skips them, so the owner's provider is never taken for none.
+    banner = "[plugins] loaded 3 plugins\n[proxy] using http://192.0.2.1:3128\n"
+    for cur in ({"provider": "ollama", "model": "nomic-embed-text"}, {"provider": "local"}):
+        rc, log, calls, patches, _ = _phase(current=cur, banner=banner)
+        assert rc == 0 and patches == [] and f"keeps its provider ({cur['provider']})" in log, (cur, log)
+    rc, log, calls, patches, _ = _phase(current=dict(OURS, remote=dict(OURS["remote"], apiKey=SHOWN_REF)),
+                                        banner=banner)
+    assert patches == [] and "on the device key" in log, log
 
 
 def test_no_key_yet_sets_it_up_and_owes_the_index_to_the_brain():

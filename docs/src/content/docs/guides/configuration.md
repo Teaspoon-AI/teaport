@@ -310,15 +310,15 @@ When nothing is left, the device stops answering questions. It does not switch t
 
 On a device with OpenClaw beside the brain, OpenClaw also pays at OpenRouter: for its answers, for memory search, and for web search. All three use the device's key, so the device has one key and one balance. OpenClaw reads the key from its own file, `openclaw-openrouter-key`, beside the brain's key file in `~/.config/teaport`. Its configuration holds only a reference to that file, never the key. The brain writes the file: the key that the brain uses when the language model is on OpenRouter, and otherwise a placeholder that is not a key.
 
-<!-- source: brain/teaport_brain/agent_key.py:1-39#249ab857; brain/teaport_brain/agent_key.py:94-148#2e3b0620 -->
+<!-- source: brain/teaport_brain/agent_key.py:1-39#249ab857; brain/teaport_brain/agent_key.py:95-149#2e3b0620 -->
 
 When you save a key on the configuration page, on the setup page, or with `teaport key set`, the brain writes its own key file, then OpenClaw's, and then runs `openclaw secrets reload`, so OpenClaw uses the new key with no restart. If the reload fails, the brain tries again while nobody is talking. After the last try, it restarts the gateway with `openclaw gateway restart --safe`, but only after no conversation has been live for 30 seconds: not in the room, in Talk, or on a phone call. A gateway that is not running reads the file when it starts. The brain also brings the file up to date while nobody is talking, so a change of `LLM_BASE_URL` in `brain.env`, or a key written while the brain was stopped, reaches OpenClaw too.
 
-<!-- source: brain/teaport_brain/ai_account.py:607-622#7d09adc5; brain/teaport_brain/agent_key.py:223-259#3b265dc1; brain/teaport_brain/agent_key.py:346-510#7f7655e7 -->
+<!-- source: brain/teaport_brain/ai_account.py:607-622#7d09adc5; brain/teaport_brain/agent_key.py:224-260#3b265dc1; brain/teaport_brain/agent_key.py:347-516#2f55181b -->
 
 To give OpenClaw a key of its own for its answers, save it in OpenClaw, for example with `openclaw models auth paste-api-key --provider openrouter`. That replaces the reference for OpenClaw's answers only. Memory search and web search stay on the device key, because another account might not offer them. `teaport status` shows where OpenClaw stands as `OpenClaw key`.
 
-<!-- source: brain/teaport_brain/agent_key.py:292-341#2849a3b4; cli/teaport:184-208#cfcc4db2 -->
+<!-- source: brain/teaport_brain/agent_key.py:293-342#2849a3b4; cli/teaport:184-208#cfcc4db2 -->
 
 The file exists only where the installer set up OpenClaw on the same device. A gateway on another host (`gateway.mode` is `remote`) or a NemoClaw sandbox can't read the device's files, so it gets no file, and it keeps its own keys.
 
@@ -332,7 +332,7 @@ On a device with OpenClaw beside the brain, the installer sets up web search for
 
 The installer sets the provider only when you have not chosen one: OpenClaw has no search provider set, and no plugin has search settings of its own. A provider that you chose stays, and the installer does not install the plugin for it. A device installed without a key gets web search and memory search too: they work after you save a key, and the brain then builds the memory index one time, while nobody is talking. Where the brain uses another service, the installer leaves OpenClaw's search as it is. A later run of the installer keeps its own setting up to date.
 
-<!-- source: install.sh:3622-3698#f6418942; brain/teaport_brain/agent_key.py:346-510#7f7655e7 -->
+<!-- source: install.sh:3622-3698#f6418942; brain/teaport_brain/agent_key.py:347-516#2f55181b -->
 
 Your OpenRouter account must allow the Perplexity provider. When you limit the account to some providers in OpenRouter's settings, add Perplexity, or every search fails. See [teaport says it can't search the web right now](/guides/troubleshooting/#teaport-says-it-cant-search-the-web-right-now).
 
