@@ -47,7 +47,7 @@ A device with a screen shows, under the title "Setup mode", the setup network's 
 
 Say "repeat" to hear the network's name, the password, and the address read out. A device without a screen reads them out straight away. Some phones open the page on their own after they join the setup network; if yours does not, use the address.
 
-<!-- source: brain/teaport_brain/wifi_voice.py:345-393#358b6b33; brain/teaport_brain/wifi_voice.py:1093#d902fb7c; brain/teaport_brain/wifi_setup.py:947-959#5198d7ad; brain/teaport_brain/wifi_setup.py:1096-1113#29d0dfed; brain/teaport_brain/wifi_setup.py:140-142#4b966a03; brain/teaport_brain/wifi_setup.py:22-26#8149162a -->
+<!-- source: brain/teaport_brain/wifi_voice.py:345-393#ee53e5c4; brain/teaport_brain/wifi_voice.py:1093#d902fb7c; brain/teaport_brain/wifi_setup.py:947-959#5198d7ad; brain/teaport_brain/wifi_setup.py:1096-1113#29d0dfed; brain/teaport_brain/wifi_setup.py:140-142#4b966a03; brain/teaport_brain/wifi_setup.py:22-26#8149162a -->
 
 If you start setup by voice, the screen shows its words in the language that the device speaks; if you start it another way, in English. After you pick your network on the setup page, the screens that follow are in the page's language. Network names appear as they are written. This depends on fonts for other scripts on the device: a device without them shows the words in English and drops the characters outside ASCII from a network's name, for example "Cafe" for "Café". If that changes the setup network's name and a QR code is on the screen, the screen shows "(scan the code)" in place of the name.
 

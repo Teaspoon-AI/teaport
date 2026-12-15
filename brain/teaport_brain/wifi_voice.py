@@ -370,9 +370,9 @@ def instructions(status: dict, t: i18n.T, spelled: bool = False) -> str:
         if status.get("qr"):
             # The code joins by the real name, whatever the font can draw.
             return t._("Open the camera app on your phone and point it at the code on my "
-                       "screen to join my setup network. Then, in your phone's browser, go to the address "
-                       "on my screen and pick your Wi-Fi. Say repeat if you'd like me to "
-                       "read the details.")
+                       "screen to join my setup network. Then, in your phone's browser, go "
+                       "to the address on my screen and pick your Wi-Fi. Say repeat if "
+                       "you'd like me to read the details.")
         # Without a code the screen's network line is the name only where the screen
         # draws it as it is (display's rule, with what the unit asked of the avatar:
         # "unicode"); a folded one would read wrong, so it is spelled instead.

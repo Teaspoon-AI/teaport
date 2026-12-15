@@ -2075,8 +2075,8 @@ async def _pair_device(params: FunctionCallParams, pairing=None, front_end=None)
                 "minutes. Tell the user, in plain words, to open the camera app on their "
                 "phone or laptop, point it at your screen, and tap the link it finds. Even "
                 "to add the OpenClaw app, they start with the camera app, not the OpenClaw "
-                "app's own scanner, which can't read this code; the page the link opens "
-                "takes them to the app. Never read out a code or a link, and use no "
+                "app's own scanner, which can't read this code; the page that opens gives "
+                "them what to put in the app. Never read out a code or a link, and use no "
                 "technical words.")
         if front_end == "talk":
             note += (" The user is talking to you from elsewhere: say that whoever scans "

@@ -1064,8 +1064,9 @@ def test_the_voice_follows_what_the_user_does_screen_first():
     st = {"ssid": "teaport-9e35", "password": "47190352"}
     qr = wv.instructions(dict(st, screen=True, qr=True), EN)
     assert qr == ("Open the camera app on your phone and point it at the code on my screen "
-                  "to join my setup network. Then, in your phone's browser, go to the address on my screen "
-                  "and pick your Wi-Fi. Say repeat if you'd like me to read the details.")
+                  "to join my setup network. Then, in your phone's browser, go to the "
+                  "address on my screen and pick your Wi-Fi. Say repeat if you'd like me "
+                  "to read the details.")
     text = wv.instructions(dict(st, screen=True), EN)
     assert text == ("On your phone, join the Wi-Fi network shown on my screen, using the "
                     "password shown there. Then, in your phone's browser, go to the address "
