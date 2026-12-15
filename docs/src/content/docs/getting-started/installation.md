@@ -315,8 +315,9 @@ browser: open https://teaport.local/#token=a-long-token from a LAN device (accep
 <!-- source: install.sh:5698-5699#561957fe -->
 
 The installer prints the token only to a terminal. When its output goes anywhere else,
-such as a pipe, a file or the journal of a systemd service, the installer prints the path of
-the token's file instead. Put the address together as described in the following caution.
+such as a pipe, a file or the journal of a systemd service, and the gateway uses the token
+that the installer made, the installer prints the path of the token's file instead. Put the
+address together as described in the following caution.
 
 <!-- source: install.sh:5668#40982ca5 -->
 

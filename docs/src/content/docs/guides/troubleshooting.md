@@ -273,8 +273,9 @@ The dashboard shows no error.
 
 1. Use the address that the installer printed at the end of the install,
    `https://teaport.local/#token=` followed by the gateway's token. The installer
-   prints the token only to a terminal. When its output goes anywhere else, it prints
-   the path of the token's file instead.
+   prints the token only to a terminal. When its output goes anywhere else, and the
+   gateway uses the token that the installer made, it prints the path of the token's
+   file instead.
 
 2. If you lost it, put it together from the token file:
 
