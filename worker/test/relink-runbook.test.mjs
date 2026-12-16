@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import worker, { resetCache } from "../src/index.js";
 import { pubkeyBlob } from "../src/sshsig.js";
-import { MIGRATIONS, SHA, bucket, manifest } from "./fakes.mjs";
+import { MIGRATIONS, SHA, asD1, bucket, manifest } from "./fakes.mjs";
 
 const KID = "prod-online-2026-12";
 const SERIAL = "TP-20261128-0042";
@@ -45,7 +45,11 @@ if (mode === "command") {                    // the query API
   const st = d.prepare(sql);
   const select = /^\\s*SELECT/i.test(sql);
   const rows = select ? st.all().map((r) => ({ ...r })) : [];
-  const changes = select ? 0 : Number(st.run().changes);
+  // as D1's: the rows the statement and its triggers wrote (fakes.mjs, changesOf)
+  const total = () => Number(d.prepare("SELECT total_changes() AS t").get().t);
+  const before = total();
+  if (!select) st.run();
+  const changes = select ? 0 : total() - before;
   console.log(JSON.stringify([{ results: rows, success: true, meta: { changes, duration: 0.1 } }]));
 } else {                                     // the import API: a summary, no rows changed
   if (process.env.NOOP_WRITES !== "1") d.exec(readFileSync(arg, "utf8"));
@@ -87,17 +91,7 @@ ${calls.map((c) => `${c} || exit 3`).join("\n")}
 
 // A D1 for the Worker on the SQLite file the stub writes.
 function fileD1(path) {
-  const db = new DatabaseSync(path);
-  return {
-    db,
-    prepare(sql) {
-      let args = [];
-      const st = { bind(...a) { args = a; return st; },
-                   async run() { return { success: true, meta: { changes: Number(db.prepare(sql).run(...args).changes) } }; },
-                   async first() { return db.prepare(sql).get(...args) ?? null; } };
-      return st;
-    },
-  };
+  return asD1(new DatabaseSync(path));
 }
 
 beforeEach(async () => {

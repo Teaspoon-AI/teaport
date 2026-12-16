@@ -34,20 +34,27 @@ export function d1() {
   for (const f of readdirSync(MIGRATIONS).filter((n) => n.endsWith(".sql")).sort()) {
     db.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
   }
+  return asD1(db);
+}
+
+// Any node:sqlite database as a D1 binding. meta.changes counts as D1's does: every row the
+// statement wrote, its triggers' too (an applianceMove is 2: the key, and license_makers),
+// not SQLite's changes(), which leaves them out and once hid a production bug.
+export const changesOf = (db, write) => {
+  const total = () => Number(db.prepare("SELECT total_changes() AS t").get().t);
+  const before = total();
+  write();
+  return total() - before;
+};
+
+export function asD1(db) {
   return {
     db,
     prepare(sql) {
       let args = [];
       const stmt = {
         bind(...a) { args = a; return stmt; },
-        async run() {
-          // As D1's: meta.changes counts every row the statement wrote, its triggers' too
-          // (an applianceMove is 2: the key, and license_makers), not SQLite's changes().
-          const total = () => Number(db.prepare("SELECT total_changes() AS t").get().t);
-          const before = total();
-          db.prepare(sql).run(...args);
-          return { success: true, meta: { changes: total() - before } };
-        },
+        async run() { return { success: true, meta: { changes: changesOf(db, () => db.prepare(sql).run(...args)) } }; },
         async first() { return db.prepare(sql).get(...args) ?? null; },
       };
       return stmt;
