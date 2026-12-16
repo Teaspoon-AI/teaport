@@ -40,9 +40,13 @@ export function d1() {
       let args = [];
       const stmt = {
         bind(...a) { args = a; return stmt; },
-        async run() {   // as D1's: meta.changes, the rows written
-          const r = db.prepare(sql).run(...args);
-          return { success: true, meta: { changes: Number(r.changes) } };
+        async run() {
+          // As D1's: meta.changes counts every row the statement wrote, its triggers' too
+          // (an applianceMove is 2: the key, and license_makers), not SQLite's changes().
+          const total = () => Number(db.prepare("SELECT total_changes() AS t").get().t);
+          const before = total();
+          db.prepare(sql).run(...args);
+          return { success: true, meta: { changes: total() - before } };
         },
         async first() { return db.prepare(sql).get(...args) ?? null; },
       };

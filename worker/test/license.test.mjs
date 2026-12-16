@@ -924,6 +924,17 @@ test("a link with only the public values, or a wrong secret, gets 403 and writes
   await linked({ acceptance_id, ...box });   // the box itself can
 });
 
+test("the fake D1 counts a move's trigger row in meta.changes, as D1 does: a move is 2", async () => {
+  // D1's meta.changes counts the rows a statement's triggers write too (a move once read
+  // as "not moved" for it, and answered the moved key without its secret). The fake must
+  // count the same way, or the tests pass where production fails.
+  const db = d1();
+  db.db.exec("INSERT INTO maker_acceptances (id, device_id, installer, created_at, mark) VALUES ('maker-a', 'aa', 'git:0', '2026-01-01T00:00:00Z', 'm'), ('maker-b', 'aa', 'git:0', '2026-01-02T00:00:00Z', 'm')");
+  db.db.exec("INSERT INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, first_maker_id, created_at, signed_at) VALUES ('lic-1', 'appliance', 'dev', 'k', 1, 0, 'maker-a', 'maker-a', 'x', 'x')");
+  const { meta } = await db.prepare("UPDATE licenses SET maker_id = ?1 WHERE license_id = 'lic-1'").bind("maker-b").run();
+  assert.equal(meta.changes, 2, "the key and its license_makers row");
+});
+
 test("a box provisioned again gets a new link secret: the old one gets 403 after the move, the new one links", async () => {
   const [m1, m2] = await makers(3600, 60);
   const first = await issued({ maker_id: m1, device: dev(7) });
