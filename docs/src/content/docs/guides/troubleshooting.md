@@ -405,8 +405,9 @@ certificate. A browser lets you accept a warning; an application does not.
    and the end of the device's Wi-Fi address, for example
    `Teaport ab12 Local Authority`; the pairing page names it.
 4. Make a new code. Say "connect my phone" to the device, scan the code on its
-   screen, and choose **Use the OpenClaw app**; that pairs the app with no approval
-   step. Or make one on the Jetson, and scan it:
+   screen with the phone's camera app (not the OpenClaw app's scanner, which can't
+   read it), and choose **Use the OpenClaw app**; that pairs the app with no approval
+   step. Or make one on the Jetson, and scan that one in the OpenClaw app:
 
    ```bash
    openclaw qr
@@ -455,7 +456,8 @@ someone tried several wrong codes, which ends the code for safety.
 **Fix** If the dashboard or the app did not connect, trust the device's certificate
 first, as in [The phone does not pair](#the-phone-does-not-pair), steps 1 to 3 (the
 page links the certificate). Then ask the device again, for example "connect my
-phone", and scan the new code. Do not scan a photograph of an old code.
+phone", and scan the new code with the phone's camera app. Do not scan a photograph
+of an old code.
 
 If the page says that the connection could not start, the device could not make
 the dashboard link or the app's setup code. The code is over and the screen clears. Ask
@@ -858,7 +860,7 @@ can't search at the moment, not that nothing was found. It does not try again by
 - The account behind the key is out of credit.
 - The provider blocks the device's network. DuckDuckGo, which needs no key, does this on some networks.
 
-<!-- source: brain/teaport_brain/tools.py:500-509#b330f880 -->
+<!-- source: brain/teaport_brain/tools.py:501-510#b330f880 -->
 
 **Fix**
 

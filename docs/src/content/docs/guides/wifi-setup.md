@@ -41,13 +41,13 @@ If the device is already online, the phrase is ordinary speech. The agent hears 
 
 A device with a screen shows, under the title "Setup mode", the setup network's name, its password, and an address to open, with a QR code beside them when the screen can draw one. The device tells you what to do in the same order:
 
-1. Join the setup network from your phone. With a QR code on the screen, scan it with the phone's camera. Otherwise, join the network shown on the screen, named `teaport-XXXX` (`teaport` plus the last four characters of the device's Wi-Fi MAC address, for example `teaport-ab12`), and type the password shown on the screen.
+1. Join the setup network from your phone. With a QR code on the screen, open the phone's camera app and point it at the code. Otherwise, join the network shown on the screen, named `teaport-XXXX` (`teaport` plus the last four characters of the device's Wi-Fi MAC address, for example `teaport-ab12`), and type the password shown on the screen.
 2. In the phone's browser, go to the address on the screen. It is usually `http://teaport-XXXX.local`, or `http://10.42.0.1`, which always works.
 3. Pick your Wi-Fi network and type its password. On a device that ships ready to set up, also accept the engine license, as [Accept the license](#accept-the-license) describes, and choose the password for your login, as [Create your login](#create-your-login) describes. The setup network goes down and the device joins yours.
 
 Say "repeat" to hear the network's name, the password, and the address read out. A device without a screen reads them out straight away. Some phones open the page on their own after they join the setup network; if yours does not, use the address.
 
-<!-- source: brain/teaport_brain/wifi_voice.py:345-393#92babf91; brain/teaport_brain/wifi_voice.py:1093#d902fb7c; brain/teaport_brain/wifi_setup.py:947-959#5198d7ad; brain/teaport_brain/wifi_setup.py:1096-1113#29d0dfed; brain/teaport_brain/wifi_setup.py:140-142#4b966a03; brain/teaport_brain/wifi_setup.py:22-26#8149162a -->
+<!-- source: brain/teaport_brain/wifi_voice.py:345-393#ee53e5c4; brain/teaport_brain/wifi_voice.py:1093#d902fb7c; brain/teaport_brain/wifi_setup.py:947-959#5198d7ad; brain/teaport_brain/wifi_setup.py:1096-1113#29d0dfed; brain/teaport_brain/wifi_setup.py:140-142#4b966a03; brain/teaport_brain/wifi_setup.py:22-26#8149162a -->
 
 If you start setup by voice, the screen shows its words in the language that the device speaks; if you start it another way, in English. After you pick your network on the setup page, the screens that follow are in the page's language. Network names appear as they are written. This depends on fonts for other scripts on the device: a device without them shows the words in English and drops the characters outside ASCII from a network's name, for example "Cafe" for "Café". If that changes the setup network's name and a QR code is on the screen, the screen shows "(scan the code)" in place of the name.
 
