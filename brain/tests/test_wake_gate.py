@@ -460,13 +460,13 @@ async def test_a_call_that_lands_while_a_wake_session_sets_up_never_meets_its_st
         async def run(self, task):
             raise AssertionError("the pipeline ran under a live call")
 
-    saved = gs.PipelineRunner
-    gs.PipelineRunner = Runner
+    saved = gs.WorkerRunner
+    gs.WorkerRunner = Runner
     ws = WS()
     try:
         await gs.run_relay_bot(ws)
     finally:
-        gs.PipelineRunner = saved
+        gs.WorkerRunner = saved
         _fresh_arbiter()
     assert seen["hello"]["wake"] == "asleep"            # the bridge may send the room now
     assert ws.closed[-1][0] == gs.YIELD_CLOSE_CODE

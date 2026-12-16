@@ -116,7 +116,9 @@ import re
 import secrets
 import time
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import cast
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
@@ -128,11 +130,11 @@ from teaport_brain.wifi import PAGE_CSS, logo_html
 
 # Unset: no front door is known (a voice-only install, or one from before #243), and
 # pairing is not offered at all (available()).
-FRONTDOOR_HOST = (setting("TEAPORT_FRONTDOOR_HOST") or "").strip()
+FRONTDOOR_HOST: str = (setting("TEAPORT_FRONTDOOR_HOST") or "").strip()
 # "trusted": the front door serves a certificate devices already trust (#249), so the pages
 # leave out the step of trusting the box. Otherwise they name the box's own CA (#251).
 TRUSTED_CERT = setting("TEAPORT_FRONTDOOR_CERT") == "trusted"
-CA_NAME = setting("TEAPORT_FRONTDOOR_CA_NAME")
+CA_NAME: str = setting("TEAPORT_FRONTDOOR_CA_NAME")
 
 # The avatar's QR limit (display.Screen.fits_qr reads the live one; this is what every
 # avatar that draws QR codes says, and the link is sized for it up front).
@@ -319,7 +321,7 @@ class CodeBook:
 class LiveCode:
     """A current code with nothing else around it (Settings'): CodeBook's holder."""
     code: "Offer"
-    clock: object = None       # the deadline's clock (default: this module's _clock)
+    clock: Callable[[], float] | None = None  # the deadline's clock (default: this module's _clock)
     code_dead: bool = False    # used, or locked
     locked: bool = False
     wrong: int = 0
@@ -448,7 +450,8 @@ def _reconnected_app(devices: list[dict], seen: dict[str, int],
             if ("node" in (d.get("roles") or []) or d.get("clientMode") == "node")
             and d.get("lastSeenReason") in _CONNECT_REASONS
             and int(d.get("lastSeenAtMs") or 0) > seen.get(str(d["deviceId"]), 0)
-            and any(int(d.get("lastSeenAtMs") or 0) >= t.made_ms
+            and any(t.made_ms is not None
+                    and int(d.get("lastSeenAtMs") or 0) >= t.made_ms
                     and _same_address(d.get("remoteIp"), t.peer) for t in taps)]
     return max(back, key=lambda d: int(d.get("lastSeenAtMs") or 0), default=None)
 
@@ -517,7 +520,7 @@ async def _mint_setup_code() -> str:
         raise PairingUnavailable(f"openclaw CLI did not start ({e.strerror or e})") from None
     obj = openclaw_client.cli_json(out, lambda d: "setupCode" in d)
     code = obj.get("setupCode") if obj else None
-    if rc != 0 or not isinstance(code, str) or not code.strip():
+    if rc != 0 or obj is None or not isinstance(code, str) or not code.strip():
         raise PairingUnavailable(f"openclaw qr failed (rc={rc})")
     try:
         gateway = urllib.parse.urlsplit(str(obj.get("gatewayUrl") or ""))
@@ -740,7 +743,8 @@ async def wait(offer: Offer) -> Result:
         return Result(CANCELLED)
     if s.waiting:  # a second waiter only hears the end
         await s.stopped.wait()
-        return s.result
+        # stopped is set only by _end, which sets the result first.
+        return cast(Result, s.result)
     s.waiting = True
     try:
         while s.result is None:
@@ -773,7 +777,9 @@ async def wait(offer: Offer) -> Result:
                 ending = s.over() or Result(EXPIRED)
                 logger.info(f"pairing: ended {ending.outcome} ({len(s.taps)} tap(s))")
                 _end(s, ending)
-        return s.result
+        # The loop ends only once _end has set the result (the break's, or the last
+        # iteration's); the waiter's own end, just below, cannot follow it.
+        return cast(Result, s.result)
     finally:
         if s.result is None:  # the waiter itself was cancelled: nothing runs the watch
             _end(s, Result(CANCELLED))
@@ -1070,7 +1076,7 @@ async def landing(code: str, request: Request) -> Response:
     if refused is not None:
         return refused
     state, s = _find(code)
-    if state == "live":
+    if state == "live" and s is not None:
         return _choose(s.code.code)
     return _used() if state == "used" else _expired()
 
@@ -1085,7 +1091,7 @@ async def redeem(code: str, request: Request) -> Response:
         return refused
     choice = (form.get("choice") or [""])[0]
     state, s = _find(code)
-    if state != "live":
+    if state != "live" or s is None:
         return _used() if state == "used" else _expired()
     if choice not in (DASHBOARD, APP):
         return _choose(s.code.code)  # nothing chosen: nothing spent

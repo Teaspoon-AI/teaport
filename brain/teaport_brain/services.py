@@ -18,7 +18,8 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass
-from typing import Sequence
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, NotRequired, Sequence, TypedDict, cast
 
 import httpcore
 import httpx
@@ -33,7 +34,7 @@ from pipecat.frames.frames import (
     LLMTextFrame,
     SystemFrame,
 )
-from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_context import LLMContext, LLMContextMessage
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.openai.llm import OpenAILLMService
 
@@ -45,6 +46,9 @@ from teaport_brain.llm_error_speaker import ANSWERS, redact
 from teaport_brain.settings import ROWS, canonical, read_name, setting
 from teaport_brain.stt import TeaportSTTService
 from teaport_brain.tts_text import has_speech
+
+if TYPE_CHECKING:
+    from teaport_brain.speculate import Speculator
 
 TEAPORT_URL = setting("TEAPORT_URL")
 
@@ -484,8 +488,12 @@ def _as_sent(context) -> LLMContext:
     """`context` as it is now: its messages copied one level deep, so a write into one of
     them after this (a consult landing rewrites its placeholder in place, Owed._rewrite;
     every writer assigns a message's "content") is not in the copy (#15's retry)."""
-    return LLMContext([dict(m) if isinstance(m, dict) else m for m in context.get_messages()],
-                      tools=context.tools, tool_choice=context.tool_choice)
+    # The copy of a message is one -- same keys, one level deep. dict() erases the
+    # typed shape (LLMContextMessage's), so the list is cast back to the context's.
+    return LLMContext(
+        cast("list[LLMContextMessage]",
+             [dict(m) if isinstance(m, dict) else m for m in context.get_messages()]),
+        tools=context.tools, tool_choice=context.tool_choice)
 
 
 class _Completion:
@@ -526,8 +534,9 @@ class _Completion:
             if getattr(choice, "finish_reason", None):
                 self.finish = choice.finish_reason
             delta = getattr(choice, "delta", None)
-            if getattr(delta, "content", None):
-                self.raw.append(delta.content)
+            content = getattr(delta, "content", None)
+            if content:
+                self.raw.append(content)
             if getattr(delta, "tool_calls", None):
                 self.tool_call = True
 
@@ -817,7 +826,7 @@ class BoundedOpenAILLMService(OpenAILLMService):
     _callers_round = False
     # The session's voice language, for the recovery line (agent_session sets it;
     # llm_text_guard.recovery_text).
-    lang_fn = None
+    lang_fn: Callable[[], str | None] | None = None
     # The round's calls still to give a final result, and whether one of those given asks
     # the model for an answer: a round whose results all ask for none (a background
     # consult's placeholder, tools.no_inference) is answered by no request, so it is spent
@@ -1009,10 +1018,10 @@ class BoundedOpenAILLMService(OpenAILLMService):
 
     # A speculate.Speculator when TEAPORT_SPECULATIVE_REPLY is on (agent_session sets it);
     # None otherwise, and get_chat_completions is then exactly _open_stream.
-    speculator = None
+    speculator: "Speculator | None" = None
     # The session's owed records (owed.Owed; agent_session sets it): the render hook in
     # _open_stream asks it for each request's view. None: requests go as they are.
-    owed = None
+    owed: "owed_mod.Owed | None" = None
 
     async def process_frame(self, frame, direction):
         """Every request the LLM answers gets an owed.Reply: what it is for (a caller's
@@ -1039,7 +1048,9 @@ class BoundedOpenAILLMService(OpenAILLMService):
         if reply is not None and direction == FrameDirection.DOWNSTREAM:
             if isinstance(frame, LLMFullResponseStartFrame):
                 # The ledger reads it at the TTS's sighting, and settles the reply by it.
-                frame.owed_reply = reply
+                # An extra on pipecat's frame, not a declared field -- the ledger
+                # getattr()s it (transcript_ledger), as do the tests.
+                frame.owed_reply = reply  # pyright: ignore[reportAttributeAccessIssue]
             elif isinstance(frame, LLMTextFrame) and has_speech(frame.text):
                 # The TTS's own test: text it would speak. A reply of zero-width spaces
                 # (#70) is none, and its run is silent (RunSilentFrame).
@@ -1052,6 +1063,8 @@ class BoundedOpenAILLMService(OpenAILLMService):
         to be rendered -- told only now, after the view (which waits for the settles), so
         a consult landing meanwhile still finds it pending and leaves the note to it
         (Owed.tla Land)."""
+        if self.owed is None:   # every caller checked (see _open_stream / _request)
+            return
         self.owed.noted(reply, noted, context.get_messages())
         if reply is not None and reply.kind == owed_mod.COMMIT and self.owed.gate is not None:
             self.owed.gate.request_rendered()
@@ -1244,8 +1257,9 @@ class BoundedOpenAILLMService(OpenAILLMService):
     # request comes next -- the greeting asked for at the same moment joins it while it is
     # still connecting -- rather than competing with it, which is what made this unsafe
     # over HTTP/1.1. Nothing runs while a connection is open.
-    _http = None
-    _warm_task = None
+    # The session's shared httpx client (see _HTTP_CLIENTS), once create_client ran.
+    _http: httpx.AsyncClient | None = None
+    _warm_task: asyncio.Task | None = None
     _warm_closed = False
 
     def warm_connection(self):
@@ -1261,6 +1275,8 @@ class BoundedOpenAILLMService(OpenAILLMService):
         self._warm_task = self.create_task(self._warm(str(url)), "llm-warm")
 
     async def _warm(self, url: str):
+        if self._http is None:  # warm_connection checked; no client, nothing to warm
+            return
         started = time.monotonic()
         try:
             # The turn's own bound: on a shared HTTP/2 connection a shorter one would fail
@@ -1391,6 +1407,19 @@ def warm_first_use_imports() -> None:
 # avoid). Provider-specific routing rides LLM_EXTRA_BODY (see _llm_extra).
 #
 # NoModel when there is no endpoint or no key (model_missing says which).
+# make_llm's settings, as ty can see them: a dict built at runtime (values from
+# setting() and _max_tokens()) splatted into OpenAILLMService.Settings, whose
+# fields carry NotGiven sentinels ty cannot attribute a plain dict against. The
+# keys are exactly the ones make_llm builds, typed as the fields they land in
+# (pipecat.services.settings ServiceSettings/LLMSettings + the OpenAI overrides);
+# the two caps are present only when _max_tokens yields one.
+class _LLMSettings(TypedDict):
+    model: str
+    extra: dict[str, Any]
+    max_tokens: NotRequired[int]
+    max_completion_tokens: NotRequired[int]
+
+
 def make_llm():
     base_url = setting("LLM_BASE_URL")
     if not base_url:
@@ -1404,7 +1433,7 @@ def make_llm():
     # field then keeps its NOT_GIVEN default, the OpenAI SDK sentinel that drops it from
     # the request body entirely. Passing None would serialize an explicit null.
     _intercept_stdlib_logging()
-    settings = dict(model=setting("LLM_MODEL"), extra=_llm_extra())
+    settings: _LLMSettings = {"model": setting("LLM_MODEL"), "extra": _llm_extra()}
     cap = _max_tokens()
     if cap is not None:
         # BOTH fields. pipecat sends max_tokens and max_completion_tokens side by side and

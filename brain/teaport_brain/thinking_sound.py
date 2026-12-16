@@ -50,7 +50,7 @@ import math
 import random
 import wave
 from itertools import accumulate
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 import numpy as np
 from loguru import logger
@@ -299,7 +299,7 @@ class _Typist:
         of a real key are identical. Each mode is a damped phasor stepped by its pole
         (a running product), so no exp or sin is evaluated per sample."""
         k, n = len(bank.pole), bank.span
-        z = np.empty((k, n), complex)
+        z = np.empty((k, n), dtype=np.complex128)
         z[:, 0] = (bank.level * np.maximum(0.1, 1 + 0.1 * self._noise(k))
                    * np.exp(1j * (bank.phase + 0.15 * self._noise(k))))
         z[:, 1:] = bank.pole[:, None]
@@ -545,14 +545,19 @@ class ThinkingSound(FrameProcessor):
 
     async def _run(self):
         await asyncio.sleep(_GRACE_S)
-        typist = _Typist(_KEYBOARD) if _LOOP is None else None
+        # _prepare() built one bed or the other: the override's chunks (_LOOP), else
+        # the keyboard -- never neither, never both.
+        typist = _Typist(cast(_Keyboard, _KEYBOARD)) if _LOOP is None else None
         started = due = _now()
         i = 0
         while _now() - started < _TYPING_MAX_S:
             heard = self._quiet() and self._heard * _CHUNK_MS / 1000 < _MAX_S
             chunk, pressed = None, []
             if typist is None:
-                chunk = _LOOP[i % len(_LOOP)] if heard else None
+                # The override is the bed (the keyboard is only for live typing): its
+                # chunks, heard or not.
+                loop = cast(list, _LOOP)
+                chunk = loop[i % len(loop)] if heard else None
             elif heard or self._keys:
                 # A keystroke takes a few ms to render: off the event loop. (Not heard,
                 # with no face typing along, there is nothing to do.)
@@ -567,7 +572,7 @@ class ThinkingSound(FrameProcessor):
                 await self._say({"type": "keys", "anchor": "audio" if heard else "now",
                                  "keys": [[letter, round(at * 1000 / _SR)] for at, letter in pressed]},
                                 urgent=not heard)
-            if heard:
+            if heard and chunk is not None:
                 # Not a TTSAudioRawFrame: the transport plays it without calling it bot
                 # speech, so nothing waiting for the bot to finish waits on the typing.
                 await self.push_frame(OutputAudioRawFrame(chunk, _SR, 1), FrameDirection.DOWNSTREAM)

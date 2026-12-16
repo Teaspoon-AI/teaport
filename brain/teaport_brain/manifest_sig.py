@@ -210,7 +210,8 @@ def release_problem(manifest: dict, channel: str | None = None) -> str | None:
     to the manifest's own. A manifest that names no commit (the repository's placeholders)
     names no release, and nothing installs from it."""
     channel = channel or manifest.get("channel")
-    brain = manifest.get("brain") if isinstance(manifest.get("brain"), dict) else {}
+    raw_brain = manifest.get("brain")
+    brain = raw_brain if isinstance(raw_brain, dict) else {}
     tag = brain.get("tag")
     version = release_version(tag)
     if version is None:
@@ -221,7 +222,8 @@ def release_problem(manifest: dict, channel: str | None = None) -> str | None:
     if "~rc" in version and channel != "beta":
         return (f"brain.tag {tag} is a release candidate: only the beta channel names one, and the "
                 f"{channel} channel names a final brain-vX.Y.Z")
-    deb = brain.get("deb") if isinstance(brain.get("deb"), dict) else {}
+    raw_deb = brain.get("deb")
+    deb = raw_deb if isinstance(raw_deb, dict) else {}
     url = deb.get("url")
     if not isinstance(url, str) or "TODO" in url:
         return None

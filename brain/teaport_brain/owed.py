@@ -86,7 +86,7 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from teaport_brain.ai_account import says_out_of_credit
 from teaport_brain.conversation_log import quoted
 from teaport_brain.common_words import COMMON
-from teaport_brain.followup_gate import SYSTEM_NOTICE_TAG
+from teaport_brain.followup_gate import SYSTEM_NOTICE_TAG, FollowupGate
 from teaport_brain.heard_context import msg_text
 from teaport_brain.settings import setting
 from teaport_brain.transcript_ledger import _SPACELESS_SCRIPT
@@ -1006,10 +1006,11 @@ class Owed:
     book's own task."""
 
     def __init__(self, context, gate=None, *, answer_tools=frozenset(), judge=None,
-                 failure_judge=None, gist=None, decline=None, reoffer_quiet_s: float = None,
+                 failure_judge=None, gist=None, decline=None,
+                 reoffer_quiet_s: float | None = None,
                  settings: bool = False):
         self.context = context
-        self.gate = gate
+        self.gate: FollowupGate | None = gate
         # The session offers open_settings (the room, Talk): a billing failure's outcome
         # says the owner can fix it there (failure_outcome).
         self.settings = settings
@@ -1174,7 +1175,7 @@ class Owed:
         return (LLMContext(msgs, tools=tools, tool_choice=context.tool_choice),
                 tuple(r.key for r in records))
 
-    def noted(self, reply: Optional[Reply], keys, messages=()) -> None:
+    def noted(self, reply: Optional[Reply], keys, messages: list = []) -> None:
         """`reply`'s request, built from `messages`, carried the note for `keys`: it is
         evidence when it ends. Each tool result in `messages` the book has not seen is
         filed here (new_results) -- an answer tool's open for its two replies, to the
@@ -1539,12 +1540,13 @@ class Owed:
         try:
             while self._due():
                 await asyncio.sleep(_LULL_TICK_S)
-                if self.is_settled() and self.gate.quiet_for() >= self._reoffer_quiet_s:
+                if (self.is_settled() and self.gate is not None
+                        and self.gate.quiet_for() >= self._reoffer_quiet_s):
                     await self.declines_read(self.context.get_messages())
                     # Asked only from a window still quiet and settled: the read may
                     # have taken up to SETTLE_WAIT_S, and the caller may have spoken
                     # since (Owed.tla Lull is one step).
-                    if not (self.is_settled()
+                    if not (self.is_settled() and self.gate is not None
                             and self.gate.quiet_for() >= self._reoffer_quiet_s):
                         continue
                     due = self._due()
@@ -1601,6 +1603,8 @@ class Owed:
     async def _ask_gist(self, question: str, outcome: str, heard: str,
                         what: str = "gist") -> Optional[bool]:
         """One gist verdict; None on an error (never raises: it may go unawaited)."""
+        if self.gist is None:
+            return None
         started = time.monotonic()
         try:
             verdict = await self.gist(question, outcome, heard)
@@ -1792,7 +1796,7 @@ class Owed:
                             f"{', for the failure judge' if key in asks else ''}; "
                             f"heard {quoted((heard or '')[:60])})")
                 continue
-            if whole and (mine or rec.about(heard)):
+            if whole and heard and (mine or rec.about(heard)):
                 heard_all = rec.heard_with(heard)
                 rec.heard.append(heard.strip())
                 rec.told += 1
@@ -1800,7 +1804,8 @@ class Owed:
                     self._close(rec, reply, cut, heard, "the backstop: told twice")
                     continue
                 asks[key], defaults[key] = self._played(rec, reply, heard_all), (True,)
-            elif judgeable and (mine or rec.about(text)):
+            elif (judgeable and heard and text is not None and rest is not None
+                    and (mine or rec.about(text))):
                 heard_all, whole_all = rec.heard_with(heard), rec.heard_with(text)
                 rec.heard.append(heard.strip())
                 asks[key], defaults[key] = self._cut(rec, reply, heard_all, whole_all, rest), (False,)
@@ -1852,11 +1857,14 @@ class Owed:
             return
         args = (reply, ids, request, heard, text, cut, defaults, cutting)
         # A cut telling of sync answers: the cut judge on the rest, and whether it was an
-        # answer at all (_is_answer), side by side.
-        verdicts = (asyncio.gather(
-            self._judge(functools.partial(self.judge, question, heard, rest), question, heard,
-                        rest),
-            self._is_answer(question, text)) if sync else None)
+        # answer at all (_is_answer), side by side. The conjuncts beyond `sync` restate
+        # it (judgeable's heard/text and the judge), for the narrowing.
+        judge, verdicts = self.judge, None
+        if sync and judge is not None and heard and text is not None and rest is not None:
+            verdicts = asyncio.gather(
+                self._judge(functools.partial(judge, question, heard, rest), question,
+                            heard, rest),
+                self._is_answer(question, text))
         task = asyncio.get_running_loop().create_task(self._judged(args, asks, verdicts))
         self._judging[task] = args
         task.add_done_callback(lambda t: self._judging.pop(t, None))
@@ -1938,7 +1946,7 @@ class Owed:
 
     def _apply(self, reply, decisions: dict, ids, request, heard, text, cut,
                sync: Optional[bool], answered: Optional[bool] = None, *,
-               cutting=(None, None, frozenset(), None)) -> None:
+               cutting: tuple = (None, None, frozenset(), None)) -> None:
         """The verdicts on the LIVE book: a record still owed closes on its decision (a
         late verdict never closes what another reply already did, nor reopens); the sync
         answers still open are told on the cut judge's HEARD, else made the record

@@ -22,7 +22,7 @@
 # the designed escape hatch that FrameQueue.reset() preserves. Interims stay
 # interruptible on purpose.
 #
-# The second test is the one that matters: real Pipeline, real PipelineTask, real
+# The second test is the one that matters: real Pipeline, real PipelineWorker, real
 # LLMUserAggregator with the gateway's strategies, and the real TeaportSTTService
 # pushing the exact interim+final tail of the incident. It fails on the pre-fix
 # code (the final is flushed, the model is never asked) and passes with the fix.
@@ -49,8 +49,8 @@ from pipecat.frames.frames import (  # noqa: E402
     TranscriptionFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMContextAggregatorPair,
@@ -165,8 +165,8 @@ async def test_a_turn_started_from_an_interim_keeps_its_in_flight_final():
     )
     tap = ContextTap()
     pipeline = Pipeline([stt, pair.user(), tap, pair.assistant()])
-    task = PipelineTask(pipeline, observers=[])
-    runner = PipelineRunner(handle_sigint=False)
+    task = PipelineWorker(pipeline, observers=[])
+    runner = WorkerRunner(handle_sigint=False)
     running = asyncio.create_task(runner.run(task))
     await asyncio.sleep(0.7)  # StartFrame propagation; the failed engine connect settles
 

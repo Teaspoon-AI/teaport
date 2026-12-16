@@ -22,7 +22,7 @@ import os
 import time
 import urllib.request
 from contextlib import aclosing
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator, cast
 
 import numpy as np
 from loguru import logger
@@ -54,9 +54,9 @@ _SAMPLE_RATE = 24000  # the engine outputs 24 kHz
 # Engine text-in stream endpoint + per-request recv timeout. The engine synthesizes a clause
 # in ~0.2-0.5s (RTF ~0.23); 20s covers a stuck engine without hanging a reply. The stream URL
 # derives from the engine ws base (ENGINE_TTS_URL, box-configured) unless set explicitly.
-_ENGINE_WS = setting("ENGINE_TTS_URL").rsplit("/v1/", 1)[0]
-_STREAM_URL = setting("ENGINE_TTS_STREAM_URL", default=_ENGINE_WS + "/v1/audio/speech/stream")
-_STREAM_TIMEOUT = setting("TTS_REMOTE_TIMEOUT")
+_ENGINE_WS: str = setting("ENGINE_TTS_URL").rsplit("/v1/", 1)[0]
+_STREAM_URL: str = setting("ENGINE_TTS_STREAM_URL", default=_ENGINE_WS + "/v1/audio/speech/stream")
+_STREAM_TIMEOUT: float = setting("TTS_REMOTE_TIMEOUT")
 
 # The engine caps this endpoint at OMNI_MAX_SESSIONS (2) and holds a slot until it finishes
 # synthesizing — including work a barge-in abandoned, measured at ~1.5s on an Orin Nano. Two
@@ -65,8 +65,8 @@ _STREAM_TIMEOUT = setting("TTS_REMOTE_TIMEOUT")
 # >= 1: the retry count is also the ATTEMPT count, so 0 would skip the connect entirely
 # and hand the caller a None websocket (AttributeError on .send) instead of a clean failure.
 # Setting it to 0/1 is how an operator disables the retry, and both must still connect once.
-_STREAM_CONNECT_RETRIES = max(1, setting("TTS_CONNECT_RETRIES"))
-_STREAM_CONNECT_BACKOFF = setting("TTS_CONNECT_BACKOFF")
+_STREAM_CONNECT_RETRIES: int = max(1, setting("TTS_CONNECT_RETRIES"))
+_STREAM_CONNECT_BACKOFF: float = setting("TTS_CONNECT_BACKOFF")
 
 # Caption lead: the transport releases each word's caption frame at its presentation
 # timestamp (== when it SENDS that word's audio), but the client buffers and plays audio
@@ -91,7 +91,7 @@ _CAPTION_LEAD_SECS = tts_text_lead.CAPTION_LEAD_SECS
 # ~1/3 of its synthesis, but the rest of the sentence still arrives only at its end, so the
 # gap is ~2/3 of it -- and with streaming off it is all of it. 15s covers the worst
 # cap/hard_max-sized chunk at CPU RTF ~0.6 with margin.
-_STOP_FRAME_TIMEOUT_S = setting("TTS_STOP_FRAME_TIMEOUT_S")
+_STOP_FRAME_TIMEOUT_S: float = setting("TTS_STOP_FRAME_TIMEOUT_S")
 
 # Clause-chunking. The engine streams a sentence's PCM as it synthesizes it, but only for
 # the FIRST sentence of a stream session (voxtral_websocket.c omni_worker, eager-prefix
@@ -112,17 +112,17 @@ _STOP_FRAME_TIMEOUT_S = setting("TTS_STOP_FRAME_TIMEOUT_S")
 # natural ~320 ms comma pause; trimming to ~lead+trail lands it near the natural pause, and
 # the terminal pitch + register are already continuous across the seam (measured). Per-word
 # timestamps are shifted for the leading trim, so the heard-ledger stays exact.
-_FIRST_CLAUSE_MAX_CHARS = setting("TTS_FIRST_CLAUSE_CHARS")
+_FIRST_CLAUSE_MAX_CHARS: int = setting("TTS_FIRST_CLAUSE_CHARS")
 # Ramp-up chunking: each chunk may grow up to GROWTH x the previous. GROWTH must stay below
 # 1/RTF (~1.67 at the measured CPU RTF 0.6) so a chunk's synth never outruns the previous
 # chunk's playout — otherwise playback stalls at the seam even when RTF is healthy. 1.5 leaves
 # margin for light load; CAP bounds the largest chunk.
-_CLAUSE_GROWTH = setting("TTS_CLAUSE_GROWTH")
-_CLAUSE_CAP = setting("TTS_CLAUSE_CAP")
+_CLAUSE_GROWTH: float = setting("TTS_CLAUSE_GROWTH")
+_CLAUSE_CAP: int = setting("TTS_CLAUSE_CAP")
 # Last-resort word-break: any chunk longer than this (chars) is split mid-sentence so a
 # long run-on (e.g. the Tale of Two Cities opening) can't overflow the engine's ~512-token
 # utterance limit and crash the synth. Kept well under that limit with margin.
-_CLAUSE_HARD_MAX = setting("TTS_CLAUSE_HARD_MAX")
+_CLAUSE_HARD_MAX: int = setting("TTS_CLAUSE_HARD_MAX")
 # A sentence longer than this is split at its clause boundaries before synthesis
 # (see split_clauses_ramp): first audio scales with the chunk's length, so one long
 # sentence is the whole first-audio wait. Live 2026-09-04 (pre-#14 brain, which
@@ -130,9 +130,9 @@ _CLAUSE_HARD_MAX = setting("TTS_CLAUSE_HARD_MAX")
 # sentence began 4.6 s after the model finished it, a ~30 s one 6.6 s, and at a 120
 # cap a 112-char one still waited 1.7 s. Sentences up to this length keep their
 # prosody untouched. 0 disables the split.
-_SENTENCE_SOFT_MAX = setting("TTS_SENTENCE_SOFT_MAX")
-_SEAM_KEEP_LEAD = setting("TTS_SEAM_KEEP_LEAD")   # s kept before first sound
-_SEAM_KEEP_TRAIL = setting("TTS_SEAM_KEEP_TRAIL")  # s kept after last sound
+_SENTENCE_SOFT_MAX: int = setting("TTS_SENTENCE_SOFT_MAX")
+_SEAM_KEEP_LEAD: float = setting("TTS_SEAM_KEEP_LEAD")   # s kept before first sound
+_SEAM_KEEP_TRAIL: float = setting("TTS_SEAM_KEEP_TRAIL")  # s kept after last sound
 # Play each engine audio.chunk as it arrives (issue #14). Off = buffer each sentence to its
 # audio.done and play it whole, as before #14, and ask the engine to skip its eager prefix
 # (session.config "eager": false, ~10% less synthesis per clause, measured on the box; it
@@ -142,7 +142,7 @@ _SEAM_KEEP_TRAIL = setting("TTS_SEAM_KEEP_TRAIL")  # s kept after last sound
 # mid-sentence (PR #81 review; word times follow such a hole, see _note_playout, but the
 # listener still hears it). A "TTS stream underrun" line in the journal is that hole. The
 # brain cannot see the engine's backend, so the default follows the GPU appliance.
-_STREAM_AUDIO = setting("TTS_STREAM_AUDIO")
+_STREAM_AUDIO: bool = setting("TTS_STREAM_AUDIO")
 # A playout gap shorter than this is timing noise: _note_playout neither shifts word
 # times by it nor reports it.
 _PLAYOUT_GAP_MS = 20.0
@@ -164,8 +164,8 @@ _TRANSPORT_BLOCK_MS = 40
 # cancels this task) or VAD-stop resumes synthesis. The cap bounds the hold so
 # sustained non-barge speech/noise can't stall the reply; the clause-ramp's
 # synthesized lead over playout absorbs a capped hold without an audible gap.
-_USER_SPEECH_HOLD_MAX_S = setting("TTS_USER_SPEECH_HOLD_MAX_S")
-_HOLD_ON_USER_SPEECH = setting("TTS_HOLD_ON_USER_SPEECH")
+_USER_SPEECH_HOLD_MAX_S: float = setting("TTS_USER_SPEECH_HOLD_MAX_S")
+_HOLD_ON_USER_SPEECH: bool = setting("TTS_HOLD_ON_USER_SPEECH")
 
 
 def _parse_lead_s(raw: str):
@@ -214,7 +214,7 @@ _PACE_MAX_WAIT_S = 30.0
 #            estimated synth time: a reply's opening after silence, or after an
 #            underrun; not one queued behind audio still playing
 #   never    no clause
-_EAGER = setting("TTS_EAGER")
+_EAGER: str = setting("TTS_EAGER")
 
 # Starting estimates for the per-session EWMAs behind "auto" lead and "low_lead"
 # eager: speech runs ~15 chars/s, and the engine synthesizes at RTF ~0.03-0.04
@@ -265,7 +265,7 @@ class _SeamTrim:
     def started(self):
         return self._started
 
-    def feed(self, block):
+    def feed(self, block) -> np.ndarray:
         mag = np.abs(block)
         if mag.size:
             self._peak = max(self._peak, float(mag.max()))
@@ -297,7 +297,7 @@ class _SeamTrim:
         self._held, self._quiet = tail[room:], tail.shape[0]
         return out
 
-    def finish(self):
+    def finish(self) -> np.ndarray:
         held, self._held = self._held, np.zeros(0, dtype=np.float32)
         if self._started:
             return held[:0]  # trailing padding past the trail: dropped
@@ -558,7 +558,7 @@ def _missing_pacing_hooks(cls=TTSService) -> tuple[str, ...]:
     try:
         # Every abstract method stubbed (run_tts in 1.8.1): a pipecat that makes
         # another one abstract must not read as one lead cannot use.
-        stubs = dict.fromkeys(getattr(cls, "__abstractmethods__", ()))
+        stubs: dict[str, None] = dict.fromkeys(getattr(cls, "__abstractmethods__", ()))
         probe = type("_PacingProbe", (cls,), stubs)(stop_frame_timeout_s=_PROBE_TIMEOUT_S)
     except Exception as e:  # noqa: BLE001 - whatever it is, lead cannot build on it
         return (f"TTSService(stop_frame_timeout_s=...) raises {e!r}",)
@@ -657,8 +657,8 @@ class _PinnedClock:
 class EngineTTSService(TTSService):
     """Pipecat TTS service for the engine TTS (text-in) with per-word timestamps."""
 
-    def __init__(self, *, voice: str = "af_heart", language: str = None,
-                 lang_code: str = None, speed: float = 1.0, phonemes: bool = False,
+    def __init__(self, *, voice: str = "af_heart", language: str | None = None,
+                 lang_code: str | None = None, speed: float = 1.0, phonemes: bool = False,
                  **kwargs):
         _require_context_end_hook()
         _require_close_at_end_flag()
@@ -1001,7 +1001,7 @@ class EngineTTSService(TTSService):
         so callers don't reach into _espeak_lang."""
         return self._espeak_lang
 
-    def set_voice(self, voice: str) -> dict:
+    def set_voice(self, voice: str) -> dict:  # ty: ignore[incompatible-method-override] -- sync, where the base's deprecated one is async
         """Switch the speaking voice — and the language its prefix implies — mid-session.
         The engine holds every voice pack and takes the voice on each synthesize request,
         so this is pure brain-side state; the engine's G2P language follows the voice
@@ -1400,8 +1400,12 @@ class EngineTTSService(TTSService):
         import binascii
         import json
         import websockets
+        from websockets.asyncio.client import ClientConnection
         try:
-            ws = await self._connect_stream()
+            # The connect loop always returns a connection or raises
+            # (_STREAM_CONNECT_RETRIES >= 1, module head); pyright cannot tell the
+            # range is non-empty, so the implied None is cast away.
+            ws = cast(ClientConnection, await self._connect_stream())
         except (OSError, websockets.exceptions.WebSocketException) as e:
             # refused / timed out (TimeoutError is an OSError) / handshake failed
             raise _EngineError("connect failed") from e
@@ -1410,9 +1414,13 @@ class EngineTTSService(TTSService):
 
         def close_sentence():
             # What ends a sentence: its buffered audio (streaming off), then its words.
+            # The payload is tagged by [0] -- an "audio" event carries (pcm, words,
+            # phones), an "end" only (words) -- and the readers guard on that tag and
+            # arity, so the payload is Any past the tag itself.
             nonlocal pending, chunk_words, carry, heard, trailing, chunk_phones
-            events = ([("audio", np.concatenate(pending), chunk_words, chunk_phones)]
-                      if pending else [])
+            events: list[tuple[str, *tuple[Any, ...]]] = (
+                [("audio", np.concatenate(pending), chunk_words, chunk_phones)]
+                if pending else [])
             if heard:  # a sentence that produced no audio has no words to place
                 events.append(("end", trailing))
             pending, chunk_words, carry, heard, trailing = [], None, b"", False, []

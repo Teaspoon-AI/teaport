@@ -38,6 +38,7 @@
 #
 import asyncio
 import time
+from collections.abc import Awaitable, Callable, Sequence
 
 from loguru import logger
 from pipecat.frames.frames import LLMRunFrame, OutputTransportMessageUrgentFrame
@@ -83,7 +84,7 @@ class MicConversation:
         self.records: list = []
         self._ended: float | None = None
 
-    def save(self, messages: list, records: list = ()) -> None:
+    def save(self, messages: list, records: Sequence[dict] = ()) -> None:
         convo = [dict(m) for m in messages if isinstance(m, dict) and m.get("role") != "system"]
         self._messages = _cap(convo)
         self.records = [dict(r) for r in records]
@@ -123,12 +124,12 @@ class WakeGate:
         # whether one is due, and start_with_notice() says it, heard in full, then asks
         # for the greeting (AgentSession.start_with_notice). None: there is none.
         self.notice_due = None
-        self.start_with_notice = None
+        self.start_with_notice: Callable[[], Awaitable[None]] | None = None
         self._starting: set = set()  # its task, held while it runs
         # Awaited once, at the wake: a session built without OpenClaw's voice context
         # (the gateway could not answer when it opened) asks for it again
         # (build_agent_session's refresh_host). None: nothing to ask.
-        self.refresh = None
+        self.refresh: Callable[[], Awaitable[None]] | None = None
         # Keeps the mic conversation (saves it at the end, restores it at a wake): False
         # for a session with no model (#277), whose turns nobody answered.
         self.remembers = True
@@ -194,7 +195,8 @@ class WakeGate:
         await push(OutputTransportMessageUrgentFrame(message=message))
         if greet and self.greeting and self.context is not None:
             self.context.add_message({"role": "user", "content": self.greeting})
-            if run_greeting and self.notice_due is not None and self.notice_due():
+            if (run_greeting and self.notice_due is not None and self.notice_due()
+                    and self.start_with_notice is not None):
                 # A new conversation with a notice due (#280): it plays first, heard in
                 # full, then the greeting -- from a task, as the line has to pass this
                 # STT. Not when words followed the wake phrase: they are the turn, and

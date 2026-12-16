@@ -20,6 +20,7 @@ from typing import Optional
 from loguru import logger
 
 from pipecat.frames.frames import Frame, TranscriptionFrame
+from pipecat.processors.aggregators.llm_response_universal import LLMUserAggregator
 from pipecat.turns.types import ProcessFrameResult
 from pipecat.turns.user_stop.base_user_turn_stop_strategy import BaseUserTurnStopStrategy
 
@@ -91,7 +92,7 @@ class TakenTurnCloser(BaseUserTurnStopStrategy):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.aggregator = None  # the LLM user aggregator, set once it exists
+        self.aggregator: LLMUserAggregator | None = None  # set once it exists
 
     async def process_frame(self, frame: Frame) -> ProcessFrameResult:
         await super().process_frame(frame)

@@ -83,6 +83,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from typing import Any, cast
 
 ORIGIN = "https://get.teaspoon.tech"   # license_accept.ORIGIN, license_link.ORIGIN
 API = ORIGIN + "/api"                  # license_accept.API, license_link.API
@@ -224,7 +225,7 @@ def run_tool(box: Box, argv: list[str]) -> tuple[int, str, str]:
     the run user's config page writes) reaches the engine through execve's environment
     alone, never a root process's environment, and never an argv (/proc/<pid>/cmdline)."""
     env = {**TOOL_ENV, **env_file(box.engine_env)}
-    switch = {}
+    switch: dict[str, Any] = {}
     if box.root and box.run_user != "root":
         try:
             pw = pwd.getpwnam(box.run_user)
@@ -491,7 +492,8 @@ class _Locked:
                 time.sleep(0.5)
 
     def __exit__(self, *exc):
-        os.close(self.fd)
+        if self.fd is not None:
+            os.close(self.fd)
 
 
 # ------------------------------------------------------------------------- the server
@@ -536,7 +538,8 @@ def _said(answer: dict) -> dict:
     """The server's refusal, as this says it: its code, its message (printable, cut short) and
     its licensing contact (its own field, else the address its message names)."""
     code = answer.get("error") if isinstance(answer.get("error"), str) and SERVER_CODE.fullmatch(answer["error"]) else None
-    msg = answer.get("message") if isinstance(answer.get("message"), str) else ""
+    raw = answer.get("message")
+    msg = raw if isinstance(raw, str) else ""
     msg = "".join(ch for ch in msg if ch.isprintable())[:500]
     contact = answer.get("contact") if isinstance(answer.get("contact"), str) else None
     if not (contact and CONTACT.fullmatch(contact)):
@@ -613,7 +616,8 @@ def _kept_valid(held: dict, fields: dict, what: str) -> dict:
 def _write(box: Box, doc: dict, held: dict | None, held_ok: bool, ok: dict, what: str) -> dict:
     """put_license, said: `ok` when the new key went in, KEPT_VALID when the held one stayed."""
     written, fields = put_license(box, doc, held_ok)
-    return ok if written else _kept_valid(held, fields, what)
+    # written False is put_license's `v != "valid" and held_ok`: held_ok, so held is a key.
+    return ok if written else _kept_valid(cast(dict, held), fields, what)
 
 
 def _fetch(box: Box) -> dict:

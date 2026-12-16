@@ -59,8 +59,8 @@ from pipecat.frames.frames import (  # noqa: E402
     OutputAudioRawFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMContextAggregatorPair,
@@ -98,7 +98,7 @@ class DeviceOutput(BaseOutputTransport):
 
 
 class Rig:
-    """LLM -> output transport -> assistant aggregator, in a running PipelineTask.
+    """LLM -> output transport -> assistant aggregator, in a running PipelineWorker.
 
     fixed: the aggregator wired as agent_session wires it (drop_overtaken_tool_calls).
     report: when the tool reports its result -- None: never (it is still running when
@@ -134,7 +134,7 @@ class Rig:
                     self.seen.append(t.__name__)
                     ev.set()
         self.assistant.process_frame = recording
-        self.task = PipelineTask(Pipeline([self.llm, self.out, self.assistant]),
+        self.task = PipelineWorker(Pipeline([self.llm, self.out, self.assistant]),
                                  cancel_on_idle_timeout=False)
 
     async def _lookup(self, params):
@@ -151,7 +151,7 @@ class Rig:
         await asyncio.Event().wait()
 
     async def __aenter__(self):
-        self._run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(self.task))
+        self._run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(self.task))
         await self.wait(self.out.ready)
         return self
 

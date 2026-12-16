@@ -57,21 +57,26 @@
 #
 import asyncio
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
 from teaport_brain import session_arbiter as arb
+from teaport_brain.followup_gate import Delivery
 from teaport_brain.settings import setting
-from teaport_brain.transcript_ledger import _unheard
+from teaport_brain.transcript_ledger import TranscriptLedger, _unheard
+
+if TYPE_CHECKING:
+    from teaport_brain.agent_session import AgentSession
 
 # How long the user has to answer, from the start of the question (the phone rang then).
-PROMPT_SECS = setting("TEAPORT_CALL_PROMPT_SECS")
+PROMPT_SECS: float = setting("TEAPORT_CALL_PROMPT_SECS")
 # However long the question took to say, the answer time ends no sooner than this after
 # it (or PROMPT_SECS, when that is shorter): time to start answering, which the grace
 # below then lets finish.
 ANSWER_MIN_SECS = 3.0
 # What happens when nobody answers: "take" (pick up) or "ring" (let it ring).
-PROMPT_DEFAULT = setting("TEAPORT_CALL_PROMPT_DEFAULT")
+PROMPT_DEFAULT: str = setting("TEAPORT_CALL_PROMPT_DEFAULT")
 # A turn in flight at the deadline gets this much longer to become the answer.
 ANSWER_GRACE_SECS = 5.0
 # How long the question itself may take to be said before it counts as said anyway (the
@@ -144,10 +149,10 @@ class _Asked:
     (no re-ask after it), and whether its wait is over (_say returned)."""
     line: str
     ask: str
-    ledger: object
+    ledger: TranscriptLedger | None
     mark: int
     last: bool = False
-    delivery: object = None
+    delivery: Delivery | None = None
     over: bool = False
 
 
@@ -157,7 +162,8 @@ class CallPrompt:
     build_agent_session; only a session whose model has answer_phone_call has one."""
 
     def __init__(self):
-        self.session = None
+        # Bound by build_agent_session (agent_session) before any use below.
+        self.session: AgentSession
         self._pending: asyncio.Future | None = None
         # What became of the last question, for an answer that comes after it closed.
         self._last: str | None = None

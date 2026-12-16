@@ -79,6 +79,7 @@ from pipecat.frames.frames import (
     TTSStoppedFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection
+from pipecat.transports.base_output import BaseOutputTransport
 
 from teaport_brain.barge_pause import PAUSE_GUARD_S, PlayoutPauseFrame
 from teaport_brain.tts_text import CAPTION_LEAD_SECS
@@ -208,7 +209,7 @@ class VoiceClock:
                 pass
 
 
-class PausablePlayout:
+class PausablePlayout(BaseOutputTransport):
     """Playout pause for a BaseOutputTransport with a real-time send clock. Mix in ahead
     of the transport class; see the module header for the contract."""
 
@@ -276,18 +277,19 @@ class PausablePlayout:
 
     async def _announce_pause(self, *, lag: float, tail: float, paused: bool = True,
                               upstream: bool = True):
-        fields = dict(paused=paused, lag_secs=lag, tail_secs=tail)
         if upstream:
-            await self.broadcast_frame(PlayoutPauseFrame, **fields)
+            await self.broadcast_frame(PlayoutPauseFrame, paused=paused,
+                                       lag_secs=lag, tail_secs=tail)
         else:
-            await self.push_frame(PlayoutPauseFrame(**fields))
+            await self.push_frame(PlayoutPauseFrame(paused=paused, lag_secs=lag,
+                                                    tail_secs=tail))
 
     @staticmethod
     def write_deadline() -> float:
         """The deadline one write's waits on pauses share (_wait_if_paused)."""
         return time.monotonic() + _PAUSE_GUARD_S
 
-    async def _wait_if_paused(self, deadline: float = None) -> bool:
+    async def _wait_if_paused(self, deadline: float | None = None) -> bool:
         """Hold a write while playout is paused, until `deadline` (time.monotonic(); the
         write's own, from write_deadline(): one bound for all its waits, under
         MediaSender's). True: write on. False: an interruption dropped the pause under
@@ -338,7 +340,7 @@ class PausablePlayout:
             return self._unplayed_s + self._pause_lag
         return self._unplayed_s + max(0.0, self._heard_until - time.monotonic())
 
-    def _wrote(self, secs: float, frame: Frame = None):
+    def _wrote(self, secs: float, frame: Frame | None = None):
         """`secs` of the bot's audio went to the listener just now, out of `frame`.
         All of it plays on (a pause's lag); only a reply's counts against what is left
         of the reply (_track_tail)."""
@@ -375,7 +377,8 @@ class PausablePlayout:
             # The reply's synthesis completed while playout is paused: its tail is known
             # only now. Say the pause again, with it, so the start strategy can tell when
             # the reply would have ended without the pause (barge_pause.py).
-            await self._announce_pause(lag=0.0, tail=self.playout_tail_secs())
+            tail = self.playout_tail_secs()
+            await self._announce_pause(lag=0.0, tail=-1.0 if tail is None else tail)
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
             # The barge-in cancelled the reply (MediaSender has dropped its queued audio):

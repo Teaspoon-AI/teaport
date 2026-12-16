@@ -66,8 +66,8 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMContextAggregatorPair,
@@ -790,8 +790,8 @@ async def test_over_a_real_pipeline_the_verdict_reaches_the_stt_and_commits():
     )
     pipeline = Pipeline([stt, TurnTimer({}), UserTranscriptEmitter(), pair.user(),
                          pair.assistant()])
-    task = PipelineTask(pipeline, observers=[])
-    runner = PipelineRunner(handle_sigint=False)
+    task = PipelineWorker(pipeline, observers=[])
+    runner = WorkerRunner(handle_sigint=False)
     running = asyncio.create_task(runner.run(task))
     await asyncio.sleep(0.7)  # StartFrame propagation; the refused engine connect settles
     stt._websocket = WireRecorder()

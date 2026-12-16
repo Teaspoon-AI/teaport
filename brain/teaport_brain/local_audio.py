@@ -123,6 +123,7 @@ import time
 import urllib.parse
 import urllib.request
 from collections import deque
+from typing import cast
 
 import numpy as np
 import soxr
@@ -146,10 +147,11 @@ CHUNK_BYTES = CHUNK_FRAMES * DEVICE_CHANNELS * 2
 # is still buffered, and so still audible, after a barge-in "clear".
 LEAD_SECS = 0.12
 
-DEVICE = setting("LOCAL_AUDIO_DEVICE")
-CAPTURE_CHANNEL = setting("LOCAL_AUDIO_CAPTURE_CHANNEL")
-GATEWAY_TOKEN = setting("GATEWAY_TOKEN")
-URL = setting("LOCAL_AUDIO_URL", default=f"ws://127.0.0.1:{setting('BRAIN_PORT')}/talk")
+DEVICE = cast(str, setting("LOCAL_AUDIO_DEVICE"))  # a string row
+CAPTURE_CHANNEL = cast(int, setting("LOCAL_AUDIO_CAPTURE_CHANNEL"))  # an int row
+GATEWAY_TOKEN = cast(str, setting("GATEWAY_TOKEN"))  # a secret row (text)
+URL = cast(str, setting("LOCAL_AUDIO_URL",
+                         default=f"ws://127.0.0.1:{setting('BRAIN_PORT')}/talk"))
 # A card that will not open, or a first dial the brain refuses, is retried this long
 # after, doubling per consecutive failure up to the max; a good session resets it.
 RETRY_SECS = 3.0
@@ -168,23 +170,23 @@ CAPTURE_START_SECS = 5.0
 # A voice in the room, between sessions: chunks louder than WAKE_DB (dBFS RMS on the
 # capture channel) for WAKE_SECS out of the last WAKE_WINDOW_SECS. The room measured
 # ~-50 dBFS (rms 90-100) idle; speech at a few metres is well above -40.
-WAKE_DB = setting("LOCAL_AUDIO_WAKE_DB")
+WAKE_DB = cast(float, setting("LOCAL_AUDIO_WAKE_DB"))  # a float row
 WAKE_SECS = 0.26
 WAKE_WINDOW_SECS = 0.4
 # Mic audio kept while waiting, sent first on the connection the voice opens.
 PREROLL_SECS = 1.0
 # Wake words: a comma-separated list of phrases, any language ("hey teaport, tea port").
 # Any value at all means wake mode; the brain matches them (wake_words.py).
-WAKE_WORDS = setting("LOCAL_AUDIO_WAKE_WORDS", default="")
+WAKE_WORDS = cast(str, setting("LOCAL_AUDIO_WAKE_WORDS", default=""))  # a string row
 # Awake, the session ends once nobody (user or bot) has spoken for KEEPALIVE_SECS. There
 # is no cap on a conversation that goes on: one that slept five minutes after its wake
 # word cut the user off mid-chat (2026-10-11). A TV the bot keeps answering is sent to
 # sleep by saying so (end_conversation).
-KEEPALIVE_SECS = setting("LOCAL_AUDIO_KEEPALIVE_SECS")
+KEEPALIVE_SECS = cast(float, setting("LOCAL_AUDIO_KEEPALIVE_SECS"))  # a float row
 KEEPALIVE_POLL_SECS = 0.25
 # A wake this soon after the last mic conversation ended continues it (the brain keeps
 # its messages) and is not greeted; later, a new conversation and a greeting.
-CONVERSATION_SECS = setting("LOCAL_AUDIO_CONVERSATION_SECS")
+CONVERSATION_SECS = cast(float, setting("LOCAL_AUDIO_CONVERSATION_SECS"))  # a float row
 # A wake session that ends this soon after it opened (the brain refused it, or went
 # away) is retried after a backoff, not at once.
 SHORT_SESSION_SECS = 5.0
@@ -193,7 +195,7 @@ SHORT_SESSION_SECS = 5.0
 HELLO_SECS = 15.0
 # Taken by another Talk client: no voice wake until the brain has had no live /talk
 # session for this long (Backoff), asked every BACKOFF_POLL_SECS. 0 or less: no back-off.
-BACKOFF_SECS = setting("LOCAL_AUDIO_BACKOFF_SECS")
+BACKOFF_SECS = cast(float, setting("LOCAL_AUDIO_BACKOFF_SECS"))  # a float row
 BACKOFF_POLL_SECS = 5.0
 # At process start a Talk session may still be our own previous process's (a crash, a
 # unit restart): the brain lets it go within a second of its socket closing (the kernel
@@ -234,7 +236,7 @@ STALL_GRACE_SECS = 3.0
 # Lines of aplay/arecord stderr kept for the error message when one of them dies.
 STDERR_TAIL_LINES = 20
 # The avatar's socket; its path lives in display.py (the screens use it too).
-FACE_SOCK = setting("LOCAL_AUDIO_FACE_SOCK", default=display.SOCK)
+FACE_SOCK = cast(str, setting("LOCAL_AUDIO_FACE_SOCK", default=display.SOCK))
 # Assistant finals that are not speech, told apart from reply text only by these
 # prefixes: TEAPORT_ENDPOINT_DEBUG's timing chips (endpoint_debug.py) and the tool-call
 # bubbles (tools._wrap). Kept here rather than imported: importing either pulls Pipecat
@@ -280,7 +282,7 @@ VOICED_TAIL_SECS = 0.6
 FACE_STALE_SECS = 12.0
 # Send each mouth level this much before its audio is heard, to cover the avatar's own
 # delay (a 30 fps frame plus the I2C write of the panel).
-FACE_ADVANCE_SECS = setting("LOCAL_AUDIO_FACE_ADVANCE_MS") / 1000
+FACE_ADVANCE_SECS = cast(int, setting("LOCAL_AUDIO_FACE_ADVANCE_MS")) / 1000
 # Each key press goes to the avatar this long before its click is heard ("in_ms" says
 # exactly when): the finger lifts for two 30 fps frames and strikes on the click's.
 KEY_LEAD_SECS = 0.1
@@ -290,7 +292,7 @@ TYPING_RESEND_SECS = 4.0
 TYPING_TTL_SECS = 10
 # Who types ("hands" or "claws"), with each {"typing": true}, to an avatar that lists it
 # among its "typists" (a keyboard already up keeps its own until the next one comes in).
-FACE_TYPIST = setting("LOCAL_AUDIO_FACE_TYPIST")
+FACE_TYPIST = cast(str, setting("LOCAL_AUDIO_FACE_TYPIST"))  # an enum row
 # How often the avatar's features file is re-read for what it takes (FaceTap.takes:
 # phonemes, moods, typing, typists).
 FEATURES_RECHECK_SECS = 5.0
@@ -390,7 +392,7 @@ class FaceTap:
         self._matching = None
         self._cut = None         # the utterance a barge-in cut off
         self._paused_speaking = False  # speaking when a barge-in pause stopped the voice
-        self._mood_now = None    # [mood, utterance, last sent] of the reply being heard
+        self._mood_now: list | None = None    # [mood, utterance, last sent] of the reply being heard
         self._drawn_at = {}      # feature -> when the avatar's features were last read for it
         self._drawn = {}         # feature -> whether it said it takes it
         self._active_t = clock()
@@ -621,7 +623,7 @@ class FaceTap:
         """{"typing": true}: a span starts (with first_key_ms) or goes on (a re-send, without),
         for another ttl, typed by our typist where the avatar has it."""
         self._typing_t = self._clock()
-        ev = {"typing": True}
+        ev: dict[str, str | int | bool] = {"typing": True}
         if isinstance(first_key_ms, (int, float)) and math.isfinite(first_key_ms):
             ev["first_key_ms"] = max(0, round(first_key_ms))
         ev["ttl"] = TYPING_TTL_SECS
@@ -1312,7 +1314,9 @@ class Card:
             raise CardError(f"cannot run {argv[0]}: {e}") from None
         self._procs.append(p)
         tail: deque[str] = deque(maxlen=STDERR_TAIL_LINES)
-        self._tails[p.pid] = (asyncio.create_task(self._drain(p.stderr, tail)), tail)
+        # spawned with stderr=PIPE (above): the tail reads it
+        self._tails[p.pid] = (asyncio.create_task(
+            self._drain(cast(asyncio.StreamReader, p.stderr), tail)), tail)
         return p
 
     @staticmethod
@@ -1350,7 +1354,9 @@ class Card:
 
     def _check(self) -> None:
         if self.failed.done():
-            raise self.failed.exception()
+            e = self.failed.exception()
+            if e is not None:  # failed() set it (see failed); the checker needs it said
+                raise e
 
     # -- lifecycle
     async def open(self) -> None:
@@ -1363,7 +1369,9 @@ class Card:
             "aplay", *self.FMT, "-D", self.device,
             f"--period-time={period_us}", f"--buffer-time={buffer_us}",
             stdin=asyncio.subprocess.PIPE)
-        self.play = Playback(self._aplay.stdin.write, gain=lambda: self.volume.gain)
+        # aplay runs with stdin=PIPE (the kw above); its writer is the playback's feed
+        self.play = Playback(cast(asyncio.StreamWriter, self._aplay.stdin).write,
+                             gain=lambda: self.volume.gain)
         self._run(self._watch(self._aplay, "playback"))
         self._moved_at = None  # when the card's hw_ptr last moved (_feed), None: no status
         self._run(self._feed())
@@ -1387,7 +1395,9 @@ class Card:
             arecord = await self._start_proc(
                 "arecord", *self.FMT, "-D", self.device, stdout=asyncio.subprocess.PIPE)
             try:
-                first = await asyncio.wait_for(arecord.stdout.read(1), CAPTURE_START_SECS)
+                first = await asyncio.wait_for(
+                    cast(asyncio.StreamReader, arecord.stdout).read(1),
+                    CAPTURE_START_SECS)
             except asyncio.TimeoutError:
                 first = b""
             if first:
@@ -1405,7 +1415,8 @@ class Card:
         for t in self._tasks:
             t.cancel()
         if self._aplay is not None:
-            self._aplay.stdin.close()
+            # stdin=PIPE, open() above
+            cast(asyncio.StreamWriter, self._aplay.stdin).close()
         for p in self._procs:
             if p.returncode is None:
                 try:
@@ -1438,7 +1449,9 @@ class Card:
     def _queued_frames(self) -> int:
         """Device frames written to aplay's stdin that aplay has not read yet: the pipe's
         content (FIONREAD) and what the transport still buffers."""
-        transport = self._aplay.stdin.transport
+        # The feeder calls this only while the card is open; aplay's stdin is its PIPE.
+        transport = cast(asyncio.StreamWriter,
+                         cast(asyncio.subprocess.Process, self._aplay).stdin).transport
         queued = transport.get_write_buffer_size()
         pipe = transport.get_extra_info("pipe")
         try:
@@ -1456,20 +1469,21 @@ class Card:
         underrun meanwhile, and aplay recovers as soon as the feed writes again."""
         tick = STALL_SECS / 4
         last = time.monotonic()
+        play = cast("Playback", self.play)  # the watchdog is open()'s; the card is open
         while True:
             await asyncio.sleep(tick)
             now = time.monotonic()
             if now - last >= STALL_SECS / 2:
                 if self._moved_at is not None:
                     self._moved_at = now
-                self.play.wrote_at = max(self.play.wrote_at, now)
+                play.wrote_at = max(play.wrote_at, now)
             last = now
-            stalled = playback_stalled(now, opened, self._moved_at, self.play.wrote_at)
+            stalled = playback_stalled(now, opened, self._moved_at, play.wrote_at)
             if stalled:
                 raise CardError(f"playback stalled: {stalled}")
 
     async def _feed(self) -> None:
-        play, face = self.play, self.face
+        play, face = cast("Playback", self.play), self.face  # open()'s; the card is open
         quiet_since, next_status, logged = None, 0.0, False
         opened = time.monotonic()
         hw_ptr = None   # the last hw_ptr a RUNNING status showed (the watchdog's)
@@ -1477,7 +1491,8 @@ class Card:
             now = time.monotonic()
             if self._pcm_dir and now >= next_status:
                 next_status = now + STATUS_EVERY_SECS
-                status = read_pcm_status(self._pcm_dir, self._aplay.pid)
+                status = read_pcm_status(
+                    self._pcm_dir, cast(asyncio.subprocess.Process, self._aplay).pid)
                 if status and status["state"] == "RUNNING" and status["hw_ptr"] != hw_ptr:
                     hw_ptr, self._moved_at = status["hw_ptr"], now
                 played = (played_frames(status, play.written, self._queued_frames())
@@ -1492,7 +1507,8 @@ class Card:
                     logged = True
             play.pump()
             try:
-                await self._aplay.stdin.drain()
+                await cast(asyncio.StreamWriter,
+                           cast(asyncio.subprocess.Process, self._aplay).stdin).drain()
             except ConnectionError:
                 await asyncio.sleep(1)  # aplay is gone; _watch says why
                 raise CardError("playback pipe closed") from None
@@ -1520,7 +1536,8 @@ class Card:
         logger.info("capture running")
         while True:
             try:
-                buf += await arecord.stdout.readexactly(CHUNK_BYTES - len(buf))
+                buf += await cast(asyncio.StreamReader, arecord.stdout).readexactly(
+                    CHUNK_BYTES - len(buf))
             except asyncio.IncompleteReadError:
                 raise CardError(f"capture stopped: {await self._stderr_of(arecord)}") from None
             mono = capture_channel(buf, CAPTURE_CHANNEL)
@@ -1538,7 +1555,8 @@ class Card:
                 continue
             if relay:
                 self.preroll.append(relay)
-            if not self.play.echo_free(time.monotonic()):
+            # the capture is open()'s; the card is open
+            if not cast("Playback", self.play).echo_free(time.monotonic()):
                 self.gate.reset()
             elif self.gate.feed(level_db(mono)):
                 self.voice.set()
@@ -1956,7 +1974,7 @@ async def run_session(card: Card, preroll: bool, wake: bool = False,
     or "stt:<reason>" (its STT could not connect)."""
     import websockets
 
-    face, play = card.face, card.play
+    face, play = card.face, cast("Playback", card.play)  # the card is open (Card.open)
     try:
         ws = await websockets.connect(_url(awake=wake and awake), max_size=None, open_timeout=10)
     except Exception as e:  # noqa: BLE001 — refused, timed out, 403: all "not reachable"
@@ -1986,7 +2004,7 @@ async def run_session(card: Card, preroll: bool, wake: bool = False,
         for chunk in early:
             await ws.send(chunk)
         while True:
-            await ws.send(await card.sink.get())
+            await ws.send(await cast("asyncio.Queue", card.sink).get())
 
     async def receive():
         nonlocal alive
@@ -2122,8 +2140,13 @@ async def run_session(card: Card, preroll: bool, wake: bool = False,
             for t in done:
                 e = None if t.cancelled() else t.exception()
                 if close_code(e) == STT_CLOSE_CODE:
-                    return f"stt:{e.rcvd.reason or 'unavailable'}"
-            if sleeper in done:
+                    # close_code said 4003: e is the socket's close, reason in hand
+                    # (close_code); the checker needs it said.
+                    closed = cast("websockets.exceptions.ConnectionClosed", e)
+                    # close_code's check had rcvd in hand, too; the checker needs it said
+                    reason = closed.rcvd.reason if closed.rcvd else None
+                    return f"stt:{reason or 'unavailable'}"
+            if sleeper is not None and sleeper in done:
                 return sleeper.result()
         for t in done:
             t.result()
@@ -2338,8 +2361,9 @@ async def run_bridge() -> None:
                         # by itself (#457), which nobody would ever have spoken to.
                         voiced, asked = await card.wait_for_voice_or_ask(asks)
                         logger.info("voice detected — connecting" if voiced else
-                                    f"the brain asks for the room ({asked['why']}) — "
-                                    "connecting")
+                                    # no voice: the brain's ask, why in hand, is here
+                                    f"the brain asks for the room "
+                                    f"({cast(dict, asked)['why']}) — connecting")
                     try:
                         ended = await run_session(card, preroll=voiced)
                         if ended == "restart":

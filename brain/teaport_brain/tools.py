@@ -58,8 +58,9 @@ import re
 import time
 import unicodedata
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import TYPE_CHECKING, Any, Callable, cast
 
 from loguru import logger
 
@@ -74,6 +75,9 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.llm_service import FunctionCallParams
+
+if TYPE_CHECKING:
+    from teaport_brain.run_control import ControlWords
 
 from teaport_brain.conversation_log import quoted
 from teaport_brain import browser_idle
@@ -1174,8 +1178,10 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
         resend), the relay is told to stop the retry -- which aborts its run, counted or
         not -- and it is landed as cancelled, its answer never told."""
         answer = asyncio.ensure_future(relay_answer(f))
-        # This consult counts itself in the session's (_count_consult).
-        off = asyncio.ensure_future(control_words.until_called_off(
+        # This consult counts itself in the session's (_count_consult). may_retry() has
+        # passed, its first guard: control_words is set -- the cast says so, the guard
+        # being another function's.
+        off = asyncio.ensure_future(cast("ControlWords", control_words).until_called_off(
             started, others_open=lambda: getattr(gate, "consults_running", 1) > 1))
         try:
             await asyncio.wait({answer, off}, return_when=asyncio.FIRST_COMPLETED)
@@ -1224,7 +1230,10 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
                                f"session ({outcome.detail}); starting it again, once")
                 relay_id = f"{consult_bridge.CALL_ID_PREFIX}{uuid.uuid4().hex[:12]}"
                 fut = consult_bridge.create(relay_id)
-                await _send_call(llm, "tool_call", relay_id, OPENCLAW_AGENT_CONSULT.name, args)
+                # may_retry() has passed, its first guard: args (and control_words) are
+                # set -- the cast says so, the guard being another function's.
+                await _send_call(llm, "tool_call", relay_id, OPENCLAW_AGENT_CONSULT.name,
+                                 cast("Mapping[str, Any]", args))
                 outcome = await retried(fut)
                 # Stopped by the brain (tool_cancel), not reported by OpenClaw: no cancel
                 # for settle_empty (_cancel_at_relay).
@@ -1266,7 +1275,8 @@ async def _consult_and_land(call_id, fut, request, owed, tool_call_id, llm=None,
             progress.cancel()
         consult_bridge.cancel(call_id)
         consult_bridge.cancel(relay_id)
-        if asyncio.current_task().cancelling() or closed_out:
+        ending = asyncio.current_task()
+        if (ending is not None and ending.cancelling()) or closed_out:
             # The session is ending (#122), or its book closed this consult while its
             # empty waited (settle_empty): nothing more goes into its pipeline, not even
             # the "done", since the client is gone or going. The owed book closes the
@@ -1556,7 +1566,7 @@ CLIENT_TOOL_TIMEOUT_S = 3.0
 CLIENT_CALL_PREFIX = "teaport-client-"
 
 
-async def _send_call(llm, kind: str, call_id: str, name: str, args: dict,
+async def _send_call(llm, kind: str, call_id: str, name: str, args: Mapping[str, Any],
                      extra: dict | None = None) -> None:
     """A call the client runs, as the message the plugin or the local bridge reads:
     {"type": "client_tool"} for a client tool, {"type": "tool_call"} for a host-run tool
@@ -1586,7 +1596,7 @@ async def _cancel_at_relay(llm, call_id: str) -> None:
         logger.debug(f"tool_cancel for {call_id} not sent: {e!r}")
 
 
-async def _ask_client(llm, kind: str, prefix: str, name: str, args: dict,
+async def _ask_client(llm, kind: str, prefix: str, name: str, args: Mapping[str, Any],
                       timeout: float, *, after_cancel=None, after_lost=None,
                       extra: dict | None = None) -> tuple:
     """Send a call the client runs (_send_call) and wait for its tool_result:
@@ -1650,7 +1660,8 @@ async def _outlive(name: str, call_id: str, fut, left: float, then, lost=None) -
         logger.warning(f"{name}: its late result was not passed on ({e!r})")
 
 
-async def call_client_tool(llm, name: str, args: dict, extra: dict | None = None) -> dict:
+async def call_client_tool(llm, name: str, args: Mapping[str, Any],
+                          extra: dict | None = None) -> dict:
     """Ask the client to perform `name` and return what it answers, as a dict: what a
     client tool's handler hands the model (_client_tool), and what the brain gets when it
     calls one itself, as the goodbye backstop and the sleep phrase call end_conversation
@@ -1784,7 +1795,7 @@ def _control_result(result, failure) -> dict:
         # Never sent, or the client could not run it (talk.session.steer refused, "text
         # required"): {"error": ...}, which is the client's, not the user's.
         return {"ok": False, "update": _CONTROL_UNREACHED, "instruction": PLAIN_UPDATE + "."}
-    out = {"ok": result.get("ok") is True}
+    out: dict[str, str | bool] = {"ok": result.get("ok") is True}
     if result.get("mode") in _CONTROL_MODES:
         out["mode"] = result["mode"]
     out["update"] = (" ".join(message.split()) if isinstance(message, str) and message.strip()
@@ -1816,15 +1827,17 @@ async def _openclaw_agent_control(params: FunctionCallParams, notes=None, owed=N
     key = control_words.controlled(args.get("mode")) if control_words is not None else None
 
     def settle(result, out):
-        if key is not None:
+        # key is set only beside control_words (the ternary above): both, or neither.
+        if key is not None and control_words is not None:
             mode = result.get("mode") if isinstance(result, dict) else None
             control_words.control_result(key, _control_acted(result, out),
                                          mode if mode in _CONTROL_MODES else None)
 
     def lost():
         # No result will come (a barge-in cancelled the call, and none came in its time,
-        # or it never went out): it acted on nothing, as far as is known.
-        if key is not None:
+        # or it never went out): it acted on nothing, as far as is known. As in settle:
+        # key non-None is control_words non-None.
+        if key is not None and control_words is not None:
             control_words.control_result(key, False)
 
     async def told_late(result):
@@ -1858,7 +1871,7 @@ async def _openclaw_agent_control(params: FunctionCallParams, notes=None, owed=N
 class ToolContext:
     """What a session can offer its tools. The availability of a tool depends only on
     tts, client_features, call_prompt, run_control, front_end and via, so a context built
-    before the PipelineTask exists (for the schema and the prompt) and the one
+    before the PipelineWorker exists (for the schema and the prompt) and the one
     register_tools builds later agree."""
     tts: object = None
     has_tts: bool = False
@@ -2380,7 +2393,7 @@ def host_tool_schemas(host_tools) -> tuple:
 # progress ("Looking up X." ... "Opening that page.") instead of a minute of dead air.
 
 
-def _args_summary(args: dict, cap: int = 60) -> str:
+def _args_summary(args: Mapping[str, Any], cap: int = 60) -> str:
     """One short human-readable value (query, url, fact, ...)."""
     for v in (args or {}).values():
         s = str(v).strip()
@@ -2389,7 +2402,7 @@ def _args_summary(args: dict, cap: int = 60) -> str:
     return ""
 
 
-def _fallback_line(name: str, args: dict, t) -> str | None:
+def _fallback_line(name: str, args: Mapping[str, Any], t) -> str | None:
     """Deterministic-but-contextual 'working on it' line, per tool; `t` is i18n.T."""
     if name == "web_search":
         # The query said whole or not at all, as the status phrase is: it was cut at 40
@@ -2508,7 +2521,7 @@ def _wrap(name, handler, lang_fn, captions_ahead: bool = False):
             if not getattr(params.llm, "_teaport_spoke", True):
                 line = _fallback_line(name, args, i18n.for_espeak(lang_fn()))
                 if line:
-                    params.llm._teaport_filled = True
+                    setattr(params.llm, "_teaport_filled", True)
                     # append_to_context=False — same as the consult narrator's
                     # lines: audio-only, never an assistant message the heard
                     # corrector could misanchor on, and marked as a filler
@@ -2577,14 +2590,14 @@ def register_tools(llm, lang: str = "en-us", tts=None, owed=None, gate=None,
     charts a tool call's filler before the call (Talk: captions.caption_ahead).
     `front_end`, `via`, `pairing`, `open_settings` and `control_words`: ToolContext's."""
     _install_spoke_tracker(llm)
-    if tts is not None:
-        # Live language: read the TTS service at call time, so a mid-session
-        # switch_voice also switches the fallback lines' language.
-        def lang_fn():
+    # Live language: read the TTS service at call time, so a mid-session
+    # switch_voice also switches the fallback lines' language; without one, the
+    # registered session language. One function, not an if/else pair of them
+    # (a redeclaration, pyright says) -- `tts` is fixed once registration ran.
+    def lang_fn():
+        if tts is not None:
             return getattr(tts, "espeak_language", lang).split("-")[0]
-    else:
-        def lang_fn():
-            return (lang or "en-us").split("-")[0]
+        return (lang or "en-us").split("-")[0]
     ctx = ToolContext(tts=tts, client_features=frozenset(client_features),
                       owed=owed if HAS_AGENT else None, gate=gate,
                       wifi_voice=wifi_voice, call_prompt=call_prompt,

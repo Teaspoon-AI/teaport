@@ -20,6 +20,8 @@ import asyncio
 import contextlib
 import dataclasses
 import functools
+from collections.abc import Callable
+from typing import NotRequired, TypedDict, cast
 
 from loguru import logger
 
@@ -28,6 +30,7 @@ from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
     BotSpeakingFrame,
+    Frame,
     InputAudioRawFrame,
     InterimTranscriptionFrame,
     InterruptionWorkerFrame,
@@ -39,8 +42,9 @@ from pipecat.frames.frames import (
     UserSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline
-from pipecat.pipeline.task import PipelineTask
+from pipecat.pipeline.worker import PipelineWorker
 from pipecat.pipeline.worker import ProcessorUnusablePolicy
+from pipecat.observers.base_observer import BaseObserver
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import (
@@ -61,6 +65,7 @@ from teaport_brain.endpointing import (
     LateStartTurnStopStrategy,
     NarrowbandSileroMixin,
     SegmentDoneSink,
+    TurnSettings,
     VAD_CONFIDENCE,
     VAD_MIN_VOLUME,
     keep_barge_in_reachable,
@@ -121,7 +126,7 @@ from teaport_brain.turn_text import TurnTextCorrector
 from teaport_brain.turn_timing import TurnTimer
 
 
-def _vad_cls(sample_rate: int):
+def _vad_cls(sample_rate: int) -> Callable[..., SpeechOnsetMixin]:
     # Opt-in (TEAPORT_ENDPOINT_DEBUG=1): instrumented VAD logs volume/confidence
     # per state transition; otherwise the stock analyzer.
     base = (endpoint_debug.InstrumentedSileroVAD if endpoint_debug.ENABLED
@@ -143,8 +148,11 @@ def _vad_cls(sample_rate: int):
                        "8000 (narrowband); using the stock 16 kHz analyzer")
     # Outermost, so it reads the confidence whichever of the above produced it: the
     # faster speech-onset signal reply_hold.py listens to. It changes nothing the VAD
-    # decides (speech_onset.py).
-    return type(f"Onset{base.__name__}", (SpeechOnsetMixin, base), {})
+    # decides (speech_onset.py). The class is composed here, so its real type -- the
+    # analyzer's constructor behind a SpeechOnsetMixin -- has no name to give; the
+    # cast says what its users read it as.
+    return cast(Callable[..., SpeechOnsetMixin],
+                type(f"Onset{base.__name__}", (SpeechOnsetMixin, base), {}))
 
 
 # Agent-first experiment (TEAPORT_AGENT_FIRST=1): the sandboxed OpenClaw agent owns
@@ -282,7 +290,7 @@ class StartNotice:
 
 
 class AgentSession:
-    """Everything a front-end drives after build_agent_session(): the PipelineTask to
+    """Everything a front-end drives after build_agent_session(): the PipelineWorker to
     run, the LLMContext, the STT service (for the greeting's tri-state check), the
     TranscriptLedger observer, and the FollowupGate. greet() is the shared lifecycle
     helper both front-ends call.
@@ -361,12 +369,29 @@ class AgentSession:
         self._keeper = None
         # Asks this conversation whether to take a phone call (call_prompt.CallPrompt);
         # None where it cannot be asked (build_agent_session decides).
-        self.call_prompt = None
+        self.call_prompt: call_prompt.CallPrompt | None = None
         # The barge-in pauser (barge_pause.BargeInPauser), where playout can pause: held
         # off for a line said unpausable (own_line).
-        self.barge_pauser = None
+        self.barge_pauser: barge_pause.BargeInPauser | None = None
         # Fixed phrases' lines said in place of a reply (say_in_place), still playing.
         self._lines: set = set()
+
+    # Set by build_agent_session, not here: the session's thinking-sound bed (the
+    # typing keys that echo like speech), or None where the front-end has none.
+    thinking_sound: ThinkingSound | None
+
+    # The rest of the factory's wiring, likewise -- each None where the session has
+    # none: the turn-taking knobs it was built for (endpointing.TurnSettings), spoken
+    # Wi-Fi setup and the fixed phrases (wifi_voice.PhraseVoice), the book of what the
+    # caller is owed (owed.Owed), the room's goodbye backstop and its "go to sleep"
+    # phrase (goodbye), and the VAD analyzer, the Onset... composite _vad_cls builds.
+    turns: TurnSettings | None = None
+    wifi: WifiSetupVoice | None = None
+    phrases: PhraseVoice | None = None
+    owed: Owed | None = None
+    goodbye_sleep: goodbye.GoodbyeSleep | None = None
+    sleep_phrase: goodbye.SleepPhrase | None = None
+    vad_analyzer: SpeechOnsetMixin | None = None
 
     async def greet(self, resumed: bool = False, *, speak: bool = True, hello: bool = True,
                     prepared: str | None = None, notice: str | None = None):
@@ -496,7 +521,7 @@ class AgentSession:
     # The conversation-start notice (build_agent_session, #280): an object whose line()
     # gives the line due (or None) and told() records it as heard; None where there is
     # no such notice (a phone call, a bridge, no model).
-    start_notice = None
+    start_notice: StartNotice | None = None
     # The mic path's wake gate (wake_gate.WakeGate), or None (build_agent_session sets it).
     wake_gate = None
     # hold() has begun (set before its first await) and resume() has not run: with held,
@@ -527,7 +552,7 @@ class AgentSession:
             # (holding: set before hold() awaits anything): it stays unheard until resume().
             if self.input_mute is not None and not self.on_hold:
                 self.input_mute.muted = False
-        if played:
+        if played and notice is not None:
             notice.told()
         return True
 
@@ -612,7 +637,7 @@ class AgentSession:
         # The barge-in pauser hears of the cut until the interruption has gone through:
         # a reply it paused is ended by the box's own line, not by the caller's words.
         cutting = pauser is not None
-        if cutting:
+        if pauser is not None:
             pauser.own_cut(True)
         try:
             gate = self.followup_gate
@@ -638,7 +663,7 @@ class AgentSession:
                     logger.warning("own line: the interruption did not reach the follow-up "
                                    f"gate within {self._OWN_LINE_SETTLE_MAX_S:g} s more — "
                                    "the line goes in anyway")
-            if cutting:
+            if cutting and pauser is not None:
                 cutting = False
                 pauser.own_cut(False)
             delivery = gate.watch_delivery()
@@ -648,7 +673,7 @@ class AgentSession:
         finally:
             if owed is not None:
                 owed.own_cut = False
-            if cutting:
+            if cutting and pauser is not None:
                 pauser.own_cut(False)
             if pauser is not None and unpausable:
                 pauser.hold_off(False)
@@ -904,6 +929,14 @@ def _end_session_when_unusable(service, what: str, task):
         await task.stop_when_done()
 
 
+# The kwargs build_agent_session hands PipelineWorker, exactly as this site builds them
+# (typed so the splat below checks against pipecat's signature).
+class _PipelineWorkerKwargs(TypedDict):
+    observers: list[BaseObserver]
+    idle_timeout_frames: tuple[type[Frame], ...]
+    cancel_on_idle_timeout: NotRequired[bool]
+
+
 def build_agent_session(transport, *, voice: str | None = None,
                         language: str | None = None,
                         input_processors: list | None = None,
@@ -985,7 +1018,7 @@ def build_agent_session(transport, *, voice: str | None = None,
       or None. Its processors go directly below the output transport (and the guard's
       word tap), it writes the ledger's lines as its transcript, and the model is told
       the call is recorded. SIP only.
-    - cancel_on_idle_timeout: forwarded to PipelineTask only when set. NEITHER
+    - cancel_on_idle_timeout: forwarded to PipelineWorker only when set. NEITHER
       front-end sets it today: the OpenClaw pipeline is per-connection and the SIP one
       is per-CALL (sip_server._bring_up builds a fresh session for every caller), so
       neither has an idle brain to keep alive between sessions. It stays a parameter
@@ -1131,8 +1164,9 @@ def build_agent_session(transport, *, voice: str | None = None,
     # never a phone call. Only there is the box's trial credit told (#280).
     owner = front_end in ("talk", "room") and via is None
     # The conversation-start notice (StartNotice, #280), on the owner's surface only.
+    # `owner` is front_end being one of the two literals above; the cast names it.
     start_notice = (StartNotice(voice_lang, phrases, settings_phrase,
-                                ai_greeting=ai_disclosure.room_greeting(front_end))
+                                ai_greeting=ai_disclosure.room_greeting(cast(str, front_end)))
                     if owner and llm is not None else None)
     if wake_gate is not None:
         wake_gate.context = context
@@ -1165,7 +1199,7 @@ def build_agent_session(transport, *, voice: str | None = None,
         logger.info("AGENT-FIRST mode active: every turn delegates to the OpenClaw agent")
     if lang_name:
         logger.info(f"TTS language selected → instructing the LLM to reply in {lang_name}")
-    # register_tools is deferred until after the PipelineTask exists, with the owed
+    # register_tools is deferred until after the PipelineWorker exists, with the owed
     # records the async openclaw_agent_consult path lands its outcomes in.
 
     # The stock TurnAnalyzerUserTurnStopStrategy, keeping its verdict across the late
@@ -1322,7 +1356,7 @@ def build_agent_session(transport, *, voice: str | None = None,
         turn_text = TurnTextCorrector(
             context_aggregator.user(),
             speculator=speculator, taken_words=taken_words)
-        if speculator is not None:
+        if speculator is not None and taken_words is not None:
             # Words that went elsewhere are no turn's: a speculation asked on them -- on
             # the stop's preview, maybe with no turn open (stt.py THE PEEK) -- stands down.
             async def _stand_down(why):
@@ -1633,15 +1667,16 @@ def build_agent_session(transport, *, voice: str | None = None,
     # into interims (its auto-segment fires hundreds of times a day on the box), and
     # those would keep a session that nobody speaks in from idling out of the engine's
     # one STT slot. (Speech the VAD hears -- a TV's included -- counts as before.)
-    task_kwargs = {"observers": [ledger],
-                   "idle_timeout_frames": (BotSpeakingFrame, UserSpeakingFrame,
-                                           HoldKeepAliveFrame)}
+    task_kwargs: _PipelineWorkerKwargs = {"observers": [ledger],
+                                          "idle_timeout_frames": (BotSpeakingFrame,
+                                                                  UserSpeakingFrame,
+                                                                  HoldKeepAliveFrame)}
     if endpoint_debug.ENABLED:
         # What the STT's trailing-silence hint leaves on the table, per VAD stop.
         task_kwargs["observers"].append(endpoint_debug.VadStopSkew(stt))
     if cancel_on_idle_timeout is not None:
         task_kwargs["cancel_on_idle_timeout"] = cancel_on_idle_timeout
-    task = PipelineTask(
+    task = PipelineWorker(
         pipeline,
         # barge-in is governed by the turn-start strategy's enable_interruptions (default
         # True on MinWordsUserTurnStartStrategy); pipecat 1.0 removed the

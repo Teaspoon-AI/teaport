@@ -70,7 +70,7 @@ import os
 import re
 import sys
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -129,7 +129,7 @@ router = APIRouter(dependencies=[Depends(_on_box_or_settings)])
 # ------------------------------------------------------------------ auth
 
 def _token() -> str:
-    return settings.setting("GATEWAY_TOKEN")
+    return cast("str", settings.setting("GATEWAY_TOKEN"))  # a secret row: a str, or its "" default
 
 
 def _authorize(request: Request) -> None:
@@ -203,13 +203,14 @@ def render_env(text: str, updates: dict[str, str | None]) -> str:
         key = m.group(1) if m and not line.lstrip().startswith("#") else None
         if key in updates:
             seen.add(key)
-            if updates[key] is None:
+            value = updates[key]
+            if value is None:
                 continue
             # Only the LAST occurrence of a duplicated key wins in systemd, so
             # keep exactly one: the first is rewritten, later ones dropped.
             if any(l.startswith(f"{key}=") for l in out):
                 continue
-            out.append(f"{key}={quote(updates[key])}")
+            out.append(f"{key}={quote(value)}")
         else:
             out.append(line)
     for key, value in updates.items():
@@ -361,8 +362,10 @@ def _effective(rows: dict[str, dict], values: dict[str, str]) -> dict[str, float
         read = settings.read_name(name, values) if "former" in row else name
         raw, _ = settings.canonical(row, values.get(read))
         raw = row.get("default") if raw is None else raw
+        if raw is None:
+            continue    # the row default is unset too: nothing to float
         try:
-            out[name] = float(raw)  # type: ignore[arg-type]
+            out[name] = float(raw)
         except (TypeError, ValueError):
             pass
     return out
@@ -676,7 +679,7 @@ async def save_values(request: Request, body: dict, issued: bool = False) -> tup
         elif not row.get("file"):
             errors[name] = "has no secret file"
         else:
-            secret_updates[name] = text
+            secret_updates[name] = cast("str", text)  # no reason: the value as text (or "")
     if errors:
         return 400, {"errors": errors}
 
@@ -891,7 +894,7 @@ def _login_body(body, keys=("password", "again")) -> tuple:
     fields = [body.get(k) if isinstance(body, dict) else None for k in keys]
     if not all(isinstance(f, str) for f in fields):
         raise HTTPException(status_code=400, detail=" and ".join(keys) + " must be text")
-    return tuple(owner_login.Secret(f) for f in fields)
+    return tuple(owner_login.Secret(f) for f in fields if isinstance(f, str))
 
 
 @router.get("/api/login")

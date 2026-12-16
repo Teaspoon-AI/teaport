@@ -70,8 +70,8 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMContextAggregatorPair,
@@ -1432,14 +1432,14 @@ async def _over_a_pipeline(final_text):
     speculator.settle_secs = SETTLE
     strategy.speculator = speculator
     commit = TakeAtCommit(speculator)
-    task = PipelineTask(Pipeline([pair.user(), commit]), observers=[])
+    task = PipelineWorker(Pipeline([pair.user(), commit]), observers=[])
     started = asyncio.Event()
 
     @task.event_handler("on_pipeline_started")
     async def _started(_task, _frame):
         started.set()
 
-    runner = PipelineRunner(handle_sigint=False)
+    runner = WorkerRunner(handle_sigint=False)
     running = asyncio.create_task(runner.run(task))
     agg = pair.user()
 
@@ -1654,7 +1654,7 @@ async def _report_then_the_engines_own_close(*, landed="never"):
     speculator.start = start
     strategy.speculator = speculator
     commit = TakeAtCommit(speculator)
-    task = PipelineTask(Pipeline([recall, pair.user(), commit]), observers=[])
+    task = PipelineWorker(Pipeline([recall, pair.user(), commit]), observers=[])
     started = asyncio.Event()
 
     @task.event_handler("on_pipeline_started")
@@ -1665,7 +1665,7 @@ async def _report_then_the_engines_own_close(*, landed="never"):
                       filter=lambda r: r["message"].startswith(("[SPEC]", "MemoryRecall")),
                       format="{message}")
     real_search, recall_mod.memory_search = recall_mod.memory_search, search
-    running = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    running = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     loop = asyncio.get_running_loop()
 
     async def until(holds, audio=False):

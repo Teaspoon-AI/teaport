@@ -167,6 +167,7 @@ import asyncio
 import re
 import time
 from collections import deque
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from loguru import logger
@@ -206,7 +207,8 @@ from teaport_brain.endpointing import (
     SpeechHeardFrame,
 )
 from teaport_brain.settings import setting
-from teaport_brain.taken_turn import is_taken
+from teaport_brain.speculate import Speculator
+from teaport_brain.taken_turn import TakenWords, is_taken
 from teaport_brain.tts_text import has_speech
 from teaport_brain.word_tokens import word_tokens
 
@@ -387,12 +389,12 @@ class BargeInPauser(FrameProcessor):
         self._holds: set = set()
         # Called (async) at the cap, before it resumes, while anyone holds: the STT's
         # close of a held barge-in on the words in hand (set by build_agent_session).
-        self.before_cap = None
+        self.before_cap: Callable[[], Awaitable[bool]] | None = None
         # Called (async) with a watch's number as the line goes quiet: the STT's watch
         # for its report passing the speech (stt.watch_heard, set by
         # build_agent_session), True if a notice will come (HEARD OUT). The latest
         # watch, and whether its notice came: the speech is heard out.
-        self.watch_heard = None
+        self.watch_heard: Callable[[int], Awaitable[bool]] | None = None
         self._watch_seq = 0
         self._watch = None
         self._heard = False
@@ -1033,7 +1035,7 @@ class PauseAwareMinWordsStrategy(MinWordsUserTurnStartStrategy):
         # The longest the reply's wait lasts after the commit (THE WAIT).
         self.reply_wait_secs = REPLY_WAIT_S
         # taken_turn.TakenWords, where the session keeps one (agent_session).
-        self.taken_words = None
+        self.taken_words: TakenWords | None = None
         self._playout_paused = False
         self._pause_t0 = None
         self._would_end_at = None
@@ -1072,11 +1074,11 @@ class PauseAwareMinWordsStrategy(MinWordsUserTurnStartStrategy):
         self._answered = False
         # speculate.Speculator, where the session has one: a held turn's speculation
         # stands down (agent_session). () -> None: told of each hold (owed.Owed.caller_waits).
-        self.speculator = None
-        self.on_held = None
+        self.speculator: Speculator | None = None
+        self.on_held: Callable[[], None] | None = None
         # () -> bool: hold nothing now -- the incoming-call question is open, and its
         # answer is the model's to pass on (call_prompt.CallPrompt.pending; agent_session).
-        self.never_holds = None
+        self.never_holds: Callable[[], bool] | None = None
 
     async def on_onset(self, started: bool):
         """speech_onset.SpeechOnsetMixin listener: speech began (or ended) on the onset
@@ -1269,7 +1271,7 @@ class PauseAwareMinWordsStrategy(MinWordsUserTurnStartStrategy):
                 # Anchored at the pause's START: nothing played since, so a tail the
                 # transport learns later (the reply's synthesis completed during the
                 # pause; it re-announces the pause) is measured from the same instant.
-                if frame.tail_secs >= 0:
+                if frame.tail_secs >= 0 and self._pause_t0 is not None:
                     self._would_end_at = self._pause_t0 + frame.tail_secs
             else:
                 self._pause_t0 = self._would_end_at = None
@@ -1488,7 +1490,7 @@ class BargeInJudgeGate(FrameProcessor):
         # Tallies, for the log and the tests.
         self.verdicts = {CONTINUE: 0, STOP: 0, ANSWER: 0, None: 0}
         # taken_turn.TakenWords, where the session keeps one (agent_session).
-        self.taken_words = None
+        self.taken_words: TakenWords | None = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)

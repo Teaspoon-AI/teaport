@@ -99,12 +99,20 @@ def _check_narrowband_vad():
     # that hides the break -- and asks the model itself what it ran at.
     from teaport_brain.agent_session import _vad_cls
     from teaport_brain.endpointing import NarrowbandSileroMixin
+    from pipecat.audio.vad.silero import SileroOnnxModel, SileroVADAnalyzer
+    from typing import cast
 
-    vad = _vad_cls(8000)(sample_rate=SAMPLE_RATE)
+    # _vad_cls builds the analyzer with type(): a SileroVADAnalyzer subclass whose bases
+    # the dynamic construction erases; the cast names it for the constructor's signature.
+    cls = cast(type[SileroVADAnalyzer], _vad_cls(8000))
+    vad = cls(sample_rate=SAMPLE_RATE)
     if not isinstance(vad, NarrowbandSileroMixin):
         raise RuntimeError("the 8000 analyzer is not the narrowband one")
     vad.set_sample_rate(SAMPLE_RATE)
-    spy = vad._model = _ModelSpy(vad._model)
+    # The spy stands in for the model duck-typed (__call__ plus attribute pass-through,
+    # _ModelSpy): pipecat declares the slot SileroOnnxModel, so name it for pyright.
+    spy = _ModelSpy(vad._model)
+    vad._model = cast(SileroOnnxModel, spy)
     t = np.arange(SAMPLE_RATE // 2) / SAMPLE_RATE
     tone = (np.sin(2 * np.pi * 440 * t) * 8000).astype(np.int16)
     n = vad.num_frames_required()

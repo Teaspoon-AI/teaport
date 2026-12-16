@@ -46,6 +46,8 @@ import struct
 import threading
 import time
 
+from collections.abc import Callable
+
 from loguru import logger
 
 from teaport_brain.settings import setting
@@ -213,7 +215,8 @@ class ChipSetting:
     def _failed(self) -> None:
         """A change raised part-way: what the chip holds is no longer known."""
 
-    def _run(self, doing, change, again: str | None = None) -> bool:
+    def _run(self, doing: str | Callable[[], str], change,
+             again: str | None = None) -> bool:
         """change(node) under the lock, `node` the chip's usbfs node now (None: no chip),
         returning whether it reached the chip (False: there was nothing to do). True once
         it has run; False on an error, logged once as could not `doing` (a string, or a
@@ -245,7 +248,7 @@ class ChipSetting:
                 return False
             if reached and self._failing:
                 if again is None:
-                    again = doing() if callable(doing) else doing
+                    again = doing() if isinstance(doing, Callable) else doing
                 logger.info(f"{self.LOG}: working again ({again})")
                 self._failing = False
             return True

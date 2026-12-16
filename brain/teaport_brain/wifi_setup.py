@@ -101,7 +101,9 @@ import threading
 import time
 import urllib.parse
 import ipaddress
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import cast
 
 from teaport_brain import ai_account, conversation_log, display, i18n, owner_license, owner_login
 from teaport_brain import license_accept
@@ -160,8 +162,8 @@ PAGE_FAILED = "the Wi-Fi page could not start"
 NO_WIFI_DEVICE = N_("this box has no Wi-Fi device")
 # Read by the unit (EnvironmentFile=-/etc/teaport/wifi-setup.env), which the flasher
 # writes so the paper insert can carry the password. Unset: a fresh one per setup.
-PASSWORD = setting("WIFI_SETUP_PASSWORD", default="")
-SSID = setting("WIFI_SETUP_SSID", default="")
+PASSWORD = cast("str", setting("WIFI_SETUP_PASSWORD", default=""))  # a secret row: the password, or ""
+SSID = cast("str", setting("WIFI_SETUP_SSID", default=""))  # a string row: the name, or ""
 
 
 def log(msg: str) -> None:
@@ -356,9 +358,10 @@ def sign_in_later() -> bool:
     environment (brain.env loaded by the unit), and the Settings site's two settings
     (settings_access.available's, read here without its import, which this unit cannot
     afford)."""
-    site = (bool((setting("TEAPORT_FRONTDOOR_HOST") or "").strip())
+    # TEAPORT_FRONTDOOR_HOST (a string row) and LLM_BASE_URL (a url row): the value, or unset.
+    site = (bool((cast("str | None", setting("TEAPORT_FRONTDOOR_HOST")) or "").strip())
             and bool(setting("TEAPORT_SETTINGS_PORT")))
-    return ai_account.sign_in_after_setup(setting("LLM_BASE_URL"), None, site)
+    return ai_account.sign_in_after_setup(cast("str | None", setting("LLM_BASE_URL")), None, site)
 
 
 def render_account(t: i18n.T) -> str:
@@ -478,7 +481,8 @@ def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
         show=html.escape(t._("Show password")),
         connect=html.escape(t._("Connect")),
         login=render_login(t, login_required) if login else "",
-        eula=("" if eula is NO_EULA else render_eula(t, eula, eula_accepted))
+        # Not NO_EULA (checked above): the step's license text, or None for its "later" line.
+        eula=("" if eula is NO_EULA else render_eula(t, cast("dict | None", eula), eula_accepted))
              + (f'<p class="err">{html.escape(owner_license.say(t, owner_license.TEXT[eula_lost]))}</p>'
                 if eula_lost else ""),
         account=render_account(t) if account else "")
@@ -637,7 +641,8 @@ class _Server(ThreadingHTTPServer):
         # a reverse lookup on a box with no network is just a wait.
         self.socket.setsockopt(socket.IPPROTO_IP, getattr(socket, "IP_FREEBIND", 15), 1)
         socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address[:2]
+        # An AF_INET bind (host, port), as serve() made it: the names these have.
+        self.server_name, self.server_port = cast("tuple[str, int]", self.server_address[:2])
 
     def process_request(self, request, client_address):
         if not self._slots.acquire(blocking=False):
@@ -690,13 +695,13 @@ class Setup:
         # with "Not you?" (license_accept.py's module comment says why).
         self.license_accepted: dict | None = None
         # The box's license link was lost (license_link.LOST): said on the page.
-        self.license_lost = None   # the TEXT key saying why (OwnerLicense.link_lost)
+        self.license_lost: str | None = None   # the TEXT key saying why (OwnerLicense.link_lost)
         # Held by the post that is creating the login or asking for the join: a second
         # one (a second tap) meanwhile is answered as the first will be, never as an error.
         self.posting = threading.Lock()
         # The answer the last post that got through gave, for its second tap: a callable
         # of the reader's language to the page (Handler.do_POST).
-        self.outcome = None
+        self.outcome: Callable[[i18n.T], str] | None = None
         # Where the page listens: the setup network's own address (AP_ADDRESS, pinned in
         # its profile), never 0.0.0.0 — the box's other networks must not reach a page
         # that changes its Wi-Fi without a password. `bind` is for tests (127.0.0.1).
@@ -723,7 +728,7 @@ class Setup:
         class Handler(BaseHTTPRequestHandler):
             timeout = REQUEST_TIMEOUT_SECS  # a socket timeout per request
 
-            def log_message(self, *a):  # no request log: paths are noise, bodies secret
+            def log_message(self, format, *a):  # no request log: paths are noise, bodies secret
                 pass
 
             def _send(self, code: int, body: str, ctype="text/html; charset=utf-8", extra=()):
@@ -885,6 +890,8 @@ class Setup:
         until the box is online, or recorded), else the WHY code. One made elsewhere
         meanwhile, or a step no longer offered, takes the step off the page; a license that
         changed meanwhile shows the new text. Logged by outcome only: the email stays here."""
+        if self.license is None:  # the page offers the step only when a license is known
+            return ""
         ok, why = self.license.accept(email, sha256, ticked, owner_use, replace)
         if ok or why in (license_accept.ACCEPTED, license_accept.NOT_OFFERED):
             self.license_offered = False
@@ -899,6 +906,8 @@ class Setup:
         """The owner's login from the page's two passwords: "" once it exists, else the
         WHY code. A login that already exists, or that is no longer pending, takes the step
         off the page. Logged by outcome only: the password stays in this call."""
+        if self.login is None:  # the step is offered only while a login is pending
+            return ""
         ok, why = self.login.create(password, again)
         if ok or why in (owner_login.EXISTS, owner_login.NOT_OFFERED):
             self.login_offered = False
@@ -1057,8 +1066,9 @@ class Setup:
         self.license_offered = self.license is not None and self.license.pending()
         accepted = self.license.accepted() if self.license is not None and not self.license_offered else None
         self.license_accepted = accepted if accepted and accepted["replaceable"] else None
-        self.license_doc = self.license.text() if self.license_offered or self.license_accepted else None
-        self.license_lost = self.license is not None and self.license.link_lost()
+        self.license_doc = (self.license.text() if self.license is not None
+                            and (self.license_offered or self.license_accepted) else None)
+        self.license_lost = self.license.link_lost() if self.license is not None else None
         self.networks = [n for n in self.nm.scan(dev) if n["ssid"] != ssid]
         log(f"{len(self.networks)} networks in range; previous connection: "
             f"{self.previous['name'] if self.previous else 'none'}")
@@ -1119,7 +1129,8 @@ class Setup:
                     self.status.set("timeout")
                     self._put_back()
                     return 2
-            target, pw, hidden = self.request
+            # The wake is set only once the request is (do_POST): the tuple is there.
+            target, pw, hidden = cast("tuple[str, str, bool]", self.request)
             time.sleep(1.5)  # let the "joining" page reach the phone first
             self.status.set("joining", target=target)
             s = self._text()  # in the language of the page that asked (self.lang)
@@ -1180,7 +1191,7 @@ def main(argv=None) -> int:
         f"screens in {lang.lang}")
     # The account step only for an OpenRouter endpoint (OpenRouter keys only, #283); the
     # unit reads brain.env for it (teaport-wifi-setup.service).
-    base_url = setting("LLM_BASE_URL")
+    base_url = cast("str | None", setting("LLM_BASE_URL"))  # a url row: the value, or unset
     setup = Setup(nm, status, port=args.port, minutes=args.minutes,
                   screen=display.Screen("wifi-setup"),
                   account=base_url if ai_account.is_openrouter(base_url) else None,

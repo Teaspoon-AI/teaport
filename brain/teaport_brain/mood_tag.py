@@ -147,11 +147,13 @@ class MoodTag(FrameProcessor):
         self._told_silent = False
         # A tag was read and its mood waits for the reply's first words: the face matches
         # a mood to the reply it hears by them. (mood, the text that followed the tag)
-        self._mood = None
+        self._mood: tuple[str, str] | None = None
 
     async def _send_mood(self, direction):
         """The tagged mood, with the first words of the reply it is for -- none, at the End
         of a reply that had no words (only the tag, #383): the client shows it at once."""
+        if self._mood is None:
+            return
         name, text = self._mood
         self._mood = None
         words = lead_words(text)

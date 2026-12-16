@@ -13,7 +13,7 @@
 #
 # PLACEMENT — this sits immediately BEFORE the LLM service, not after it.
 # push_error() ends in `push_frame(error, FrameDirection.UPSTREAM)`, so an ErrorFrame
-# raised by the LLM travels towards the transport input and terminates at PipelineTask.
+# raised by the LLM travels towards the transport input and terminates at PipelineWorker.
 # Downstream of the LLM this processor saw nothing at all: the 402 above still played as
 # silence, and the only errors that DID reach it were the ones the TTS pushed up past it,
 # which it then announced as an LLM failure — into the very TTS that had just failed.
@@ -336,7 +336,9 @@ class AnswerHealth:
         is_out_of_credit). since / last: wall-clock seconds of the run's first and latest
         failure; reason: failure_reason of the latest. A failing state stays until the next
         accepted request: nothing else can tell that the key was fixed."""
-        if self._since is None:
+        # _category rides _since: set with it in failed(), cleared with it in
+        # succeeded() -- so here, with _since, it is a value.
+        if self._since is None or self._category is None:
             return {"state": "ok" if self._ok_at is not None else "untried"}
         return {"state": "account" if self._account else "failing",
                 "category": self._category.value, "since": self._since,

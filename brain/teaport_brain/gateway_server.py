@@ -38,6 +38,7 @@ import socket
 import sys
 import time
 from contextlib import asynccontextmanager
+from typing import cast
 
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket
@@ -48,10 +49,12 @@ from starlette.websockets import WebSocketState
 from pipecat.frames.frames import (
     OutputTransportMessageUrgentFrame,
 )
-from pipecat.pipeline.runner import PipelineRunner
+from pipecat.workers.runner import WorkerRunner
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 
 from teaport_brain.agent_session import build_agent_session
+from teaport_brain.call_prompt import CallPrompt
+from teaport_brain.client_notes import ClientNotes
 from teaport_brain import agent_backend, audio_dump, barge_pause, config_ui, display, reply_hold, sdnotify, wake_gate, xvf_led
 from teaport_brain import agent_key, ai_account, conversation_log, credit, first_boot, host_context
 from teaport_brain import openrouter_connect, pairing, settings_access
@@ -84,14 +87,14 @@ LISTEN_PORT = setting("GATEWAY_PORT")
 # by claiming its ?client= id -- a page in the agent's own browser included, which
 # reaches 127.0.0.1 -- so the brain refuses to start without it (#477), unless
 # TEAPORT_ALLOW_NO_AUTH says it is open on purpose (a developer's).
-GATEWAY_TOKEN = setting("GATEWAY_TOKEN")
+GATEWAY_TOKEN = cast(str, setting("GATEWAY_TOKEN"))  # a secret row: str (config_schema.toml)
 # The exit status of a start refused for its configuration (sysexits EX_CONFIG): the
 # unit's RestartPreventExitStatus, so systemd shows one failure, not a restart loop.
 EXIT_CONFIG = 78
 # Where the brain listens (#477). Every client is on the box: the room's bridge, the
 # plugin, Caddy, the CLI, all at 127.0.0.1. NemoClaw's sandbox is the one exception: it
 # reaches the host over the docker bridge (install.sh writes its address here).
-LISTEN = setting("BRAIN_LISTEN")
+LISTEN = cast(str, setting("BRAIN_LISTEN"))  # a string row: str (config_schema.toml)
 # IP_FREEBIND / IPV6_FREEBIND (Linux; the socket module has no names for them): bind an
 # address no interface holds yet. The docker bridge appears after the brain starts, at
 # docker's own pace; bound this way the brain needs no order and no retry for it.
@@ -364,7 +367,9 @@ async def run_relay_bot(websocket: WebSocket):
     # the session's CallPrompt puts the question and, on a yes, the hold. A session
     # without one (answer_phone_call switched off) cannot be asked.
     def prompt():
-        return getattr(session_holder.get("s"), "call_prompt", None)
+        # The arbiter asks/holds/resumes only once can_ask() has passed (below): the
+        # session has its CallPrompt then, so it is not None here.
+        return cast(CallPrompt, getattr(session_holder.get("s"), "call_prompt", None))
 
     async def ask(call):
         return await prompt().ask(call.caller)
@@ -466,7 +471,8 @@ async def run_relay_bot(websocket: WebSocket):
         client_features=features,
         input_processors=input_procs,
         # Off by default on Talk until measured there (reply_hold.TALK_ENABLED).
-        reply_hold_enabled=reply_hold.TALK_ENABLED,
+        # A flag row (config_schema.toml); setting() is typed by its row at run time.
+        reply_hold_enabled=cast(bool, reply_hold.TALK_ENABLED),
         wake_gate=gate,
         # A wake session asleep for hours is not idle: the bridge ends it (keep-alive).
         cancel_on_idle_timeout=False if gate is not None else None,
@@ -491,7 +497,10 @@ async def run_relay_bot(websocket: WebSocket):
     # "wake": a wake session says it is gating (asleep or awake). The local audio bridge
     # sends no mic audio until it reads this, so a brain that predates wake words --
     # which would greet the room and hear everything -- is never fed the room.
-    hello = {"type": "hello", "features": {"context": session.client_notes.limits()}}
+    hello = {"type": "hello", "features": {
+        # Talk is always built with context_notes: the ClientNotes is there
+        # (build_agent_session's context_notes).
+        "context": cast(ClientNotes, session.client_notes).limits()}}
     if run_controlled:
         # How long this brain waits for a run-control answer: the plugin holds the words
         # said while a consult starts only for a brain that waits past that hold
@@ -567,7 +576,7 @@ async def run_relay_bot(websocket: WebSocket):
                       voice=qp.get("voice"), language=qp.get("language"))
         return
     try:
-        await PipelineRunner(handle_sigint=False).run(session.task)
+        await WorkerRunner(handle_sigint=False).run(session.task)
     finally:
         # Ended by the brain (on_client_disconnected never fires): first boot's wait too.
         if (pending := session_holder.get("first_boot")) is not None:

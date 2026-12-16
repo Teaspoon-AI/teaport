@@ -406,11 +406,11 @@ class _GateRun:
 
     def __init__(self, release=0.1, cap=5.0):
         from pipecat.pipeline.pipeline import Pipeline
-        from pipecat.pipeline.task import PipelineTask
+        from pipecat.pipeline.worker import PipelineWorker
         self.gate = FollowupGate(quiet_secs=0.01, answer_release_secs=release,
                                  answer_max_secs=cap)
         self.top = _Top()
-        self.task = PipelineTask(Pipeline([self.top, self.gate]), cancel_on_idle_timeout=False)
+        self.task = PipelineWorker(Pipeline([self.top, self.gate]), cancel_on_idle_timeout=False)
         self.started = asyncio.Event()
 
         @self.task.event_handler("on_pipeline_started")
@@ -418,8 +418,8 @@ class _GateRun:
             self.started.set()
 
     async def __aenter__(self):
-        from pipecat.pipeline.runner import PipelineRunner
-        self._run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(self.task))
+        from pipecat.workers.runner import WorkerRunner
+        self._run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(self.task))
         await asyncio.wait_for(self.started.wait(), 10)
         return self
 
@@ -870,7 +870,7 @@ def test_every_run_frame_the_brain_sends_enters_above_the_user_aggregator():
     """FollowupGate holds every context frame that comes UP past it as the answer to a
     tool's result. The assistant aggregator below it also sends one up for an
     LLMRunFrame or LLMMessages*Frame(run_llm) that reaches it -- so none may: each the
-    brain makes is queued on the PipelineTask (it enters at the top) or pushed by the STT
+    brain makes is queued on the PipelineWorker (it enters at the top) or pushed by the STT
     (wake_gate's greeting, through stt.py's own push_frame), and the user aggregator
     takes it there (test_pipecat_premises.py, check_run_frames_stop_at_the_user_
     aggregator). A new sender anywhere else must be added here, and must not be below
@@ -878,7 +878,7 @@ def test_every_run_frame_the_brain_sends_enters_above_the_user_aggregator():
     import re
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "teaport_brain")
     made = re.compile(r"\b(LLMRunFrame|LLMMessages(Append|Update|Transform)Frame)\(")
-    # Queued on the PipelineTask, nothing else: a processor's own queue_frame (below the
+    # Queued on the PipelineWorker, nothing else: a processor's own queue_frame (below the
     # user aggregator) would send it straight past the gate as a tool's answer.
     queued_at_top = re.compile(r"\btask\.queue_frames?\(")
     allowed = {("wake_gate.py", "await push(LLMRunFrame())")}

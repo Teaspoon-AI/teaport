@@ -46,6 +46,8 @@ import json
 import math
 import time
 import urllib.request
+from collections.abc import Awaitable, Callable
+from typing import cast
 from urllib.parse import urlparse
 
 from loguru import logger
@@ -54,7 +56,7 @@ from teaport_brain import openclaw_client as oc
 from teaport_brain.agent_backend import HAS_AGENT
 from teaport_brain.settings import setting
 
-IDLE_SECS = setting("TEAPORT_BROWSER_IDLE_STOP_SECS")
+IDLE_SECS = cast(float, setting("TEAPORT_BROWSER_IDLE_STOP_SECS"))  # a float row (config_schema.toml)
 # How often the browser is looked at: the stop comes up to this much later than IDLE_SECS
 # after the last use.
 POLL_SECS = 120.0
@@ -65,17 +67,20 @@ _RECENT_ROWS = 3
 _STOP_TIMEOUT_SECS = 20.0
 # The longest a consult of the brain's can be in flight: the longest of its ceilings, and
 # a margin for the agent's run to wind down after it. Counted past this, a start was
-# never matched by its end (a leak), which holds the browser for good: said once.
-_CONSULT_CEILING_SECS = max(setting("TEAPORT_ASYNC_CONSULT_TIMEOUT"),
-                            setting("TEAPORT_OPENCLAW_AGENT_CONSULT_TIMEOUT"),
-                            setting("TEAPORT_CONSULT_TIMEOUT")) + 300.0
+# never matched by its end (a leak), which holds the browser for good: said once. All
+# three are float rows (config_schema.toml); setting() is typed by its row at run time.
+_CONSULT_CEILING_SECS = max(cast(float, setting("TEAPORT_ASYNC_CONSULT_TIMEOUT")),
+                            cast(float, setting("TEAPORT_OPENCLAW_AGENT_CONSULT_TIMEOUT")),
+                            cast(float, setting("TEAPORT_CONSULT_TIMEOUT"))) + 300.0
 _LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
-def _page_list(cdp_url: str, timeout: float = 3.0) -> list | None:
+def _page_list(cdp_url: str | None, timeout: float = 3.0) -> list | None:
     """The browser's open pages (CDP /json/list), or None when it cannot be read. Only on
-    loopback: the brain reads no other host's browser."""
-    parsed = urlparse(cdp_url or "")
+    loopback: the brain reads no other host's browser. None also when the browser's
+    status named no CDP URL at all."""
+    cdp_url = cdp_url or ""        # not told the URL: the scheme check below fails, None
+    parsed = urlparse(cdp_url)
     if parsed.scheme != "http" or parsed.hostname not in _LOOPBACK:
         return None
     try:
@@ -118,7 +123,10 @@ class Monitor:
     replaced in tests; `clock` is wall time (the gateway's updatedAt is wall-clock
     milliseconds)."""
 
-    def __init__(self, clock=time.time, invoke=None, pages=None, idle_secs=None):
+    def __init__(self, clock: Callable[[], float] = time.time,
+                 invoke: Callable[..., Awaitable[tuple[bool, dict]]] | None = None,
+                 pages: Callable[[str | None], Awaitable[list | None]] | None = None,
+                 idle_secs: float | None = None):
         self._clock = clock
         self._invoke = invoke or (lambda tool, args, timeout=5.0:
                                   oc.invoke_ok(tool, args, timeout=timeout))
