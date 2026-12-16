@@ -94,7 +94,9 @@ dependencies = [
 # EXCLUDED on the appliance — install.sh passes --no-dev — so the production venv stays
 # exactly the runtime closure.
 dev = [
+  "fonttools>=4.69.1",
   "pytest",
+  "ty>=1.4.0",
 ]
 
 [tool.uv]
@@ -127,3 +129,10 @@ teaport_brain = ["config_schema.toml", "static/*",
 # (unsupported without an asyncio plugin) and re-run every script twice.
 testpaths = ["tests"]
 python_files = ["test_suite.py"]
+
+[tool.ty]
+# Issue #370: the brain is type-checked in CI. The whole package is on the
+# check: a new module is type-checked from the commit that adds it. The Python
+# version comes from requires-python above.
+[tool.ty.src]
+include = ["teaport_brain"]

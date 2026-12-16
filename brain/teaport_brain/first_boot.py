@@ -43,6 +43,7 @@
 import asyncio
 import os
 import time
+from typing import cast
 
 from loguru import logger
 
@@ -50,7 +51,7 @@ from teaport_brain import wifi_apply, wifi_voice
 from teaport_brain import settings
 from teaport_brain.settings import setting
 
-ENABLED = setting("TEAPORT_SETUP_ON_FIRST_BOOT")
+ENABLED = cast("bool", setting("TEAPORT_SETUP_ON_FIRST_BOOT"))  # a flag row: on, or off
 # Since boot: how long Ethernet or a remembered network has to come up before the box
 # counts as offline.
 GRACE_SECS = 60.0
@@ -172,7 +173,8 @@ async def _check() -> str | None:
     wifi_voice.last_why = ""
     state = await wifi_voice.connectivity(timeout=CHECK_SECS)
     why = wifi_voice.last_why
-    if (state is None or state == "") and why and why != _last_why:
+    # why is always set: every connectivity reading names the step that gave it.
+    if (state is None or state == "") and why != _last_why:
         logger.info(f"first boot: no connectivity answer yet — {why}")
     _last_why = why
     return state

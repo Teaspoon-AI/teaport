@@ -83,7 +83,7 @@ _TRACE = setting("TEAPORT_TRACE")
 # final holds only a bubble that was open before it: a fresh reply's first audio
 # can land well inside this after the final (0.8 s, live 2026-11-02), and holding
 # it lost the reply's first words whenever it was then cut (CaptionTap, USER-HOLD).
-_USER_HOLD_S = setting("TEAPORT_CAPTION_USER_HOLD_S")
+_USER_HOLD_S: float = setting("TEAPORT_CAPTION_USER_HOLD_S")
 
 # Caption text rides pipecat 1.5.0's AggregatedTextProgressFrame, NOT the bare
 # TTSTextFrame word tokens: the sequencer emits one progress frame per word with
@@ -184,7 +184,7 @@ class UserTranscriptEmitter(FrameProcessor):
     gets prepended to the next turn ("same text repeated"). Sending interims
     urgent keeps the final last for its turn, so no straggler is ever emitted."""
 
-    def __init__(self, activity: "VoiceActivity" = None):
+    def __init__(self, activity: "VoiceActivity | None" = None):
         super().__init__()
         self._activity = activity
 
@@ -316,7 +316,7 @@ class CaptionTap(FrameProcessor):
     _DEAD_MAX = 16
     _AHEAD_MAX = 4
 
-    def __init__(self, activity: "VoiceActivity" = None, *, every_final: bool = False):
+    def __init__(self, activity: "VoiceActivity | None" = None, *, every_final: bool = False):
         super().__init__()
         self._activity = activity
         self._every_final = every_final  # the client drops repeated finals itself
@@ -342,7 +342,7 @@ class CaptionTap(FrameProcessor):
         or their final came while the bubble was open."""
         if not self._user_active():
             return False
-        if not self._activity.user_final:
+        if self._activity is None or not self._activity.user_final:
             return True
         return self._opened_ts is not None and self._opened_ts <= self._activity.user_ts
 

@@ -48,6 +48,7 @@ import ipaddress
 import socket
 import time
 import weakref
+from typing import cast
 
 import httpcore
 import httpx
@@ -121,7 +122,13 @@ class StaleDNSBackend(httpcore.AsyncNetworkBackend):
     are for tests."""
 
     def __init__(self, inner: httpcore.AsyncNetworkBackend | None = None, resolve=None):
-        self._inner = inner or httpcore.AnyIOBackend()
+        # httpcore's `try: from ._backends.anyio import AnyIOBackend / except: class`
+        # makes AnyIOBackend a union with its attribute-less no-anyio fallback. Anyio is
+        # a hard dependency of httpx (the model client is an httpx one), so the fallback
+        # -- which only exists to raise on __init__ -- is never the class here: the real
+        # backend, an AsyncNetworkBackend, is.
+        self._inner = cast(httpcore.AsyncNetworkBackend,
+                           inner or httpcore.AnyIOBackend())
         self._resolve = resolve or _getaddrinfo
 
     def lookup(self, host: str) -> "tuple[asyncio.Task, float]":

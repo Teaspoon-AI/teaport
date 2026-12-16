@@ -51,8 +51,8 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMContextAggregatorPair,
@@ -140,7 +140,7 @@ async def _over_the_playing_reply(front_end, said, *, then=None):
     audible); `said` over it; then, if given, `then` once the bot is quiet. Returns the
     session once the model has been asked on everything it is going to be asked on."""
     s = _session(front_end)
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(s.task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(s.task))
     await asyncio.sleep(STARTUP_S)
     s.stt._websocket = WireRecorder()
     try:
@@ -429,7 +429,7 @@ async def test_a_quick_stop_word_answer_after_the_bot_stopped_is_the_models():
     for front_end in ("talk", "sip"):
         s = _session(front_end)
         s.llm.answers = ["Should I wait?"]
-        run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(s.task))
+        run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(s.task))
         await asyncio.sleep(STARTUP_S)
         s.stt._websocket = WireRecorder()
         try:
@@ -460,7 +460,7 @@ async def test_while_the_call_question_is_open_a_stop_is_its_answer():
     held, though it cut the question and is only a stop."""
     s = Session("talk", stock=False, llm=PlayingLLM())
     s.start.never_holds = lambda: True               # the question is open
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(s.task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(s.task))
     await asyncio.sleep(STARTUP_S)
     s.stt._websocket = WireRecorder()
     try:
@@ -580,9 +580,9 @@ async def test_the_fence_holds_a_stop_that_continues_an_unplayed_reply():
         fence.unplayed_reply = lambda: True           # the reply hold, still armed
         fence.holds = start.hold_bare_stop
         tap = Tap()
-        task = PipelineTask(Pipeline([user, fence.head, tap, fence.tail]),
+        task = PipelineWorker(Pipeline([user, fence.head, tap, fence.tail]),
                             cancel_on_idle_timeout=False)
-        run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+        run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
         await asyncio.sleep(STARTUP_S)
         try:
             user._aggregation = [TextPartForConcatenation(words,

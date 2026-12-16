@@ -41,7 +41,7 @@
 #
 import asyncio
 import math
-from typing import NamedTuple, Optional
+from typing import NamedTuple, Optional, TYPE_CHECKING, cast
 
 from loguru import logger
 from pipecat.audio.vad.vad_analyzer import VADState
@@ -49,9 +49,9 @@ from pipecat.audio.vad.vad_analyzer import VADState
 from teaport_brain.settings import setting
 
 # A chunk counts as speech at this Silero confidence or above (the VAD's is 0.7).
-ONSET_CONFIDENCE = setting("TEAPORT_ONSET_CONFIDENCE")
+ONSET_CONFIDENCE = cast(float, setting("TEAPORT_ONSET_CONFIDENCE"))  # a float row
 # This much consecutive speech is an onset. 128 ms = 4 of Silero's 32 ms chunks.
-ONSET_MIN_MS = setting("TEAPORT_ONSET_MIN_MS")
+ONSET_MIN_MS = cast(float, setting("TEAPORT_ONSET_MIN_MS"))  # a float row
 
 
 class VoiceMarks(NamedTuple):
@@ -70,7 +70,17 @@ class VoiceMarks(NamedTuple):
     speech_end: Optional[int]    # where that stop's speech ended, by the VAD's own test
 
 
-class SpeechOnsetMixin:
+if TYPE_CHECKING:
+    # The mixin is composed ahead of a SileroVADAnalyzer (agent_session._vad_cls, like
+    # endpointing's NarrowbandSileroMixin): the analyzer attributes read below
+    # (`sample_rate`, `params`) and the `super()` calls are the analyzer's. The checker
+    # cannot see the dynamic bases; this says them, without touching the runtime MRO.
+    from pipecat.audio.vad.silero import SileroVADAnalyzer as _SileroVADBase
+else:
+    _SileroVADBase = object
+
+
+class SpeechOnsetMixin(_SileroVADBase):
     """Mixed in ahead of the VAD analyzer: tells `onset_listeners` (async callables
     taking `started: bool`) when the caller's speech starts and stops, on the faster
     test in the module header. Listeners run on the event loop, in the task that

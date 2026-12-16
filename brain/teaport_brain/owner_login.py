@@ -13,6 +13,8 @@
 # a traceback that prints variables. No Pipecat import: the setup unit runs this alone on
 # a box short of memory.
 #
+from typing import cast
+
 from teaport_brain import login_apply, root_helper
 from teaport_brain.i18n import N_
 from teaport_brain.root_helper import Secret  # noqa: F401 -- the callers' wrapper
@@ -129,7 +131,9 @@ class Login:
     def _in_process(self, verb: str, req: dict) -> dict:
         req = {k: v.reveal() if isinstance(v, Secret) else v for k, v in req.items()}
         try:
-            return login_apply.handle(self._ops, self._marker, verb, req)
+            # The in-process helper is chosen only when __init__ was given both (its docstring).
+            return login_apply.handle(cast("login_apply.Ops", self._ops),
+                                      cast("login_apply.Marker", self._marker), verb, req)
         except login_apply.Refused as e:
             return {"ok": False, "err": str(e), "why": e.why}
 

@@ -531,7 +531,8 @@ class _Locked:
                 time.sleep(0.2)
 
     def __exit__(self, *exc):
-        os.close(self.fd)   # the lock goes with it
+        if self.fd is not None:
+            os.close(self.fd)   # the lock goes with it
 
 
 def send(box: Box) -> str:
@@ -576,7 +577,7 @@ def text(box: Box) -> dict:
         raise Refused("setup is finished on this box: the license is accepted through it no more", NOT_OFFERED)
     eula = current(box)
     body = license_text(box, eula) if eula else None
-    if body is None:
+    if not eula or body is None:
         raise Refused("the license text is not on this box, and it cannot be fetched now", UNAVAILABLE)
     return {"version": eula["version"], "sha256": eula["sha256"], "text": body}
 
@@ -595,7 +596,8 @@ def accept(box: Box, req: dict) -> dict:
                 raise Refused("the license's acceptance on this box is no longer replaced from here: "
                               "it is linked to the box's key, or the owner's login is made", ACCEPTED)
         email = req.get("email")
-        if not valid_email(email):
+        # the isinstance is valid_email's own first check: it narrows email for the strip
+        if not isinstance(email, str) or not valid_email(email):
             raise Refused("that is not an email address", EMAIL_BAD)
         if req.get("owner_use") not in OWNER_USES:
             raise Refused("owner_use: personal or business", USE)

@@ -127,7 +127,7 @@ teaport logs sip -f
 
 The call's own lines are in the brain's journal, `teaport logs brain`.
 
-<!-- source: cli/teaport:19,949-953#0ac45871; brain/teaport_brain/sip_server.py:497#f51c16f8 -->
+<!-- source: cli/teaport:19,949-953#0ac45871; brain/teaport_brain/sip_server.py:503#f51c16f8 -->
 
 ## Keep the line running
 
@@ -241,26 +241,26 @@ applies. The waiting time still counts from the ring, so with the question
 asked twice and nobody answering, the call is picked up about 16 to 18 seconds
 after it rings.
 
-<!-- source: brain/teaport_brain/session_arbiter.py:25-31,614-688#68c78975; brain/teaport_brain/call_prompt.py:25-56,67-92#b0101221; brain/teaport_brain/config_schema.toml:1986-2008#1d703178 -->
+<!-- source: brain/teaport_brain/session_arbiter.py:25-31,625-699#68c78975; brain/teaport_brain/call_prompt.py:25-56,72-97#30e6e2b2; brain/teaport_brain/config_schema.toml:1986-2008#1d703178 -->
 
 With `TEAPORT_TOOL_ANSWER_PHONE_CALL=0`, nobody is asked. A Talk session hears
 *"Sorry, a phone call is coming in and I have to take it…"* and closes; a
 conversation at the device keeps it, and the caller hears the busy line.
 
-<!-- source: brain/teaport_brain/config_schema.toml:1778-1785#20ccb9f2; brain/teaport_brain/session_arbiter.py:40-43,573-576#56213afb -->
+<!-- source: brain/teaport_brain/config_schema.toml:1778-1785#20ccb9f2; brain/teaport_brain/session_arbiter.py:40-43,584-587#56213afb -->
 
 A call that is already connected is not asked about, because the caller waits on
 a silent line: a configuration with `auto_answer=true`, or a call that was up
 when the brain restarted. The brain takes the call and holds the conversation.
 
-<!-- source: brain/teaport_brain/session_arbiter.py:363-368#6c992cf1; brain/teaport_brain/sip_server.py:39-43,45-49#510dd7f2 -->
+<!-- source: brain/teaport_brain/session_arbiter.py:365-370#6c992cf1; brain/teaport_brain/sip_server.py:39-43,45-49#510dd7f2 -->
 
 While a call is live, the brain refuses a Talk client with
 *"Sorry, I'm on a phone call right now…"*, and the gateway turns away a
 second call with `486 Busy Here`; the caller's phone handles that, as voicemail
 or a busy tone.
 
-<!-- source: brain/teaport_brain/session_arbiter.py:32-34,515-519#f32279bb; brain/tests/fake_sip_gateway.py:19-20#704657fc -->
+<!-- source: brain/teaport_brain/session_arbiter.py:32-34,526-530#f32279bb; brain/tests/fake_sip_gateway.py:19-20#704657fc -->
 
 To dedicate a device to the phone, turn off the other front-ends, not the
 brain, which is what answers calls: the local audio bridge, the Discord bridge,
@@ -287,7 +287,7 @@ Three other settings decide the typing on calls as well:
 - In agent-first mode, `TEAPORT_AGENT_FIRST`, calls play the typing whatever
   `SIP_THINKING_SOUND` and `SIP_HALF_DUPLEX` say.
 
-<!-- source: brain/teaport_brain/thinking_sound.py:445-458#d998c996; brain/teaport_brain/agent_session.py:1499-1501#d7433986; brain/teaport_brain/sip_server.py:878,898#79c52b1b -->
+<!-- source: brain/teaport_brain/thinking_sound.py:445-458#d998c996; brain/teaport_brain/agent_session.py:1533-1535#d7433986; brain/teaport_brain/sip_server.py:886,907#79c52b1b -->
 
 On a call, the typing plays only after the line has been quiet for
 `TEAPORT_THINKING_GRACE_S`, 1.5 seconds by default, and it stops when the
@@ -296,7 +296,7 @@ there the brain doesn't hear the caller while the typing plays, the same as
 while the agent speaks. An OLED face on the device doesn't type along to a
 call.
 
-<!-- source: brain/teaport_brain/thinking_sound.py:503-512#a874901e; brain/teaport_brain/config_schema.toml:1547-1557#82e31268; brain/teaport_brain/config_schema.toml:1935-1943#ac57e09d; brain/teaport_brain/sip_server.py:221-223,246-248#56c85e58; brain/teaport_brain/thinking_sound.py:19#bc22d5e4 -->
+<!-- source: brain/teaport_brain/thinking_sound.py:503-512#a874901e; brain/teaport_brain/config_schema.toml:1547-1557#82e31268; brain/teaport_brain/config_schema.toml:1935-1943#ac57e09d; brain/teaport_brain/sip_server.py:227-229,252-254#56c85e58; brain/teaport_brain/thinking_sound.py:19#bc22d5e4 -->
 
 Before you turn the typing on for calls, listen to it on a call. The typing is
 made at 24 kHz, and a phone line carries 8 kHz audio, which keeps little of the
@@ -384,7 +384,7 @@ The brain needs nothing: its SIP front-end looks for the socket every 2 seconds,
 `TEAPORT_SIP_SOCKET`, `/run/teaport/teaport-sip.sock` by default, and takes
 calls from whatever serves it.
 
-<!-- source: systemd/teaport-brain.service.in:22#3f95ac55; brain/teaport_brain/sip_server.py:5-7,258#de2d5741; brain/teaport_brain/config_schema.toml:2011-2020#52b15746 -->
+<!-- source: systemd/teaport-brain.service.in:22#3f95ac55; brain/teaport_brain/sip_server.py:5-7,264#de2d5741; brain/teaport_brain/config_schema.toml:2011-2020#52b15746 -->
 
 To test the phone path, follow these steps:
 
@@ -448,7 +448,7 @@ To test the phone path, follow these steps:
    The front-end logs `SIP front-end: connected to the gateway at ...` when it
    connects.
 
-   <!-- source: brain/teaport_brain/sip_server.py:497#f51c16f8 -->
+   <!-- source: brain/teaport_brain/sip_server.py:503#f51c16f8 -->
 
 6. End the fake; it removes the socket when it exits. Then clean up:
 

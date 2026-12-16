@@ -21,7 +21,7 @@ You can make the edit in two places: the brain's configuration page, or the conf
 
 The brain serves the page at `https://DEVICE_NAME.local:8443/settings/config`, on the device's settings site (see [Open the settings from your phone](/guides/configuration/#open-the-settings-from-your-phone)). On the device itself it also serves the page at `http://127.0.0.1:7861/config` (port 7861 is the default; if you changed `BRAIN_PORT`, the page moves with it). That plain-HTTP address answers only the device itself, so the token never crosses the network unencrypted; from another computer without the settings site, tunnel to it over SSH, for example `ssh -L 7861:127.0.0.1:7861 DEVICE_IP`, and open `http://127.0.0.1:7861/config`. The page edits the env files and the secret files where the settings live, and shows each value as the running services read it. It never displays a secret: for a secret it shows whether one is set, and it accepts a new value.
 
-<!-- source: brain/teaport_brain/config_ui.py:109-126#bd8be0ba; brain/teaport_brain/settings_access.py:223-235#82127577; brain/teaport_brain/config_ui.py:8-12,43-49#a24a491a; brain/teaport_brain/config_schema.toml:2231-2241#39346419; brain/teaport_brain/static/config.html:443-453#2b63b6f7 -->
+<!-- source: brain/teaport_brain/config_ui.py:109-126#bd8be0ba; brain/teaport_brain/settings_access.py:225-237#82127577; brain/teaport_brain/config_ui.py:8-12,43-49#a24a491a; brain/teaport_brain/config_schema.toml:2231-2241#39346419; brain/teaport_brain/static/config.html:443-453#2b63b6f7 -->
 
 To change a setting there:
 
@@ -40,35 +40,35 @@ Each save also writes a timestamped copy of the previous file next to the origin
 
 On a device with a front door, the owner can reach the same page from a phone without the token. Say "open my settings" at the device, or in a Talk conversation. You can also ask it as a question, such as "Can you open my settings?". A sentence that only mentions the settings, such as "How do I open my settings?", or one that goes on after the request, goes to the assistant as usual, which, with a model set up, answers it in words. Said while the assistant is talking, the phrase stops the answer, and the device shows the code and tells you so straight away, at the device and in Talk. The phrase works without the agent and without a model, so it also works before an AI account is set up. A phone call never hears it.
 
-<!-- source: brain/teaport_brain/settings_access.py:16-20#8a2ca8e8; brain/teaport_brain/wifi_voice.py:460-478#9d2a2a28; brain/teaport_brain/agent_session.py:1063-1067#abcad8a7; brain/teaport_brain/wifi_voice.py:271-280#58fd5ac9 -->
+<!-- source: brain/teaport_brain/settings_access.py:16-20#8a2ca8e8; brain/teaport_brain/wifi_voice.py:464-482#c2e5be2a; brain/teaport_brain/agent_session.py:1096-1100#abcad8a7; brain/teaport_brain/wifi_voice.py:275-284#58fd5ac9 -->
 
 When a model is set up, you can also ask in your own words, for example "I need to change my AI key". The model then opens the settings the same way the phrase does, with the same code on the screen. This works in the room and in Talk on a device whose settings site is set up, never on a phone call or through the Discord bridge, and `TEAPORT_TOOL_OPEN_SETTINGS` turns it off.
 
-<!-- source: brain/teaport_brain/tools.py:2198-2204#c2a8ba3d -->
+<!-- source: brain/teaport_brain/tools.py:2211-2217#c2a8ba3d -->
 
 1. The device shows a QR code under the title "Settings", with the code itself under it. Open the phone's camera app and point it at the QR code, then tap the link that the camera shows. A device without a screen that draws QR codes reads out an address, `DEVICE_NAME.local/settings` for example, and a six-character code instead: open the address in the phone's browser and enter the code there.
 2. Tap **Continue**. You can use the code one time, within five minutes. Asking again replaces it.
 3. The phone shows the **AI account** step at the top, under a **Create your login** card while the device has no login yet (see [Create your login in the settings](#create-your-login-in-the-settings)): tap **Connect your OpenRouter account**, or paste a key from your OpenRouter account and tap **Test and save**. Tap **Show advanced** for every other setting on the page.
 
-<!-- source: brain/teaport_brain/settings_access.py:21-30#aa6588f4; brain/teaport_brain/settings_access.py:90-93#d19881e9; brain/teaport_brain/pairing.py:144-145#a83a8487 -->
+<!-- source: brain/teaport_brain/settings_access.py:21-30#aa6588f4; brain/teaport_brain/settings_access.py:91-94#d19881e9; brain/teaport_brain/pairing.py:146-147#a83a8487 -->
 
 The settings open at `https://DEVICE_NAME.local:8443/settings/config`: a port of their own, set by `TEAPORT_SETTINGS_PORT`, so that no page the gateway serves on the usual HTTPS port shares an origin with them. The plain address that the device reads out redirects there. Phones on your network must be able to reach TCP port 8443 on the device. The full installer sets this site up; an `install.sh --only brain` update does not touch Caddy, so on a device last fully installed before it, the device says that its settings can't be reached from a phone until you run the installer without `--only`. The phone stays signed in for an hour, in a cookie the browser sends only to that address over HTTPS. Without a session or the token nothing on that port opens, and an unset `GATEWAY_TOKEN` opens nothing there.
 
-<!-- source: brain/teaport_brain/settings_access.py:80#2e08b20b; brain/teaport_brain/settings_access.py:348-358#8831dd56; brain/teaport_brain/settings_access.py:271-292#90eeb13f -->
+<!-- source: brain/teaport_brain/settings_access.py:81#2e08b20b; brain/teaport_brain/settings_access.py:350-360#8831dd56; brain/teaport_brain/settings_access.py:273-294#5de4fc69 -->
 
 Until the phone trusts the device's certificate, the browser warns that the connection is not private. The pages link to the steps that install the device's certificate on each kind of phone and computer.
 
-<!-- source: brain/teaport_brain/settings_access.py:441-450#35429dc2 -->
+<!-- source: brain/teaport_brain/settings_access.py:443-452#35429dc2 -->
 
 If the device is on no network at all and spoken Wi-Fi setup is on, the device asks you to get it online first: a phone cannot reach it yet. A home network without internet is enough. In setup mode the setup page takes the key too, as [Connect the device to Wi-Fi](/guides/wifi-setup/#connect-your-ai-account) shows.
 
-<!-- source: brain/teaport_brain/settings_access.py:103#fd6140cc -->
+<!-- source: brain/teaport_brain/settings_access.py:104#fd6140cc -->
 
 ## Create your login in the settings
 
 On a device that ships ready to set up, such as a Teaspoon AI device, you create the device's login yourself: an administrator account named `teaport` that signs in with SSH and runs commands with `sudo`. The Wi-Fi setup page offers this step (see [Create your login](/guides/wifi-setup/#create-your-login)). A device that went online another way, over Ethernet or with Wi-Fi setup by voice, never shows that page, so the settings offer the same step instead: a **Create your login** card at the top, until a login exists. A device that you installed yourself never shows the card.
 
-<!-- source: brain/teaport_brain/config_ui.py:881-938#d89de103; brain/teaport_brain/static/config.html:376#aad8baf1; brain/teaport_brain/static/config.html:873-912#181ce55e -->
+<!-- source: brain/teaport_brain/config_ui.py:884-941#a82259db; brain/teaport_brain/static/config.html:376#aad8baf1; brain/teaport_brain/static/config.html:873-912#181ce55e -->
 
 To create your login in the settings, follow these steps:
 
@@ -80,7 +80,7 @@ To create your login in the settings, follow these steps:
 
 The device creates the login one time only. If the card says that the device already has a login, someone created it before you; see [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login). If it says that it couldn't create your login, try again: the next try usually finishes one that stopped partway. If the card then says that the device already has a login, or the card doesn't come back, see [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login). If it says that it is creating your login, another try is already under way; open the settings again in a moment.
 
-<!-- source: brain/teaport_brain/login_apply.py:26-38#47ab3ecd; brain/teaport_brain/login_apply.py:361-397,425-443#f0dd833c; brain/teaport_brain/owner_login.py:60-77#622d193b -->
+<!-- source: brain/teaport_brain/login_apply.py:26-38#47ab3ecd; brain/teaport_brain/login_apply.py:361-397,425-443#f0dd833c; brain/teaport_brain/owner_login.py:62-79#622d193b -->
 
 ## Change your login's password
 
@@ -94,13 +94,13 @@ To change the password, follow these steps:
 
 If you forgot the current password, the settings can't change it; see [You forgot the login's password](/guides/troubleshooting/#you-forgot-the-logins-password).
 
-<!-- source: brain/teaport_brain/owner_login.py:81-105#3c50b4ec; brain/teaport_brain/login_apply.py:398-422#f34e5f0d; brain/teaport_brain/static/config.html:879-890#c1f74473 -->
+<!-- source: brain/teaport_brain/owner_login.py:83-107#3c50b4ec; brain/teaport_brain/login_apply.py:398-422#f34e5f0d; brain/teaport_brain/static/config.html:879-890#c1f74473 -->
 
 ## Accept the license in the settings
 
 On a device that ships ready to set up, you accept the engine license, the license of the device's speech engine, during setup. The Wi-Fi setup page offers this step (see [Accept the license](/guides/wifi-setup/#accept-the-license)). A device that went online another way, or whose setup page had no copy of the license to show, offers the same step in the settings: a **Read the license** card at the top, before **Create your login**, until the license is accepted. Setup finishes only after that, and the **Create your login** card says to accept the license first; the speech engine works all the while. A device that you installed yourself never shows the card.
 
-<!-- source: brain/teaport_brain/config_ui.py:957-1025#13912845; brain/teaport_brain/config_ui.py:926-932#7c51670f; brain/teaport_brain/static/config.html:375#d26e338c; brain/teaport_brain/static/config.html:913-971#58e17d0c -->
+<!-- source: brain/teaport_brain/config_ui.py:960-1028#13912845; brain/teaport_brain/config_ui.py:929-935#7c51670f; brain/teaport_brain/static/config.html:375#d26e338c; brain/teaport_brain/static/config.html:913-971#58e17d0c -->
 
 To accept the license in the settings, follow these steps:
 
@@ -122,7 +122,7 @@ In the **AI account** step, **Connect your OpenRouter account** signs you in to 
 2. OpenRouter sends the phone to a Teaspoon page, which sends it on to the device's settings. The phone must be on the same network as the device.
 3. Tap **Finish**. The device gets a key for your account from OpenRouter, checks it, and saves it the way it saves a pasted key, so OpenClaw gets it too and the trial credit warnings stop. A new key can be refused for a few seconds after OpenRouter makes it, so the device keeps asking for up to 6 more seconds before it treats the key as refused. If your OpenRouter account has no credit yet, the device still saves the key and says to add credit on OpenRouter before it can answer.
 
-<!-- source: brain/teaport_brain/openrouter_connect.py:34-57#5068eb0d; brain/teaport_brain/ai_account.py:434-443#576c7858; brain/teaport_brain/ai_account.py:500-535#c7fe96e5 -->
+<!-- source: brain/teaport_brain/openrouter_connect.py:34-57#5068eb0d; brain/teaport_brain/ai_account.py:443-452#576c7858; brain/teaport_brain/ai_account.py:512-547#c7fe96e5 -->
 
 The Teaspoon page is set by `TEAPORT_OPENROUTER_CONNECT_URL`. When that page does not answer, the sign-in works without it: OpenRouter shows a code at the end instead of sending the phone on. Copy the code, go back to the settings, and paste it into **Code from OpenRouter**. The Teaspoon page also shows the code when it cannot send the phone on. You can finish a sign-in one time, within 20 minutes of tapping the button, and OpenRouter's code expires 10 minutes after you approve. When anything fails, the page says why in plain words and the paste field stays. If the device gets a key but cannot save it, for example because OpenClaw does not take it, the settings offer **Save it again** for that key for 10 minutes.
 
@@ -130,11 +130,11 @@ The Teaspoon page is set by `TEAPORT_OPENROUTER_CONNECT_URL`. When that page doe
 
 The button shows only on the settings site, at the port `TEAPORT_SETTINGS_PORT` sets (8443 by default), only when the device's endpoint is OpenRouter, and not when `LLM_API_KEY` is set somewhere the settings cannot change. The Teaspoon page keeps no secret: the code is useless without a verifier that only the device holds. The page sends the phone only to an HTTPS address on a home network, a `.local` name or a private IP address.
 
-<!-- source: brain/teaport_brain/openrouter_connect.py:224-229#9f8c7080 -->
+<!-- source: brain/teaport_brain/openrouter_connect.py:225-230#9f8c7080 -->
 
 Setup mode can't use the sign-in, because neither the phone nor the device has internet there. When Wi-Fi setup ends without a key on the setup page, and the device has no key of your own, the device offers it: it says so out loud and shows the settings QR code on its screen, the same code that "open my settings" shows. A device without a screen that draws it reads out the address and the code instead.
 
-<!-- source: brain/teaport_brain/openrouter_connect.py:232-247#4ad57aee; brain/teaport_brain/settings_access.py:96-101#529ed769 -->
+<!-- source: brain/teaport_brain/openrouter_connect.py:233-248#4ad57aee; brain/teaport_brain/settings_access.py:97-102#529ed769 -->
 
 ## Change a setting in a configuration file
 
@@ -240,7 +240,7 @@ Groq is second, for when BaseTen does not answer. After those two, OpenRouter pi
 4. Enter the model name in `LLM_MODEL`, or leave it empty for the default, `gpt-oss-120b`.
 5. Save. The page lists the brain as still running the old values; restart it from the page, or as [Apply the change](/guides/configuration/#apply-the-change) describes.
 
-<!-- source: brain/teaport_brain/config_ui.py:57-62#bb168482; brain/teaport_brain/config_schema.toml:244-263#4b586e90; brain/teaport_brain/ai_account.py:178-188#7532ad3d; brain/teaport_brain/config_ui.py:705-722#3511862a; brain/teaport_brain/ai_account.py:500-535#c7fe96e5 -->
+<!-- source: brain/teaport_brain/config_ui.py:57-62#bb168482; brain/teaport_brain/config_schema.toml:244-263#4b586e90; brain/teaport_brain/ai_account.py:180-190#7532ad3d; brain/teaport_brain/config_ui.py:708-725#3511862a; brain/teaport_brain/ai_account.py:512-547#c7fe96e5 -->
 
 ### From the command line
 
@@ -286,7 +286,7 @@ In a terminal on the device, the command asks for the key without showing it. It
 
 A device can ship with a starter key: an OpenRouter key with a small spending limit, so that the device answers before you connect your own account. Provisioning gives the device that key with `teaport key set --starter`, which saves it and then marks it as the starter key in `~/.local/state/teaport/starter_key_sha256`, the run user's state directory: the SHA-256 of the key in hexadecimal, alone on one line. The file holds the hash only, never the key. To mark a key by hand instead, write the file with `printf %s "$KEY" | sha256sum | cut -d' ' -f1 > ~/.local/state/teaport/starter_key_sha256`, where `$KEY` holds the key without a newline; the hash of the key followed by one newline, which `sha256sum` of a key file gives, also counts. Any other key that you save later is your own, and everything in this section stops.
 
-<!-- source: brain/teaport_brain/credit.py:5-14#fc01df58; brain/teaport_brain/credit.py:59#cb5b8dc8; brain/teaport_brain/provision.py:145-194#4e21552e -->
+<!-- source: brain/teaport_brain/credit.py:5-14#fc01df58; brain/teaport_brain/credit.py:60#cb5b8dc8; brain/teaport_brain/provision.py:145-194#4e21552e -->
 
 While the device runs on the starter key, the brain reads the key's limit and what is left from OpenRouter, `GET /api/v1/key`, every 30 minutes and after each conversation. The read never holds up a reply, and a read that fails changes nothing. The device warns you at three points:
 
@@ -296,15 +296,15 @@ While the device runs on the starter key, the brain reads the key's limit and wh
 
 When OpenRouter's answer also has an `effective_budget` with a limit and what is left, the brain judges by whichever has less left, the key's own limit or that budget. Saving a key reads it the same way: a key whose budget is used up is not saved, as with a key that has no credit left.
 
-<!-- source: brain/teaport_brain/credit.py:16-32#673997c1; brain/teaport_brain/ai_account.py:254-260#1b6deadd; brain/teaport_brain/config_schema.toml:1831-1867#3b64f06d -->
+<!-- source: brain/teaport_brain/credit.py:16-32#673997c1; brain/teaport_brain/ai_account.py:256-262#1b6deadd; brain/teaport_brain/config_schema.toml:1831-1867#3b64f06d -->
 
 The first two are said one time, at the start of a conversation in the room or in Talk, and again at most once a day while they last. They tell you to say "open my settings" and connect your own account. The device does not listen while one plays, and a line that you interrupt anyway is said again at the next conversation. A phone call or the Discord bridge never hears about the trial credit. The configuration page shows the same state as a line in the **AI account** step, and `teaport status` shows it as `trial credit (brain)`.
 
-<!-- source: brain/teaport_brain/credit.py:32-42#bd581a1c; brain/teaport_brain/credit.py:98-101#5b43489c -->
+<!-- source: brain/teaport_brain/credit.py:32-42#bd581a1c; brain/teaport_brain/credit.py:99-102#5b43489c -->
 
 When nothing is left, the device stops answering questions. It does not switch to another model. It says that its trial credit has run out and how to connect your own account; "open my settings" and setup mode still work by voice. After you save your own key, the next conversation answers again.
 
-<!-- source: brain/teaport_brain/credit.py:104-105#58343f27; brain/teaport_brain/services.py:1398-1402#1508a36d -->
+<!-- source: brain/teaport_brain/credit.py:105-106#58343f27; brain/teaport_brain/services.py:1427-1431#1508a36d -->
 
 ## One key for OpenClaw too
 
@@ -328,7 +328,7 @@ On a device with OpenClaw beside the brain, the installer sets up web search for
 
 Search has a key file of its own beside the brain's, `openclaw-search-key`, which OpenClaw reads. It holds the brain's key while OpenClaw shares that key: the brain uses OpenRouter, the key is an OpenRouter key (it starts with `sk-or-`), and `TEAPORT_AGENT_SHARES_KEY` is on, as it is by default. Otherwise it holds `teaport-search-not-shared`, which is not a key, so search fails and never spends a key that you keep from OpenClaw, or a key of another service. The brain brings the file up to date when you save a key, when it starts, and at least every 30 seconds after, so a change of `LLM_BASE_URL` reaches it too, as `brain.env` has it, before the brain restarts. When the file changes, the brain has OpenClaw read it again, so search uses the new key right away. A gateway that is not running reads the file when it starts.
 
-<!-- source: brain/teaport_brain/agent_key.py:113,441-528,786-806#84ea68b6; brain/teaport_brain/ai_account.py:908-925#17680b62 -->
+<!-- source: brain/teaport_brain/agent_key.py:113,441-528,786-806#84ea68b6; brain/teaport_brain/ai_account.py:921-938#17680b62 -->
 
 The installer sets the provider only when you have not chosen one: OpenClaw has no search provider set, and no plugin has search settings of its own. A provider that you chose stays, and the installer does not install the plugin for it. A device installed without a key gets web search too, and the brain gives it the key when you save one. Where the brain uses another service, or `TEAPORT_AGENT_SHARES_KEY` is off, the installer leaves OpenClaw's search as it is; run the installer again after you change that. A later run of the installer keeps its own setting up to date.
 

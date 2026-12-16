@@ -13,7 +13,9 @@ import asyncio
 import inspect
 import os
 import time
-from dataclasses import astuple, dataclass, field
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from loguru import logger
 
@@ -28,6 +30,7 @@ from pipecat.frames.frames import (
     TranscriptionFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.turns.user_stop.base_user_turn_stop_strategy import BaseUserTurnStopStrategy
 from pipecat.turns.user_stop.turn_analyzer_user_turn_stop_strategy import (
     TurnAnalyzerUserTurnStopStrategy,
 )
@@ -36,6 +39,7 @@ from pipecat.utils.utils import obj_id
 from teaport_brain.conversation_log import quoted
 from teaport_brain import settings
 from teaport_brain.settings import setting
+from teaport_brain.speculate import Speculator
 
 # Endpointing silence, the VAD's: how long the user must pause before Silero VAD
 # reports them stopped -- which is what asks Smart Turn for its verdict. This floor IS
@@ -72,7 +76,7 @@ from teaport_brain.settings import setting
 # audio: the Talk client, where a 350 ms mid-phrase pause drew INCOMPLETE at
 # p=0.04-0.17 on 4 of 4 runs), 0.2 is safe now; on telephony it is not, for the reason
 # above. Tune via ENDPOINT_STOP_SECS.
-ENDPOINT_STOP_SECS = setting("ENDPOINT_STOP_SECS")
+ENDPOINT_STOP_SECS = cast(float, setting("ENDPOINT_STOP_SECS"))  # a float row
 
 # Smart Turn's OWN silence limit -- pipecat's SmartTurnParams.stop_secs -- is not a
 # floor but a CEILING: BaseSmartTurn.append_audio force-completes the turn once this
@@ -100,7 +104,7 @@ ENDPOINT_STOP_SECS = setting("ENDPOINT_STOP_SECS")
 # under this wait -- it had settled a median ~0.6 s before the commit on those turns --
 # so a fallthrough no longer pays the round trip after it, and that is what makes
 # raising this affordable. Tune via SMARTTURN_STOP_SECS.
-SMARTTURN_STOP_SECS = setting("SMARTTURN_STOP_SECS")
+SMARTTURN_STOP_SECS = cast(float, setting("SMARTTURN_STOP_SECS"))  # a float row
 
 # Smart Turn v3 decides "user is done" when its end-of-turn probability clears this
 # threshold; below it the utterance is "incomplete" and we wait out the silence
@@ -119,7 +123,7 @@ SMARTTURN_STOP_SECS = setting("SMARTTURN_STOP_SECS")
 # disabling it and paying a flat second for it. The knob only bites where the model is
 # uncertain, and here it is confidently wrong instead. ENDPOINT_STOP_SECS is the lever
 # that works; see its note. Tune via SMARTTURN_COMPLETE_THRESHOLD.
-SMARTTURN_COMPLETE_THRESHOLD = setting("SMARTTURN_COMPLETE_THRESHOLD")
+SMARTTURN_COMPLETE_THRESHOLD = cast(float, setting("SMARTTURN_COMPLETE_THRESHOLD"))
 
 # Silero VAD gates. These were tightened to 0.8 / 0.75 to reject ambient noise,
 # but that put the min_volume gate right in the middle of real speech loudness —
@@ -153,14 +157,14 @@ SMARTTURN_COMPLETE_THRESHOLD = setting("SMARTTURN_COMPLETE_THRESHOLD")
 # back in the middle of real speech loudness, which is the flicker this paragraph
 # opens with. Revisit here first if turns start committing late.
 # Tune via VAD_CONFIDENCE / VAD_MIN_VOLUME.
-VAD_CONFIDENCE = setting("VAD_CONFIDENCE")
-VAD_MIN_VOLUME = setting("VAD_MIN_VOLUME")
+VAD_CONFIDENCE = cast(float, setting("VAD_CONFIDENCE"))  # a float row
+VAD_MIN_VOLUME = cast(float, setting("VAD_MIN_VOLUME"))  # a float row
 
 # The rate Silero runs at, 16000 or 8000: the SHARED value, which Talk and the room mic
 # take unless they have their own; the phone has its own, 8000 by default (the per
 # front-end block below). Why 8000 exists, and why only the phone wants it: "Silero's
 # inference rate", above NarrowbandSileroMixin. Tune via VAD_SAMPLE_RATE.
-VAD_SAMPLE_RATE = int(setting("VAD_SAMPLE_RATE"))
+VAD_SAMPLE_RATE = int(cast(str, setting("VAD_SAMPLE_RATE")))  # an enum of the rates, as text
 
 
 def phone_rate_notice(env=os.environ) -> str | None:
@@ -199,7 +203,7 @@ if (_notice := phone_rate_notice()) is not None:
 # until the user repeated themselves (observed live 2026-07-21, 4.1s to cut). The
 # cost is that a two-word garble can now barge; accepted for a responsive stop.
 # Tune via TEAPORT_INTERRUPT_MIN_WORDS.
-INTERRUPT_MIN_WORDS = setting("TEAPORT_INTERRUPT_MIN_WORDS")
+INTERRUPT_MIN_WORDS = cast(int, setting("TEAPORT_INTERRUPT_MIN_WORDS"))  # an int row
 
 
 # --- Per front-end -----------------------------------------------------------------
@@ -276,19 +280,24 @@ def _hz(rate: str | None) -> int | None:
 # Each front-end's own value of each knob, in TurnSettings' field order: None where it
 # has none (unset, unreadable, and no schema default), and then the shared value
 # applies. One literal setting("NAME") per knob, so a search for a name finds its read.
+# (The knobs' rows: the four floats-or-int of TurnSettings, and the rate enum, read as
+# text -- the cast says what the schema row types, which setting() cannot.)
 FRONT_ENDS = {
-    "sip": lambda: (setting("SIP_ENDPOINT_STOP_SECS"), setting("SIP_SMARTTURN_STOP_SECS"),
-                    setting("SIP_SMARTTURN_COMPLETE_THRESHOLD"),
-                    setting("SIP_INTERRUPT_MIN_WORDS"),
-                    _hz(setting("SIP_VAD_SAMPLE_RATE"))),
-    "talk": lambda: (setting("TALK_ENDPOINT_STOP_SECS"), setting("TALK_SMARTTURN_STOP_SECS"),
-                     setting("TALK_SMARTTURN_COMPLETE_THRESHOLD"),
-                     setting("TALK_INTERRUPT_MIN_WORDS"),
-                     _hz(setting("TALK_VAD_SAMPLE_RATE"))),
-    "room": lambda: (setting("ROOM_ENDPOINT_STOP_SECS"), setting("ROOM_SMARTTURN_STOP_SECS"),
-                     setting("ROOM_SMARTTURN_COMPLETE_THRESHOLD"),
-                     setting("ROOM_INTERRUPT_MIN_WORDS"),
-                     _hz(setting("ROOM_VAD_SAMPLE_RATE"))),
+    "sip": lambda: (cast(float, setting("SIP_ENDPOINT_STOP_SECS")),
+                    cast(float, setting("SIP_SMARTTURN_STOP_SECS")),
+                    cast(float, setting("SIP_SMARTTURN_COMPLETE_THRESHOLD")),
+                    cast(int, setting("SIP_INTERRUPT_MIN_WORDS")),
+                    _hz(cast("str | None", setting("SIP_VAD_SAMPLE_RATE")))),
+    "talk": lambda: (cast(float, setting("TALK_ENDPOINT_STOP_SECS")),
+                     cast(float, setting("TALK_SMARTTURN_STOP_SECS")),
+                     cast(float, setting("TALK_SMARTTURN_COMPLETE_THRESHOLD")),
+                     cast(int, setting("TALK_INTERRUPT_MIN_WORDS")),
+                     _hz(cast("str | None", setting("TALK_VAD_SAMPLE_RATE")))),
+    "room": lambda: (cast(float, setting("ROOM_ENDPOINT_STOP_SECS")),
+                     cast(float, setting("ROOM_SMARTTURN_STOP_SECS")),
+                     cast(float, setting("ROOM_SMARTTURN_COMPLETE_THRESHOLD")),
+                     cast(int, setting("ROOM_INTERRUPT_MIN_WORDS")),
+                     _hz(cast("str | None", setting("ROOM_VAD_SAMPLE_RATE")))),
 }
 
 
@@ -301,8 +310,12 @@ def turn_settings(front_end: str | None) -> TurnSettings:
     if front_end is None:
         return shared
     own = FRONT_ENDS[front_end]()
-    return TurnSettings(*(mine if mine is not None else base
-                          for mine, base in zip(own, astuple(shared))))
+    endpoint, smartturn, complete, words, rate = own
+    return TurnSettings(endpoint if endpoint is not None else shared.endpoint_stop_secs,
+                        smartturn if smartturn is not None else shared.smartturn_stop_secs,
+                        complete if complete is not None else shared.smartturn_complete_threshold,
+                        words if words is not None else shared.interrupt_min_words,
+                        rate if rate is not None else shared.vad_sample_rate)
 
 
 class EagerSmartTurnAnalyzer(LocalSmartTurnAnalyzerV3):
@@ -709,7 +722,7 @@ class LateStartTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
     brain/formal/SttCommit.tla and its README section.
     """
 
-    def __init__(self, *, speculator=None, **kwargs):
+    def __init__(self, *, speculator: Speculator | None = None, **kwargs):
         super().__init__(**kwargs)
         self.speculator = speculator
         self._inferences = 0
@@ -911,7 +924,8 @@ class LateStartTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
         """Whether the speculation waits for the engine's report rather than the settle
         window: the engine session gives it, the speculator is set to use it, and the
         STT has not said the latest stop will get none."""
-        return (self._decode_reported and self.speculator.on_decode
+        return (self.speculator is not None and self._decode_reported
+                and self.speculator.on_decode
                 and self._unreported_n != self._stops)
 
     def _trigger(self, kind: str) -> str:
@@ -945,7 +959,10 @@ class LateStartTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
             return
         if self._vad_user_speaking or self._bot_speaking:
             return
-        await self.speculator.start(self.speculator.candidate(self._preview[1]),
+        preview = self._preview
+        if preview is None:  # _previewed_stop() held, above; the checker needs it said
+            return
+        await self.speculator.start(self.speculator.candidate(preview[1]),
                                     "the stop's preview", trigger=self._trigger("preview"),
                                     ahead_of_turn=True)
 
@@ -1002,7 +1019,7 @@ class LateStartTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
         except asyncio.CancelledError:
             return
         self._settle_task = None
-        if not self._interim or not self._incomplete_and_quiet():
+        if self.speculator is None or not self._interim or not self._incomplete_and_quiet():
             return
         if self._bot_speaking:
             # The over-the-bot shape (see the class note): the STT committed at that
@@ -1221,6 +1238,16 @@ class LateStartTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
 # quiet moment (~ENDPOINT_STOP_SECS, against the watchdog's unreachable 5s) instead of
 # being dropped. That is the guarantee the deleted latch used to give by accident,
 # restored at the level the failure is actually at.
+class _BargeInTurn(TypedDict):
+    # The wrapped controller's turn state. `owed` is the (strategy, args, kwargs)
+    # of a finalization refused after its inference, exactly as the pass-through
+    # _stop received them (pipecat's own signature puts a
+    # BaseUserTurnStopStrategy | None first); the args/kwargs ride whatever
+    # pipecat passed, so they stay untyped here as they are in the wrapper.
+    inference: bool
+    owed: tuple[BaseUserTurnStopStrategy | None, tuple[Any, ...], dict[str, Any]] | None
+
+
 def keep_barge_in_reachable(controller) -> None:
     """Re-apply a turn finalization that was refused after its inference had run.
 
@@ -1267,7 +1294,7 @@ def keep_barge_in_reachable(controller) -> None:
     # inference: this turn's words have already been pushed to the context and the LLM
     # asked. owed: the arguments of a finalization the controller refused after
     # that, to be re-applied at the next quiet moment.
-    turn = {"inference": False, "owed": None}
+    turn: _BargeInTurn = {"inference": False, "owed": None}
 
     # _start and _stop pass their arguments through as given: they are pipecat's private
     # signatures, and 1.9 grew _trigger_user_turn_inference_triggered a `speculation`
@@ -1406,20 +1433,20 @@ class CutReplyFence:
         self.tail = _CutFenceTail(self)
         # () -> bool: none of the reply to the last commit has played yet. Set by
         # agent_session where there is a reply hold; see hold_commits.
-        self.unplayed_reply = None
+        self.unplayed_reply: Callable[[], bool] | None = None
         # (marker) -> None: the caller's words are being committed now. `marker` is a
         # number off pipecat's frame counter, taken here in the aggregator's own task
         # just before the commit's frame is made: a frame numbered below it was made
         # before the commit. FollowupGate.words_committed; see hold_commits.
-        self.on_words_committed = None
+        self.on_words_committed: Callable[[int], None] | None = None
         # () -> bool: the latest VAD stop's close is still owed (the stop strategy's
         # receipts, LateStartTurnStopStrategy.close_owed). Set by agent_session.
-        self.close_owed = None
+        self.close_owed: Callable[[], bool] | None = None
         # async (text, dropped) -> bool: these words, about to be committed, are held
         # instead -- not committed, nothing asked (barge_pause.py A BARE STOP:
         # PauseAwareMinWordsStrategy.hold_bare_stop). `dropped`: this commit has just
         # dropped an unplayed reply as a continuation (hold_commits). Set by agent_session.
-        self.holds = None
+        self.holds: Callable[[str, bool], Awaitable[bool]] | None = None
         # Tallies, for the tests.
         self.waits = 0
         self.timeouts = 0
@@ -1642,7 +1669,16 @@ class _CutFenceTail(FrameProcessor):
 # fully prevent aliasing. The phone's default is only correct while the carrier is
 # narrowband: revisit SIP_VAD_SAMPLE_RATE together with the SDP offer if a wideband
 # carrier ever lands.
-class NarrowbandSileroMixin:
+if TYPE_CHECKING:
+    # The mixin is composed ahead of a SileroVADAnalyzer (agent_session._vad_cls), whose
+    # `super()` targets below are the analyzer's. The checker cannot see the dynamic
+    # bases; this says them, without touching the runtime MRO.
+    from pipecat.audio.vad.silero import SileroVADAnalyzer as _SileroVADBase
+else:
+    _SileroVADBase = object
+
+
+class NarrowbandSileroMixin(_SileroVADBase):
     """Run Silero at 8 kHz on audio the gateway upsampled from 8 kHz.
 
     Mixed in ahead of SileroVADAnalyzer so `super()` still reaches the real model; the

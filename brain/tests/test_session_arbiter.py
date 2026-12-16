@@ -244,14 +244,14 @@ async def _dial(query):
                                      client_notes=SimpleNamespace(limits=lambda: {})))
         return built[-1]
 
-    saved = (gs.TalkWebsocketTransport, gs.build_agent_session, gs.PipelineRunner, arb.tts_for)
-    gs.TalkWebsocketTransport, gs.build_agent_session, gs.PipelineRunner = Transport, build, Runner
+    saved = (gs.TalkWebsocketTransport, gs.build_agent_session, gs.WorkerRunner, arb.tts_for)
+    gs.TalkWebsocketTransport, gs.build_agent_session, gs.WorkerRunner = Transport, build, Runner
     arb.tts_for = _TTS
     ws = _WS(query)
     try:
         await gs.run_relay_bot(ws)
     finally:
-        gs.TalkWebsocketTransport, gs.build_agent_session, gs.PipelineRunner, arb.tts_for = saved
+        gs.TalkWebsocketTransport, gs.build_agent_session, gs.WorkerRunner, arb.tts_for = saved
     return ws, bool(ran)
 
 
@@ -1241,9 +1241,9 @@ async def test_first_boots_wait_ends_with_a_session_the_brain_ends():
                                client_notes=SimpleNamespace(limits=lambda: {}),
                                greet=greet, should_end=False)
 
-    saved = (gs.TalkWebsocketTransport, gs.build_agent_session, gs.PipelineRunner,
+    saved = (gs.TalkWebsocketTransport, gs.build_agent_session, gs.WorkerRunner,
              arb.tts_for, first_boot.run, first_boot.listening, wake_gate.MIC)
-    gs.TalkWebsocketTransport, gs.build_agent_session, gs.PipelineRunner = Transport, build, Runner
+    gs.TalkWebsocketTransport, gs.build_agent_session, gs.WorkerRunner = Transport, build, Runner
     arb.tts_for, first_boot.run, first_boot.listening = _TTS, run, lambda: True
     wake_gate.MIC = wake_gate.MicConversation()
     ws = _WS({"client": "local-audio", "features": "local", "wake": "hey teaport"})
@@ -1251,7 +1251,7 @@ async def test_first_boots_wait_ends_with_a_session_the_brain_ends():
         await gs.run_relay_bot(ws)
         await asyncio.sleep(0)
     finally:
-        (gs.TalkWebsocketTransport, gs.build_agent_session, gs.PipelineRunner,
+        (gs.TalkWebsocketTransport, gs.build_agent_session, gs.WorkerRunner,
          arb.tts_for, first_boot.run, first_boot.listening, wake_gate.MIC) = saved
     assert waits == ["cancelled"], waits
 

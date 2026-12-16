@@ -95,6 +95,7 @@ import threading
 import time
 import urllib.parse
 from dataclasses import dataclass
+from typing import cast
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -373,7 +374,9 @@ async def _save(request: Request, key: str) -> tuple[bool, str]:
         status, content = 500, {"errors": {"LLM_API_KEY": t._(SAVE_BROKE)}}
     if status == 200:
         logger.info("openrouter connect: the owner's OpenRouter account is connected")
-        return True, " ".join(filter(None, (t._(CONNECTED_TEXT), content.get("notice"))))
+        # a 200's answer carries notice: the page's words for what was saved, or no key
+        return True, " ".join(filter(None, (t._(CONNECTED_TEXT),
+                cast("str | None", content.get("notice")))))
     check = content.get("key_check")
     if check:  # refused (or set elsewhere): this key will not do
         _held = None
@@ -548,8 +551,9 @@ def render_page(text: str) -> str:
     table = json.dumps(page_strings(), ensure_ascii=False, sort_keys=True, indent=0).replace(
         "<", "\\u003c")
     text = _STRINGS.sub(lambda m: m.group(1) + table + m.group(2), text, count=1)
-    script = re.search(r"<script>(.*?)</script>", text, re.S).group(1)
-    style = re.search(r"<style>(.*?)</style>", text, re.S).group(1)
+    # the page template carries the script and style blocks the hashes are made from
+    script = cast(re.Match[str], re.search(r"<script>(.*?)</script>", text, re.S)).group(1)
+    style = cast(re.Match[str], re.search(r"<style>(.*?)</style>", text, re.S)).group(1)
     text = re.sub(r"script-src '[^']*'", lambda _: "script-src " + _csp_hash(script), text)
     return re.sub(r"style-src '[^']*'", lambda _: "style-src " + _csp_hash(style), text)
 

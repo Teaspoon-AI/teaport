@@ -55,8 +55,8 @@ from pipecat.frames.frames import (  # noqa: E402
     TTSTextFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  # noqa: E402
 from pipecat.transports.base_output import (  # noqa: E402
     BOT_VAD_STOP_FALLBACK_SECS,
@@ -142,8 +142,8 @@ async def _speak_one_reply(push_stop_frames: bool):
     ledger_side = Probe()
     out = StubOutput()
     downstream = Probe()
-    task = PipelineTask(Pipeline([tts, ledger_side, out, downstream]), observers=[])
-    runner = PipelineRunner(handle_sigint=False)
+    task = PipelineWorker(Pipeline([tts, ledger_side, out, downstream]), observers=[])
+    runner = WorkerRunner(handle_sigint=False)
     running = asyncio.create_task(runner.run(task))
     await asyncio.sleep(0.5)  # StartFrame propagation
     await task.queue_frames([LLMFullResponseStartFrame(), LLMTextFrame(REPLY),
@@ -223,8 +223,8 @@ async def test_a_reply_queued_behind_audio_is_scheduled_from_that_audios_end():
     tts._synth_text = _fake_segments
     ledger_side = Probe()
     out = StubOutput()
-    task = PipelineTask(Pipeline([tts, ledger_side, out]), observers=[])
-    runner = PipelineRunner(handle_sigint=False)
+    task = PipelineWorker(Pipeline([tts, ledger_side, out]), observers=[])
+    runner = WorkerRunner(handle_sigint=False)
     running = asyncio.create_task(runner.run(task))
     await asyncio.sleep(0.5)
 
@@ -286,8 +286,8 @@ async def test_back_to_back_replies_place_words_from_their_own_audio():
     tts._synth_text = _fake_segments
     ledger_side = Probe()
     out = StubOutput()
-    task = PipelineTask(Pipeline([tts, ledger_side, out]), observers=[])
-    runner = PipelineRunner(handle_sigint=False)
+    task = PipelineWorker(Pipeline([tts, ledger_side, out]), observers=[])
+    runner = WorkerRunner(handle_sigint=False)
     running = asyncio.create_task(runner.run(task))
     await asyncio.sleep(0.5)
     try:
@@ -331,8 +331,8 @@ async def test_an_unspeakable_reply_opens_a_context_and_the_next_reply_keeps_its
     ledger_side = Probe()
     out = StubOutput()
     ledger = TranscriptLedger(tts=tts, output=out)
-    task = PipelineTask(Pipeline([tts, ledger_side, out]), observers=[ledger])
-    runner = PipelineRunner(handle_sigint=False)
+    task = PipelineWorker(Pipeline([tts, ledger_side, out]), observers=[ledger])
+    runner = WorkerRunner(handle_sigint=False)
     running = asyncio.create_task(runner.run(task))
     await asyncio.sleep(0.5)
     answer = "Hello there my friend."
@@ -384,8 +384,8 @@ async def test_a_reply_whose_last_piece_is_unspeakable_closes_at_its_end():
         tts._synth_text = _fake_segments
         tts._stop_frame_timeout_s = timeout      # the 15 s sweep, shortened
         side = Probe()
-        task = PipelineTask(Pipeline([tts, side, StubOutput()]), observers=[])
-        running = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+        task = PipelineWorker(Pipeline([tts, side, StubOutput()]), observers=[])
+        running = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
         await asyncio.sleep(0.3)
         try:
             await task.queue_frames([LLMFullResponseStartFrame(), LLMTextFrame(text),

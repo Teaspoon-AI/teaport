@@ -64,19 +64,19 @@ from teaport_brain.settings import setting
 
 # A directory, or empty for off. Deliberately not a bool: a capture needs somewhere to
 # go, and naming the destination is the same act as asking for one.
-DUMP_DIR = setting("TEAPORT_AUDIO_DUMP") or ""
+DUMP_DIR: str = setting("TEAPORT_AUDIO_DUMP") or ""
 ENABLED = bool(DUMP_DIR)
 
 # Ceiling per call, in seconds of audio. A debug tap must not be the reason a box runs
 # out of disk during a long call: 16 kHz mono s16 is 32 kB/s, so 600 s is ~19 MB and the
 # tap simply stops writing past it (the wav stays valid and the marks keep accruing).
-MAX_SECS = setting("TEAPORT_AUDIO_DUMP_MAX_SECS")
+MAX_SECS: float = setting("TEAPORT_AUDIO_DUMP_MAX_SECS")
 
 
 # Retention (recordings.prune), applied at each new dump: past KEEP_DAYS a dump goes,
 # then the oldest until the directory is under MAX_MB. Only caller-* files are touched.
-KEEP_DAYS = setting("TEAPORT_AUDIO_DUMP_KEEP_DAYS")
-MAX_MB = setting("TEAPORT_AUDIO_DUMP_MAX_MB")
+KEEP_DAYS: int = setting("TEAPORT_AUDIO_DUMP_KEEP_DAYS")
+MAX_MB: int = setting("TEAPORT_AUDIO_DUMP_MAX_MB")
 _NAMES = re.compile(r"caller-")
 
 

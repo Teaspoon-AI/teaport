@@ -191,7 +191,7 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "stop":
         stop(argv[1])
         return 0
-    print(__doc__.split("\n\n")[0], file=sys.stderr)
+    print((__doc__ or "").split("\n\n")[0], file=sys.stderr)
     print("usage: write <engine.env|brain.env|bridge.env|local-audio.env> < content | restart <unit> | stop <unit>", file=sys.stderr)
     return 2
 

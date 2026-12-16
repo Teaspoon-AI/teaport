@@ -54,8 +54,8 @@ from pipecat.frames.frames import (  # noqa: E402
     TTSSpeakFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import LLMUserAggregator  # noqa: E402
 from pipecat.processors.frame_processor import FrameDirection  # noqa: E402
 
@@ -162,7 +162,7 @@ class Rig:
             self.lands.append((key, text, kw.get("failure"), self.owed._closed))
             return land(request, text, key, **kw)
         self.owed.land = recording_land
-        self.task = PipelineTask(Pipeline(procs), observers=[session.ledger],
+        self.task = PipelineWorker(Pipeline(procs), observers=[session.ledger],
                                  cancel_on_idle_timeout=False)
         self.started = asyncio.Event()
 
@@ -171,7 +171,7 @@ class Rig:
             self.started.set()
 
     async def start(self):
-        self._run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(self.task))
+        self._run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(self.task))
         await asyncio.wait_for(self.started.wait(), STARTUP_TIMEOUT_S)
 
     async def end(self, how: str):

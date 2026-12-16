@@ -1321,8 +1321,8 @@ async def test_the_pause_s_cap_closes_a_held_barge_in_before_it_resumes():
     from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
     from pipecat.frames.frames import TTSAudioRawFrame
     from pipecat.pipeline.pipeline import Pipeline
-    from pipecat.pipeline.runner import PipelineRunner
-    from pipecat.pipeline.task import PipelineParams, PipelineTask
+    from pipecat.workers.runner import WorkerRunner
+    from pipecat.pipeline.worker import PipelineParams, PipelineWorker
     from pipecat.processors.aggregators.llm_context import LLMContext
     from pipecat.processors.aggregators.llm_response_universal import (
         LLMContextAggregatorPair)
@@ -1384,7 +1384,7 @@ async def test_the_pause_s_cap_closes_a_held_barge_in_before_it_resumes():
             seen.append(frame.text)
         return await strategy_frame(frame)
     start.process_frame = spy
-    task = PipelineTask(Pipeline([stt] + [Hop() for _ in range(7)] + [pair.user(), p, out]),
+    task = PipelineWorker(Pipeline([stt] + [Hop() for _ in range(7)] + [pair.user(), p, out]),
                         params=PipelineParams(audio_in_sample_rate=SAMPLE_RATE),
                         cancel_on_idle_timeout=False)
     started = asyncio.Event()
@@ -1392,7 +1392,7 @@ async def test_the_pause_s_cap_closes_a_held_barge_in_before_it_resumes():
     @task.event_handler("on_pipeline_started")
     async def _started(_task, _frame):
         started.set()
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     try:
         await asyncio.wait_for(started.wait(), 5)
         stt._websocket = WireRecorder()

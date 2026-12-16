@@ -38,8 +38,8 @@ from pipecat.frames.frames import (  # noqa: E402
     TTSStoppedFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 
 from teaport_brain import engine_tts  # noqa: E402
 from teaport_brain.engine_tts import _SAMPLE_RATE as SR, EngineTTSService  # noqa: E402
@@ -675,8 +675,8 @@ async def _paced_reply(keepalive=True):
     if not keepalive:
         tts._refresh_audio_context = lambda context_id: None
     probe, out = Probe(), StubOutput()
-    task = PipelineTask(Pipeline([tts, probe, out]), observers=[])
-    running = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    task = PipelineWorker(Pipeline([tts, probe, out]), observers=[])
+    running = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     await asyncio.sleep(0.5)
     await task.queue_frames([LLMFullResponseStartFrame(), LLMTextFrame(REPLY),
                              LLMFullResponseEndFrame()])

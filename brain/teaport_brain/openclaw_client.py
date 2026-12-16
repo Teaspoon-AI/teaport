@@ -30,11 +30,14 @@ import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass
+from typing import cast
 
 from loguru import logger
 from teaport_brain.settings import secret_file, setting
 
-GATEWAY_URL = setting("OPENCLAW_GATEWAY_URL").rstrip("/")
+# A setting's type is its schema row's (config_schema.toml): the casts name it, where
+# setting()'s own -- any row's value -- is not precise enough for the use.
+GATEWAY_URL = cast(str, setting("OPENCLAW_GATEWAY_URL")).rstrip("/")  # a url row
 # The last failed CLI consult's full stderr, for a postmortem (the log line is cut).
 CONSULT_ERR_FILE = "/tmp/teaport-consult-last.err"
 
@@ -56,8 +59,8 @@ CONSULT_ERR_FILE = "/tmp/teaport-consult-last.err"
 # (memory_search returns None) and the voice says it can't check its memory. No longer:
 # the reply waits on it, and past "On it." (tools.LATE_FILLER_SECS, 1.6 s) the caller hears
 # silence. Tune via TEAPORT_MEMORY_SEARCH_TIMEOUT.
-RECALL_TIMEOUT = setting("TEAPORT_RECALL_TIMEOUT")
-MEMORY_SEARCH_TIMEOUT = setting("TEAPORT_MEMORY_SEARCH_TIMEOUT")
+RECALL_TIMEOUT = cast(float, setting("TEAPORT_RECALL_TIMEOUT"))  # a float row, seconds
+MEMORY_SEARCH_TIMEOUT = cast(float, setting("TEAPORT_MEMORY_SEARCH_TIMEOUT"))
 
 # Agent-consult: the rich, SLOW *delegation* primitive for hard questions (a future
 # `openclaw_agent_consult` tool). Runs one full OpenClaw agent turn via the gateway — full
@@ -72,7 +75,7 @@ def _find_openclaw_bin() -> str:
     inside the sandbox). Probe: explicit env -> a CLI on PATH -> the deployment
     shim (~/.config/teaport/openclaw-cli, e.g. a nemoclaw-exec wrapper that runs
     the CLI inside the sandbox) -> the legacy ~/node22 path."""
-    env = setting("OPENCLAW_BIN")
+    env = cast(str | None, setting("OPENCLAW_BIN"))  # a path row, or None when unset
     if env:
         return env
     found = shutil.which("openclaw")
@@ -99,7 +102,7 @@ OPENCLAW_BIN = _find_openclaw_bin()
 # the consult would fail on a box with several agents and no default marked). Memory
 # and the web tools are not named at all: remember_note writes OPENCLAW_MEMORY_DIR and
 # /tools/invoke carries no agent, so they stay with the gateway's default agent.
-AGENT_ID = setting("OPENCLAW_AGENT_ID")
+AGENT_ID = cast(str | None, setting("OPENCLAW_AGENT_ID"))  # a string row, or None unset
 
 
 def agent_model() -> str:
@@ -118,19 +121,20 @@ def agent_args() -> list[str]:
 # separately (TEAPORT_OPENCLAW_AGENT_CONSULT_TIMEOUT must stay above ack+consult). This is the
 # SYNC path's budget only: the async path (SIP, or a relay that never acks) passes its
 # own, TEAPORT_ASYNC_CONSULT_TIMEOUT, since its wait is off the turn (#80).
-CONSULT_TIMEOUT = setting("TEAPORT_CONSULT_TIMEOUT")
+CONSULT_TIMEOUT = cast(float, setting("TEAPORT_CONSULT_TIMEOUT"))  # a float row, seconds
 
 # Memory WRITE goes the sidecar/direct route (NOT the consult — that proved heavy,
 # non-deterministic, and Cerebras-throttle-prone, see docs/UNIFIED_AGENT_PLAN.md §5.2):
 # append the fact to the SAME daily note the OpenClaw text agent writes, then reindex.
 # Shared store → a voice-saved memory is recalled by both voice and text. Deterministic,
 # ~instant write + ~7 s background reindex, zero-egress (no LLM call to save a fact).
-MEMORY_DIR = setting("OPENCLAW_MEMORY_DIR")
+MEMORY_DIR = cast(str, setting("OPENCLAW_MEMORY_DIR"))  # a dir row: always a path
 
 
 def _token() -> str | None:
     """Gateway bearer token: OPENCLAW_GATEWAY_TOKEN, else ~/.config/teaport/openclaw_token."""
-    return setting("OPENCLAW_GATEWAY_TOKEN") or secret_file("OPENCLAW_GATEWAY_TOKEN")
+    return (cast(str | None, setting("OPENCLAW_GATEWAY_TOKEN"))  # a secret row: text or unset
+            or secret_file("OPENCLAW_GATEWAY_TOKEN"))
 
 
 def _invoke_sync(tool: str, args: dict, token: str, timeout: float) -> dict | None:
@@ -609,9 +613,10 @@ async def _run_openclaw(args: list[str], *, timeout: float, capture: bool,
     `systemctl --user` from the brain's environment fails without it)."""
     proc = await asyncio.create_subprocess_exec(
         OPENCLAW_BIN, *args,
+        # stdin=None is create_subprocess_exec's own default: the same run either way.
+        stdin=asyncio.subprocess.PIPE if stdin is not None else None,
         stdout=asyncio.subprocess.PIPE if capture else asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
-        **({"stdin": asyncio.subprocess.PIPE} if stdin is not None else {}),
         env=child_env(),
         start_new_session=True,  # its own process group (_signal_tree)
     )
@@ -621,7 +626,8 @@ async def _run_openclaw(args: list[str], *, timeout: float, capture: bool,
     except (asyncio.TimeoutError, asyncio.CancelledError):
         _end_cli(proc)
         raise
-    return proc.returncode, (out or b""), (err or b"")
+    # communicate() has waited for the exit, so the code is set (its wait() at the end).
+    return cast(int, proc.returncode), (out or b""), (err or b"")
 
 
 async def settle() -> None:
@@ -680,7 +686,7 @@ def _warm_lane_error(e: BaseException) -> tuple[str, str, bool, bool]:
 
 
 async def _completions_consult(message: str, *,
-                               timeout: float) -> tuple[ConsultOutcome, bool]:
+                               timeout: float) -> tuple[ConsultOutcome, bool | None]:
     """WARM-LANE consult: one full agent turn on the already-running gateway
     daemon via its OpenAI-compatible endpoint — ~7s including Discord channel
     actions, vs ~25s for the cold --local CLI spawn. Requires exactly ONE thing:
