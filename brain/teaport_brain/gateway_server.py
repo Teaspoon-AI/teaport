@@ -53,7 +53,7 @@ from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 
 from teaport_brain.agent_session import build_agent_session
 from teaport_brain import agent_backend, audio_dump, barge_pause, config_ui, display, reply_hold, sdnotify, wake_gate, xvf_led
-from teaport_brain import agent_key, ai_account, conversation_log, credit, first_boot, host_context
+from teaport_brain import agent_key, agent_ready, ai_account, conversation_log, credit, first_boot, host_context
 from teaport_brain import openrouter_connect, pairing, settings_access
 from teaport_brain import browser_idle, run_control, updates
 from teaport_brain import sip_server
@@ -341,7 +341,9 @@ async def run_relay_bot(websocket: WebSocket):
         gate = wake_gate.WakeGate(
             wake_gate.parse_phrases(qp.get("wake") or ""), asleep=not awake,
             conversation_secs=_qp_float(qp.get("conversation_secs"), 7200.0),
-            store=wake_gate.MIC if "local" in features else wake_gate.MicConversation())
+            store=wake_gate.MIC if "local" in features else wake_gate.MicConversation(),
+            # The room's wake waits for OpenClaw after a boot (agent_ready.py).
+            ready=agent_ready.READY if "local" in features else None)
     # Who is asking for the engine (session_arbiter.py): the box's own mic (?features=
     # local, the local audio bridge) is the room, any other client a Talk session, and
     # ?client= is the id it keeps across its own reconnects. A room session is asleep
@@ -702,6 +704,9 @@ async def _lifespan(_app):
     # The voices the engine's model holds (engine_tts.served_voices), asked here so no
     # session blocks on the question: a few seconds' asks until the engine is up.
     voices = asyncio.create_task(prefetch_served_voices())
+    # The start's wait for OpenClaw (agent_ready.py): until it answers, the room's wake
+    # words are not heard and /ready says 503, which keeps the face's boot logo up.
+    waiter = asyncio.create_task(agent_ready.READY.run())
     # OpenClaw's restart for a key it was given, and the first look at whether it already
     # has the brain's (agent_key.py, #281): only while nothing is live -- a call asking for
     # the engine counts as live already.
@@ -716,7 +721,7 @@ async def _lifespan(_app):
                         ("first-boot setup", driver),
                         ("credit monitor", monitor), ("update check", updater),
                         ("browser idle stop", browser), ("engine voice list", voices),
-                        ("agent key restarter", restarter)):
+                        ("agent key restarter", restarter), ("OpenClaw start wait", waiter)):
             err = await cancel_and_wait(t)
             if err is not None:  # it had ended on its own, with this
                 logger.warning(f"{name} had stopped: {err!r}")
@@ -776,6 +781,18 @@ async def health(request: Request):
         return JSONResponse({"detail": "/health answers the box itself only; from another "
                              "device it is /settings/health, behind Settings"}, status_code=403)
     return health_body()
+
+
+@app.get("/ready")
+async def ready(request: Request):
+    """200 once the box is ready to talk -- the brain up and OpenClaw answering since the
+    start, or given up on after agent_ready.BOOT_WAIT_S -- else 503 (agent_ready.py). The
+    OLED face holds its boot logo until this answers 200. Says nothing else, and only to
+    the box itself, as /health."""
+    if not settings_access.on_box(request):
+        return JSONResponse({"detail": "/ready answers the box itself only"}, status_code=403)
+    body = agent_ready.READY.status()
+    return JSONResponse(body, status_code=200 if body["ready"] else 503)
 
 
 @app.get("/settings/health")
