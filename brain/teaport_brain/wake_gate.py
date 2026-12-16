@@ -14,8 +14,11 @@
 #     which is what the stop strategy needs to stay in step with the STT's segments
 #     (endpointing.LateStartTurnStopStrategy) -- to the rest of the brain the room said
 #     nothing;
-#   * a final WITH a wake phrase wakes the session. What came before the phrase is
-#     dropped; what follows it ("hey teaport, what's the weather" -> "what's the
+#   * a final WITH a wake phrase wakes the session -- once the box is ready to talk
+#     (`ready`, agent_ready.READY for the room: OpenClaw up since the start). Before
+#     that it is dropped like any other final: the gateway is still starting, and a
+#     conversation then would have neither its voice context nor its memory. What came
+#     before the phrase is dropped; what follows it ("hey teaport, what's the weather" -> "what's the
 #     weather") is pushed as the final, and becomes the user's first turn the ordinary
 #     way. Nothing follows: a wordless close, and the user's next words are the turn.
 #
@@ -112,8 +115,11 @@ class WakeGate:
 
     def __init__(self, phrases: list[str], *, asleep: bool = True,
                  conversation_secs: float = 7200.0, greeting: str = "",
-                 store: MicConversation | None = None, clock=time.monotonic):
+                 store: MicConversation | None = None, clock=time.monotonic,
+                 ready=None):
         self.phrases = phrases
+        # Whether a wake phrase may wake it yet (agent_ready.AgentReady, or None: always).
+        self.ready = ready
         self.asleep = asleep
         self.conversation_secs = conversation_secs
         self.greeting = greeting
@@ -158,6 +164,9 @@ class WakeGate:
                 self._carry = (tail, self._clock())
             return None
         phrase, rest = found
+        if self.ready is not None and not self.ready.is_ready():
+            self.ready.ignored_wake()
+            return None
         await self.wake(push, phrase, run_greeting=not rest)
         return rest or None
 
