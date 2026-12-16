@@ -13,21 +13,28 @@
 #   * GET /ready (gateway_server) answers 503 until then, 200 after: the OLED face keeps
 #     the boot logo up until it does (the avatar's --ready checks).
 #
-# Ready means both of what a conversation needs answered: the teaport plugin's voice
-# context (host_context.VOICE_CONTEXT_PATH: 503 while the gateway starts) and the memory
-# tool (POST /tools/invoke memory_search: an HTTP error while the agent database is still
-# being opened, which outlasts the gateway's own "ready" by seconds). Any 200 from the
-# memory tool counts, an unavailable result included: that is a memory that is set up
-# wrong, which waiting would not fix, and the search tool says so in the conversation.
+# Ready means both of what a conversation needs answered:
+#
+#   * the teaport plugin's voice context (host_context.VOICE_CONTEXT_PATH: 503 while the
+#     gateway starts), within host_context.WAKE_TIMEOUT_S -- the one ask the wake's
+#     refresh_host makes, so an answer here is one the wake's ask gets too;
+#   * the memory tool (POST /tools/invoke memory_search, within the search tool's own
+#     MEMORY_SEARCH_TIMEOUT: the first search after a boot is the cold one): an HTTP
+#     error while the agent database is still being opened, which outlasts the
+#     gateway's own "ready" by seconds. Any 200 counts, an unavailable result included,
+#     and so does a 404 or 403 (no memory tool for this agent, or one a policy blocks):
+#     memory set up wrong, or not at all, which waiting would not fix. The probe asks
+#     with a score no result reaches (PROBE_MIN_SCORE), so it finds nothing and leaves
+#     no recall for OpenClaw's dreaming to count (it records only what a search found).
 #
 # Once per process, and only at the start: a gateway restarted later (a key change, a
 # config edit) does not deafen the box; the session then built is the one host_context's
 # retries are for. A gateway that never answers is waited for BOOT_WAIT_S, then the box
-# is ready without it, and a warning says so. No gateway
-# configured (TEAPORT_AGENT=none): ready at once.
+# is ready without it, and a warning says so; a probe that fails in any way is a "not
+# yet", so nothing but that limit ends the wait. No gateway configured
+# (TEAPORT_AGENT=none): ready at once.
 #
 import asyncio
-import json
 import time
 import urllib.error
 import urllib.parse
@@ -40,49 +47,54 @@ from teaport_brain import agent_backend, host_context
 # How long the start waits for the gateway: the face's own limit on its boot logo
 # (the avatar's --boot-logo-max, 300 s), so the two give up together.
 BOOT_WAIT_S = 300.0
-# Between two asks; each ask is a loopback request or two, bounded by ASK_TIMEOUT_S.
+# Between two asks.
 POLL_S = 1.0
-ASK_TIMEOUT_S = 2.0
-# What the memory probe searches for: it only has to run.
+# What the memory probe searches for, and a score above any result's (scores are 0-1).
 PROBE_QUERY = "teaport startup check"
+PROBE_MIN_SCORE = 2.0
+# The memory tool's answers that mean "set up wrong or not at all": not worth waiting for.
+MEMORY_NOT_THERE = frozenset({403, 404})
 
 
-def _voice_context_sync(timeout: float) -> bool:
+def _voice_context_sync(token: str) -> bool:
     from teaport_brain import openclaw_client as oc
-    token = oc._token()
-    if not token:
-        return False
     query = {"front_end": "room"}
     if oc.AGENT_ID:
         query["agent"] = oc.AGENT_ID
     url = f"{oc.GATEWAY_URL}{host_context.VOICE_CONTEXT_PATH}?" + urllib.parse.urlencode(query)
-    status, body, _ = host_context._get_sync(url, token, timeout)
+    status, body, _ = host_context._get_sync(url, token, host_context.WAKE_TIMEOUT_S)
     return status == 200 and isinstance(body, dict)
 
 
-def _memory_sync(timeout: float) -> bool:
+def _memory_sync(token: str) -> bool:
     from teaport_brain import openclaw_client as oc
-    token = oc._token()
-    if not token:
-        return False
-    oc._invoke_sync("memory_search", {"query": PROBE_QUERY}, token, timeout)
-    return True   # any 200 (an HTTP error raises)
-
-
-def _probe_sync(timeout: float) -> bool:
     try:
-        return _voice_context_sync(timeout) and _memory_sync(timeout)
-    except (OSError, ValueError, urllib.error.URLError, json.JSONDecodeError):
-        return False   # refused, an HTTP error, a timeout, a body that is not JSON
+        oc._invoke_sync("memory_search", {"query": PROBE_QUERY, "maxResults": 1,
+                                          "minScore": PROBE_MIN_SCORE},
+                        token, oc.MEMORY_SEARCH_TIMEOUT)
+    except urllib.error.HTTPError as e:
+        return e.code in MEMORY_NOT_THERE
+    return True   # any 200
 
 
-async def probe(timeout: float = ASK_TIMEOUT_S) -> bool:
+def _probe_sync() -> bool:
+    from teaport_brain import openclaw_client as oc
+    try:
+        token = oc._token()
+        return bool(token) and _voice_context_sync(token) and _memory_sync(token)
+    except Exception:  # noqa: BLE001 — refused, timed out, cut short, not JSON: not yet
+        return False
+
+
+async def probe() -> bool:
     """Whether the gateway answers both the voice context and the memory tool."""
+    from teaport_brain import openclaw_client as oc
     loop = asyncio.get_running_loop()
     try:
         return await asyncio.wait_for(
-            loop.run_in_executor(None, _probe_sync, timeout), 2 * timeout + 0.5)
-    except asyncio.TimeoutError:
+            loop.run_in_executor(None, _probe_sync),
+            host_context.WAKE_TIMEOUT_S + oc.MEMORY_SEARCH_TIMEOUT + 1.0)
+    except Exception:  # noqa: BLE001 — the executor's wait ran out: not yet
         return False
 
 
@@ -115,7 +127,12 @@ class AgentReady:
             return
         start = self._clock()
         while True:
-            if await self._probe():
+            try:
+                up = await self._probe()
+            except Exception as e:  # noqa: BLE001 — a probe that fails is a "not yet"
+                logger.debug(f"OpenClaw start wait: the probe failed ({e!r})")
+                up = False
+            if up:
                 logger.info(f"OpenClaw is up after {self._clock() - start:.1f}s — "
                             "the box is ready to talk"
                             + (f" ({self._ignored} wake(s) before it not heard)"

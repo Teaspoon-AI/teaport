@@ -322,6 +322,20 @@ def _qp_float(value, default: float) -> float:
         return default
 
 
+def wake_gate_for(qp, features) -> "wake_gate.WakeGate | None":
+    """The session's wake gate from its query (?wake=, ?awake=, ?conversation_secs=), or
+    None without ?wake=. Only the room (?features=local) shares the mic conversation, and
+    only its wake waits for OpenClaw after a boot (agent_ready.py)."""
+    if qp.get("wake") is None:
+        return None
+    room = "local" in features
+    return wake_gate.WakeGate(
+        wake_gate.parse_phrases(qp.get("wake") or ""), asleep=qp.get("awake") != "1",
+        conversation_secs=_qp_float(qp.get("conversation_secs"), 7200.0),
+        store=wake_gate.MIC if room else wake_gate.MicConversation(),
+        ready=agent_ready.READY if room else None)
+
+
 async def run_relay_bot(websocket: WebSocket):
     # OpenClaw selects the TTS voice/language per session: the teaport provider forwards
     # talk.realtime.providers.teaport.{voice,language} as WS URL query params. A
@@ -335,15 +349,8 @@ async def run_relay_bot(websocket: WebSocket):
     # ?awake=1 is restart_session's fresh conversation, awake from the start. Only a
     # client at the box (?features=local) keeps its conversation between sessions; any
     # other gets a store of its own, so no client is ever handed another's context.
-    gate = None
     awake = qp.get("awake") == "1"
-    if qp.get("wake") is not None:
-        gate = wake_gate.WakeGate(
-            wake_gate.parse_phrases(qp.get("wake") or ""), asleep=not awake,
-            conversation_secs=_qp_float(qp.get("conversation_secs"), 7200.0),
-            store=wake_gate.MIC if "local" in features else wake_gate.MicConversation(),
-            # The room's wake waits for OpenClaw after a boot (agent_ready.py).
-            ready=agent_ready.READY if "local" in features else None)
+    gate = wake_gate_for(qp, features)
     # Who is asking for the engine (session_arbiter.py): the box's own mic (?features=
     # local, the local audio bridge) is the room, any other client a Talk session, and
     # ?client= is the id it keeps across its own reconnects. A room session is asleep

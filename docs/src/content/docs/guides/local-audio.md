@@ -39,7 +39,7 @@ With `LOCAL_AUDIO_WAKE_WORDS` set to one or more phrases, the bridge holds its s
 
 Matching is exact, on whole words: "teapot" does not wake a device listening for "teaport" unless you list it too.
 
-Right after the device starts, the wake words aren't heard until the agent is up, which takes about 40 seconds on the device. Saying a wake word before then does nothing, and a device with a face display keeps showing its boot logo. A conversation started earlier wouldn't have the agent's instructions or its memory. If the agent hasn't come up after five minutes, the wake words work without it.
+Right after the device starts, the wake words aren't heard until the agent is up, which takes about 40 seconds on the device. Saying a wake word before then does nothing. A conversation started earlier wouldn't have the agent's instructions or its memory. If the agent hasn't come up after five minutes, the wake words work without it.
 
 To send the bridge back to sleep when you are done, say "go to sleep". The device answers "Okay, going to sleep." and the microphone sleeps after that has played. This works even when the agent can't answer, for example with no AI account set up or one that has run out of credit. Plain variants work too: "okay, go to sleep", "you can go back to sleep now", "can you go to sleep?", "stop listening". The phrase is understood in English and in the voice's language. A question about sleep, such as "how do I make you go to sleep?", is passed to the agent as usual. Said while the agent is talking, the phrase stops the answer, and the device says its line straight away. Saying "go to sleep" again while the line plays still sends it to sleep; if you say something else before the line ends, the device stays awake.
 
@@ -49,7 +49,7 @@ You can also say "that's all"; the agent says a short goodbye and the microphone
 
 All of this works only while wake words are set, and only on the device's own microphone: a Talk session has no sleep, and a phone call ends when you hang up.
 
-<!-- source: brain/teaport_brain/wake_gate.py:3-12#609ddef1; brain/teaport_brain/agent_ready.py:4-14#a46bd8fe; brain/teaport_brain/agent_ready.py:23-28#acb2af48; brain/teaport_brain/wake_words.py:5-11#7bc70717; brain/teaport_brain/config_schema.toml:1775#a4e8fb74; brain/teaport_brain/goodbye.py:13-19#bace4f09; brain/teaport_brain/goodbye.py:43-50#8ab45d2d; brain/teaport_brain/goodbye.py:53-58#76a042d2; brain/teaport_brain/goodbye.py:63-81#4363c977; brain/teaport_brain/goodbye.py:87-107#afe96c7b; brain/teaport_brain/goodbye.py:565#ffd4f075; brain/teaport_brain/agent_session.py:1068-1073#0a35e83a -->
+<!-- source: brain/teaport_brain/wake_gate.py:3-12#609ddef1; brain/teaport_brain/agent_ready.py:4-14#a46bd8fe; brain/teaport_brain/agent_ready.py:30-35#be7dd60c; brain/teaport_brain/agent_ready.py:49#28b8b117; brain/teaport_brain/wake_words.py:5-11#7bc70717; brain/teaport_brain/config_schema.toml:1775#a4e8fb74; brain/teaport_brain/goodbye.py:13-19#bace4f09; brain/teaport_brain/goodbye.py:43-50#8ab45d2d; brain/teaport_brain/goodbye.py:53-58#76a042d2; brain/teaport_brain/goodbye.py:63-81#4363c977; brain/teaport_brain/goodbye.py:87-107#afe96c7b; brain/teaport_brain/goodbye.py:565#ffd4f075; brain/teaport_brain/agent_session.py:1068-1073#0a35e83a -->
 
 ## Tell visitors it's an AI
 

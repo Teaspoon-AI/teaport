@@ -73,6 +73,35 @@ async def test_a_gateway_that_never_answers_is_given_up_on():
     assert any("did not answer within 300s" in ln for ln in lines), lines
 
 
+async def test_a_probe_that_raises_is_a_not_yet_and_the_limit_still_ends_the_wait():
+    clock = Clock()
+
+    async def probe():
+        raise RuntimeError("cut short")
+
+    async def sleep(s):
+        clock.t += s
+
+    ready = agent_ready.AgentReady(has_agent=True, probe=probe, wait_s=10.0,
+                                   clock=clock, sleep=sleep)
+    await ready.run()
+    assert ready.is_ready() and ready.gave_up and clock.t == 10.0
+
+
+def test_a_probe_that_fails_in_any_way_returns_false():
+    saved = openclaw_client._token
+    import http.client
+    for exc in (http.client.IncompleteRead(b"x", 99), http.client.BadStatusLine("?"),
+                RuntimeError("anything")):
+        def boom(exc=exc):
+            raise exc
+        openclaw_client._token = boom
+        try:
+            assert agent_ready._probe_sync() is False, exc
+        finally:
+            openclaw_client._token = saved
+
+
 async def test_no_gateway_is_ready_at_once():
     async def probe():
         raise AssertionError("nothing to ask")
@@ -141,9 +170,38 @@ def test_ready_route_says_503_then_200_to_the_box_only():
         agent_ready.READY = saved
 
 
+def test_only_the_room_s_wake_gate_waits_for_openclaw():
+    from teaport_brain import gateway_server
+    room = gateway_server.wake_gate_for({"wake": "wake up"}, frozenset({"local"}))
+    assert room.ready is agent_ready.READY and room.store is wake_gate.MIC and room.asleep
+    other = gateway_server.wake_gate_for({"wake": "wake up"}, frozenset())
+    assert other.ready is None
+    assert gateway_server.wake_gate_for({"awake": "1", "wake": "x"}, frozenset({"local"})).asleep is False
+    assert gateway_server.wake_gate_for({}, frozenset({"local"})) is None
+
+
+async def test_the_brain_s_start_runs_the_wait():
+    from teaport_brain import gateway_server
+    saved = agent_ready.READY
+    started = asyncio.Event()
+
+    class Waiter(agent_ready.AgentReady):
+        async def run(self):
+            started.set()
+            await asyncio.sleep(3600)
+
+    agent_ready.READY = Waiter(has_agent=True)
+    try:
+        async with gateway_server._lifespan(gateway_server.app):
+            await asyncio.wait_for(started.wait(), 5)
+    finally:
+        agent_ready.READY = saved
+
+
 class _Gateway(http.server.BaseHTTPRequestHandler):
     voice = 503
     memory = 400
+    asked = []
 
     def _send(self, status, body):
         data = json.dumps(body).encode()
@@ -158,7 +216,7 @@ class _Gateway(http.server.BaseHTTPRequestHandler):
                    if self.voice == 200 else {})
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        _Gateway.asked.append(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0))))
         self._send(self.memory, {"ok": True, "result": {"details": {"results": []}}}
                    if self.memory == 200 else {"error": "not yet"})
 
@@ -173,15 +231,21 @@ def test_the_probe_wants_the_voice_context_and_a_memory_answer():
     openclaw_client.GATEWAY_URL = f"http://127.0.0.1:{srv.server_address[1]}"
     openclaw_client._token = lambda: "test-token"
     try:
-        for voice, memory, want in ((503, 400, False), (200, 400, False),
-                                    (503, 200, False), (200, 200, True)):
+        for voice, memory, want in ((503, 400, False), (200, 400, False), (200, 503, False),
+                                    (503, 200, False), (200, 200, True),
+                                    (200, 404, True), (200, 403, True)):
             _Gateway.voice, _Gateway.memory = voice, memory
-            assert agent_ready._probe_sync(1.0) is want, (voice, memory)
+            assert agent_ready._probe_sync() is want, (voice, memory)
+        # The memory ask finds nothing: a score no result reaches, so no recall is recorded.
+        assert _Gateway.asked[-1] == {"tool": "memory_search", "args": {
+            "query": agent_ready.PROBE_QUERY, "maxResults": 1,
+            "minScore": agent_ready.PROBE_MIN_SCORE}}
+        assert agent_ready.PROBE_MIN_SCORE > 1
         srv.shutdown()
         srv.server_close()
-        assert agent_ready._probe_sync(0.5) is False            # refused
+        assert agent_ready._probe_sync() is False               # refused
         openclaw_client._token = lambda: None
-        assert agent_ready._probe_sync(0.5) is False            # no token
+        assert agent_ready._probe_sync() is False               # no token
     finally:
         openclaw_client.GATEWAY_URL, openclaw_client._token = saved
 
