@@ -660,7 +660,8 @@ export const LICENSE_SQL = {
           AND (SELECT (m.created_at, m.id) < (n.created_at, n.id) AND (m.id IS NULL OR m.device_id = n.device_id)
                FROM maker_acceptances n LEFT JOIN maker_acceptances m ON m.id = d.maker_id WHERE n.id = ?1) IS NOT 0
         LIMIT 1)
-      AND NOT EXISTS (${revokedDevice("?4")}) AND NOT EXISTS (${spent("?1")})`,
+      AND NOT EXISTS (${revokedDevice("?4")}) AND NOT EXISTS (${spent("?1")})
+    RETURNING license_id`,
   // ?1 ever held an appliance key (license_makers).
   spent: `SELECT EXISTS (${spent("?1")}) AS r`,
   // Device ?2's live appliance key, as maker acceptance ?1 sees it: whether its record is of
@@ -804,8 +805,10 @@ async function applianceLicense(env, sig, id, device, now) {
   for (let i = 0; !row && i < TRIES; i++) {
     // A new link secret for each write: the one that lands is answered, once.
     const moving = await newLinkSecret();
-    const moved = await env.DB.prepare(LICENSE_SQL.applianceMove).bind(id, sig.kid, iso(now), device, moving.hash).run();
-    if (moved.meta.changes === 1) {
+    // Whether the key moved is the row the move returns, never meta.changes: D1 counts its
+    // triggers' rows there too, and a move fires licenses_maker_update (2 for 1 move).
+    const moved = await env.DB.prepare(LICENSE_SQL.applianceMove).bind(id, sig.kid, iso(now), device, moving.hash).first();
+    if (moved) {
       row = await find();
       // Still under this record, so still this secret: a later move would have changed both.
       if (row?.device === device) return json(200, { ...(await licenseDoc(sig, payloadOf(row, sig.kid))), link_secret: moving.secret });

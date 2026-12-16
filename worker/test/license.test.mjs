@@ -13,7 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import worker, { LICENSE_SQL, LINK_SECRET_BYTES, PERSONAL_DAYS, PERSONAL_DEVICES, PREV_SECS, expire, resetCache } from "../src/index.js";
 import { armor, jcs, parsePubkeyLine, parseSshsig, pubkeyBlob, signedData, sshsigBlob } from "../src/sshsig.js";
-import { MIGRATIONS, SHA, bucket, d1, manifest } from "./fakes.mjs";
+import { MIGRATIONS, SHA, asD1, bucket, d1, manifest } from "./fakes.mjs";
 
 const KID = "prod-online-2026-12";
 const PAYLOAD_KEYS = ["device", "engine_major", "expires_at", "issued_at", "kid", "license_id", "tier", "v"];
@@ -369,8 +369,11 @@ test("a key that changes between a refused write and its reason is asked again, 
   const writes = [];
   env.DB = { db: real.db, prepare(sql) {
     const st = real.prepare(sql);
-    if (!/^\s*(INSERT|UPDATE) INTO licenses|^\s*UPDATE licenses/.test(sql)) return st;
-    return { bind(...a) { st.bind(...a); return this; }, async run() { writes.push(sql); return { success: true, meta: { changes: 0 } }; } };
+    if (!/^\s*(INSERT|UPDATE)( OR IGNORE)? (INTO )?licenses\b/.test(sql)) return st;
+    // refused: run() changes nothing, and a write read with first() (a move's RETURNING) returns no row
+    return { bind(...a) { st.bind(...a); return this; },
+             async run() { writes.push(sql); return { success: true, meta: { changes: 0 } }; },
+             async first() { writes.push(sql); return null; } };
   } };
   await err(await ask({ acceptance_id, device: dev(2) }), 409, "conflict");
   assert.equal(writes.length, 3);
@@ -382,6 +385,29 @@ test("a key that changes between a refused write and its reason is asked again, 
   // Gone for real: unknown, not device_cap.
   env.DB.db.exec("DELETE FROM licenses");
   await err(await ask({ license_id, device: dev(1) }), 404, "unknown_license");
+});
+
+test("a move refused at every try is asked again, then 409, and answers no secret", async () => {
+  const [m1, m2] = await makers(600, 60);   // m2: the box provisioned again, later
+  const first = await issued({ maker_id: m1, device: dev(7) });
+  const real = env.DB;
+  const writes = [];
+  env.DB = { db: real.db, prepare(sql) {
+    const st = real.prepare(sql);
+    if (!/^\s*(INSERT|UPDATE)( OR IGNORE)? (INTO )?licenses\b/.test(sql)) return st;
+    // refused, as if each lost to another write: the move's RETURNING has no row, the insert no change
+    return { bind(...a) { st.bind(...a); return this; },
+             async run() { writes.push(sql); return { success: true, meta: { changes: 0 } }; },
+             async first() { writes.push(sql); return null; } };
+  } };
+  const res = await ask({ maker_id: m2, device: dev(7) });
+  env.DB = real;
+  await err(res, 409, "conflict");
+  assert.equal(writes.filter((w) => w === LICENSE_SQL.applianceMove).length, 3, "a move at every try");
+  // Nothing moved: the key is still m1's, with m1's secret.
+  const r = real.db.prepare("SELECT maker_id, link_secret_hash FROM licenses WHERE license_id = ?").get(first.payload.license_id);
+  assert.equal(r.maker_id, m1);
+  assert.equal(r.link_secret_hash, sha256hex(first.link_secret));
 });
 
 test("a released key frees its device: it renews no more, and the device may get a new key", async () => {
@@ -924,6 +950,17 @@ test("a link with only the public values, or a wrong secret, gets 403 and writes
   await linked({ acceptance_id, ...box });   // the box itself can
 });
 
+test("the fake D1 counts a move's trigger row in meta.changes, as D1 does: a move is 2", async () => {
+  // D1's meta.changes counts the rows a statement's triggers write too (a move once read
+  // as "not moved" for it, and answered the moved key without its secret). The fake must
+  // count the same way, or the tests pass where production fails.
+  const db = d1();
+  db.db.exec("INSERT INTO maker_acceptances (id, device_id, installer, created_at, mark) VALUES ('maker-a', 'aa', 'git:0', '2026-01-01T00:00:00Z', 'm'), ('maker-b', 'aa', 'git:0', '2026-01-02T00:00:00Z', 'm')");
+  db.db.exec("INSERT INTO licenses (license_id, tier, device, kid, engine_major, issued_at, maker_id, first_maker_id, created_at, signed_at) VALUES ('lic-1', 'appliance', 'dev', 'k', 1, 0, 'maker-a', 'maker-a', 'x', 'x')");
+  const { meta } = await db.prepare("UPDATE licenses SET maker_id = ?1 WHERE license_id = 'lic-1'").bind("maker-b").run();
+  assert.equal(meta.changes, 2, "the key and its license_makers row");
+});
+
 test("a box provisioned again gets a new link secret: the old one gets 403 after the move, the new one links", async () => {
   const [m1, m2] = await makers(3600, 60);
   const first = await issued({ maker_id: m1, device: dev(7) });
@@ -1216,13 +1253,7 @@ test("without migration 0006, an installer's acceptance is recorded as before", 
   for (const f of readdirSync(MIGRATIONS).filter((n) => n.endsWith(".sql")).sort().slice(0, 5)) {
     db.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
   }
-  env.DB = { db, prepare(sql) {
-    let args = [];
-    const st = { bind(...a) { args = a; return st; },
-                 async run() { const r = db.prepare(sql).run(...args); return { success: true, meta: { changes: Number(r.changes) } }; },
-                 async first() { return db.prepare(sql).get(...args) ?? null; } };
-    return st;
-  } };
+  env.DB = asD1(db);
   const id = await accepted();
   assert.equal(db.prepare("SELECT count(*) AS n FROM acceptances WHERE id = ?").get(id).n, 1);
 });
