@@ -2592,8 +2592,8 @@ def register_tools(llm, lang: str = "en-us", tts=None, owed=None, gate=None,
     _install_spoke_tracker(llm)
     # Live language: read the TTS service at call time, so a mid-session
     # switch_voice also switches the fallback lines' language; without one, the
-    # registered session language. One function, not an if/else pair of them
-    # (a redeclaration, pyright says) -- `tts` is fixed once registration ran.
+    # registered session language. One function either way: `tts` is fixed once
+    # registration ran.
     def lang_fn():
         if tts is not None:
             return getattr(tts, "espeak_language", lang).split("-")[0]

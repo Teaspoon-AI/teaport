@@ -61,6 +61,7 @@
 import asyncio
 import time
 from collections import deque
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
@@ -79,7 +80,6 @@ from pipecat.frames.frames import (
     TTSStoppedFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection
-from pipecat.transports.base_output import BaseOutputTransport
 
 from teaport_brain.barge_pause import PAUSE_GUARD_S, PlayoutPauseFrame
 from teaport_brain.tts_text import CAPTION_LEAD_SECS
@@ -209,7 +209,17 @@ class VoiceClock:
                 pass
 
 
-class PausablePlayout(BaseOutputTransport):
+if TYPE_CHECKING:
+    # The mixin is composed ahead of a BaseOutputTransport (sip_transport, talk_transport),
+    # whose `super()` targets below are the transport's. The checker cannot see the
+    # composed bases; this says them, without touching the runtime MRO (like
+    # endpointing's NarrowbandSileroMixin and speech_onset's SpeechOnsetMixin).
+    from pipecat.transports.base_output import BaseOutputTransport as _OutputTransportBase
+else:
+    _OutputTransportBase = object
+
+
+class PausablePlayout(_OutputTransportBase):
     """Playout pause for a BaseOutputTransport with a real-time send clock. Mix in ahead
     of the transport class; see the module header for the contract."""
 

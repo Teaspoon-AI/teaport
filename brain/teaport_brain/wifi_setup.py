@@ -891,7 +891,9 @@ class Setup:
         meanwhile, or a step no longer offered, takes the step off the page; a license that
         changed meanwhile shows the new text. Logged by outcome only: the email stays here."""
         if self.license is None:  # the page offers the step only when a license is known
-            return ""
+            # Refused, not "": "" is this step's success, and the page would join as if
+            # an acceptance were on the box.
+            return license_accept.NOT_OFFERED
         ok, why = self.license.accept(email, sha256, ticked, owner_use, replace)
         if ok or why in (license_accept.ACCEPTED, license_accept.NOT_OFFERED):
             self.license_offered = False
@@ -907,7 +909,9 @@ class Setup:
         WHY code. A login that already exists, or that is no longer pending, takes the step
         off the page. Logged by outcome only: the password stays in this call."""
         if self.login is None:  # the step is offered only while a login is pending
-            return ""
+            # Refused, not "": "" is this step's success, and the joining page would say
+            # a login was made.
+            return owner_login.NOT_OFFERED
         ok, why = self.login.create(password, again)
         if ok or why in (owner_login.EXISTS, owner_login.NOT_OFFERED):
             self.login_offered = False

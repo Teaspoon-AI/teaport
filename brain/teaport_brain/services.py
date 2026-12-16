@@ -1050,7 +1050,7 @@ class BoundedOpenAILLMService(OpenAILLMService):
                 # The ledger reads it at the TTS's sighting, and settles the reply by it.
                 # An extra on pipecat's frame, not a declared field -- the ledger
                 # getattr()s it (transcript_ledger), as do the tests.
-                frame.owed_reply = reply  # pyright: ignore[reportAttributeAccessIssue]
+                frame.owed_reply = reply
             elif isinstance(frame, LLMTextFrame) and has_speech(frame.text):
                 # The TTS's own test: text it would speak. A reply of zero-width spaces
                 # (#70) is none, and its run is silent (RunSilentFrame).

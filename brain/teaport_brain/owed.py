@@ -1175,7 +1175,7 @@ class Owed:
         return (LLMContext(msgs, tools=tools, tool_choice=context.tool_choice),
                 tuple(r.key for r in records))
 
-    def noted(self, reply: Optional[Reply], keys, messages: list = []) -> None:
+    def noted(self, reply: Optional[Reply], keys, messages: Optional[list] = None) -> None:
         """`reply`'s request, built from `messages`, carried the note for `keys`: it is
         evidence when it ends. Each tool result in `messages` the book has not seen is
         filed here (new_results) -- an answer tool's open for its two replies, to the
@@ -1187,6 +1187,8 @@ class Owed:
         (terms_of): the one test the book reads words by."""
         if reply is None or reply.settled or reply in self._pending:
             return
+        if messages is None:
+            messages = []   # a fresh one per call: no shared default to mutate
         reply.callers = _caller_count(messages or self.context.get_messages())
         reply.noted = tuple(keys)
         if reply.kind not in RUNS:

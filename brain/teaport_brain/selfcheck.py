@@ -110,7 +110,7 @@ def _check_narrowband_vad():
         raise RuntimeError("the 8000 analyzer is not the narrowband one")
     vad.set_sample_rate(SAMPLE_RATE)
     # The spy stands in for the model duck-typed (__call__ plus attribute pass-through,
-    # _ModelSpy): pipecat declares the slot SileroOnnxModel, so name it for pyright.
+    # _ModelSpy): pipecat declares the slot SileroOnnxModel, so name it for ty.
     spy = _ModelSpy(vad._model)
     vad._model = cast(SileroOnnxModel, spy)
     t = np.arange(SAMPLE_RATE // 2) / SAMPLE_RATE

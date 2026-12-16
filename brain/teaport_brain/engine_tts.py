@@ -1403,7 +1403,7 @@ class EngineTTSService(TTSService):
         from websockets.asyncio.client import ClientConnection
         try:
             # The connect loop always returns a connection or raises
-            # (_STREAM_CONNECT_RETRIES >= 1, module head); pyright cannot tell the
+            # (_STREAM_CONNECT_RETRIES >= 1, module head); ty cannot tell the
             # range is non-empty, so the implied None is cast away.
             ws = cast(ClientConnection, await self._connect_stream())
         except (OSError, websockets.exceptions.WebSocketException) as e:
