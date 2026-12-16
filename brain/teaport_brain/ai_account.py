@@ -302,7 +302,9 @@ def _cut_at(base: type[http.client.HTTPConnection],
     request -- and the thread _deadline left it on -- for days. The cut is armed before
     connecting, and the connect timeout is what is left, so the TCP connect and the TLS
     handshake (on the plain socket, which the cut shuts down) are inside it too."""
-    class Cut(base):
+    # The base is a runtime parameter (the plain or the TLS connection class): the
+    # subclass is built per request. ty cannot see through the indirection.
+    class Cut(base):  # ty: ignore[unsupported-base]
         def connect(self):
             left = cutter.deadline - time.monotonic()
             if left <= 0:
