@@ -168,7 +168,7 @@ stops the same way, before it downloads the repository, with `the release manife
 signature does not verify`, `the release manifest has no signature`, or, when the release
 tag no longer points at the commit the manifest names, `the tag was moved`.
 
-<!-- source: install.sh:408-456#44445033; brain/teaport_brain/manifest_sig.py:130-276#551854d4; install-bootstrap.sh:120-135,167-172#60c45e71 -->
+<!-- source: install.sh:408-456#44445033; brain/teaport_brain/manifest_sig.py:130-278#73db9ff2; install-bootstrap.sh:120-135,167-172#60c45e71 -->
 
 **Fix**
 
@@ -224,7 +224,7 @@ lost after the install, for example by a hand edit or a restored backup.
 Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
 have the same token, and the installer writes it to all of them.
 
-<!-- source: brain/teaport_brain/gateway_server.py:1015-1031#ea7c84d6; cli/teaport:222-229#3cd7ce00; cli/teaport:603-606#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2256-2265#e0f3e036; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3193#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:5066-5069#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1024-1040#ea7c84d6; cli/teaport:222-229#3cd7ce00; cli/teaport:603-606#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2256-2265#e0f3e036; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3193#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:152#2261d6c0; install.sh:5066-5069#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -628,7 +628,7 @@ reads any value other than `off`, `warn`, or `on` as `on`.
    sudo systemctl restart teaport-engine
    ```
 
-<!-- source: install.sh:5873-5883#f16ef6c7; brain/teaport_brain/license_key.py:798-845#9b57e143 -->
+<!-- source: install.sh:5873-5883#f16ef6c7; brain/teaport_brain/license_key.py:802-849#9b57e143 -->
 
 ## The installer can't get a license key
 
@@ -666,7 +666,7 @@ secret to link the key to its owner later. When the key comes without it, the
 installer stops: the device could never be linked to its owner, and it isn't
 ready to ship. Nothing is written.
 
-<!-- source: brain/teaport_brain/license_key.py:742-756#8e39c30b; install.sh:869#84c3beeb -->
+<!-- source: brain/teaport_brain/license_key.py:746-760#8e39c30b; install.sh:869#84c3beeb -->
 
 **Fix** Provision the device again with a new factory record. Don't ship it.
 
@@ -834,7 +834,7 @@ and teaport tells you that the AI account has run out of credit.
 On the device's included trial credit, teaport says instead that its trial credit has
 run out, and asks you to connect your own account.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:155-171#83953e0c; brain/teaport_brain/llm_error_speaker.py:433-438#6694ea6f; brain/teaport_brain/owed.py:446-452#d2fd4910 -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:155-171#83953e0c; brain/teaport_brain/llm_error_speaker.py:435-440#6694ea6f; brain/teaport_brain/owed.py:446-452#d2fd4910 -->
 
 **Fix**
 
@@ -847,7 +847,7 @@ run out, and asks you to connect your own account.
 3. Ask teaport something. The `answers (brain)` line reads `working`, and the
    note on the configuration page goes away, after the provider accepts a request.
 
-<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:850-856#b2285852 -->
+<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:853-859#b2285852 -->
 
 ## teaport says it can't search the web right now
 
@@ -860,7 +860,7 @@ can't search at the moment, not that nothing was found. It does not try again by
 - The account behind the key is out of credit.
 - The provider blocks the device's network. DuckDuckGo, which needs no key, does this on some networks.
 
-<!-- source: brain/teaport_brain/tools.py:501-510#b330f880 -->
+<!-- source: brain/teaport_brain/tools.py:505-514#b330f880 -->
 
 **Fix**
 
@@ -882,7 +882,7 @@ can't search at the moment, not that nothing was found. It does not try again by
    log level. `http=-` means that the provider sent no status, for example when it
    is blocked or has no key.
 
-<!-- source: install.sh:3686-3704#5b8bea1b; brain/teaport_brain/agent_key.py:113,441-528,786-806#84ea68b6; brain/teaport_brain/ai_account.py:908-925#17680b62; brain/teaport_brain/openclaw_client.py:191-195#410cd2d9 -->
+<!-- source: install.sh:3686-3704#5b8bea1b; brain/teaport_brain/agent_key.py:113,441-528,786-806#84ea68b6; brain/teaport_brain/ai_account.py:921-938#17680b62; brain/teaport_brain/openclaw_client.py:195-199#410cd2d9 -->
 
 ## The gateway does not start: required secrets are unavailable
 
@@ -914,7 +914,7 @@ reads the file right away, and the gateway only when it starts.
 token. It then skips the memory tools, and logs
 `no gateway token; skipping tool`.
 
-<!-- source: brain/teaport_brain/openclaw_client.py:156#d3cc622a; install.sh:2727-2729,3145,3209#a775366c -->
+<!-- source: brain/teaport_brain/openclaw_client.py:160#d3cc622a; install.sh:2727-2729,3145,3209#a775366c -->
 
 **Fix**
 
@@ -1004,7 +1004,7 @@ If neither the settings nor the setup page shows the step, one of these is true:
 
 <!-- source: brain/teaport_brain/login_apply.py:361-370#5640328f -->
 
-<!-- source: brain/teaport_brain/owner_login.py:136-140#3acb30a5; packaging/deb/sudoers-sync:33#89c77aa8; packaging/deb/sudoers-sync:106#d4ce799b -->
+<!-- source: brain/teaport_brain/owner_login.py:140-144#3acb30a5; packaging/deb/sudoers-sync:33#89c77aa8; packaging/deb/sudoers-sync:106#d4ce799b -->
 
 ### The device already has a login
 

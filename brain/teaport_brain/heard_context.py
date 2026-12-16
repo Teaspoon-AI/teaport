@@ -230,7 +230,7 @@ class HeardContextCorrector(FrameProcessor):
 
     # Class-level defaults as well: the hermetic tests build one with __new__.
     _merge = None
-    _last_user = None
+    _last_user: dict | None = None
 
     def __init__(self, ledger, context, mode=None, merge=None):
         super().__init__()
@@ -306,7 +306,7 @@ class HeardContextCorrector(FrameProcessor):
         idx = next((i for i, m in enumerate(msgs) if m is prev), None)
         between = msgs[idx + 1:-1] if idx is not None else []
         cancelled = _cancelled_rounds(between)
-        if (idx is not None and last is not None and last is not prev
+        if (prev is not None and idx is not None and last is not None and last is not prev
                 and prev.get("role") == "user" and last.get("role") == "user"
                 and all(m.get("role") == "system" or id(m) in cancelled for m in between)):
             first, rest = msg_text(prev).strip(), msg_text(last).strip()

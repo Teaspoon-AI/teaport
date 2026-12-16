@@ -69,8 +69,8 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMContextAggregatorPair,
@@ -266,7 +266,7 @@ class Session:
             async def _arm(_a, _m):
                 await self.gate.arm()
 
-        self.task = PipelineTask(Pipeline([p for p in [
+        self.task = PipelineWorker(Pipeline([p for p in [
             self.stt, user, self.fence.head, SegmentDoneSink(), self.corrector,
             self.llm, self.tap, self.tts, self.gate, self.pair.assistant(),
             self.fence.tail,
@@ -329,7 +329,7 @@ async def _the_call(front_end: str, stock: bool, *, onset=False, text=TAIL) -> S
     if `onset`). The reply goes out once the tail is decided: joined to the turn, or a
     turn that asked the model again."""
     s = Session(front_end, stock)
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(s.task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(s.task))
     await asyncio.sleep(STARTUP_S)
     s.stt._websocket = WireRecorder()
     try:
@@ -467,7 +467,7 @@ async def _the_held_call(front_end, said, *, onset=False) -> Session:
     its reply is in flight; returns once that turn has ended, with the model asked on
     the question alone or on `said` as well."""
     s = Session(front_end, stock=False)
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(s.task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(s.task))
     await asyncio.sleep(STARTUP_S)
     s.stt._websocket = WireRecorder()
     try:
@@ -520,7 +520,7 @@ async def test_after_a_reply_that_ended_unspoken_words_nobody_spoke_are_a_turn_t
     s = Session("talk", stock=False, tts=True)
     s.llm.answers = ["", ANSWER]
     s.llm.release.set()
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(s.task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(s.task))
     await asyncio.sleep(STARTUP_S)
     s.stt._websocket = WireRecorder()
     try:
@@ -1127,7 +1127,7 @@ async def _through_the_tts(*frames):
     places them: what the tap told, and what came out below the TTS."""
     told, tts, probe = [], EngineTTSService(voice="af_heart"), Probe()
     tts._synth_text = _fake_segments
-    task = PipelineTask(Pipeline([UnspokenReplyTap(told.append), tts, probe]),
+    task = PipelineWorker(Pipeline([UnspokenReplyTap(told.append), tts, probe]),
                         cancel_on_idle_timeout=False)
     started = asyncio.Event()
 
@@ -1135,7 +1135,7 @@ async def _through_the_tts(*frames):
     async def _started(_task, _frame):
         started.set()
 
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     try:
         await asyncio.wait_for(started.wait(), WAIT_S)
         await task.queue_frames([*frames, _Mark()])
@@ -1176,7 +1176,7 @@ async def _tapped_in_order(*frames):
     below it: in the order the LLM service pushes them, which a SystemFrame (a
     dispatch, an in-progress frame) could otherwise overtake. What the tap told."""
     told, probe = [], Probe()
-    task = PipelineTask(Pipeline([UnspokenReplyTap(told.append), probe]),
+    task = PipelineWorker(Pipeline([UnspokenReplyTap(told.append), probe]),
                         cancel_on_idle_timeout=False)
     started = asyncio.Event()
 
@@ -1184,7 +1184,7 @@ async def _tapped_in_order(*frames):
     async def _started(_task, _frame):
         started.set()
 
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     loop = asyncio.get_running_loop()
     try:
         await asyncio.wait_for(started.wait(), WAIT_S)

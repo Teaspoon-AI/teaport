@@ -453,7 +453,7 @@ def build_system_prompt(persona: str | None = None, tools=None,
     HOST_RULES or HOST_CONTEXT) or leave None to load the persona file. A given one starts
     the prompt as given, only trailing whitespace trimmed: the host's text is the host's.
     `tools` is the session's tools.active_tools(); None means this box's default set."""
-    if not (persona or "").strip():
+    if persona is None or not persona.strip():
         persona, host = load_persona(), None
     if tools is None and host:
         from teaport_brain import tools as _tools  # the default set, as a session has it

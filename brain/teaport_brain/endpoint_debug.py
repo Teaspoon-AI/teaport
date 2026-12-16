@@ -32,6 +32,8 @@
 # teaport runs against the official OpenClaw build, not a fork.)
 #
 import time
+from collections.abc import Callable
+from typing import cast
 
 import numpy as np
 from loguru import logger
@@ -63,7 +65,7 @@ ENABLED = setting("TEAPORT_ENDPOINT_DEBUG")
 # 16 kHz = 32 ms, so 500 frames is ~16 s of audio — frequent enough to get several dumps
 # from a short call, rare enough that the census costs one log line per sixteen seconds.
 _DIST_BUCKETS = 20
-_DIST_EVERY = setting("TEAPORT_ENDPOINT_DIST_EVERY")
+_DIST_EVERY = cast(int, setting("TEAPORT_ENDPOINT_DIST_EVERY"))  # an int row (config_schema.toml)
 
 
 class InstrumentedSileroVAD(SileroVADAnalyzer):
@@ -73,7 +75,7 @@ class InstrumentedSileroVAD(SileroVADAnalyzer):
 
     # What the session is doing, for the census (build_agent_session sets it on a wake
     # session: "asleep" / "awake", from its WakeGate). None: one phase, "session".
-    census_phase = None
+    census_phase: Callable[[], str] | None = None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

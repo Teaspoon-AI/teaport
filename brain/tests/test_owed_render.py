@@ -39,8 +39,8 @@ from pipecat.frames.frames import (  # noqa: E402
     LLMTextFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  # noqa: E402
 from pipecat.services.openai.llm import OpenAILLMService  # noqa: E402
@@ -316,13 +316,13 @@ class _Sink(FrameProcessor):
 async def _run(llm, *frames, settle=0.3):
     """[llm, sink], running: `frames` queued at the top; what reached the sink."""
     sink = _Sink()
-    task = PipelineTask(Pipeline([llm, sink]), cancel_on_idle_timeout=False)
+    task = PipelineWorker(Pipeline([llm, sink]), cancel_on_idle_timeout=False)
     started = asyncio.Event()
 
     @task.event_handler("on_pipeline_started")
     async def _started(_t, _f):
         started.set()
-    runner = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    runner = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     await asyncio.wait_for(started.wait(), 10)
     await task.queue_frames(list(frames))
     await asyncio.sleep(settle)

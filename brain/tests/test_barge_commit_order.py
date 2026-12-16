@@ -64,8 +64,8 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMContextAggregatorPair,
@@ -309,7 +309,7 @@ class Call:
 
         head = self.fence.head if self.fence is not None else None
         tail = self.fence.tail if self.fence is not None else None
-        self.task = PipelineTask(Pipeline([p for p in [
+        self.task = PipelineWorker(Pipeline([p for p in [
             user, head, SegmentDoneSink(), self.corrector,
             self.llm, self.tts, self.gate, Playout(), self.pair.assistant(), tail,
         ] if p is not None]), observers=[self.ledger], cancel_on_idle_timeout=False)
@@ -364,7 +364,7 @@ class Call:
 async def _the_call(with_fence: bool, late_request: bool = False,
                     speculate_opened_by: str | None = None):
     call = Call(with_fence, speculate=speculate_opened_by is not None)
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(call.task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(call.task))
     await asyncio.sleep(STARTUP_S)
     # The request, with the bot silent: one word is a turn, and the count begins. As
     # live, its interim opens the turn while the caller speaks -- unless `late_request`.
@@ -567,9 +567,9 @@ async def test_the_session_end_commit_never_drops_the_reply_ahead_of_the_end():
     asked = []
     fence.unplayed_reply = lambda: asked.append(1) or True     # the gate, still armed
     tap = Tap()
-    task = PipelineTask(Pipeline([user, fence.head, tap, fence.tail]),
+    task = PipelineWorker(Pipeline([user, fence.head, tap, fence.tail]),
                         cancel_on_idle_timeout=False)
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     await asyncio.sleep(STARTUP_S)
     final = FinalTranscriptionFrame("and one more thing", "caller", "t", stop_n=1)
     final.finalized = True

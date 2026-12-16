@@ -57,8 +57,8 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMAssistantAggregator,
     LLMUserAggregator,
@@ -244,7 +244,7 @@ class Rig:
                 self.played.append(frame.text)
                 self._fire("word:" + frame.text)
         self.assistant.process_frame = recording
-        self.task = PipelineTask(Pipeline(self.procs), observers=[session.ledger],
+        self.task = PipelineWorker(Pipeline(self.procs), observers=[session.ledger],
                                  cancel_on_idle_timeout=False)
         self.started = asyncio.Event()
 
@@ -268,7 +268,7 @@ class Rig:
     async def __aenter__(self):
         if self.wire is not None:
             self.wire.start()
-        self._run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(self.task))
+        self._run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(self.task))
         await asyncio.wait_for(self.started.wait(), STARTUP_TIMEOUT_S)
         return self
 

@@ -60,7 +60,7 @@
 import re
 from collections import OrderedDict, deque
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import TYPE_CHECKING, Callable, List, Optional
 
 from loguru import logger
 
@@ -88,6 +88,9 @@ from pipecat.frames.frames import (
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.observers.base_observer import BaseObserver, FramePushed, FrameProcessed
+
+if TYPE_CHECKING:
+    from teaport_brain.owed import Reply
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.stt_service import STTService
 
@@ -306,11 +309,13 @@ class TranscriptLedger(BaseObserver):
         # that were heard, and unsafe for closing a record (formal/Owed.tla,
         # ow_ledgerMax). A reply that never reaches the TTS as text (a tool call, one
         # the guard emptied) or never plays is settled as heard nothing.
-        self.on_reply_end = None
+        # Called as on_reply_end(reply, heard, cut=, audio=, text=, rest=) -- kwargs,
+        # so the callable is typed loosely; the shape is the comment above.
+        self.on_reply_end: Callable[..., None] | None = None
         # Called as on_reply_text(reply, text) when a reply's stream ends with text, before
         # any of it is heard: owed.py asks its gist judge then (#210), so the verdict is in
         # by the time the reply has played.
-        self.on_reply_text = None
+        self.on_reply_text: Callable[[Optional[Reply], str], None] | None = None
         # Called as on_utterance(u) with each Utterance as it is charted: the owner's
         # call transcript (call_recording.py, #114) writes the lines from here.
         self.on_utterance = None
@@ -476,7 +481,9 @@ class TranscriptLedger(BaseObserver):
         if isinstance(f, TranscriptionFrame):
             if not (f.text or "").strip():
                 return
-            if hasattr(f, "stop_n") and f.stop_n is None:
+            if hasattr(f, "stop_n") and getattr(f, "stop_n", None) is None:
+                # (no attribute narrowing to lean on: the stamp is ours, pipecat's frame
+                # has none -- read through getattr, as everywhere else here)
                 # Our STT's final with no stamp: words handed back after they were
                 # taken (taken_turn.handed_back). Their segment closed when the ledger
                 # first saw them, at the processor below the STT, before Wi-Fi setup
@@ -796,7 +803,7 @@ class TranscriptLedger(BaseObserver):
     #   _interrupt     cut while still streaming, or queued for a context: heard nothing
     #   _finish        its turn charted with no text, or nothing synthesizable in it
     #   _finish        charted: played through, cut (the pts-exact prefix), or never played
-    def _reply_end(self, entry, heard: Optional[str], *, cut: bool, audio: bool):
+    def _reply_end(self, entry: Optional[dict], heard: Optional[str], *, cut: bool, audio: bool):
         """The settle feed (on_reply_end), once per entry, with the reply's whole text
         when its stream ended (at the TTS's door: on_push_frame) -- None when it was cut
         before that: the text as far as it got is a fragment, not the answer a cut
@@ -804,7 +811,9 @@ class TranscriptLedger(BaseObserver):
         (owed.Owed._cut_answer; formal/Owed.tla, partialRecord) -- and, for a cut with
         a heard prefix, the rest of that text after it (_unheard; None if the prefix is
         not one of it): what the cut judge is shown (owed.Owed._judge)."""
-        reply = entry.get("reply") if entry is not None else None
+        if entry is None:
+            return  # no entry, nothing to settle
+        reply = entry.get("reply")
         if reply is None:
             return
         entry["reply"] = None
@@ -1298,7 +1307,9 @@ class TranscriptLedger(BaseObserver):
                                f"of audio and claimed no text -- {why}: charted nowhere")
             self._reply_end(entry, None, cut=interrupted, audio=False)
             return
-        if turn["pushed"] <= 0 and not has_speech(intended) and (never or entry["ended"]):
+        # entry is not None: a None entry has no text, so intended above returned
+        if (entry is not None and turn["pushed"] <= 0 and not has_speech(intended)
+                and (never or entry["ended"])):
             # No audio, and nothing synthesizable in its text (tts_text.has_speech,
             # the engine's own predicate): a whole response (an emoji, a bare
             # "..."), or the part of one that reached the TTS before its context

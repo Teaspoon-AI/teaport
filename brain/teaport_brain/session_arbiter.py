@@ -271,7 +271,9 @@ class SessionArbiter:
         holder = self._holder
         if holder is not None and holder in self._endings:
             return None  # going: the slot is about to be free; acquire() waits it out
-        return Refusal(holder) if decide(holder, new) == REFUSED else None
+        if holder is not None and decide(holder, new) == REFUSED:
+            return Refusal(holder)
+        return None
 
     def status(self) -> dict:
         h = self._holder
@@ -311,7 +313,7 @@ class SessionArbiter:
                                  or self._resumes[holder])
             holder = self._holder
         why = decide(holder, new)
-        if why == PROMPT:
+        if why == PROMPT and holder is not None:
             take = await self._ask(holder, new)
             if take is False:
                 logger.info(f"session arbiter: {new.label} declined in {holder.label} — "
@@ -336,7 +338,7 @@ class SessionArbiter:
             why = decide(holder, new)
             if why == PROMPT:
                 why = REFUSED  # not reachable under the lock; never ask twice
-        if why == REFUSED:
+        if why == REFUSED and holder is not None:
             logger.info(f"session arbiter: {new.label} refused — {holder.label} has the "
                         "speech engine (one conversation at a time)")
             return Refusal(holder)
@@ -371,8 +373,11 @@ class SessionArbiter:
             logger.info(f"session arbiter: {new.label} is answered already — taking it "
                         f"without asking {holder.label}")
             return True
+        ask = holder.ask
+        if ask is None:
+            return None  # not askable after all (decide PROMPTed an askable): as if gone
         logger.info(f"session arbiter: {new.label} — asking {holder.label} whether to take it")
-        asking = asyncio.ensure_future(holder.ask(new))
+        asking = asyncio.ensure_future(ask(new))
         gone = asyncio.ensure_future(holder.released.wait())
         waits = {asking, gone}
         connected = None
@@ -412,8 +417,11 @@ class SessionArbiter:
         return await asyncio.shield(holding)
 
     async def _holding(self, holder: Claim, new: Claim) -> bool:
+        hold = holder.hold
+        if hold is None:      # not holdable after all (decide PROMPTed a holdable one)
+            return False      # it is ended instead, as a failed hold is
         try:
-            await asyncio.wait_for(holder.hold(), HOLD_WAIT_SECS)
+            await asyncio.wait_for(hold(), HOLD_WAIT_SECS)
         except Exception as e:  # noqa: BLE001 — it stays, or is ended; never wedged
             logger.warning(f"session arbiter: {holder.label} could not be put on hold "
                            f"({e!r}) — ending it instead")
@@ -473,8 +481,11 @@ class SessionArbiter:
         t.add_done_callback(lambda _t, h=held: self._resumes.pop(h, None))
 
     async def _resuming(self, held: Claim) -> None:
+        resume = held.resume
+        if resume is None:    # cannot be (it was held); nothing to come back by
+            return
         try:
-            await held.resume()
+            await resume()
         except Exception as e:  # noqa: BLE001 — its session ends on its own if it cannot
             logger.warning(f"session arbiter: resuming {held.label} failed: {e!r}")
 

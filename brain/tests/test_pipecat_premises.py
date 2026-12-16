@@ -61,8 +61,8 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMContextAggregatorPair,
@@ -109,12 +109,12 @@ class NotHere(Exception):
 
 
 class Run:
-    """A PipelineTask over `processors`, running for the `async with` body: entered once
+    """A PipelineWorker over `processors`, running for the `async with` body: entered once
     the StartFrame has reached the pipeline's sink (every processor has started), never
     on a guess at how long a runner takes to start."""
 
     def __init__(self, *processors, **task_kwargs):
-        self.task = PipelineTask(Pipeline(list(processors)), cancel_on_idle_timeout=False,
+        self.task = PipelineWorker(Pipeline(list(processors)), cancel_on_idle_timeout=False,
                                  **task_kwargs)
         self.started = asyncio.Event()
 
@@ -123,7 +123,7 @@ class Run:
             self.started.set()
 
     async def __aenter__(self):
-        self._run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(self.task))
+        self._run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(self.task))
         await asyncio.wait_for(self.started.wait(), STARTUP_TIMEOUT_S)
         return self
 
@@ -530,7 +530,7 @@ async def check_every_commit_passes_the_fenced_writer():
 
 async def _session_end(ending):
     """An open turn with words in hand, then the session's end -- `ending` "End" (an
-    EndFrame down the pipeline) or "Cancel" (PipelineTask.cancel, a hang-up's
+    EndFrame down the pipeline) or "Cancel" (PipelineWorker.cancel, a hang-up's
     CancelFrame). Returns the order the aggregator pushed the end frame and ran its
     session-end commit in, and the user messages committed."""
     from pipecat.frames.frames import CancelFrame
@@ -582,7 +582,7 @@ async def check_the_session_end_commit_follows_the_end_frame():
 
 async def check_the_session_end_commit_runs_on_a_cancel_too():
     """UserTurn.tla, `Hangup` (NoLostGoodbye), the hang-up's other path: a CancelFrame
-    (PipelineTask.cancel) commits the leftover words through the same
+    (PipelineWorker.cancel) commits the leftover words through the same
     _maybe_emit_user_turn_stopped(on_session_end=True) (LLMUserAggregator._cancel) --
     BEFORE the CancelFrame is pushed on, the reverse of the End's order. The flag is
     what keeps the fence from continuing it; the order does not matter there, since a

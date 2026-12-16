@@ -127,7 +127,7 @@ logging and doesn't accept the tag, so the rule leaves it out there. On its way 
 that prints variables. A password is at
 least 12 characters and at most 256 bytes, without control or invisible characters.
 
-<!-- source: brain/teaport_brain/login_apply.py:53-60#62da1c37; brain/teaport_brain/owner_login.py:7-14#c2bc1e2d; brain/teaport_brain/root_helper.py:16-38#8e6425a9; packaging/deb/sudoers-sync:94-106#b51d41a8; brain/teaport_brain/login_apply.py:119-123#831554ec; brain/teaport_brain/login_apply.py:174-185#020cf4bc -->
+<!-- source: brain/teaport_brain/login_apply.py:53-60#62da1c37; brain/teaport_brain/owner_login.py:7-14#c2bc1e2d; brain/teaport_brain/root_helper.py:18-40#c40b7e57; packaging/deb/sudoers-sync:94-106#b51d41a8; brain/teaport_brain/login_apply.py:119-123#831554ec; brain/teaport_brain/login_apply.py:174-185#020cf4bc -->
 
 The setup page's form can create the administrator account, so the page answers only
 under its own names: the setup network's address and its `.local` name. A request for
@@ -140,7 +140,7 @@ origin is accepted. One whose origin is `null`, which some captive browsers send
 does a sandboxed frame on any site, is accepted only when the browser also says the post
 comes from the page itself.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:774-789#362b2378; brain/teaport_brain/wifi_setup.py:863-871#b08542fe -->
+<!-- source: brain/teaport_brain/wifi_setup.py:779-794#362b2378; brain/teaport_brain/wifi_setup.py:868-876#b08542fe -->
 
 The setup page answers only devices on the setup network itself, whose addresses are in
 its subnet (`10.42.0.0/24`). Listening on the setup address alone isn't enough: a device
@@ -150,7 +150,7 @@ mode. The page drops any connection from outside the subnet before it reads anyt
 The rule that sends port 80 to the page doesn't name the setup network's interface,
 because the code picks the Wi-Fi device when setup runs.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:614-633#30298a1c -->
+<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:618-637#30298a1c -->
 
 Teaspoon AI's provisioning, which runs outside this repository when it prepares a
 Teaspoon AI device for shipping, writes the marker, refuses a device that already has a
@@ -218,7 +218,7 @@ Only when the device can't reach Teaspoon AI's license server does support link 
 
 Only root writes the engine license key and its link secret, through `license_key.py`: the installer runs it from its checkout, and `teaport-license-renew.service` and `teaport update` run the package's copy. No `sudo` rule names it, so the run user can't run it as root. It sends Teaspoon AI's license server, the same one that the other license helpers have built in, the IDs that a key request needs, and nothing else: no audio, no transcripts, and no conversations.
 
-<!-- source: brain/teaport_brain/license_key.py:1-18#31e795d3; brain/teaport_brain/license_key.py:87-88#3bbe1ada -->
+<!-- source: brain/teaport_brain/license_key.py:1-18#31e795d3; brain/teaport_brain/license_key.py:88-89#3bbe1ada -->
 
 - `/etc/teaport/license.json` is root's, readable by the group of the user that runs the engine, mode 640. The run user, and so the agent, can read it, by design: it holds a license ID, the device ID, dates and a signature, no secret and no personal data, and a copy is useless on other hardware. The run user can't replace, rename, or remove it, because `/etc/teaport` is root's.
 - `/etc/teaport/license-link.secret` is root's, mode 600, from the moment the file exists: the installer creates it with that mode before it writes the secret. The run user can't read it. The helper writes it only with the key's first issue on a device that Teaspoon AI installs. After that, only `license_link.py` replaces it, at every link.
@@ -226,7 +226,7 @@ Only root writes the engine license key and its link secret, through `license_ke
 - It runs the engine's checks as the user that runs the engine, with that user's groups. The values in `engine.env`, which the run user's configuration page can change, reach only the engine itself, as its environment: no process that runs as root has them in its environment, and no process has them on its command line, which any user can read. `teaport status` and `teaport doctor` run the engine the same way.
 - `teaport-license-renew.service` runs it with the rest of the system read-only, except `/etc/teaport` and `/var/lib/teaport`, with home folders hidden, a private `/tmp`, and no way to gain privileges.
 
-<!-- source: brain/teaport_brain/license_key.py:20-45#dbecb607; brain/teaport_brain/license_key.py:357-442#54484ecf; brain/teaport_brain/license_key.py:219-240#09bd9b08; cli/teaport:317-346#4675915b; packaging/deb/teaport-license-renew.service:21-29#a98de37a -->
+<!-- source: brain/teaport_brain/license_key.py:20-45#dbecb607; brain/teaport_brain/license_key.py:358-443#54484ecf; brain/teaport_brain/license_key.py:220-241#f02e7fa5; cli/teaport:317-346#4675915b; packaging/deb/teaport-license-renew.service:21-29#a98de37a -->
 
 ## The known window
 
@@ -245,7 +245,7 @@ Anyone who can reach the setup page or the settings can create the login first, 
 - The setup page is plain HTTP over the setup network's WPA2 password. Someone who knows
   that password and recorded the phone joining the network can read what the phone
   sends, including the login password.
-<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:774-789#362b2378 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:779-794#362b2378 -->
 
 The setup page makes the step required, so on a device set up through that page the
 window ends at setup. The exception is a create that fails because of the device, not
@@ -273,7 +273,7 @@ network the device is on. So a machine on your network that sends its traffic fo
 guards everything there. `/health`, which takes no token, answers the device itself
 only.
 
-<!-- source: brain/teaport_brain/gateway_server.py:91-94#6e7903d1; install.sh:4773-4786#623ec6d0; brain/teaport_brain/gateway_server.py:767-778#bdb551ba -->
+<!-- source: brain/teaport_brain/gateway_server.py:94-97#7fde5257; install.sh:4773-4786#623ec6d0; brain/teaport_brain/gateway_server.py:776-787#bdb551ba -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
@@ -282,7 +282,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1015-1031#ea7c84d6; brain/teaport_brain/settings_access.py:249-262#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3193#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:5066-5069#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1024-1040#ea7c84d6; brain/teaport_brain/settings_access.py:251-264#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3193#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:152#2261d6c0; install.sh:5066-5069#6238ca85 -->
 
 ## OpenClaw's tokens
 

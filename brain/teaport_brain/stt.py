@@ -53,7 +53,8 @@ import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import AsyncGenerator, Optional
+from collections.abc import Callable, Container
+from typing import AsyncGenerator, Optional, cast
 
 import numpy as np
 from loguru import logger
@@ -93,6 +94,8 @@ from teaport_brain.endpointing import (
     TurnVerdictFrame,
 )
 from teaport_brain.settings import setting
+from teaport_brain.speech_onset import SpeechOnsetMixin
+from teaport_brain.wake_gate import WakeGate
 from teaport_brain.wake_words import find_wake
 from teaport_brain.word_tokens import word_tokens
 
@@ -296,8 +299,8 @@ _HOLD_SLACK_SECS = 1.0
 #
 # Off (0/false): the commit carries no field and the engine credits its own count, as
 # before -- the A/B switch, not a fallback the service takes on its own.
-STT_SILENCE_HINT = setting("TEAPORT_STT_SILENCE_HINT")
-_HINT_MARGIN_MS = setting("TEAPORT_STT_SILENCE_HINT_MARGIN_MS")
+STT_SILENCE_HINT = cast(bool, setting("TEAPORT_STT_SILENCE_HINT"))  # a flag row
+_HINT_MARGIN_MS = cast(int, setting("TEAPORT_STT_SILENCE_HINT_MARGIN_MS"))  # an int row
 # Mirrors the engine's REPRIME_MIN_PAUSE (teagram-engine --reprime, issue #154): the
 # engine gates re-prime eligibility on the raw hint this service sends, so a hint of at
 # least this much makes the commit eligible. Nothing of the engine's VAD is modelled here.
@@ -480,7 +483,7 @@ _SLOW_LOG_SECS = 60.0
 # follow it (CommitAt, CARRY).
 #
 # 0 turns it off (the A/B switch): the next segment opens at the commit, as before.
-_CARRY_MS = setting("TEAPORT_STT_CARRY_MS")
+_CARRY_MS = cast(int, setting("TEAPORT_STT_CARRY_MS"))  # an int row
 
 # TURN TEXT: what the turn a commit closes is made of (TEAPORT_STT_TURN_TEXT).
 #
@@ -595,7 +598,7 @@ _CARRY_MS = setting("TEAPORT_STT_CARRY_MS")
 # The mode is the setting's ask and the engine session's answer: sent in every
 # session.update, taken only where the session's capabilities offer it. An engine without
 # the preview ignores the field and the session runs on segments, as before.
-TURN_TEXT = setting("TEAPORT_STT_TURN_TEXT")
+TURN_TEXT = cast(str, setting("TEAPORT_STT_TURN_TEXT"))  # an enum row
 
 # THE CUT'S MARGIN, in ms past a turn's position: how far past it a word the turn's
 # preview vouched for may end and still be the turn's.
@@ -638,7 +641,7 @@ _FINAL_BACKSTOP_SECS = 6.0
 # One commit in flight: a stop while an answer is outstanding waits for it, then peeks
 # if no VAD start came meanwhile. A stop over the bot's reply still commits at once:
 # that commit is the barge-in, and it closes the turn as in segment mode.
-PREVIEW_AT_STOP = setting("TEAPORT_STT_PREVIEW_AT_STOP")
+PREVIEW_AT_STOP = cast(bool, setting("TEAPORT_STT_PREVIEW_AT_STOP"))  # a flag row
 
 # SPEECH_DECODED: the engine's transcription report (teagram-engine's
 # transcription.progress), turned into SpeechDecodedFrame for the stop strategy.
@@ -671,7 +674,7 @@ PREVIEW_AT_STOP = setting("TEAPORT_STT_PREVIEW_AT_STOP")
 # report, and when the barge-in judge is on (the pauser's heard-out watch, watch_heard),
 # so with neither the handshake is what it was. (The strategy's speculation frames then
 # go out with nothing to speculate: it ignores them without a speculator.)
-_REPORT_MARGIN_MS = setting("TEAPORT_STT_TRANSCRIBED_MARGIN_MS")
+_REPORT_MARGIN_MS = cast(int, setting("TEAPORT_STT_TRANSCRIBED_MARGIN_MS"))  # an int row
 
 # The barge-in pauser's watch (watch_heard, barge_pause.py HEARD OUT): how far past the
 # caller's voice end the report must be before every word of that speech is in hand. Its
@@ -710,7 +713,7 @@ _HEARD_MARGIN_MS = _VOUCH_MS
 # setting(), not a bare float(): this is read at import out of /etc/teaport/brain.env, which
 # installer repairs preserve verbatim, so one operator typo would otherwise be an
 # import-time ValueError and a Restart=always crash-loop nothing but a hand-edit clears.
-_STRANDED_INTERIM_SECS = setting("TEAPORT_STRANDED_INTERIM_SECS")
+_STRANDED_INTERIM_SECS = cast(float, setting("TEAPORT_STRANDED_INTERIM_SECS"))  # a float row
 
 # STREAMING BACKEND ONLY: how long to wait after the VAD stop before drawing the segment
 # boundary, so the model's trailing deltas are in.
@@ -723,7 +726,7 @@ _STRANDED_INTERIM_SECS = setting("TEAPORT_STRANDED_INTERIM_SECS")
 # added to barge-in, which triggers on interims and those arrive in ~0.03 s. 0.7 is the
 # 480 ms delay with slack for generation; too low resurrects the split, too high just
 # makes replies later.
-_STREAM_TAIL_SECS = setting("TEAPORT_STREAM_TAIL_SECS")
+_STREAM_TAIL_SECS = cast(float, setting("TEAPORT_STREAM_TAIL_SECS"))  # a float row
 
 # Caller-path makeup gain, in dB, applied to the audio sent to the TRANSCRIBER only
 # (not to VAD or endpointing, which read the frame upstream of this and are unaffected).
@@ -765,7 +768,7 @@ _CONNECT_OPEN_TIMEOUT_S = 10.0
 
 # The worst-case wall time start() can spend inside _connect_websocket, and therefore
 # how long a StartFrame can sit in this service before it reaches the next processor.
-# pipecat 1.8.0 put a 20 s ceiling on that trip (PipelineTask.start_timeout_secs) and
+# pipecat 1.8.0 put a 20 s ceiling on that trip (PipelineWorker.start_timeout_secs) and
 # TEARS THE PIPELINE DOWN when it is passed, which would turn the deliberate
 # "let the pipeline start so the brain can speak a warning" path below into a dead
 # session. agent_session.py sizes the task's start budget from this. 41.2 s at the
@@ -1041,16 +1044,16 @@ class TeaportSTTService(WebsocketSTTService):
         # The mic path's wake words (wake_gate.WakeGate), set by build_agent_session for
         # a session that opens asleep: asked before any transcript is pushed or logged,
         # so the room's words never become a frame while it sleeps. None: every word goes.
-        self.wake_gate = None
+        self.wake_gate: WakeGate | None = None
         # The room mic's echo guard (echo_guard.EchoGuard), set by build_agent_session:
         # the bot's own words, heard back through the speaker, are taken off the front of
         # every transcript before it is pushed. None: nothing is taken off.
-        self.echo_guard = None
+        self.echo_guard: echo_guard.EchoGuard | None = None
         # The SIP line's barge-in pause (barge_pause.BargeInPauser.hold_resume, as
         # `on` -> None), set by build_agent_session: a barge-in turn waiting on its final
         # holds it, so its words are decided with the reply paused (TURN TEXT). None: no
         # pause to hold. And how many turns hold it now.
-        self.barge_hold = None
+        self.barge_hold: Callable[[bool], None] | None = None
         self._barge_holds = 0
         # Set while the pause's cap settles the turns up to the last one holding it
         # (close_held): their position, else None.
@@ -1177,7 +1180,7 @@ class TeaportSTTService(WebsocketSTTService):
         # verdict to check the analyzer has reached since (None: nothing to check),
         # and the slow-catch-up log's rate limit. And the run of commits that hit the
         # pause's bound, which stands the wait down for the session (_VOICE_STRIKES).
-        self.vad_analyzer = None
+        self.vad_analyzer: SpeechOnsetMixin | None = None
         self._stop_secs = 0.0
         self._marks_unaligned = False
         self._behind = None
@@ -1753,6 +1756,8 @@ class TeaportSTTService(WebsocketSTTService):
         """Wait, woken by the analyzer, until the boundary may be drawn or a bound is
         hit. Returns whether it waited on the caller's voice, and whether it ended at
         the pause's bound."""
+        if self.vad_analyzer is None:  # the wait is armed off a marks read; checker's copy
+            return False, False
         heard = self.vad_analyzer.voice_heard
         voiced = False
         caught_up = False
@@ -2409,6 +2414,10 @@ class TeaportSTTService(WebsocketSTTService):
         """The turn closes on the stop's peek (THE PEEK): what a commit at `why` would do,
         with the peek's position and text. Called under the wire's lock."""
         peek, self._peek = self._peek, None
+        # Adopted in hand, and the commit it went out as rides it (both THE PEEK); the
+        # checker needs the pairing said.
+        if peek is None or peek.commit is None:
+            return
         await self._cancel_hold_expiry()
         self._stop_answered(peek.n)
         # The words that came in after its preview: the preview may vouch for them.
@@ -2420,12 +2429,13 @@ class TeaportSTTService(WebsocketSTTService):
             peek.turn.noted = self._note_segment(peek.tally)
         logger.debug(f"{self}: VAD stop {peek.n}'s peek adopted ({why}), "
                      f"{'its preview in hand' if peek.previewed else 'its preview to come'}")
-        if peek.previewed:
+        if peek.previewed and peek.msg is not None:
             await self._push_turn(peek.turn, peek.asked, peek.asked_n, peek.msg,
                                   peek.commit, late=late, owed=peek.owed)
 
     async def _push_turn(self, turn: _Turn, asked: str, asked_n: int, msg: dict,
-                         commit: _Commit, late: set = frozenset(), owed: bool = False):
+                         commit: _Commit, late: Container[int] = frozenset(),
+                         owed: bool = False):
         """A turn goes downstream on its provisional text (TURN TEXT), stamped with its
         commit's VAD stop, and waits for its final. `late`: open words (by id) that came
         in after the preview, which it may vouch for (an adopted peek's); `owed`: an
@@ -2452,8 +2462,8 @@ class TeaportSTTService(WebsocketSTTService):
             if len(keep) < len(self._open_words):
                 self._keep_open(keep)
                 last = self._last_piece
-                if (last is not None and last[2] is None and follow[2] is not None
-                        and follow[:2] == last[:2]):
+                if (last is not None and last[2] is None and follow is not None
+                        and follow[2] is not None and follow[:2] == last[:2]):
                     self._last_piece = (*last[:2], turn)
         if msg.get("complete") is False:
             turn.deferred = "its preview cut short"
@@ -2503,6 +2513,8 @@ class TeaportSTTService(WebsocketSTTService):
         with its stop, the pause it held let go first so the close is decided under it
         and the reply then resumes or is cut by what the close starts."""
         self._hold_barge(turn, False)
+        if turn.msg is None:  # a deferred turn carries its commit's message; checker's copy
+            return
         await self._close(turn.msg, turn.commit, words, words, turn.since)
 
     @staticmethod
@@ -2604,7 +2616,7 @@ class TeaportSTTService(WebsocketSTTService):
         it. One below a kept turn's stretch is not its: the late branch's front-word rule
         decides it (_front_vouched), or the vouch check's prefix match would take it
         for any of the turn's words ("a" for its "about")."""
-        if goes_on:
+        if goes_on and self._last_piece is not None:
             last = self._last_piece[2]
             return (last if any(t is last for t in self._early) else None), False
         for turn in self._early:
@@ -2689,10 +2701,11 @@ class TeaportSTTService(WebsocketSTTService):
         peek = self._peek
         if (peek is not None and peek.previewed and peek.turn is None
                 and peek.at_ms > turn.at_ms):
-            front = re.findall(r"\s*\S+", peek.msg.get("delta") or "")
+            preview = peek.msg or {}  # previewed above; the checker needs it said
+            front = re.findall(r"\s*\S+", preview.get("delta") or "")
             n = next((n for n, p in enumerate(front) if _word_key(p)), None)
             if n is not None and _word_key(front[n]) == key:
-                peek.msg = {**peek.msg, "delta": "".join(front[n + 1:])}
+                peek.msg = {**preview, "delta": "".join(front[n + 1:])}
 
     def _file(self, w: tuple, last: Optional[tuple], turns) -> tuple:
         """Where main piece `w` (piece, end_ms, audio_ms) goes among `turns`, oldest first
@@ -2700,7 +2713,8 @@ class TeaportSTTService(WebsocketSTTService):
         turn or None), else the turn it ends before or whose preview vouched for it;
         None: the open turn. And whether that turn's preview had the word (a first piece
         only). _slice_delta's rule, and an adopted peek's reclaim."""
-        if self._goes_on(w, last) and (last[2] is None or any(t is last[2] for t in turns)):
+        if (self._goes_on(w, last) and last is not None
+                and (last[2] is None or any(t is last[2] for t in turns))):
             return last[2], False
         for turn in turns:
             if w[1] < turn.at_ms:
@@ -2725,7 +2739,10 @@ class TeaportSTTService(WebsocketSTTService):
                             "outstanding -- the engine and this service disagree about "
                             "what was sent; ignored")
             return
-        at = turn.at_ms if turn is not None else peek.at_ms
+        # One of the two rode the commit (the guard): the turn it closed, or the peek
+        # held for its verdict. Which, each branch below knows; the checker needs the
+        # pairing said, per use.
+        at = turn.at_ms if turn is not None else cast(_Peek, peek).at_ms
         through = msg.get("through_ms")
         if isinstance(through, (int, float)) and int(through) != at:
             self._warn_once("through", f"the engine placed a commit at {through} ms, this "
@@ -2734,7 +2751,7 @@ class TeaportSTTService(WebsocketSTTService):
         if cut:
             # The engine could not take the preview whole: its text is no one's. The turn
             # closes on its final, and nothing is speculated on it (TURN TEXT).
-            n = turn.stop_n if turn is not None else peek.n
+            n = turn.stop_n if turn is not None else cast(_Peek, peek).n
             logger.info(f"{self}: VAD stop {n}'s preview came back cut short (complete: "
                         "false) -- no preview: the turn closes on its final")
             msg = {**msg, "delta": ""}
@@ -2743,7 +2760,7 @@ class TeaportSTTService(WebsocketSTTService):
         # that have not come yet: a commit soon after another (the backstop's, then the
         # VAD stop's) is answered with the turn before's words the main stream has not
         # sent, which are that turn's (THE CUT'S MARGIN).
-        owner = turn if turn is not None else peek.turn
+        owner = turn if turn is not None else cast(_Peek, peek).turn
         trimmed = self._past_earlier(msg.get("delta") or "", at)
         if trimmed != (msg.get("delta") or ""):
             logger.debug(f"{self}: the preview at {at} ms repeats words an earlier turn's "
@@ -2754,8 +2771,10 @@ class TeaportSTTService(WebsocketSTTService):
         asked = ("".join(w[0] for w in in_hand) + (msg.get("delta") or "")).strip()
         self._log_segment({**msg, "text": asked}, commit)
         if turn is not None:
-            await self._push_turn(turn, asked, len(in_hand), msg, commit)
+            await self._push_turn(turn, asked, len(in_hand), msg, cast(_Commit, commit))
         else:
+            if peek is None:  # the guard: one of the two; the checker needs it said
+                return
             peek.previewed, peek.msg, peek.asked, peek.asked_n = True, msg, asked, len(in_hand)
             peek.seen = len(self._open_words)
             peek.owed = self._owed_before(at)
@@ -2763,7 +2782,8 @@ class TeaportSTTService(WebsocketSTTService):
                 logger.debug(f"{self}: VAD stop {peek.n}'s peek answered after the caller "
                              "resumed -- no one's")
             elif peek.turn is not None:
-                await self._push_turn(peek.turn, peek.asked, peek.asked_n, msg, commit)
+                await self._push_turn(peek.turn, peek.asked, peek.asked_n, msg,
+                                      cast(_Commit, commit))
             elif not cut:
                 await self._offer_preview(peek)
         if self._peek_wanted is not None:
@@ -2979,7 +2999,7 @@ class TeaportSTTService(WebsocketSTTService):
             return
         # As the provisional was: the bot's own words off its front.
         corrected = self._callers(final, turn.since)
-        if turn.woke and corrected:
+        if turn.woke and corrected and self.wake_gate is not None:
             # The words that woke the gate went on as what followed the phrase: the
             # final's are measured the same way, if the final has the phrase too.
             found = find_wake(corrected, self.wake_gate.phrases)
@@ -3106,7 +3126,8 @@ class TeaportSTTService(WebsocketSTTService):
         logger.debug(f"{self}: connecting to the engine at {self._url}")
         for attempt in range(_CONNECT_ATTEMPTS):
             try:
-                self._websocket = await websockets.connect(self._url)
+                conn = await websockets.connect(self._url)
+                self._websocket = conn
                 # The engine counts the audio of this session from here; so does its
                 # transcription report (SPEECH_DECODED). No await in between: run_stt
                 # sends nothing on the new socket before this is taken.
@@ -3129,7 +3150,8 @@ class TeaportSTTService(WebsocketSTTService):
                 # Handshake: the engine is single-model and just acknowledges this --
                 # and an engine with the report starts sending it (one without ignores
                 # the field). Not to the streaming backend: vLLM validates its session.
-                update = {"type": "session.update", "model": self._model}
+                update: dict[str, str | bool] = {"type": "session.update",
+                                                 "model": self._model}
                 if (self.transcription_progress or self._slice_asked) and not self._streaming:
                     update["transcription_progress"] = True
                 if self._slice_asked:
@@ -3138,7 +3160,7 @@ class TeaportSTTService(WebsocketSTTService):
                     # Its bounds ride on the progress report, so that is asked for too.
                     update["preview"] = True
                     update["continuous"] = True
-                await self._websocket.send(json.dumps(update))
+                await conn.send(json.dumps(update))
                 self._stt_available = True
                 if attempt:
                     logger.info(f"{self}: STT slot acquired on attempt {attempt + 1} "
@@ -3362,7 +3384,7 @@ class TeaportSTTService(WebsocketSTTService):
                 # The engine's message carries the whole utterance: not what is kept.
                 result = {**msg, "text": gated or ""}
             woke = asleep and not self.wake_gate.asleep
-            text = gated
+            text = gated or ""  # the gate's None is the wordless close, as "" is here
         pushed = None if asleep and not woke else (text or "")
         if text:
             await self.push_frame(

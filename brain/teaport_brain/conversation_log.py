@@ -31,10 +31,14 @@ import re
 import sys
 import threading
 import time
+from typing import TYPE_CHECKING, cast
 
 from loguru import logger
 
 from teaport_brain.settings import setting
+
+if TYPE_CHECKING:
+    from loguru import Record
 
 LOG_WORDS = setting("TEAPORT_LOG_CONVERSATIONS")
 
@@ -105,7 +109,7 @@ def never_log(text: str, sep: str | None = None, secs: float = 600.0) -> None:
         _NEVER = _NEVER + ((time.monotonic() + secs, pattern),)
 
 
-def redact(record: dict) -> None:
+def redact(record: "Record") -> None:
     """A loguru patcher: blanks never_log()'s text in every record, and the text in
     pipecat's conversation-carrying lines (unless TEAPORT_LOG_CONVERSATIONS)."""
     global _NEVER
@@ -139,7 +143,7 @@ def install(level: str | None = None) -> None:
     diagnose is off unless TEAPORT_LOG_CONVERSATIONS is on: loguru's default sink prints
     every frame's local variables in a traceback (its docs warn it leaks data in
     production), and a frame holding a caller's words would put them in the journal."""
-    level = level or setting("LOGURU_LEVEL")
+    level = level or cast(str, setting("LOGURU_LEVEL"))  # an enum row: a level name
     if not LOG_WORDS and logger.level(level).no < logger.level("DEBUG").no:
         # TRACE lines are not redacted (test_conversation_log scans DEBUG and up):
         # pipecat's carry transcripts and word times.

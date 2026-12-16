@@ -358,7 +358,8 @@ def appliance_key(box: Box) -> tuple[str, str] | None:
     """(license_id, device) of the box's appliance key, read only; None for no key, or one
     of another tier (a personal key's acceptance is the one it was issued under)."""
     doc = _read_json(box.license_path) or {}
-    p = doc.get("payload") if isinstance(doc.get("payload"), dict) else {}
+    payload = doc.get("payload")
+    p = payload if isinstance(payload, dict) else {}
     lid, device = p.get("license_id"), p.get("device")
     if p.get("tier") != "appliance" or not (isinstance(lid, str) and LICENSE_ID.fullmatch(lid)) \
             or not (isinstance(device, str) and TPDEV2.fullmatch(device)):
@@ -443,7 +444,8 @@ class _Locked:
                 time.sleep(0.2)
 
     def __exit__(self, *exc):
-        os.close(self.fd)
+        if self.fd is not None:
+            os.close(self.fd)
 
 
 def link(box: Box, log=lambda line: sys.stderr.write(f"license_link: {line}\n"),

@@ -28,8 +28,8 @@ require_pinned()
 
 from pipecat.frames.frames import BotStoppedSpeakingFrame, EndFrame  # noqa: E402
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 
 from teaport_brain import memory_hygiene  # noqa: E402
 from teaport_brain.memory_hygiene import MemoryReclaim, release_heap  # noqa: E402
@@ -71,8 +71,8 @@ class _Harness:
             (what, threading.get_ident() == self.loop_thread))
         self.reclaim = MemoryReclaim(self.gate, quiet_secs=QUIET, every_secs=EVERY,
                                      poll_secs=POLL)
-        self.task = PipelineTask(Pipeline([self.reclaim]))
-        self.runner = asyncio.create_task(PipelineRunner(handle_sigint=False).run(self.task))
+        self.task = PipelineWorker(Pipeline([self.reclaim]))
+        self.runner = asyncio.create_task(WorkerRunner(handle_sigint=False).run(self.task))
         await asyncio.sleep(0.1)
         return self
 

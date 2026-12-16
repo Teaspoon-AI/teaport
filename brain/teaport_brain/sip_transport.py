@@ -58,6 +58,7 @@ import os
 import socket
 import struct
 import time
+from typing import cast
 
 from loguru import logger
 
@@ -335,11 +336,11 @@ class SipGatewayInputTransport(BaseInputTransport):
     audio into this transport's queue (via push_audio_frame) from there."""
 
     def __init__(self, transport: BaseTransport, connection: SipConnection,
-                 params: TransportParams, **kwargs):
+                 params: SipGatewayParams, **kwargs):
         super().__init__(params, **kwargs)
         self._transport = transport
         self._connection = connection
-        self._params = params
+        self._params: SipGatewayParams = params  # the base types it TransportParams; ours carries the serializer
         self._started = False
 
     async def start(self, frame: StartFrame):
@@ -385,11 +386,11 @@ class SipGatewayOutputTransport(PausablePlayout, BaseOutputTransport):
     _write_frame, so SipProtocolSerializer is the ONE definition of the wire format."""
 
     def __init__(self, transport: BaseTransport, connection: SipConnection,
-                 params: TransportParams, **kwargs):
+                 params: SipGatewayParams, **kwargs):
         super().__init__(params, **kwargs)
         self._transport = transport
         self._connection = connection
-        self._params = params
+        self._params: SipGatewayParams = params  # the base types it TransportParams; ours carries the serializer
         # Real-time media clock, computed on StartFrame: one 640-byte frame per 20 ms.
         #
         # This used to say "FastAPI uses interval/2 (2x realtime) because a WS client
@@ -511,7 +512,9 @@ class SipGatewayOutputTransport(PausablePlayout, BaseOutputTransport):
         if not self._params.serializer:
             return
         try:
-            datagram = await self._params.serializer.serialize(frame)
+            # Protocol v0 is binary-only (above): the serializer's declared str|bytes
+            # is a bytes here -- a str would only surface as a send warning.
+            datagram = cast(bytes, await self._params.serializer.serialize(frame))
         except Exception as e:  # noqa: BLE001 — one bad frame must not kill the call
             logger.error(f"{self}: serializing {frame}: {e.__class__.__name__} ({e})")
             return
@@ -571,7 +574,7 @@ class SipGatewayTransport(BaseTransport):
     Call-control event handlers live on the SipConnection (persistent), NOT here, so
     they survive across the per-call transports coming and going."""
 
-    def __init__(self, connection: SipConnection, params: TransportParams,
+    def __init__(self, connection: SipConnection, params: SipGatewayParams,
                  input_name: str | None = None, output_name: str | None = None):
         super().__init__(input_name=input_name, output_name=output_name)
         self._connection = connection

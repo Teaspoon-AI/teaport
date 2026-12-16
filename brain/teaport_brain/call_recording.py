@@ -88,11 +88,11 @@ from teaport_brain import i18n, recordings
 from teaport_brain.settings import setting
 from teaport_brain.sip_serializer import PIPELINE_SAMPLE_RATE
 
-MODE = setting("TEAPORT_CALL_RECORDING")
-NOTICE = setting("TEAPORT_CALL_RECORDING_NOTICE")
-DIR = setting("TEAPORT_CALL_RECORDING_DIR")
-KEEP_DAYS = setting("TEAPORT_CALL_RECORDING_KEEP_DAYS")
-MAX_MB = setting("TEAPORT_CALL_RECORDING_MAX_MB")
+MODE: str = setting("TEAPORT_CALL_RECORDING")
+NOTICE: bool = setting("TEAPORT_CALL_RECORDING_NOTICE")
+DIR: str = setting("TEAPORT_CALL_RECORDING_DIR")
+KEEP_DAYS: int = setting("TEAPORT_CALL_RECORDING_KEEP_DAYS")
+MAX_MB: int = setting("TEAPORT_CALL_RECORDING_MAX_MB")
 
 ENABLED = MODE != "off"
 

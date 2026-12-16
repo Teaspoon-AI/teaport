@@ -45,8 +45,8 @@ from pipecat.frames.frames import (  # noqa: E402
     TTSTextFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  # noqa: E402
 
 from teaport_brain.barge_pause import (  # noqa: E402
@@ -123,13 +123,13 @@ class Rig:
             if with_pauser else None
         self.top, self.bottom = Tap(), Tap()
         self.ledger = TranscriptLedger(output=self.out)
-        self.task = PipelineTask(
+        self.task = PipelineWorker(
             Pipeline([p for p in [self.top, self.pauser, self.out, self.bottom] if p]),
             observers=[self.ledger], cancel_on_idle_timeout=False)
 
     async def __aenter__(self):
         self.wire.start()
-        self._run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(self.task))
+        self._run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(self.task))
         await asyncio.sleep(STARTUP_S)
         return self
 
@@ -477,8 +477,8 @@ class _FakeOut:
 async def _pauser_rig(**kw):
     out = _FakeOut()
     p = BargeInPauser(out, resume_secs=RESUME_S, **kw)
-    task = PipelineTask(Pipeline([p]), cancel_on_idle_timeout=False)
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    task = PipelineWorker(Pipeline([p]), cancel_on_idle_timeout=False)
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     await asyncio.sleep(STARTUP_S)
     return out, p, task, run
 
@@ -550,8 +550,8 @@ async def test_a_stale_resume_notice_does_not_end_a_newer_pause():
     # that notice must not end the newer pause (the transport is paused again).
     out = _FakeOut()
     p = BargeInPauser(out, resume_secs=RESUME_S, max_secs=3.0)
-    task = PipelineTask(Pipeline([p]), cancel_on_idle_timeout=False)
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    task = PipelineWorker(Pipeline([p]), cancel_on_idle_timeout=False)
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     await asyncio.sleep(STARTUP_S)
     try:
         await task.queue_frames([TTSAudioRawFrame(_pcm(0), SR, 1, context_id="r")])

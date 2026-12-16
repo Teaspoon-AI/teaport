@@ -123,7 +123,9 @@ def _key(path, so, providers, kwargs) -> tuple:
             tuple(sorted((k, repr(v)) for k, v in kwargs.items())))
 
 
-def shared_session(path_or_bytes, sess_options=None, providers=None, **kwargs
+def shared_session(path_or_bytes: str | bytes | os.PathLike,
+                   sess_options: onnxruntime.SessionOptions | None = None,
+                   providers=None, **kwargs
                    ) -> onnxruntime.InferenceSession:
     """onnxruntime.InferenceSession's signature, returning ONE session per model file and
     options for the whole process, built with the brain's options (brain_options).
