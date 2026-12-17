@@ -45,6 +45,8 @@ import re
 import time
 import unicodedata
 from collections import deque
+from collections.abc import Awaitable, Callable
+from typing import cast
 
 from loguru import logger
 
@@ -61,13 +63,15 @@ from pipecat.frames.frames import (
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from teaport_brain import display, i18n
+from teaport_brain.client_notes import ClientNotes
+from teaport_brain.echo_guard import BotWords
 from teaport_brain.tasks import cancel_and_wait
 from teaport_brain.conversation_log import quoted
 from teaport_brain.i18n import N_
 from teaport_brain.wifi import AP_ADDRESS
 from teaport_brain.wifi_setup import NO_WIFI_DEVICE, PAGE_FAILED
 from teaport_brain.wifi_setup import hand_language as hand_screen_language
-from teaport_brain.taken_turn import handed_back, is_taken, taken  # noqa: F401 (tests)
+from teaport_brain.taken_turn import TakenWords, handed_back, is_taken, taken  # noqa: F401 (tests)
 
 UNIT = "teaport-wifi-setup"
 UNIT_FILE = f"/etc/systemd/system/{UNIT}.service"
@@ -369,10 +373,10 @@ def instructions(status: dict, t: i18n.T, spelled: bool = False) -> str:
     if not spelled and status.get("screen"):
         if status.get("qr"):
             # The code joins by the real name, whatever the font can draw.
-            return t._("Scan the code on my screen with your phone's camera to join my "
-                       "setup network. Then, in your phone's browser, go to the address "
-                       "on my screen and pick your Wi-Fi. Say repeat if you'd like me to "
-                       "read the details.")
+            return t._("Open the camera app on your phone and point it at the code on my "
+                       "screen to join my setup network. Then, in your phone's browser, go "
+                       "to the address on my screen and pick your Wi-Fi. Say repeat if "
+                       "you'd like me to read the details.")
         # Without a code the screen's network line is the name only where the screen
         # draws it as it is (display's rule, with what the unit asked of the avatar:
         # "unicode"); a folded one would read wrong, so it is spelled instead.
@@ -429,7 +433,7 @@ class PhraseVoice(FrameProcessor):
     def __init__(self, lang_fn=lambda: "en-us", clock=time.monotonic, phrases=(), **kw):
         super().__init__(**kw)
         # taken_turn.TakenWords, where the session keeps one (agent_session).
-        self.taken_words = None
+        self.taken_words: TakenWords | None = None
         self._lang_fn = lang_fn  # the session's TTS language now ('en-us', 'es', ...)
         self._clock = clock
         self.phrases = list(phrases)
@@ -443,14 +447,14 @@ class PhraseVoice(FrameProcessor):
         self._start_cuts = 0  # cuts when the box's speech last started
         # The room's echo guard's record of what the speaker played (echo_guard.BotWords),
         # where the session has one (agent_session): the model's words, for _echo.
-        self.bot_words = None
+        self.bot_words: BotWords | None = None
         # The user has said something in this session (a final heard here, the box's
         # own voice aside): a phrase may read whether these are their first words.
         self.caller_spoke = False
         self._first = None    # their first words, normalized (first_words)
         # AgentSession.say_in_place, where the session wires it: an answer to the user's
         # words said while the bot is replying stops that reply first (say()).
-        self.say_in_place = None
+        self.say_in_place: Callable[[str, float], Awaitable[bool]] | None = None
 
     @property
     def t(self) -> i18n.T:
@@ -470,7 +474,7 @@ class PhraseVoice(FrameProcessor):
         self.note_said(text)
         answer = _ANSWERING.get()
         answering = answer is not None and answer.open and answer.voice is self
-        if answering:
+        if answering and answer is not None:
             answer.open = False
         if (answering and self.say_in_place is not None
                 and await self.say_in_place(text, LINE_START_SECS + LINE_MAX_SECS)):
@@ -664,7 +668,7 @@ class WifiSetupVoice(PhraseVoice):
         self._poller: asyncio.Task | None = None
         # Where the model hears how setup ended: the session's ClientNotes, set once it
         # exists (agent_session.py); None, and the model is told nothing.
-        self.notes = None
+        self.notes: ClientNotes | None = None
         self._by_model = False  # this setup began with the wifi_setup tool
         self._cancelling = False  # the user's cancel is stopping the unit (_cancel)
         # This setup is the first-boot one (first_boot.py): it began with the welcome, and
@@ -972,7 +976,9 @@ class WifiSetupVoice(PhraseVoice):
         elif phase == "connected":
             self.state = "idle"
             target = status.get("target")
-            account = status.get("account") if isinstance(status.get("account"), dict) else {}
+            account = status.get("account")
+            if not isinstance(account, dict):
+                account = {}
             saved = account.get("result") == "saved"
             self._ended((f"connected to {json.dumps(target, ensure_ascii=False)}"
                          if target else "connected") + "; the box is online." + (
@@ -1106,7 +1112,8 @@ async def _run_helper(action: str, unit: str) -> tuple[int, str]:
             "sudo", "-n", SYSTEM_PYTHON, APPLY_HELPER, action, unit,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         out, err = await asyncio.wait_for(p.communicate(), 20)
-        return p.returncode, (err or out).decode(errors="replace").strip()
+        # communicate() waits the process out: the returncode is set (never None) here.
+        return cast(int, p.returncode), (err or out).decode(errors="replace").strip()
     except (OSError, asyncio.TimeoutError) as e:
         return 1, repr(e)
 

@@ -86,6 +86,7 @@ import re
 import socket
 import time
 import urllib.parse
+from typing import cast
 
 from loguru import logger
 
@@ -95,12 +96,12 @@ from pipecat.frames.frames import (
     InputAudioRawFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
-from pipecat.pipeline.runner import PipelineRunner
+from pipecat.workers.runner import WorkerRunner
 
 from teaport_brain.conversation_log import quoted
 from teaport_brain import conversation_log, reply_hold
 from teaport_brain import session_arbiter as arb
-from teaport_brain.agent_session import build_agent_session
+from teaport_brain.agent_session import AgentSession, build_agent_session
 from teaport_brain import host_context
 from teaport_brain.settings import setting
 from teaport_brain import i18n
@@ -108,6 +109,7 @@ from teaport_brain.llm_error_speaker import NO_MODEL_CALL_TEXT
 from teaport_brain import credit
 from teaport_brain import agent_backend, ai_disclosure, audio_dump, call_recording, display, sdnotify
 from teaport_brain import thinking_sound
+from teaport_brain.thinking_sound import ThinkingSound
 from teaport_brain.memory_hygiene import turn_reclaim
 from teaport_brain.tasks import cancel_and_wait, wait_ended
 from teaport_brain.services import make_tts
@@ -174,7 +176,7 @@ from teaport_brain.sip_transport import (
 #   crash-loop it forever, with no way to clear it short of hand-editing the file —
 #   re-running the installer will not. setting() warns and falls back instead.
 HALF_DUPLEX = setting("SIP_HALF_DUPLEX")
-_HD_TAIL_S = setting("SIP_HALF_DUPLEX_TAIL_S")
+_HD_TAIL_S = cast(float, setting("SIP_HALF_DUPLEX_TAIL_S"))  # a float row (config_schema.toml)
 
 # Caller-path makeup gain (dB) applied to the audio the transcriber sees, to recover the
 # quiet speech a caller produces over the bot (~4 dB down within a call, and the segments
@@ -185,7 +187,7 @@ _HD_TAIL_S = setting("SIP_HALF_DUPLEX_TAIL_S")
 # 0 = off. Measured 2026-09-11: +6 dB recovered the quiet barge-in "stop"s the engine was
 # dropping with no regressions on 205 clips; the appliance has run 6 on live calls since,
 # and it is the default.
-STT_MAKEUP_DB = setting("SIP_STT_MAKEUP_DB")
+STT_MAKEUP_DB = cast(float, setting("SIP_STT_MAKEUP_DB"))  # a float row (config_schema.toml)
 
 # Ringing with a head start (see the header): how long after the call comes in the brain
 # answers it, at the earliest -- a couple of rings, time the pipeline is built in and the
@@ -210,6 +212,10 @@ class HalfDuplexInputGate(FrameProcessor):
 
     The one SIP-specific processor — passed to build_agent_session as an
     input-side processor (inserted right after transport.input())."""
+
+    # The session's thinking-sound bed, once its pipeline is built (bring_up_call sets
+    # it); None until then, and where there is no typing to play.
+    thinking_sound: ThinkingSound | None
 
     def __init__(self, tail_s: float = _HD_TAIL_S):
         super().__init__()
@@ -254,7 +260,7 @@ class HalfDuplexInputGate(FrameProcessor):
 # none -- telephony off, or the gateway (re)starting -- and reconnects whenever the gateway
 # goes away, which a gateway with teaport-sip#3's reconnect replay survives mid-call.
 # Empty: no SIP front-end at all (the row's `empty = "off"`; unset is the default socket).
-SIP_SOCKET = setting("TEAPORT_SIP_SOCKET")
+SIP_SOCKET = cast(str, setting("TEAPORT_SIP_SOCKET"))  # a path row: str (config_schema.toml)
 _SERVE_POLL_S = 2.0
 # What serve() is doing, for /health (and so `teaport sip status` / doctor): "off" (not
 # running, or TEAPORT_SIP_SOCKET empty), "waiting" (no gateway to talk to) or "connected".
@@ -553,7 +559,8 @@ async def run_connection(sock, on_ready=None):
     # transport) for the currently-running per-call pipeline, or None between calls.
     # The call_id is load-bearing: without it a `disconnected` cannot tell whether it
     # is about the pipeline we are actually running (see on_call_state).
-    active = {"call": None}
+    active: dict[str, tuple[str, AgentSession, asyncio.Task[None],
+                            SipGatewayTransport] | None] = {"call": None}
     # Teardowns the call's own side started (end_call_from_inside): the pipeline's own
     # finish, and a bring-up that ends its call. Held so the event loop keeps a strong
     # reference until they run — a bare create_task() result may be collected
@@ -569,7 +576,7 @@ async def run_connection(sock, on_ready=None):
     # The in-flight bring-up, if any: {"task", "call_id"}. Building the pipeline and
     # greeting is SLOW (model construction plus greet()'s STT poll), so it runs as a
     # task rather than inline in the receive loop — see on_call_state.
-    setup = {"task": None, "call_id": None}
+    setup: dict[str, str | asyncio.Task[None] | None] = {"task": None, "call_id": None}
     presence = CallClaim()
     # The current call (a _Ring), by call id: one at a time. And the callers of calls the
     # gateway replays, until the state that says what to do with them arrives.
@@ -720,7 +727,8 @@ async def run_connection(sock, on_ready=None):
     async def cancel_setup(reason: str, call_id: str | None = None):
         """Abandon an in-flight bring-up. `call_id` guards it the same way
         cancel_active_call's does."""
-        task = setup["task"]
+        # The task keyed in setup is the bring-up's, or None -- the str is a call id's.
+        task = cast(asyncio.Task[None] | None, setup["task"])
         if task is None:
             return
         if call_id is not None and setup["call_id"] != call_id:
@@ -866,7 +874,7 @@ async def run_connection(sock, on_ready=None):
         transport = SipGatewayTransport(connection, params)
         # Same shared brain as the OpenClaw path, minus barge-in when HALF_DUPLEX is on
         # (the input gate is the ONE SIP-specific processor). No cancel_on_idle_timeout
-        # override: a per-call pipeline uses PipelineTask's default, exactly like the
+        # override: a per-call pipeline uses PipelineWorker's default, exactly like the
         # OpenClaw per-connection pipeline.
         # The audio tap goes FIRST, so it records what the transport delivered rather
         # than what survived the gate — the question it exists to answer is about the
@@ -886,7 +894,8 @@ async def run_connection(sock, on_ready=None):
             transport,
             input_processors=input_procs or None,
             stt_makeup_db=STT_MAKEUP_DB,
-            reply_hold_enabled=reply_hold.SIP_ENABLED,
+            # A flag row (config_schema.toml); setting() is typed by its row at run time.
+            reply_hold_enabled=cast(bool, reply_hold.SIP_ENABLED),
             # The phone's own turn-taking (SIP_* over the shared knobs).
             front_end="sip",
             # What OpenClaw tells a voice surface, from the gateway's teaport plugin
@@ -942,7 +951,7 @@ async def run_connection(sock, on_ready=None):
                 recording.close()
 
         runner_task = asyncio.create_task(
-            PipelineRunner(handle_sigint=False).run(session.task)
+            WorkerRunner(handle_sigint=False).run(session.task)
         )
         # Publish BEFORE greeting: from here a `disconnected` for this call can find
         # and tear down the pipeline even though the bring-up is still running.
@@ -982,7 +991,9 @@ async def run_connection(sock, on_ready=None):
         # call (greet: should_end, "disclosure").
         notice = ai_disclosure.call_notice(
             getattr(getattr(session, "tts", None), "espeak_language", None),
-            recorded=(recording is not None and recording.active and call_recording.NOTICE))
+            # A flag row (config_schema.toml); setting() is typed by its row at run time.
+            recorded=recording is not None and recording.active
+                      and call_recording.NOTICE)
         if prepared:
             await session.greet(resumed=resumed, prepared=prepared, notice=notice)
         else:

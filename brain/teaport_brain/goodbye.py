@@ -112,13 +112,16 @@ import functools
 import re
 import unicodedata
 
+from collections.abc import Callable
+
 from loguru import logger
 
 from teaport_brain import i18n, wifi_voice
+from teaport_brain.followup_gate import FollowupGate
 from teaport_brain.conversation_log import quoted
 from teaport_brain.heard_context import msg_text
 from teaport_brain.i18n import N_
-from teaport_brain.owed import COMMIT, POST, is_caller_message
+from teaport_brain.owed import COMMIT, Owed, POST, is_caller_message
 from teaport_brain.tools import call_client_tool
 
 # The tool the backstop calls, and the one whose call in the turn stands it down.
@@ -463,7 +466,7 @@ class GoodbyeSleep:
         self.holding = False       # a goodbye's sleep waits for the caller's speech
         # Are these words the caller's first in the session (wifi_voice.PhraseVoice
         # .first_words, set by agent_session)? Unset: never (nothing is a hello).
-        self.first_words = None
+        self.first_words: Callable[[str], bool] | None = None
         self.decisions: collections.deque = collections.deque(maxlen=32)
 
     def reply_end(self, reply, heard, *, cut: bool, audio: bool, text=None, rest=None) -> None:
@@ -589,7 +592,8 @@ class SleepPhrase:
         # awake (_sleep).
         self._again = False
         self.decisions: collections.deque = collections.deque(maxlen=8)
-        self.gate = self.owed = None
+        self.gate: FollowupGate | None = None
+        self.owed: Owed | None = None
 
     def _asked(self, text: str, voice) -> bool:
         """Is `text` the caller asking the room to sleep, and may it now? The request
@@ -628,7 +632,7 @@ class SleepPhrase:
             return asked                           # asked again: it is on its way
         going = self._going is not None and not self._going.done()
         if not asked:
-            if going:
+            if self._going is not None and not self._going.done():
                 # Words of theirs before the line ended: the conversation went on.
                 self._going.cancel()
                 self.decisions.append("the caller went on")

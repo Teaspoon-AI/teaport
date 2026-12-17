@@ -115,6 +115,7 @@ from pipecat.frames.frames import (
     OutputTransportMessageUrgentFrame,
     SystemFrame,
 )
+from pipecat.pipeline.worker import PipelineWorker
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from teaport_brain.conversation_log import quoted
@@ -291,7 +292,7 @@ class ClientNotes(FrameProcessor):
     Below the corrector so the corrector reconciles a cut reply against the context as
     it stood; the notes it adds are user messages, which the corrector's walk skips.
 
-    `task` is bound once the PipelineTask exists (build_agent_session); a reaction is
+    `task` is bound once the PipelineWorker exists (build_agent_session); a reaction is
     queued on it as an LLMRunFrame.
     """
 
@@ -331,7 +332,7 @@ class ClientNotes(FrameProcessor):
         # (_foreign_tail). Seen again at the next window, it is not about to be.
         self._held_for = None
         self._drainer = None
-        self.task = None
+        self.task: PipelineWorker | None = None
 
     def limits(self) -> dict:
         """The limits a client can plan around (sent in the /talk hello)."""
@@ -678,7 +679,11 @@ class ClientNotes(FrameProcessor):
                     self._gate.release_claim()
                     continue
                 if self._post():
-                    await self.task.queue_frames([LLMRunFrame()])
+                    # True only when a reaction was asked, and _post empties `asked`
+                    # when no task is bound — the task is bound on this path.
+                    task = self.task
+                    if task is not None:
+                        await task.queue_frames([LLMRunFrame()])
                 else:
                     self._gate.release_claim()
                 continue

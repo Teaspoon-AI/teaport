@@ -215,10 +215,12 @@ async def test_a_session_that_never_woke_saves_nothing_and_the_store_is_capped()
 def test_only_the_box_s_own_mic_shares_the_store():
     """gateway_server: ?features=local keeps the mic conversation; any other client gets
     a store of its own, so no client is ever handed another's context."""
-    import inspect
     from teaport_brain import gateway_server
-    src = inspect.getsource(gateway_server.run_relay_bot)
-    assert 'wake_gate.MIC if "local" in features else wake_gate.MicConversation()' in src
+    room = gateway_server.wake_gate_for({"wake": "hey teaport"}, frozenset({"local"}))
+    assert room.store is wake_gate.MIC
+    a = gateway_server.wake_gate_for({"wake": "hey teaport"}, frozenset())
+    b = gateway_server.wake_gate_for({"wake": "hey teaport"}, frozenset())
+    assert a.store is not wake_gate.MIC and b.store is not wake_gate.MIC and a.store is not b.store
 
 
 # ---------------------------------------------------------------- failing closed
@@ -460,13 +462,13 @@ async def test_a_call_that_lands_while_a_wake_session_sets_up_never_meets_its_st
         async def run(self, task):
             raise AssertionError("the pipeline ran under a live call")
 
-    saved = gs.PipelineRunner
-    gs.PipelineRunner = Runner
+    saved = gs.WorkerRunner
+    gs.WorkerRunner = Runner
     ws = WS()
     try:
         await gs.run_relay_bot(ws)
     finally:
-        gs.PipelineRunner = saved
+        gs.WorkerRunner = saved
         _fresh_arbiter()
     assert seen["hello"]["wake"] == "asleep"            # the bridge may send the room now
     assert ws.closed[-1][0] == gs.YIELD_CLOSE_CODE

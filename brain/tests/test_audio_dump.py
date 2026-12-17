@@ -191,11 +191,11 @@ async def _talk_input_processors(dump_dir):
             pass
 
     saved = {k: getattr(gs, k) for k in
-             ("TalkWebsocketTransport", "build_agent_session", "PipelineRunner")}
+             ("TalkWebsocketTransport", "build_agent_session", "WorkerRunner")}
     saved_dump = (ad.DUMP_DIR, ad.ENABLED)
     gs.TalkWebsocketTransport = _Transport
     gs.build_agent_session = build
-    gs.PipelineRunner = _Runner
+    gs.WorkerRunner = _Runner
     ad.DUMP_DIR, ad.ENABLED = dump_dir, bool(dump_dir)
     try:
         await gs.run_relay_bot(SimpleNamespace(query_params={}, send_text=send_text))

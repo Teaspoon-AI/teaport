@@ -96,8 +96,8 @@ msgstr "من هاتفك، يُرجى الانضمام إلى شبكة الواي
 msgid "On your phone, join the Wi-Fi network shown on my screen, using the password shown there. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
 msgstr "من هاتفك، يُرجى الانضمام إلى شبكة الواي فاي الظاهرة على شاشتي، باستخدام كلمة المرور الظاهرة هناك. ثم يُرجى فتح العنوان الظاهر على شاشتي في متصفح هاتفك واختيار شبكة الواي فاي الخاصة بك. يُرجى قول «كرّر» إن أردت أن أقرأ التفاصيل."
 
-msgid "Scan the code on my screen with your phone's camera to join my setup network. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
-msgstr "يُرجى مسح الرمز الظاهر على شاشتي بكاميرا هاتفك للانضمام إلى شبكة التوصيل الخاصة بي. ثم يُرجى فتح العنوان الظاهر على شاشتي في متصفح هاتفك واختيار شبكة الواي فاي الخاصة بك. يُرجى قول «كرّر» إن أردت أن أقرأ التفاصيل."
+msgid "Open the camera app on your phone and point it at the code on my screen to join my setup network. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
+msgstr "يُرجى فتح تطبيق الكاميرا على هاتفك وتوجيهه نحو الرمز الظاهر على شاشتي للانضمام إلى شبكة التوصيل الخاصة بي. ثم يُرجى فتح العنوان الظاهر على شاشتي في متصفح هاتفك واختيار شبكة الواي فاي الخاصة بك. يُرجى قول «كرّر» إن أردت أن أقرأ التفاصيل."
 
 msgid "the saved settings for it did not work"
 msgstr "لم تنجح الإعدادات المحفوظة لهذه الشبكة"
@@ -509,8 +509,8 @@ msgstr "تعذّر استخدام مفتاح حساب الذكاء الاصطن�
 msgid "I need to be online for that. Say \"set up Wi-Fi\" to get me online."
 msgstr "يلزمني الاتصال بالإنترنت لذلك. يُرجى قول «إعداد الواي فاي» لتوصيلي بالإنترنت."
 
-msgid "I've put a code on my screen. Scan it with your phone's camera, then tap the link that appears to get to my settings."
-msgstr "عرضتُ رمزًا على شاشتي. يُرجى مسحه بكاميرا هاتفك، ثم النقر على الرابط الذي يظهر للوصول إلى إعداداتي."
+msgid "I've put a code on my screen. Open the camera app on your phone and point it at the code, then tap the link that appears to get to my settings."
+msgstr "عرضتُ رمزًا على شاشتي. يُرجى فتح تطبيق الكاميرا على هاتفك وتوجيهه نحو الرمز، ثم النقر على الرابط الذي يظهر للوصول إلى إعداداتي."
 
 msgid "If your phone warns that the connection is not private, install {certificate} first, then ask Teaport for a new code."
 msgstr "إذا نبّهك هاتفك إلى أن الاتصال ليس خاصًا، فثبّت {certificate} أولًا، ثم اطلب رمزًا جديدًا من Teaport."
@@ -707,8 +707,8 @@ msgstr "إذا لم ينجح ذلك: انسخ هذا الرمز، وافتح إ�
 msgid "If your phone warns that the connection isn't private, it's the same warning you saw when you opened Teaport's settings."
 msgstr "إذا حذّرك هاتفك من أن الاتصال ليس خاصًا، فهو التحذير نفسه الذي رأيته عند فتح إعدادات Teaport."
 
-msgid "Now let's connect your OpenRouter account. I've put a code on my screen. Scan it with your phone's camera, tap the link that appears, and follow the steps on your phone."
-msgstr "لنربط الآن حسابك على OpenRouter. وضعت رمزًا على شاشتي. امسحه بكاميرا هاتفك، واضغط على الرابط الذي يظهر، واتبع الخطوات على هاتفك."
+msgid "Now let's connect your OpenRouter account. I've put a code on my screen. Open the camera app on your phone and point it at the code, tap the link that appears, and follow the steps on your phone."
+msgstr "لنربط الآن حسابك على OpenRouter. وضعت رمزًا على شاشتي. افتح تطبيق الكاميرا على هاتفك ووجّهه نحو الرمز، واضغط على الرابط الذي يظهر، واتبع الخطوات على هاتفك."
 
 msgid "Now let's connect your OpenRouter account. In your phone's browser, go to {address}, enter the code {code}, and follow the steps there. The code works once, for the next five minutes."
 msgstr "لنربط الآن حسابك على OpenRouter. في متصفح هاتفك، انتقل إلى {address}، وأدخل الرمز {code}، واتبع الخطوات هناك. يعمل الرمز مرة واحدة، خلال الدقائق الخمس القادمة."

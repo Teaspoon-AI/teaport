@@ -99,8 +99,8 @@ msgstr "На телефоне подключитесь к сети вай-фай
 msgid "On your phone, join the Wi-Fi network shown on my screen, using the password shown there. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
 msgstr "На телефоне подключитесь к сети вай-фай, показанной на моём экране, с паролем, который показан там же. Затем в браузере телефона откройте адрес с моего экрана и выберите свой вай-фай. Скажите «повтори», если нужно зачитать данные вслух."
 
-msgid "Scan the code on my screen with your phone's camera to join my setup network. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
-msgstr "Отсканируйте код на моём экране камерой телефона, чтобы войти в мою сеть для подключения. Затем в браузере телефона откройте адрес с моего экрана и выберите свой вай-фай. Скажите «повтори», если нужно зачитать данные вслух."
+msgid "Open the camera app on your phone and point it at the code on my screen to join my setup network. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
+msgstr "Откройте приложение «Камера» на телефоне и наведите его на код на моём экране, чтобы войти в мою сеть для подключения. Затем в браузере телефона откройте адрес с моего экрана и выберите свой вай-фай. Скажите «повтори», если нужно зачитать данные вслух."
 
 msgid "the saved settings for it did not work"
 msgstr "сохранённые настройки для этой сети не подошли"
@@ -506,8 +506,8 @@ msgstr "Не получилось использовать введённый в
 msgid "I need to be online for that. Say \"set up Wi-Fi\" to get me online."
 msgstr "Для этого мне нужен интернет. Скажите «настрой вай-фай», чтобы подключить меня к интернету."
 
-msgid "I've put a code on my screen. Scan it with your phone's camera, then tap the link that appears to get to my settings."
-msgstr "На моём экране появился код. Отсканируйте его камерой телефона, затем нажмите на появившуюся ссылку, чтобы перейти к моим настройкам."
+msgid "I've put a code on my screen. Open the camera app on your phone and point it at the code, then tap the link that appears to get to my settings."
+msgstr "На моём экране появился код. Откройте приложение «Камера» на телефоне, наведите его на код, затем нажмите на появившуюся ссылку, чтобы перейти к моим настройкам."
 
 msgid "If your phone warns that the connection is not private, install {certificate} first, then ask Teaport for a new code."
 msgstr "Если телефон предупреждает, что подключение не защищено, сначала установите {certificate}, а затем попросите у Teaport новый код."
@@ -704,8 +704,8 @@ msgstr "Если не получилось: скопируйте этот код
 msgid "If your phone warns that the connection isn't private, it's the same warning you saw when you opened Teaport's settings."
 msgstr "Если телефон предупреждает, что подключение не защищено, это то же предупреждение, что и при открытии настроек Teaport."
 
-msgid "Now let's connect your OpenRouter account. I've put a code on my screen. Scan it with your phone's camera, tap the link that appears, and follow the steps on your phone."
-msgstr "Теперь подключим ваш аккаунт OpenRouter. Я вывел код на экран. Отсканируйте его камерой телефона, нажмите на появившуюся ссылку и следуйте шагам на телефоне."
+msgid "Now let's connect your OpenRouter account. I've put a code on my screen. Open the camera app on your phone and point it at the code, tap the link that appears, and follow the steps on your phone."
+msgstr "Теперь подключим ваш аккаунт OpenRouter. Я вывел код на экран. Откройте приложение «Камера» на телефоне, наведите его на код, нажмите на появившуюся ссылку и следуйте шагам на телефоне."
 
 msgid "Now let's connect your OpenRouter account. In your phone's browser, go to {address}, enter the code {code}, and follow the steps there. The code works once, for the next five minutes."
 msgstr "Теперь подключим ваш аккаунт OpenRouter. В браузере телефона откройте {address}, введите код {code} и следуйте шагам. Код работает один раз, в течение пяти минут."

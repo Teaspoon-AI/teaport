@@ -29,8 +29,8 @@ from pipecat.frames.frames import (  # noqa: E402
     TranscriptionFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  # noqa: E402
 
 
@@ -105,8 +105,8 @@ async def _drive(mr, steps, settle=0.6):
     exactly like a MemoryRecall regression on the one platform that ships. `settle` now
     budgets only what it is named for: the steps and the searches they start."""
     started = asyncio.Event()
-    task = PipelineTask(Pipeline([_make_source(steps, started), mr, _Sink()]))
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    task = PipelineWorker(Pipeline([_make_source(steps, started), mr, _Sink()]))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     try:
         await asyncio.wait_for(started.wait(), timeout=30)
         await asyncio.sleep(settle)

@@ -64,6 +64,7 @@ import html
 import math
 import secrets
 import time
+from typing import cast
 
 from fastapi import APIRouter, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
@@ -87,15 +88,15 @@ _wall = time.time        # the session's (a cookie outlives the process)
 
 # What the voice says (SettingsPhrase). The quoted words are a phrase in each catalog
 # one of its own patterns hears (tests/test_i18n.py).
-SHOWN_TEXT = N_("I've put a code on my screen. Scan it with your phone's camera, then tap "
-                "the link that appears to get to my settings.")
+SHOWN_TEXT = N_("I've put a code on my screen. Open the camera app on your phone and point "
+                "it at the code, then tap the link that appears to get to my settings.")
 SPOKEN_TEXT = N_("In your phone's browser, go to {address}, and enter the code {code}. It "
                  "works once, for the next five minutes.")
 # The same code at the end of Wi-Fi setup, offering to connect the owner's OpenRouter
 # account (open(connect=True), #282): Settings, where the account step is at the top.
 CONNECT_SHOWN_TEXT = N_("Now let's connect your OpenRouter account. I've put a code on my "
-                        "screen. Scan it with your phone's camera, tap the link that "
-                        "appears, and follow the steps on your phone.")
+                        "screen. Open the camera app on your phone and point it at the code, "
+                        "tap the link that appears, and follow the steps on your phone.")
 CONNECT_SPOKEN_TEXT = N_("Now let's connect your OpenRouter account. In your phone's browser, "
                          "go to {address}, enter the code {code}, and follow the steps there. "
                          "The code works once, for the next five minutes.")
@@ -174,7 +175,8 @@ def _spend() -> None:
 # ------------------------------------------------------------------ the session
 
 def _key() -> bytes:
-    token = (setting("GATEWAY_TOKEN") or "").encode("utf-8", "surrogateescape")
+    # GATEWAY_TOKEN is a secret row: a str, or its "" default.
+    token = (cast("str", setting("GATEWAY_TOKEN")) or "").encode("utf-8", "surrogateescape")
     return hmac.new(token or _PROCESS_KEY, b"teaport settings session v1", hashlib.sha256).digest()
 
 
@@ -272,7 +274,7 @@ def operator_token(request: Request) -> bool:
     """GATEWAY_TOKEN as a bearer header: the operator's way into Settings, over HTTPS,
     beside the owner's session. A header only: a browser never attaches one on its own,
     so no other page can borrow it. An unset token opens nothing here."""
-    want = setting("GATEWAY_TOKEN")
+    want = cast("str", setting("GATEWAY_TOKEN"))  # a secret row: a str, or its "" default
     got = bearer(request)
     return bool(want) and got is not None and token_matches(got, want)
 
@@ -460,7 +462,7 @@ async def landing(code: str, request: Request) -> Response:
         return refused
     t = _t(request)
     state = _find(code)
-    if state == "live":
+    if state == "live" and _live is not None:  # a live code is the holder's own
         return _landing(t, _live.code.code)
     return _used(t) if state == "used" else _expired(t)
 

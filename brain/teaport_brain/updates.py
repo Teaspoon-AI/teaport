@@ -41,6 +41,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from typing import Any, cast
 from urllib.parse import urlparse
 
 from loguru import logger
@@ -143,7 +144,8 @@ def load(source: str, env=os.environ) -> dict:
     return manifest
 
 
-def _get(manifest: dict, *keys):
+def _get(manifest: dict, *keys) -> Any:
+    # A walk into a signed JSON manifest: whatever value sits at `keys`.
     node = manifest
     for k in keys:
         if not isinstance(node, dict):
@@ -213,16 +215,17 @@ def _version_part(a: str, b: str) -> int:
         return ord(c) + 256
 
     while a or b:
-        na = re.match(r"[^0-9]*", a).group()
-        nb = re.match(r"[^0-9]*", b).group()
+        # "[^0-9]*" and "[0-9]*" below match the empty string: the match is never None.
+        na = cast("re.Match[str]", re.match(r"[^0-9]*", a)).group()
+        nb = cast("re.Match[str]", re.match(r"[^0-9]*", b)).group()
         a, b = a[len(na):], b[len(nb):]
         for i in range(max(len(na), len(nb))):
             ca = order(na[i]) if i < len(na) else 0
             cb = order(nb[i]) if i < len(nb) else 0
             if ca != cb:
                 return -1 if ca < cb else 1
-        da = re.match(r"[0-9]*", a).group()
-        db = re.match(r"[0-9]*", b).group()
+        da = cast("re.Match[str]", re.match(r"[0-9]*", a)).group()
+        db = cast("re.Match[str]", re.match(r"[0-9]*", b)).group()
         a, b = a[len(da):], b[len(db):]
         if int(da or 0) != int(db or 0):
             return -1 if int(da or 0) < int(db or 0) else 1
@@ -278,8 +281,8 @@ def compare(installed: dict, latest: dict, brain: str | None = None, floor: str 
     channel_brain = deb_version(latest)
     older = floor is not None and (channel_brain is None or version_cmp(channel_brain, floor) < 0)
     engine_have, engine_new = component(installed, "engine"), component(latest, "engine")
-    if engine_have and _ENGINE_VERSION.fullmatch(engine_have) and released(engine_new) \
-            and engine_new != engine_have:
+    if engine_have and engine_new is not None and _ENGINE_VERSION.fullmatch(engine_have) \
+            and released(engine_new) and engine_new != engine_have:
         older = older or not _ENGINE_VERSION.fullmatch(engine_new) \
             or version_cmp(engine_new, engine_have) < 0
     rows, changed = {}, []
@@ -287,7 +290,7 @@ def compare(installed: dict, latest: dict, brain: str | None = None, floor: str 
         have, new = component(installed, name), component(latest, name)
         if name == "brain":
             have = brain
-            differs = released(new) and (have is None or version_cmp(new, have) > 0)
+            differs = new is not None and released(new) and (have is None or version_cmp(new, have) > 0)
             rows[name] = {"installed": have, "latest": new if released(new) else None,
                           "changed": differs}
             if differs:
@@ -373,7 +376,7 @@ def check(channel: str | None = None, *, fetch=load, installed: dict | None = No
 def configured_channel() -> str:
     """TEAPORT_UPDATE_CHANNEL as the brain has it, or -- in the CLI, which is not run
     under the brain's environment -- as brain.env sets it."""
-    value = setting("TEAPORT_UPDATE_CHANNEL")
+    value = cast("str | None", setting("TEAPORT_UPDATE_CHANNEL"))  # an enum row: its value, or unset
     if value:
         return value
     try:
@@ -383,7 +386,7 @@ def configured_channel() -> str:
         return ""
 
 
-CHECK_SECS = setting("TEAPORT_UPDATE_CHECK_SECS")
+CHECK_SECS = cast("float", setting("TEAPORT_UPDATE_CHECK_SECS"))  # a float row; the schema default
 
 
 class Monitor:

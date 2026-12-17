@@ -94,6 +94,31 @@ jobs:
         # failed CI instead of skipping.
         run: uv run --project brain python -m pytest brain/tests/test_suite.py -v
 
+  typecheck:
+    # Issue #370: astral's ty over the whole brain package — [tool.ty.src].include
+    # in brain/pyproject.toml is the whole package, so a new module is checked
+    # from the commit that adds it. One x86 leg: a type error is not a property
+    # of the architecture, and the brain matrix above already pays for the
+    # questions that are (wheels, the onnxruntime ABI). ty itself rides the dev
+    # group in brain/pyproject.toml + uv.lock, so the locked sync below installs
+    # it; the appliance venv (--no-dev) never carries it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install the locked closure
+        run: |
+          pip install uv==0.9.24
+          uv sync --locked --no-editable --project brain
+      - name: ty
+        # cwd is the config mechanism: ty reads [tool.ty] from the working
+        # directory's pyproject.toml, so this runs IN brain/ — from the root it
+        # would find no project and sweep the whole tree with defaults.
+        working-directory: brain
+        run: uv run --locked ty check
+
   brain-deb:
     # The brain as a .deb (#60): built on the architecture it ships to, from the lock,
     # with the system python3.12 — the ubuntu-24.04 runner's is the appliance's own

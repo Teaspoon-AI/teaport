@@ -56,6 +56,8 @@
 #
 import asyncio
 import inspect
+from collections.abc import Callable, Coroutine
+from typing import Any, cast
 
 import h2.connection
 import h2.errors
@@ -82,10 +84,14 @@ _FLUSH_REQUEST = httpcore.Request("POST", "https://flush.invalid/",
 # they wait on -- or pipecat's timeout.)
 NO_ANSWER_SECS = 2.0
 
-_original = None        # httpcore's own _response_closed, once wrapped
-_original_handle = None  # and its handle_async_request
-_enabled = None         # enable()'s answer, once asked
-_flushes: set = set()   # the flush tasks running (a reference, so none is collected)
+# The wrapped originals. Their shapes -- parameter lists included -- are _problem()'s
+# assertion (the AsyncHTTP2Connection checks above), so only the returns are spelled
+# here; the first parameter is the connection itself, which no annotation of ours can
+# name better than httpcore's own conditional import (its `| None`).
+_original: Callable[..., Coroutine[Any, Any, None]] | None = None
+_original_handle: Callable[..., Coroutine[Any, Any, httpcore.Response]] | None = None
+_enabled: bool | None = None  # enable()'s answer, once asked
+_flushes: set[asyncio.Task] = set()   # the flush tasks running (a reference, so none is collected)
 
 
 def _problem() -> str | None:
@@ -101,7 +107,11 @@ def _problem() -> str | None:
         if list(inspect.signature(fn).parameters) != params:
             return f"AsyncHTTP2Connection.{name} takes {list(inspect.signature(fn).parameters)}"
     conn = AsyncHTTP2Connection(origin=httpcore.Origin(b"https", b"check.invalid", 443),
-                                stream=None)
+                                # The probe never reads the connection's stream, and
+                                # AsyncHTTP2Connection.__init__ only stores it (httpcore
+                                # is pinned; the header above) -- None stands in for the
+                                # request that would own it.
+                                stream=cast("httpcore.AsyncNetworkStream", None))
     if not isinstance(getattr(conn, "_h2_state", None), h2.connection.H2Connection):
         return "AsyncHTTP2Connection._h2_state is not an h2 H2Connection"
     if not isinstance(getattr(conn, "_events", None), dict):
@@ -128,10 +138,13 @@ def enable() -> bool:
                          f"(a cancelled reply closes it, the next request reconnects)")
             _enabled = False
         else:
-            _original = AsyncHTTP2Connection._response_closed
-            _original_handle = AsyncHTTP2Connection.handle_async_request
-            AsyncHTTP2Connection._response_closed = _response_closed
-            AsyncHTTP2Connection.handle_async_request = _handle_async_request
+            # The class itself is _problem()'s first question, so the import fallback's
+            # None cannot be the value here; the guard below narrows it anyway.
+            if AsyncHTTP2Connection is not None:
+                _original = AsyncHTTP2Connection._response_closed
+                _original_handle = AsyncHTTP2Connection.handle_async_request
+                AsyncHTTP2Connection._response_closed = _response_closed
+                AsyncHTTP2Connection.handle_async_request = _handle_async_request
             _enabled = True
     return _enabled
 
@@ -139,7 +152,10 @@ def enable() -> bool:
 async def _handle_async_request(self, request):
     started = asyncio.get_running_loop().time()
     try:
-        return await _original_handle(self, request)
+        # _original_handle rides the enable() that installed this wrapper as the method:
+        # never None on a call that reaches here.
+        return await cast("Callable[..., Coroutine[Any, Any, httpcore.Response]]",
+                          _original_handle)(self, request)
     except asyncio.CancelledError:
         waited = asyncio.get_running_loop().time() - started
         read = (request.extensions.get("timeout") or {}).get("read")
@@ -172,8 +188,9 @@ async def _response_closed(self, stream_id: int) -> None:
         pass            # the connection itself is closing: nothing left to tell it
     finally:
         # httpcore's own bookkeeping -- the stream's slot, its events -- whatever the above
-        # did.
-        await _original(self, stream_id)
+        # did. _original rides the enable() that installed this wrapper: never None here.
+        await cast("Callable[..., Coroutine[Any, Any, None]]",
+                   _original)(self, stream_id)
 
 
 async def _flush(conn) -> None:

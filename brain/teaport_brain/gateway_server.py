@@ -38,6 +38,7 @@ import socket
 import sys
 import time
 from contextlib import asynccontextmanager
+from typing import cast
 
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket
@@ -48,12 +49,14 @@ from starlette.websockets import WebSocketState
 from pipecat.frames.frames import (
     OutputTransportMessageUrgentFrame,
 )
-from pipecat.pipeline.runner import PipelineRunner
+from pipecat.workers.runner import WorkerRunner
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 
 from teaport_brain.agent_session import build_agent_session
+from teaport_brain.call_prompt import CallPrompt
+from teaport_brain.client_notes import ClientNotes
 from teaport_brain import agent_backend, audio_dump, barge_pause, config_ui, display, reply_hold, sdnotify, wake_gate, xvf_led
-from teaport_brain import agent_key, ai_account, conversation_log, credit, first_boot, host_context
+from teaport_brain import agent_key, agent_ready, ai_account, conversation_log, credit, first_boot, host_context
 from teaport_brain import openrouter_connect, pairing, settings_access
 from teaport_brain import browser_idle, run_control, updates
 from teaport_brain import sip_server
@@ -84,14 +87,14 @@ LISTEN_PORT = setting("GATEWAY_PORT")
 # by claiming its ?client= id -- a page in the agent's own browser included, which
 # reaches 127.0.0.1 -- so the brain refuses to start without it (#477), unless
 # TEAPORT_ALLOW_NO_AUTH says it is open on purpose (a developer's).
-GATEWAY_TOKEN = setting("GATEWAY_TOKEN")
+GATEWAY_TOKEN = cast(str, setting("GATEWAY_TOKEN"))  # a secret row: str (config_schema.toml)
 # The exit status of a start refused for its configuration (sysexits EX_CONFIG): the
 # unit's RestartPreventExitStatus, so systemd shows one failure, not a restart loop.
 EXIT_CONFIG = 78
 # Where the brain listens (#477). Every client is on the box: the room's bridge, the
 # plugin, Caddy, the CLI, all at 127.0.0.1. NemoClaw's sandbox is the one exception: it
 # reaches the host over the docker bridge (install.sh writes its address here).
-LISTEN = setting("BRAIN_LISTEN")
+LISTEN = cast(str, setting("BRAIN_LISTEN"))  # a string row: str (config_schema.toml)
 # IP_FREEBIND / IPV6_FREEBIND (Linux; the socket module has no names for them): bind an
 # address no interface holds yet. The docker bridge appears after the brain starts, at
 # docker's own pace; bound this way the brain needs no order and no retry for it.
@@ -322,6 +325,20 @@ def _qp_float(value, default: float) -> float:
         return default
 
 
+def wake_gate_for(qp, features) -> "wake_gate.WakeGate | None":
+    """The session's wake gate from its query (?wake=, ?awake=, ?conversation_secs=), or
+    None without ?wake=. Only the room (?features=local) shares the mic conversation, and
+    only its wake waits for OpenClaw after a boot (agent_ready.py)."""
+    if qp.get("wake") is None:
+        return None
+    room = "local" in features
+    return wake_gate.WakeGate(
+        wake_gate.parse_phrases(qp.get("wake") or ""), asleep=qp.get("awake") != "1",
+        conversation_secs=_qp_float(qp.get("conversation_secs"), 7200.0),
+        store=wake_gate.MIC if room else wake_gate.MicConversation(),
+        ready=agent_ready.READY if room else None)
+
+
 async def run_relay_bot(websocket: WebSocket):
     # OpenClaw selects the TTS voice/language per session: the teaport provider forwards
     # talk.realtime.providers.teaport.{voice,language} as WS URL query params. A
@@ -335,13 +352,8 @@ async def run_relay_bot(websocket: WebSocket):
     # ?awake=1 is restart_session's fresh conversation, awake from the start. Only a
     # client at the box (?features=local) keeps its conversation between sessions; any
     # other gets a store of its own, so no client is ever handed another's context.
-    gate = None
     awake = qp.get("awake") == "1"
-    if qp.get("wake") is not None:
-        gate = wake_gate.WakeGate(
-            wake_gate.parse_phrases(qp.get("wake") or ""), asleep=not awake,
-            conversation_secs=_qp_float(qp.get("conversation_secs"), 7200.0),
-            store=wake_gate.MIC if "local" in features else wake_gate.MicConversation())
+    gate = wake_gate_for(qp, features)
     # Who is asking for the engine (session_arbiter.py): the box's own mic (?features=
     # local, the local audio bridge) is the room, any other client a Talk session, and
     # ?client= is the id it keeps across its own reconnects. A room session is asleep
@@ -364,7 +376,9 @@ async def run_relay_bot(websocket: WebSocket):
     # the session's CallPrompt puts the question and, on a yes, the hold. A session
     # without one (answer_phone_call switched off) cannot be asked.
     def prompt():
-        return getattr(session_holder.get("s"), "call_prompt", None)
+        # The arbiter asks/holds/resumes only once can_ask() has passed (below): the
+        # session has its CallPrompt then, so it is not None here.
+        return cast(CallPrompt, getattr(session_holder.get("s"), "call_prompt", None))
 
     async def ask(call):
         return await prompt().ask(call.caller)
@@ -466,7 +480,8 @@ async def run_relay_bot(websocket: WebSocket):
         client_features=features,
         input_processors=input_procs,
         # Off by default on Talk until measured there (reply_hold.TALK_ENABLED).
-        reply_hold_enabled=reply_hold.TALK_ENABLED,
+        # A flag row (config_schema.toml); setting() is typed by its row at run time.
+        reply_hold_enabled=cast(bool, reply_hold.TALK_ENABLED),
         wake_gate=gate,
         # A wake session asleep for hours is not idle: the bridge ends it (keep-alive).
         cancel_on_idle_timeout=False if gate is not None else None,
@@ -491,7 +506,10 @@ async def run_relay_bot(websocket: WebSocket):
     # "wake": a wake session says it is gating (asleep or awake). The local audio bridge
     # sends no mic audio until it reads this, so a brain that predates wake words --
     # which would greet the room and hear everything -- is never fed the room.
-    hello = {"type": "hello", "features": {"context": session.client_notes.limits()}}
+    hello = {"type": "hello", "features": {
+        # Talk is always built with context_notes: the ClientNotes is there
+        # (build_agent_session's context_notes).
+        "context": cast(ClientNotes, session.client_notes).limits()}}
     if run_controlled:
         # How long this brain waits for a run-control answer: the plugin holds the words
         # said while a consult starts only for a brain that waits past that hold
@@ -567,7 +585,7 @@ async def run_relay_bot(websocket: WebSocket):
                       voice=qp.get("voice"), language=qp.get("language"))
         return
     try:
-        await PipelineRunner(handle_sigint=False).run(session.task)
+        await WorkerRunner(handle_sigint=False).run(session.task)
     finally:
         # Ended by the brain (on_client_disconnected never fires): first boot's wait too.
         if (pending := session_holder.get("first_boot")) is not None:
@@ -702,6 +720,9 @@ async def _lifespan(_app):
     # The voices the engine's model holds (engine_tts.served_voices), asked here so no
     # session blocks on the question: a few seconds' asks until the engine is up.
     voices = asyncio.create_task(prefetch_served_voices())
+    # The start's wait for OpenClaw (agent_ready.py): until it answers, the room's wake
+    # words are not heard and /ready says 503, which keeps the face's boot logo up.
+    waiter = asyncio.create_task(agent_ready.READY.run())
     # OpenClaw's key file kept in step with the brain's key, and its reload or restart when
     # one is owed (agent_key.py, #281): a CLI only while nothing is live -- a call asking
     # for the engine counts as live already.
@@ -715,7 +736,7 @@ async def _lifespan(_app):
                         ("first-boot setup", driver),
                         ("credit monitor", monitor), ("update check", updater),
                         ("browser idle stop", browser), ("engine voice list", voices),
-                        ("agent key restarter", restarter)):
+                        ("agent key restarter", restarter), ("OpenClaw start wait", waiter)):
             err = await cancel_and_wait(t)
             if err is not None:  # it had ended on its own, with this
                 logger.warning(f"{name} had stopped: {err!r}")
@@ -776,6 +797,18 @@ async def health(request: Request):
         return JSONResponse({"detail": "/health answers the box itself only; from another "
                              "device it is /settings/health, behind Settings"}, status_code=403)
     return health_body()
+
+
+@app.get("/ready")
+async def ready(request: Request):
+    """200 once the box is ready to talk -- the brain up and OpenClaw answering since the
+    start, or given up on after agent_ready.BOOT_WAIT_S -- else 503 (agent_ready.py). The
+    OLED face holds its boot logo until this answers 200. Says nothing else, and only to
+    the box itself, as /health."""
+    if not settings_access.on_box(request):
+        return JSONResponse({"detail": "/ready answers the box itself only"}, status_code=403)
+    body = agent_ready.READY.status()
+    return JSONResponse(body, status_code=200 if body["ready"] else 503)
 
 
 @app.get("/settings/health")

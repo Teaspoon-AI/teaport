@@ -43,12 +43,14 @@ import json
 import os
 import re
 import socket
+import ssl
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
+from typing import cast
 
 from loguru import logger
 
@@ -258,7 +260,8 @@ def credit_left(record: dict) -> Left:
     spent = None if limit is None or remaining is None else limit - remaining
     left = Left(limit, remaining, usage, spent)
     budget = _budget_left(record)
-    if budget is not None and (remaining is None or budget.remaining < remaining):
+    if (budget is not None and budget.remaining is not None
+            and (remaining is None or budget.remaining < remaining)):
         return budget
     return left
 
@@ -284,14 +287,17 @@ class _Cutter:
             timer.cancel()
 
 
-def _cut_at(base, cutter: _Cutter):
+def _cut_at(base: type[http.client.HTTPConnection],
+            cutter: _Cutter) -> type[http.client.HTTPConnection]:
     """`base` (an http.client connection class) whose socket is shut down at the
     cutter's deadline: every read after that ends at once. urllib's own timeout bounds
     each socket wait, not the whole: a server dripping a byte per wait could hold a
     request -- and the thread _deadline left it on -- for days. The cut is armed before
     connecting, and the connect timeout is what is left, so the TCP connect and the TLS
     handshake (on the plain socket, which the cut shuts down) are inside it too."""
-    class Cut(base):
+    # The base is a runtime parameter (the plain or the TLS connection class): the
+    # subclass is built per request. ty cannot see through the indirection.
+    class Cut(base):  # ty: ignore[unsupported-base]
         def connect(self):
             left = cutter.deadline - time.monotonic()
             if left <= 0:
@@ -326,6 +332,9 @@ class _CutHTTP(urllib.request.HTTPHandler):
 
 
 class _CutHTTPS(urllib.request.HTTPSHandler):
+    # the context do_open is given; HTTPSHandler.__init__ sets it, typeshed does not say so
+    _context: ssl.SSLContext | None
+
     def __init__(self, cutter: _Cutter):
         super().__init__()
         self.cutter = cutter
@@ -487,7 +496,10 @@ def check_key(key: str, base_url: str | None, timeout: float = CHECK_TIMEOUT_SEC
     if not account:
         return Check(WORKS, data=record)
     left = min(timeout, deadline - _clock())
-    return Check(WORKS, data=record, note=_account_note(key, base_url, record, left))
+    # is_openrouter(base_url) held: a None endpoint is never OpenRouter's, so the
+    # account's credit is asked from a URL.
+    return Check(WORKS, data=record,
+                 note=_account_note(key, cast(str, base_url), record, left))
 
 
 def _account_note(key: str, base_url: str, record: dict, timeout: float) -> str:
@@ -555,9 +567,10 @@ def exchange_code(code: str, verifier: str, timeout: float = CHECK_TIMEOUT_SECS
     expired: a 400 or 403; or not a code at all, code_shape), UNREACHABLE for no answer,
     or an answer without a key. Never raises. The key is kept out of the journal from
     here on (never_log)."""
-    code = code_shape(code)
-    if code is None:
+    shaped = code_shape(code)
+    if shaped is None:
         return None, SIGN_IN_REFUSED
+    code = shaped
     body = json.dumps({"code": code, "code_verifier": verifier,
                        "code_challenge_method": "S256"}).encode()
     try:

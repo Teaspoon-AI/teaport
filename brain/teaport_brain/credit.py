@@ -49,6 +49,7 @@ import json
 import os
 import re
 import time
+from typing import TypeGuard, cast
 
 from loguru import logger
 
@@ -60,9 +61,9 @@ MARKER = "starter_key_sha256"
 # When each warning was last said, per key and state, so a restart does not say it again;
 # and what was left when the provider refused the key for its credit (refused_for_credit).
 NOTICES = "credit_notices.json"
-HALF_USED = setting("TEAPORT_STARTER_HALF_USED")
-LOW_USD = setting("TEAPORT_STARTER_LOW_USD")
-POLL_SECS = setting("TEAPORT_STARTER_POLL_SECS")
+HALF_USED: float = setting("TEAPORT_STARTER_HALF_USED")
+LOW_USD: float = setting("TEAPORT_STARTER_LOW_USD")
+POLL_SECS: float = setting("TEAPORT_STARTER_POLL_SECS")
 # Reads at most this often: a poke (a conversation ending, a refusal) sooner waits for it,
 # so a burst of reconnects or failures is one read, not one each.
 MIN_READ_SECS = 60.0
@@ -131,7 +132,7 @@ def starter_hash() -> str | None:
     return text if re.fullmatch(r"[0-9a-f]{64}", text) else None
 
 
-def on_starter(key: str | None) -> bool:
+def on_starter(key: str | None) -> TypeGuard[str]:
     """Is `key` the provisioned starter key? Its marker is the hash of the key, or of the
     key and one newline (`sha256sum` of its key file)."""
     want = starter_hash()
@@ -142,7 +143,7 @@ def on_starter(key: str | None) -> bool:
                     hashlib.sha256((stripped + "\n").encode()).hexdigest())
 
 
-def judge(record: dict, half: float = None, low: float = None) -> tuple[str, dict]:
+def judge(record: dict, half: float | None = None, low: float | None = None) -> tuple[str, dict]:
     """(state, {"limit", "remaining", "usage"}) from the key's record, as
     ai_account.credit_left reads it (the key's own limit or its effective budget,
     whichever has less left). UNKNOWN when it says nothing about what is left (no limit,
@@ -157,7 +158,7 @@ def judge(record: dict, half: float = None, low: float = None) -> tuple[str, dic
         return EMPTY, numbers
     if left.remaining <= low:
         return LOW, numbers
-    if left.limit and left.spent / left.limit >= half:
+    if left.limit and left.spent is not None and left.spent / left.limit >= half:
         return HALF, numbers
     return OK, numbers
 
@@ -169,7 +170,7 @@ class Monitor:
     def __init__(self, clock=time.time, fetch=None):
         self._clock = clock
         self._fetch = fetch or ai_account.check_key
-        self._for = None          # the key hash the reading below is of
+        self._for: str | None = None  # the key hash the reading below is of
         self._state = UNKNOWN
         self._numbers: dict = {}
         self._checked = None      # wall clock of the last answer
@@ -349,7 +350,8 @@ class Monitor:
         logger.info(f"credit: the owner was told the trial credit is {state}")
 
     def _notice_key(self, state: str) -> str:
-        return f"{self._for[:16]}:{state}"
+        # _for is set (the first read) before a HALF/LOW state can be reported or told.
+        return f"{cast(str, self._for)[:16]}:{state}"
 
     def page_line(self, t) -> str | None:
         """The Settings page's line about the trial credit, in t's language, or None when

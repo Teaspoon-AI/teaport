@@ -14,8 +14,11 @@
 #     which is what the stop strategy needs to stay in step with the STT's segments
 #     (endpointing.LateStartTurnStopStrategy) -- to the rest of the brain the room said
 #     nothing;
-#   * a final WITH a wake phrase wakes the session. What came before the phrase is
-#     dropped; what follows it ("hey teaport, what's the weather" -> "what's the
+#   * a final WITH a wake phrase wakes the session -- once the box is ready to talk
+#     (`ready`, agent_ready.READY for the room: OpenClaw up since the start). Before
+#     that it is dropped like any other final: the gateway is still starting, and a
+#     conversation then would have neither its voice context nor its memory. What came
+#     before the phrase is dropped; what follows it ("hey teaport, what's the weather" -> "what's the
 #     weather") is pushed as the final, and becomes the user's first turn the ordinary
 #     way. Nothing follows: a wordless close, and the user's next words are the turn.
 #
@@ -38,6 +41,7 @@
 #
 import asyncio
 import time
+from collections.abc import Awaitable, Callable, Sequence
 
 from loguru import logger
 from pipecat.frames.frames import LLMRunFrame, OutputTransportMessageUrgentFrame
@@ -83,7 +87,7 @@ class MicConversation:
         self.records: list = []
         self._ended: float | None = None
 
-    def save(self, messages: list, records: list = ()) -> None:
+    def save(self, messages: list, records: Sequence[dict] = ()) -> None:
         convo = [dict(m) for m in messages if isinstance(m, dict) and m.get("role") != "system"]
         self._messages = _cap(convo)
         self.records = [dict(r) for r in records]
@@ -111,8 +115,11 @@ class WakeGate:
 
     def __init__(self, phrases: list[str], *, asleep: bool = True,
                  conversation_secs: float = 7200.0, greeting: str = "",
-                 store: MicConversation | None = None, clock=time.monotonic):
+                 store: MicConversation | None = None, clock=time.monotonic,
+                 ready=None):
         self.phrases = phrases
+        # Whether a wake phrase may wake it yet (agent_ready.AgentReady, or None: always).
+        self.ready = ready
         self.asleep = asleep
         self.conversation_secs = conversation_secs
         self.greeting = greeting
@@ -123,12 +130,12 @@ class WakeGate:
         # whether one is due, and start_with_notice() says it, heard in full, then asks
         # for the greeting (AgentSession.start_with_notice). None: there is none.
         self.notice_due = None
-        self.start_with_notice = None
+        self.start_with_notice: Callable[[], Awaitable[None]] | None = None
         self._starting: set = set()  # its task, held while it runs
         # Awaited once, at the wake: a session built without OpenClaw's voice context
         # (the gateway could not answer when it opened) asks for it again
         # (build_agent_session's refresh_host). None: nothing to ask.
-        self.refresh = None
+        self.refresh: Callable[[], Awaitable[None]] | None = None
         # Keeps the mic conversation (saves it at the end, restores it at a wake): False
         # for a session with no model (#277), whose turns nobody answered.
         self.remembers = True
@@ -157,6 +164,9 @@ class WakeGate:
                 self._carry = (tail, self._clock())
             return None
         phrase, rest = found
+        if self.ready is not None and not self.ready.is_ready():
+            self.ready.ignored_wake()
+            return None
         await self.wake(push, phrase, run_greeting=not rest)
         return rest or None
 
@@ -194,7 +204,8 @@ class WakeGate:
         await push(OutputTransportMessageUrgentFrame(message=message))
         if greet and self.greeting and self.context is not None:
             self.context.add_message({"role": "user", "content": self.greeting})
-            if run_greeting and self.notice_due is not None and self.notice_due():
+            if (run_greeting and self.notice_due is not None and self.notice_due()
+                    and self.start_with_notice is not None):
                 # A new conversation with a notice due (#280): it plays first, heard in
                 # full, then the greeting -- from a task, as the line has to pass this
                 # STT. Not when words followed the wake phrase: they are the turn, and

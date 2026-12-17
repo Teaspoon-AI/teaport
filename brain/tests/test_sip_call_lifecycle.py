@@ -123,7 +123,7 @@ class _FakeTask:
         self._handlers = {}
 
     def event_handler(self, name):
-        """PipelineTask's decorator API — sip_server registers on_pipeline_finished."""
+        """PipelineWorker's decorator API — sip_server registers on_pipeline_finished."""
         def register(fn):
             self._handlers.setdefault(name, []).append(fn)
             return fn
@@ -243,7 +243,7 @@ class _Harness:
 
     def _patch(self):
         self._orig_build = sip_server.build_agent_session
-        self._orig_runner = sip_server.PipelineRunner
+        self._orig_runner = sip_server.WorkerRunner
         self._orig_transport = sip_server.SipGatewayTransport
         self._orig_reclaim = sip_server.turn_reclaim
         self._orig_face = sip_server.CALL_FACE
@@ -272,7 +272,7 @@ class _Harness:
 
             async def run(self, task):
                 await task.done.wait()      # the pipeline runs until its task is cancelled
-        sip_server.PipelineRunner = _Runner
+        sip_server.WorkerRunner = _Runner
 
         controls = self.controls
 
@@ -286,7 +286,7 @@ class _Harness:
 
     def restore(self):
         sip_server.build_agent_session = self._orig_build
-        sip_server.PipelineRunner = self._orig_runner
+        sip_server.WorkerRunner = self._orig_runner
         sip_server.SipGatewayTransport = self._orig_transport
         sip_server.turn_reclaim = self._orig_reclaim
         sip_server.CALL_FACE = self._orig_face

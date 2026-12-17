@@ -902,10 +902,9 @@ runs it is the review.
     `tpdev2`, a made-up record for the same serial can also take that box's key (a key
     moves to a newer record of its own serial), and once a box's old record is gone (past
     `RETENTION_DAYS`), a record for any serial can take its key.
-    The station's `/provision` hands out the same records without the secret leaking, to
-    whoever can ask it: so it answers only to the boxes' USB network (below). If the
-    factory's public IP address is stable, a Cloudflare rule letting `/api/factory` in
-    only from it would make a leaked secret close to useless elsewhere (not set up).
+    The station hands out the same records without the secret leaking, to whoever can ask
+    it, so it answers only to the boxes on its USB cables (teaport-factory's docs/11, "The
+    engine license at the factory").
   - **What slows a leak down, and what shows it:** at most `FACTORY_DAILY_MAX` (50) boxes
     are recorded in any 24 hours (a box recorded again within the day is not counted
     again, so the cap limits made-up boxes; records for one box are limited to 10 in 24
@@ -917,10 +916,9 @@ runs it is the review.
     built, stand out: `wrangler d1 execute teaport-gate --remote --command "SELECT
     created_at, device_id, ip, country FROM maker_acceptances ORDER BY created_at DESC
     LIMIT 50"`. Neither brake stops one holder: one record downloads everything.
-  - **Rotating it:** `wrangler secret put FACTORY_TOKEN` with a new value, then the
-    station's copy, and, a minute later (an edge can answer for the old version that
-    long), restart `factory serve`, which reads it at startup (stripping the trailing
-    newline `openssl rand -hex 32 > file` leaves). That stops new records; boxes already
+  - **Rotating it:** `wrangler secret put FACTORY_TOKEN` with a new value, then, a minute
+    later (an edge can answer for the old version that long), the station's copy
+    (teaport-factory's docs/11 has the station's steps). That stops new records; boxes already
     provisioned keep theirs. The daily cap counts from zero for the new secret. Rotate it
     when anyone who held it leaves, and on any doubt. Then clean up what the leak made
     (below). A Worker version carries the secrets it was deployed with, so a rollback (`wrangler
@@ -1056,127 +1054,32 @@ runs it is the review.
   - It travels in the `Authorization` header of `POST /api/factory`, so Workers Logs may
     keep it for their retention (docs/engine-license-data.md, "Who else sees it"), as
     they may `CHECK_TOKEN`.
-  - **What teaport-factory does (not built yet):**
-    - **The station** (`handle_provision`), for a box it provisions: `device_id` is
-      SHA-256 of `teaport-appliance:` plus the appliance serial it assigns (as in the
-      box's `/etc/appliance-id`, without its trailing newline), in lowercase hex: the
-      station computes it, and the serial is what it knows (the box has its
-      `/etc/machine-id` by then, which its owner's acceptance will hash; whether that
-      acceptance sends this id instead is teaport#465's to decide). The Worker cannot
-      check how it was made. It calls `POST https://get.teaspoon.tech/api/factory`
-      (`Authorization: Bearer <FACTORY_TOKEN>`, `{"device_id", "installer": "git:<pin>"}`,
-      the pin the box's own agent reports in its `/provision` request (its baked
-      `TEAPORT_PIN`, which the agent is to start sending; the station checks it is hex),
-      not the station's own, as an `image_id` does not tell bakes apart; with a User-Agent
-      of its own (it fills the record's `user_agent`, and Cloudflare's browser check may
-      refuse urllib's default); the URL from its own config, not from a manifest, which
-      would let whatever publishes one decide where the secret goes) and puts the returned
-      `acceptance_id` at the top level of its `/provision` answer, beside
-      `appliance_serial`, not inside `config` with `ProvisionConfig`'s keys
-      (`ProvisionConfig.from_payload` refuses a key outside its set, so an agent baked
-      before the change would never provision; and teaport-factory's docs/06, which
-      describes the answer's shape, is to name the new key, not docs/09 §4, which is
-      `config`'s set). So the station needs the internet at provisioning, as the box's
-      install does just after. Its call has an overall deadline well under the box's
-      10-second request (say 5 s, the call in a thread joined with a timeout; a call that
-      succeeds after it leaves a record no box gets, one of that box's 10), as urllib's
-      `timeout` bounds each socket step, not the call, and not DNS. When it fails (no
-      network, 429 from the per-IP limit or a cap, 401 or 503 for a wrong secret or
-      setting), the station answers the box non-200, so the box's own retry loop asks
-      again later.
-    - **Who may get one:** `/provision` hands out what downloads every gated file, so the
-      station takes it only from the boxes' USB interfaces: an nft input rule by
-      interface, in a filter input chain in `host-firewall.nft` (`table inet`, so IPv6 is
-      covered too; renaming the interfaces away from `usbN` also means updating what names
-      them, such as the NetworkManager profile for 192.168.55.100), on `serve`'s
-      configured port (`iifname "lo" accept`, then `tcp dport <port> iifname != "tpbox*"
-      drop`, with the boxes' interfaces named under that prefix by a udev rule on NVIDIA's
-      USB ids, such as `ATTRS{idVendor}=="0955", ATTRS{idProduct}=="7020",
-      NAME="tpbox$attr{ifindex}"` (unique while the station runs: `%n` is the kernel
-      name's number, `usb0` and `usb1` for every box, so a second box's rename would
-      collide and the rule would drop it), so a USB uplink never matches; not a `.link`
-      file, whose `Name=` names one interface only, while several boxes are attached at
-      once), and `factory serve` refuses to start unless that rule covers its port
-      (reading the ruleset needs `sudo nft list ruleset`). Binding to its USB address does
-      not do it: Linux takes traffic for any of its addresses on any interface, so a host
-      on the factory Wi-Fi can reach 192.168.55.100. Nor does `SO_BINDTODEVICE`: each box
-      comes up as an interface of its own, made again whenever the box re-enumerates.
-      Today it listens on every interface. (The station keeps no record of what it flashed
-      or sealed by module, so "only modules it flashed" cannot be checked yet; if it comes
-      to, the station should add it.)
-    - **Where the code goes:** the Worker call and the loading of `FACTORY_TOKEN` live in
-      the station's code (`station_api.py`), never in `device_provision.py` or anything it
-      imports: that module is baked verbatim into every box's image (`agent_fileset`).
-    - **Sending the secret safely:** the URL must be `https://` (the station refuses
-      anything else at startup), redirects are not followed (an opener whose redirect
-      handler refuses), and the header is set with `add_unredirected_header`: urllib
-      follows a redirect of a POST and copies its headers, `Authorization` included, to
-      whatever host it names.
-    - **When the Worker refuses:** after an answer whose `error` is `bad_factory_token` or
-      `factory_misconfigured` (a wrong secret or setting) the station stops calling until
-      it restarts (so after fixing the Worker's settings, restart it too), and after
-      `factory_cap` it waits an hour, answering boxes non-200 meanwhile; any other failure
-      (a 5xx from Cloudflare itself, no network) is retried at the box's next ask: each
-      box keeps asking every few minutes, and every call shares the per-IP limit with the
-      boxes' own token requests.
-    - **Retries and provisioning again:** the station records a new maker acceptance on
-      every `/provision` it answers, and never hands a stored one back: it cannot tell
-      whether a stored one still stands (revoked, or near its end), nor a box retrying
-      after a lost answer (it gives up after 10 seconds and asks again) from one an
-      operator provisions again. The Worker takes that: the daily cap counts boxes, and
-      a box gets up to 10 records in 24 hours. It calls the Worker last: after the unit's
-      row is committed (not inside the serial allocation) and after everything else in
-      the answer is built and checked, just before the 200, so a station failure after
-      the call (a bad config, say) cannot spend a box's 10 records on answers it never
-      gets. `factory serve` should check its `StationConfig` once at startup. A 429
-      `factory_box_cap` means that box was recorded 10 times in 24 hours: look at why, as
-      waiting a day is the only way past it short of a rotation; `factory_cap` is the
-      daily cap.
-    - **Where it keeps `FACTORY_TOKEN`:** a file of mode 0600, the operator's or root's,
-      that `factory serve` reads at startup; never the environment (the station copies the
-      operator's environment into the bake and flash commands that write box images),
-      `StationConfig`'s config (sent to every box), its event log or its logs. Nor does it
-      store or log the maker ids it passes on (each downloads every gated file while it
-      stands): a prefix at most.
-    - **The box's agent** writes the receipt atomically (a temporary file, fsync, rename,
-      fsync of the directory) before it writes `/etc/appliance-id` (which marks the box
-      provisioned for good, so a crash between the two must not leave a box without one):
-      `/var/lib/teaport/eula-accepted.json`, owned by root, mode 0600, `{"method":
-      "factory", "acceptance_id": "maker-…"}` and nothing else, in `/var/lib/teaport`
-      (made root:root 0755 if it is not there yet) (no license version, which would read
-      as an acceptance of it; no name or email). An answer without an `acceptance_id`, or
-      with one not matching `^maker-[A-Za-z0-9_-]{24}$` (with `re.fullmatch`: Python's `$`
-      lets a trailing newline through) (a station from before the change, say), is a
-      failed attempt: the agent writes nothing, not `/etc/appliance-id` either, and asks
-      again. The receipt is never in the shared, baked image.
-    - **The first-boot unit** runs an installer revision with this support (the
-      `TEAPORT_PIN` bump), no longer sets `TEAPORT_ACCEPT_EULA` (with it set, `install.sh`
-      accepts the license instead of using the factory record, and stops on a version
-      that names no license), and runs only once the box is provisioned
-      (`ConditionPathExists=/etc/appliance-id`), so it never starts without a receipt. Its
-      boot start already waits for the provisioning unit, and its timer tries again 15
-      minutes after a skipped start. (If the agent is to start it sooner, it must be
-      `systemctl start --no-block`: a plain start from inside the provisioning unit, which
-      the first-boot unit is ordered after, waits on itself for ever.)
-    - **The seal** removes `/var/lib/teaport/eula-accepted.json` and checks it is gone, as
-      it checks `setup-done`; no receipt at all passes. It refuses a box whose receipt is
-      anything but a factory one
-      (`"method": "factory"`): another means someone accepted the license on it at the
-      factory, in Teaspoon AI's name (to recover such a box: revoke that acceptance and
-      remove the receipt; no receipt passes). It also refuses
-      a box whose install has not finished. A box that ships with the receipt would
-      download engine updates for its owner, within `MAKER_MAX_DAYS`, with no license
-      accepted, recorded under the maker's id.
-    - **Provisioning a box again** (its install outlasted `MAKER_MAX_DAYS`, or its record
-      was revoked): remove its `/etc/appliance-id` (the provisioning unit runs only
-      without it), and it records a new maker acceptance at its next boot. The box keeps
-      its engine license key: its first-boot request with the new record moves the live
-      appliance key to it (same `license_id`; docs/engine-license-data.md, "License
-      keys"), when the new record is for the same serial. A box given another serial, or
-      a swapped module, gets 403 `maker_serial` until staff release its old key
-      (`released_at`); then the new record gets a new one. The old record, which held
-      the key, gets none again (403 `maker_spent`), whatever happens to the key. A box whose key, or any key on it, was revoked gets none until staff
-      release that row (`released_at`) before provisioning it again.
+  - **What the factory side does** is teaport-factory's (docs/11, "The engine license at
+    the factory"): its station makes the `POST /api/factory` call for each box it
+    provisions, keeps the secret, and keeps its provisioning answer to the boxes on its
+    USB cables. What teaport relies on:
+    - **The receipt:** before the box writes `/etc/appliance-id`, its agent writes
+      `/var/lib/teaport/eula-accepted.json`, root's, 0600, exactly `{"method": "factory",
+      "acceptance_id": "maker-…"}` (the id matching `^maker-[A-Za-z0-9_-]{24}$`), never in
+      the baked image. `install.sh` takes it as the box's acceptance.
+    - **The first-boot install** never sets `TEAPORT_ACCEPT_EULA` (with it set,
+      `install.sh` accepts the license instead of using the receipt) and runs an
+      installer revision that reads the receipt.
+    - **The seal** removes the receipt and checks it is gone, and refuses a box whose
+      receipt is anything but `"method": "factory"` (someone accepted the license on it
+      at the factory, in Teaspoon AI's name: revoke that acceptance and remove the
+      receipt). A box that ships with the receipt would download engine updates for its
+      owner, within `MAKER_MAX_DAYS`, with no license accepted.
+    - **A box provisioned again** (its install outlasted `MAKER_MAX_DAYS`, or its record
+      was revoked) records a new maker acceptance. It keeps its engine license key: its
+      first-boot request with the new record moves the live appliance key to it (same
+      `license_id`; docs/engine-license-data.md, "License keys"), when the new record is
+      for the same serial. A box given another serial, or a swapped module, gets 403
+      `maker_serial` until staff release its old key (`released_at`); then the new record
+      gets a new one. The old record, which held the key, gets none again (403
+      `maker_spent`), whatever happens to the key. A box whose key, or any key on it, was
+      revoked gets none until staff release that row (`released_at`) before provisioning
+      it again.
   - **After the factory:** the owner's acceptance (teaport#465) writes a receipt
     `install.sh` takes as its own (`version`, `acceptance_id`, `"method": "setup"`:
     `brain/teaport_brain/license_accept.py`), or every engine update would ask again. The
@@ -1184,7 +1087,7 @@ runs it is the review.
     the setup page, which has no internet. The maker record itself stays in
     `maker_acceptances`, with its age past `MAKER_MAX_DAYS` soon after; nothing needs to
     revoke it.
-    - **What teaport-factory's seal is to do (F1, not built yet):** write
+    - **What the seal writes for the license step** (teaport-factory's, not built yet): write
       `/var/lib/teaport-owner/license-pending` (root's, 0600, in that 0700 directory, beside
       the login's `pending`): setup is unfinished until it goes. Only while it is there do
       the license helpers act for the run user; the link helper removes it once the owner's

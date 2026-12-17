@@ -1063,9 +1063,10 @@ def test_the_voice_follows_what_the_user_does_screen_first():
     branches. Nothing counts on the page opening by itself."""
     st = {"ssid": "teaport-9e35", "password": "47190352"}
     qr = wv.instructions(dict(st, screen=True, qr=True), EN)
-    assert qr == ("Scan the code on my screen with your phone's camera to join my setup "
-                  "network. Then, in your phone's browser, go to the address on my screen "
-                  "and pick your Wi-Fi. Say repeat if you'd like me to read the details.")
+    assert qr == ("Open the camera app on your phone and point it at the code on my screen "
+                  "to join my setup network. Then, in your phone's browser, go to the "
+                  "address on my screen and pick your Wi-Fi. Say repeat if you'd like me "
+                  "to read the details.")
     text = wv.instructions(dict(st, screen=True), EN)
     assert text == ("On your phone, join the Wi-Fi network shown on my screen, using the "
                     "password shown there. Then, in your phone's browser, go to the address "
@@ -1084,7 +1085,7 @@ def test_a_name_the_screen_folds_is_spelled_without_a_code():
     st = {"ssid": "Café-box", "password": "47190352", "screen": True}
     assert wv.instructions(st, EN).startswith("On your phone, join the Wi-Fi network capital C, A, F, é")
     assert "on my screen" not in wv.instructions(st, EN)
-    assert "Scan the code" in wv.instructions(dict(st, qr=True), EN)   # the code has it
+    assert "point it at the code" in wv.instructions(dict(st, qr=True), EN)   # the code has it
 
 
 @pytest.mark.parametrize("text,hit", [

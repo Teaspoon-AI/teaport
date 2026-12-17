@@ -46,8 +46,8 @@ from pipecat.frames.frames import (  # noqa: E402
     TranscriptionFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMContextAggregatorPair,
@@ -123,11 +123,11 @@ async def main() -> int:
     )
     aggr = LLMContextAggregatorPair(context, user_params=user_aggregator_params())
     cap = Capture()
-    task = PipelineTask(Pipeline([
+    task = PipelineWorker(Pipeline([
         Injector("Please remember that my favorite hobby is rock climbing in the Dolomites."),
         aggr.user(), llm, cap, aggr.assistant(),
     ]))
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     try:
         await asyncio.wait_for(cap.done.wait(), timeout=40)
     except asyncio.TimeoutError:

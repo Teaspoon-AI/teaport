@@ -154,7 +154,7 @@ def test_new_and_offline_goes_into_setup_mode_with_the_welcome_and_no_wake_word(
         wvt._write(path, phase="ap_up", screen=True, qr=True, **wvt.DETAILS)
         await asyncio.sleep(0.1)
         assert v.said[-1].startswith(EN._("I'm in setup mode.")), v.said
-        assert "Scan the code on my screen" in v.said[-1]
+        assert "point it at the code on my screen" in v.said[-1]
         # The room conversation is kept awake while it runs, with nothing to type through.
         kept = _messages(v, "working")
         assert kept and kept[0]["call_id"] == wv.WORKING_ID and kept[0]["typing"] is False

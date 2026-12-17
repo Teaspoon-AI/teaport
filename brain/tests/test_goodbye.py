@@ -57,8 +57,8 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMAssistantAggregator,
     LLMUserAggregator,
@@ -611,7 +611,7 @@ class Rig:
                         "Now say one short goodbye; the box goes back to sleep once it has played.")
                 consult_bridge.resolve(m["call_id"], {"ok": True, "note": note})
         output.send_message = send_message
-        self.task = PipelineTask(Pipeline(self.procs), observers=[session.ledger],
+        self.task = PipelineWorker(Pipeline(self.procs), observers=[session.ledger],
                                  cancel_on_idle_timeout=False)
         session.task = self.task   # the session's own lines go in here (own_line)
         self.started = asyncio.Event()
@@ -621,7 +621,7 @@ class Rig:
             self.started.set()
 
     async def __aenter__(self):
-        self._run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(self.task))
+        self._run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(self.task))
         await asyncio.wait_for(self.started.wait(), STARTUP_TIMEOUT_S)
         return self
 

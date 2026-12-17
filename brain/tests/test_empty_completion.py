@@ -40,8 +40,8 @@ from pipecat.frames.frames import (  # noqa: E402
     OutputTransportMessageUrgentFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  # noqa: E402
 from pipecat.services.openai.llm import OpenAILLMService  # noqa: E402
@@ -197,13 +197,13 @@ async def _run(processors, *steps):
     retry and a recovery line both come before it), or an async callable given the sink,
     which waits for what it needs itself."""
     sink = _Sink()
-    task = PipelineTask(Pipeline([*processors, sink]), cancel_on_idle_timeout=False)
+    task = PipelineWorker(Pipeline([*processors, sink]), cancel_on_idle_timeout=False)
     started = asyncio.Event()
 
     @task.event_handler("on_pipeline_started")
     async def _started(_t, _f):
         started.set()
-    runner = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    runner = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     await asyncio.wait_for(started.wait(), 10)
     for step in steps:
         if callable(step):

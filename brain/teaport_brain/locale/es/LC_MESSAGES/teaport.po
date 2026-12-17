@@ -91,8 +91,8 @@ msgstr "En tu teléfono, conéctate a la red wifi {ssid}. La contraseña es {pas
 msgid "On your phone, join the Wi-Fi network shown on my screen, using the password shown there. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
 msgstr "En tu teléfono, conéctate a la red wifi que aparece en mi pantalla, con la contraseña que se muestra allí. Luego, en el navegador de tu teléfono, ve a la dirección de mi pantalla y elige tu red wifi. Di repite si quieres que te lea los datos."
 
-msgid "Scan the code on my screen with your phone's camera to join my setup network. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
-msgstr "Escanea el código de mi pantalla con la cámara de tu teléfono para conectarte a mi red de configuración. Luego, en el navegador de tu teléfono, ve a la dirección de mi pantalla y elige tu red wifi. Di repite si quieres que te lea los datos."
+msgid "Open the camera app on your phone and point it at the code on my screen to join my setup network. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
+msgstr "Abre la app de cámara de tu teléfono y apunta al código de mi pantalla para conectarte a mi red de configuración. Luego, en el navegador de tu teléfono, ve a la dirección de mi pantalla y elige tu red wifi. Di repite si quieres que te lea los datos."
 
 msgid "the saved settings for it did not work"
 msgstr "los datos guardados de esa red ya no sirven"
@@ -500,8 +500,8 @@ msgstr "No pude usar la clave de la cuenta de IA que escribiste, así que no la 
 msgid "I need to be online for that. Say \"set up Wi-Fi\" to get me online."
 msgstr "Para eso necesito internet. Di «configura el wifi» para conectarme a internet."
 
-msgid "I've put a code on my screen. Scan it with your phone's camera, then tap the link that appears to get to my settings."
-msgstr "Puse un código en mi pantalla. Escanéalo con la cámara de tu teléfono y luego toca el enlace que aparece para entrar a mis ajustes."
+msgid "I've put a code on my screen. Open the camera app on your phone and point it at the code, then tap the link that appears to get to my settings."
+msgstr "Puse un código en mi pantalla. Abre la app de cámara de tu teléfono, apunta al código y luego toca el enlace que aparece para entrar a mis ajustes."
 
 msgid "If your phone warns that the connection is not private, install {certificate} first, then ask Teaport for a new code."
 msgstr "Si tu teléfono avisa de que la conexión no es privada, instala primero {certificate} y luego pídele a Teaport un código nuevo."
@@ -698,8 +698,8 @@ msgstr "Si eso no funciona: copia este código, abre los ajustes de Teaport en e
 msgid "If your phone warns that the connection isn't private, it's the same warning you saw when you opened Teaport's settings."
 msgstr "Si tu teléfono avisa de que la conexión no es privada, es el mismo aviso que viste al abrir los ajustes de Teaport."
 
-msgid "Now let's connect your OpenRouter account. I've put a code on my screen. Scan it with your phone's camera, tap the link that appears, and follow the steps on your phone."
-msgstr "Ahora vamos a conectar tu cuenta de OpenRouter. He puesto un código en mi pantalla. Escanéalo con la cámara del teléfono, toca el enlace que aparece y sigue los pasos en tu teléfono."
+msgid "Now let's connect your OpenRouter account. I've put a code on my screen. Open the camera app on your phone and point it at the code, tap the link that appears, and follow the steps on your phone."
+msgstr "Ahora vamos a conectar tu cuenta de OpenRouter. He puesto un código en mi pantalla. Abre la app de cámara del teléfono, apunta al código, toca el enlace que aparece y sigue los pasos en tu teléfono."
 
 msgid "Now let's connect your OpenRouter account. In your phone's browser, go to {address}, enter the code {code}, and follow the steps there. The code works once, for the next five minutes."
 msgstr "Ahora vamos a conectar tu cuenta de OpenRouter. En el navegador del teléfono, ve a {address}, escribe el código {code} y sigue los pasos. El código funciona una vez, durante los próximos cinco minutos."

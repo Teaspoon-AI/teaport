@@ -67,6 +67,9 @@ import os
 import re
 import tempfile
 
+from typing import Any
+from collections.abc import Mapping
+
 from loguru import logger
 
 from teaport_brain import config_schema
@@ -300,8 +303,12 @@ def read_name(name: str, env) -> str:
     return name
 
 
-def setting(name: str, default=_SCHEMA_DEFAULT, env=os.environ):
+def setting(name: str, default: Any = _SCHEMA_DEFAULT,
+            env: Mapping[str, str] = os.environ) -> Any:
     """The value of setting `name`: its environment text, parsed by its schema row.
+    Typed Any, for the value's type is its row's -- str, int, float, bool, or the JSON
+    a `json` row holds -- known only once the row is; a caller that arithmetic reads
+    declares its constant.
 
     Unset or empty -> the row's default, or `default` for the few rows whose default
     is computed in code; set-but-empty is "" instead where empty_is_value(row). A value

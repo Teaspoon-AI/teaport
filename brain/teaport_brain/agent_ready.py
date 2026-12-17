@@ -1,0 +1,154 @@
+#
+# agent_ready.py — whether OpenClaw has come up since the brain started.
+#
+# After a boot the brain and the room's mic are up in seconds, the OpenClaw gateway tens
+# of seconds later (about 40 s on the Orin Nano: its plugins, then its agent database).
+# A wake in between got a conversation with no OpenClaw: the persona file in place of
+# its voice context (the wake's refresh_host asks once, for a second), and a memory that
+# refused every search. So the box is not ready to talk until the gateway is:
+#
+#   * the room's wake words are not heard until then (wake_gate.WakeGate, `ready`): the
+#     bridge's session stays asleep, and the wake that comes after it gets OpenClaw's
+#     voice context;
+#   * GET /ready (gateway_server) answers 503 until then, 200 after: the OLED face keeps
+#     the boot logo up until it does (the avatar's --ready checks).
+#
+# Ready means both of what a conversation needs answered:
+#
+#   * the teaport plugin's voice context (host_context.VOICE_CONTEXT_PATH: 503 while the
+#     gateway starts), within host_context.WAKE_TIMEOUT_S -- the one ask the wake's
+#     refresh_host makes, so an answer here is one the wake's ask gets too;
+#   * the memory tool (POST /tools/invoke memory_search, within the search tool's own
+#     MEMORY_SEARCH_TIMEOUT: the first search after a boot is the cold one): an HTTP
+#     error while the agent database is still being opened, which outlasts the
+#     gateway's own "ready" by seconds. Any 200 counts, an unavailable result included,
+#     and so does a 404 or 403 (no memory tool for this agent, or one a policy blocks):
+#     memory set up wrong, or not at all, which waiting would not fix. The probe asks
+#     with a score no result reaches (PROBE_MIN_SCORE), so it finds nothing and leaves
+#     no recall for OpenClaw's dreaming to count (it records only what a search found).
+#
+# Once per process, and only at the start: a gateway restarted later (a key change, a
+# config edit) does not deafen the box; the session then built is the one host_context's
+# retries are for. A gateway that never answers is waited for BOOT_WAIT_S, then the box
+# is ready without it, and a warning says so; a probe that fails in any way is a "not
+# yet", so nothing but that limit ends the wait. No gateway configured
+# (TEAPORT_AGENT=none): ready at once.
+#
+import asyncio
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from loguru import logger
+
+from teaport_brain import agent_backend, host_context
+
+# How long the start waits for the gateway: the face's own limit on its boot logo
+# (the avatar's --boot-logo-max, 300 s), so the two give up together.
+BOOT_WAIT_S = 300.0
+# Between two asks.
+POLL_S = 1.0
+# What the memory probe searches for, and a score above any result's (scores are 0-1).
+PROBE_QUERY = "teaport startup check"
+PROBE_MIN_SCORE = 2.0
+# The memory tool's answers that mean "set up wrong or not at all": not worth waiting for.
+MEMORY_NOT_THERE = frozenset({403, 404})
+
+
+def _voice_context_sync(token: str) -> bool:
+    from teaport_brain import openclaw_client as oc
+    query = {"front_end": "room"}
+    if oc.AGENT_ID:
+        query["agent"] = oc.AGENT_ID
+    url = f"{oc.GATEWAY_URL}{host_context.VOICE_CONTEXT_PATH}?" + urllib.parse.urlencode(query)
+    status, body, _ = host_context._get_sync(url, token, host_context.WAKE_TIMEOUT_S)
+    return status == 200 and isinstance(body, dict)
+
+
+def _memory_sync(token: str) -> bool:
+    from teaport_brain import openclaw_client as oc
+    try:
+        oc._invoke_sync("memory_search", {"query": PROBE_QUERY, "maxResults": 1,
+                                          "minScore": PROBE_MIN_SCORE},
+                        token, oc.MEMORY_SEARCH_TIMEOUT)
+    except urllib.error.HTTPError as e:
+        return e.code in MEMORY_NOT_THERE
+    return True   # any 200
+
+
+def _probe_sync() -> bool:
+    from teaport_brain import openclaw_client as oc
+    try:
+        token = oc._token()
+        return bool(token) and _voice_context_sync(token) and _memory_sync(token)
+    except Exception:  # noqa: BLE001 — refused, timed out, cut short, not JSON: not yet
+        return False
+
+
+async def probe() -> bool:
+    """Whether the gateway answers both the voice context and the memory tool."""
+    from teaport_brain import openclaw_client as oc
+    loop = asyncio.get_running_loop()
+    try:
+        return await asyncio.wait_for(
+            loop.run_in_executor(None, _probe_sync),
+            host_context.WAKE_TIMEOUT_S + oc.MEMORY_SEARCH_TIMEOUT + 1.0)
+    except Exception:  # noqa: BLE001 — the executor's wait ran out: not yet
+        return False
+
+
+class AgentReady:
+    """The start's wait for the gateway (see the module note). `ready` goes True once,
+    and stays."""
+
+    def __init__(self, *, has_agent: bool | None = None, probe=probe,
+                 wait_s: float = BOOT_WAIT_S, poll_s: float = POLL_S,
+                 clock=time.monotonic, sleep=asyncio.sleep):
+        self._has_agent = agent_backend.HAS_AGENT if has_agent is None else has_agent
+        self.ready = not self._has_agent
+        self.gave_up = False
+        self._probe, self._wait_s, self._poll_s = probe, wait_s, poll_s
+        self._clock, self._sleep = clock, sleep
+        self._ignored = 0   # wakes not heard while waiting
+
+    def is_ready(self) -> bool:
+        return self.ready
+
+    def ignored_wake(self) -> None:
+        """A wake word said while the gateway was still starting: counted, and said once
+        in the log (the phrase is the operator's setting, not the room's words)."""
+        self._ignored += 1
+        if self._ignored == 1:
+            logger.info("wake word heard while OpenClaw is still starting — not woken yet")
+
+    async def run(self) -> None:
+        if self.ready:
+            return
+        start = self._clock()
+        while True:
+            try:
+                up = await self._probe()
+            except Exception as e:  # noqa: BLE001 — a probe that fails is a "not yet"
+                logger.debug(f"OpenClaw start wait: the probe failed ({e!r})")
+                up = False
+            if up:
+                logger.info(f"OpenClaw is up after {self._clock() - start:.1f}s — "
+                            "the box is ready to talk"
+                            + (f" ({self._ignored} wake(s) before it not heard)"
+                               if self._ignored else ""))
+                break
+            if self._clock() - start >= self._wait_s:
+                self.gave_up = True
+                logger.warning(f"OpenClaw did not answer within {self._wait_s:g}s of the "
+                               "start — the box talks without it (persona file, no memory)")
+                break
+            await self._sleep(self._poll_s)
+        self.ready = True
+
+    def status(self) -> dict:
+        return {"ready": self.ready, "gave_up": self.gave_up}
+
+
+# The one wait: this process is the box's one brain.
+READY = AgentReady()

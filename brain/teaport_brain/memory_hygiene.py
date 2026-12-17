@@ -70,7 +70,7 @@ def empty_cuda_cache():
     # silent no-op there) — kept for torch-ful dev environments, where skipping
     # it re-opens the old per-session GPU ratchet. Lazy import, best-effort.
     try:
-        import torch
+        import torch  # ty: ignore[import-not-found] -- optional: the appliance venv is torch-free
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
     except Exception:

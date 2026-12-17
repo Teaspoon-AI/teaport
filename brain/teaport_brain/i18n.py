@@ -271,6 +271,8 @@ def glyph_report() -> int:
     fontTools and fontconfig's fc-list. Exit 1 if anything is missing."""
     import subprocess
     try:
+        # A dev check's dependency: the dev group carries it (the checker sees it), the
+        # guard stays for the --no-dev appliance venv, where the message below names it.
         from fontTools.ttLib import TTCollection, TTFont
     except ImportError:
         print("needs fontTools (pip install fonttools) — try the system python3", file=sys.stderr)

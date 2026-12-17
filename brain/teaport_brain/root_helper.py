@@ -10,6 +10,8 @@
 import json
 import subprocess
 
+from collections.abc import Callable
+
 SYSTEM_PYTHON = "/usr/bin/python3"
 
 
@@ -35,7 +37,7 @@ class Secret:
     def __eq__(self, other) -> bool:
         return isinstance(other, Secret) and other._value == self._value
 
-    __hash__ = None
+    __hash__: Callable[[object], int] | None = None
 
 
 def revealed(obj):

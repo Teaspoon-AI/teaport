@@ -161,7 +161,7 @@ def test_with_a_code_on_screen_it_points_there_and_repeat_reads_the_details(fast
         _write(path, phase="ap_up", screen=True, qr=True, **DETAILS)
         await asyncio.sleep(0.05)
         first = v.said[-1]
-        assert first.startswith("I'm in setup mode. Scan the code on my screen")
+        assert first.startswith("I'm in setup mode. Open the camera app on your phone")
         assert "four, seven" not in first
         assert await v._heard("repeat")
         again = v.said[-1]

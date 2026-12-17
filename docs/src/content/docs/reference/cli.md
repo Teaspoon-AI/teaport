@@ -121,7 +121,7 @@ or when the device has no package. A channel that names an older brain or engine
 device has, or no brain package at all, offers nothing: the check says so, and
 `teaport update` installs nothing from it.
 
-<!-- source: brain/teaport_brain/updates.py:64,169-202,232-245,264-320#66490518 -->
+<!-- source: brain/teaport_brain/updates.py:65,171-204,235-248,267-323#6ca96f76 -->
 
 | Option | Description |
 | --- | --- |
@@ -145,7 +145,7 @@ installs nothing from it. It exits 1 when the installed
 manifest is missing or the channel's manifest can't be read, which includes a manifest
 whose signature doesn't verify.
 
-<!-- source: brain/teaport_brain/updates.py:104-117,350-384,494-531,562-574#d34f211c -->
+<!-- source: brain/teaport_brain/updates.py:105-118,353-387,497-534,565-577#76cb51b3 -->
 
 Without `--check`, the command installs the update. It prints the same comparison and,
 when the engine, the models, or the brain changed, asks `Install it now?`. Then it starts
@@ -173,7 +173,7 @@ setting; `0` turns it off), and `teaport status` shows the result on a `release`
 `an update is being installed now` while one is. A release that `teaport update` does not
 install is not shown as a new one.
 
-<!-- source: brain/teaport_brain/updates.py:389-425,471-486#d2ea8768; cli/teaport:157-183#f0b393cc -->
+<!-- source: brain/teaport_brain/updates.py:392-428,474-489#d2ea8768; cli/teaport:157-183#f0b393cc -->
 
 Example:
 
@@ -210,7 +210,7 @@ brain has no package of that name, or when `--notices` finds no document. A brai
 the package always has the font licenses, which travel inside it. A package name together with `--notices`
 is a usage error and exits with 2.
 
-<!-- source: brain/teaport_brain/licenses.py:186-194,202-207#dea379cf; brain/teaport_brain/licenses.py:22-23#3311553a; brain/pyproject.toml:119-120#e59aebe7 -->
+<!-- source: brain/teaport_brain/licenses.py:186-194,202-207#dea379cf; brain/teaport_brain/licenses.py:22-23#3311553a; brain/pyproject.toml:121-122#e59aebe7 -->
 
 ## teaport key set
 

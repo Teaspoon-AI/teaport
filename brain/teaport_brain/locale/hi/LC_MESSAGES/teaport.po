@@ -91,8 +91,8 @@ msgstr "अपने फ़ोन को उस वाई-फ़ाई नेट
 msgid "On your phone, join the Wi-Fi network shown on my screen, using the password shown there. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
 msgstr "अपने फ़ोन को मेरी स्क्रीन पर दिख रहे वाई-फ़ाई नेटवर्क से जोड़िए, और वहीं दिख रहा पासवर्ड इस्तेमाल कीजिए। फिर अपने फ़ोन के ब्राउज़र में मेरी स्क्रीन पर दिख रहा पता खोलिए और अपना वाई-फ़ाई चुनिए। जानकारी पढ़कर सुनानी हो तो दोबारा बोलिए।"
 
-msgid "Scan the code on my screen with your phone's camera to join my setup network. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
-msgstr "अपने फ़ोन के कैमरे से मेरी स्क्रीन पर दिख रहा कोड स्कैन कीजिए, ताकि फ़ोन मेरे सेट अप वाले नेटवर्क से जुड़ जाए। फिर अपने फ़ोन के ब्राउज़र में मेरी स्क्रीन पर दिख रहा पता खोलिए और अपना वाई-फ़ाई चुनिए। जानकारी पढ़कर सुनानी हो तो दोबारा बोलिए।"
+msgid "Open the camera app on your phone and point it at the code on my screen to join my setup network. Then, in your phone's browser, go to the address on my screen and pick your Wi-Fi. Say repeat if you'd like me to read the details."
+msgstr "अपने फ़ोन में कैमरा ऐप खोलिए और उसे मेरी स्क्रीन पर दिख रहे कोड की ओर कीजिए, ताकि फ़ोन मेरे सेट अप वाले नेटवर्क से जुड़ जाए। फिर अपने फ़ोन के ब्राउज़र में मेरी स्क्रीन पर दिख रहा पता खोलिए और अपना वाई-फ़ाई चुनिए। जानकारी पढ़कर सुनानी हो तो दोबारा बोलिए।"
 
 msgid "the saved settings for it did not work"
 msgstr "उस नेटवर्क की सेव की हुई सेटिंग काम नहीं आई"
@@ -498,8 +498,8 @@ msgstr "आपकी डाली हुई AI खाते की कुंज�
 msgid "I need to be online for that. Say \"set up Wi-Fi\" to get me online."
 msgstr "इसके लिए इंटरनेट चालू होना ज़रूरी है। मुझे ऑनलाइन लाने के लिए “वाई-फ़ाई सेट अप करो” बोलिए।"
 
-msgid "I've put a code on my screen. Scan it with your phone's camera, then tap the link that appears to get to my settings."
-msgstr "मेरी स्क्रीन पर एक कोड दिख रहा है। उसे अपने फ़ोन के कैमरे से स्कैन कीजिए, फिर मेरी सेटिंग्स तक पहुँचने के लिए दिखने वाले लिंक पर टैप कीजिए।"
+msgid "I've put a code on my screen. Open the camera app on your phone and point it at the code, then tap the link that appears to get to my settings."
+msgstr "मेरी स्क्रीन पर एक कोड दिख रहा है। अपने फ़ोन में कैमरा ऐप खोलिए और उसे कोड की ओर कीजिए, फिर मेरी सेटिंग्स तक पहुँचने के लिए दिखने वाले लिंक पर टैप कीजिए।"
 
 msgid "If your phone warns that the connection is not private, install {certificate} first, then ask Teaport for a new code."
 msgstr "अगर आपका फ़ोन चेतावनी दे कि कनेक्शन प्राइवेट नहीं है, तो पहले {certificate} इंस्टॉल करें, फिर Teaport से नया कोड माँगें।"
@@ -801,8 +801,8 @@ msgstr "अगर यह काम न करे: यह कोड कॉपी 
 msgid "If your phone warns that the connection isn't private, it's the same warning you saw when you opened Teaport's settings."
 msgstr "अगर आपका फ़ोन चेतावनी दे कि कनेक्शन निजी नहीं है, तो यह वही चेतावनी है जो आपने Teaport की सेटिंग्स खोलते समय देखी थी।"
 
-msgid "Now let's connect your OpenRouter account. I've put a code on my screen. Scan it with your phone's camera, tap the link that appears, and follow the steps on your phone."
-msgstr "अब आपका OpenRouter खाता कनेक्ट करते हैं। मैंने अपनी स्क्रीन पर एक कोड दिखाया है। इसे अपने फ़ोन के कैमरे से स्कैन करें, जो लिंक दिखे उस पर टैप करें, और फ़ोन पर दिए गए कदम पूरे करें।"
+msgid "Now let's connect your OpenRouter account. I've put a code on my screen. Open the camera app on your phone and point it at the code, tap the link that appears, and follow the steps on your phone."
+msgstr "अब आपका OpenRouter खाता कनेक्ट करते हैं। मैंने अपनी स्क्रीन पर एक कोड दिखाया है। अपने फ़ोन में कैमरा ऐप खोलें और उसे कोड की ओर करें, जो लिंक दिखे उस पर टैप करें, और फ़ोन पर दिए गए कदम पूरे करें।"
 
 msgid "Now let's connect your OpenRouter account. In your phone's browser, go to {address}, enter the code {code}, and follow the steps there. The code works once, for the next five minutes."
 msgstr "अब आपका OpenRouter खाता कनेक्ट करते हैं। अपने फ़ोन के ब्राउज़र में {address} पर जाएँ, कोड {code} डालें, और वहाँ दिए गए कदम पूरे करें। यह कोड एक बार, अगले पाँच मिनट तक काम करता है।"

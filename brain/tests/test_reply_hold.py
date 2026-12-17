@@ -55,8 +55,8 @@ from pipecat.frames.frames import (  # noqa: E402
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMContextAggregatorPair,
@@ -120,19 +120,19 @@ class Tap(FrameProcessor):
 
 
 class GateRig:
-    """[top tap] -> gate -> [bottom tap], in a running PipelineTask."""
+    """[top tap] -> gate -> [bottom tap], in a running PipelineWorker."""
 
     def __init__(self, **gate_kwargs):
         self.merge = TurnMerge()
         self.gate = ReplyHoldGate(merge=self.merge, release_secs=RELEASE_S, max_secs=MAX_S,
                                   **gate_kwargs)
         self.top, self.bottom = Tap(), Tap()
-        self.task = PipelineTask(Pipeline([self.top, self.gate, self.bottom]),
+        self.task = PipelineWorker(Pipeline([self.top, self.gate, self.bottom]),
                                  cancel_on_idle_timeout=False)
         self._run = None
 
     async def __aenter__(self):
-        self._run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(self.task))
+        self._run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(self.task))
         await asyncio.sleep(STARTUP_S)
         return self
 
@@ -714,8 +714,8 @@ async def test_a_held_result_whose_call_passed_settles_it_without_an_answer():
     pair = LLMContextAggregatorPair(context)
     gate = ReplyHoldGate(merge=TurnMerge(), release_secs=RELEASE_S, max_secs=MAX_S)
     top = Tap()
-    task = PipelineTask(Pipeline([top, gate, pair.assistant()]), cancel_on_idle_timeout=False)
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    task = PipelineWorker(Pipeline([top, gate, pair.assistant()]), cancel_on_idle_timeout=False)
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     await asyncio.sleep(STARTUP_S)
     try:
         await gate.arm()
@@ -764,9 +764,9 @@ async def test_a_dropped_held_call_leaves_the_aggregator_with_no_call_running():
     pair = LLMContextAggregatorPair(context)
     drop_overtaken_tool_calls(pair.assistant())
     gate = ReplyHoldGate(merge=TurnMerge(), release_secs=RELEASE_S, max_secs=MAX_S)
-    task = PipelineTask(Pipeline([Tap(), gate, pair.assistant()]),
+    task = PipelineWorker(Pipeline([Tap(), gate, pair.assistant()]),
                         cancel_on_idle_timeout=False)
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     await asyncio.sleep(STARTUP_S)
     try:
         await gate.arm()
@@ -966,9 +966,9 @@ async def test_a_released_reply_commits_every_word_through_the_real_transport():
         context = Ctx([{"role": "system", "content": "s"}, {"role": "user", "content": "q"}])
         pair = Pair(context)
         gate = ReplyHoldGate(merge=TurnMerge(), release_secs=0.4, max_secs=3.0)
-        task = PipelineTask(Pipeline([gate, StubOutput(), pair.assistant()]),
+        task = PipelineWorker(Pipeline([gate, StubOutput(), pair.assistant()]),
                             cancel_on_idle_timeout=False)
-        runner = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+        runner = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
         await asyncio.sleep(STARTUP_S)
         await gate.arm()
         if hold:
@@ -1088,9 +1088,9 @@ async def test_an_empty_commit_does_not_arm_the_gate():
     async def _arm(_a, _m):
         await gate.arm()
 
-    task = PipelineTask(Pipeline([pair.user(), gate, pair.assistant()]),
+    task = PipelineWorker(Pipeline([pair.user(), gate, pair.assistant()]),
                         cancel_on_idle_timeout=False)
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     await asyncio.sleep(STARTUP_S)
     try:
         await task.queue_frame(InterimTranscriptionFrame("hello", "u", "t"))   # opens a turn
@@ -1368,8 +1368,8 @@ async def _the_call(with_gate: bool):
     pipeline = Pipeline([p for p in [
         pair.user(), HeardContextCorrector(ledger, context, merge=merge), llm, tts,
         gate, out, pair.assistant()] if p is not None])
-    task = PipelineTask(pipeline, observers=[ledger], cancel_on_idle_timeout=False)
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    task = PipelineWorker(pipeline, observers=[ledger], cancel_on_idle_timeout=False)
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     await asyncio.sleep(STARTUP_S)
 
     async def say(text, final=False):
@@ -1468,8 +1468,8 @@ async def _the_refused_call(continues: bool):
 
     pipeline = Pipeline([user, fence.head, HeardContextCorrector(ledger, context, merge=merge),
                          llm, tts, gate, out, pair.assistant(), fence.tail])
-    task = PipelineTask(pipeline, observers=[ledger], cancel_on_idle_timeout=False)
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+    task = PipelineWorker(pipeline, observers=[ledger], cancel_on_idle_timeout=False)
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
     await asyncio.sleep(STARTUP_S)
 
     async def say(text, final=False):

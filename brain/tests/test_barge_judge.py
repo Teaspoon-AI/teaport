@@ -32,8 +32,8 @@ from pipecat.frames.frames import (  # noqa: E402
     UserStartedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  # noqa: E402
 
 from teaport_brain import barge_pause  # noqa: E402
@@ -95,12 +95,12 @@ class GateRig:
         self.gate = BargeInJudgeGate(self.strategy, judge, hold_resume=self.holds.append,
                                      wait_secs=wait)
         self.top, self.bottom = Tap(), Tap()
-        self.task = PipelineTask(Pipeline([self.top, self.gate, self.bottom]),
+        self.task = PipelineWorker(Pipeline([self.top, self.gate, self.bottom]),
                                  cancel_on_idle_timeout=False)
         self._paused = paused
 
     async def __aenter__(self):
-        self._run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(self.task))
+        self._run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(self.task))
         await asyncio.sleep(STARTUP_S)
         await self.strategy.process_frame(BotStartedSpeakingFrame())
         if self._paused:
@@ -399,9 +399,9 @@ async def test_a_word_the_engine_returns_after_the_quiet_window_is_still_judged(
         strategy.add_event_handler("on_user_turn_started", on_started)
         gate = BargeInJudgeGate(strategy, judge, hold_resume=p.hold_resume, wait_secs=WAIT_S)
         top, bottom = Tap(), Tap()
-        task = PipelineTask(Pipeline([top, gate, _StrategyTap(strategy), bottom]),
+        task = PipelineWorker(Pipeline([top, gate, _StrategyTap(strategy), bottom]),
                             cancel_on_idle_timeout=False)
-        run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(task))
+        run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(task))
         asked = []
 
         async def watch_heard(watch):

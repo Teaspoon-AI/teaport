@@ -41,8 +41,8 @@ from pipecat.frames.frames import (  # noqa: E402
     TranscriptionFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.runner import PipelineRunner  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.workers.runner import WorkerRunner  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
 from pipecat.processors.aggregators.llm_response_universal import (  # noqa: E402
     LLMContextAggregatorPair,
@@ -282,12 +282,12 @@ async def test_over_the_real_pipeline_a_correction_while_the_reply_plays_asks_an
         pushed.append((frame, direction))
         await TurnTextCorrector.push_frame(corrector, frame, direction)
     corrector.push_frame = passing
-    call.task = PipelineTask(Pipeline([
+    call.task = PipelineWorker(Pipeline([
         user, call.fence.head, corrector, SegmentDoneSink(), call.corrector,
         call.llm, call.tts, call.gate, barge.Playout(), call.pair.assistant(),
         call.fence.tail,
     ]), observers=[call.ledger], cancel_on_idle_timeout=False)
-    run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(call.task))
+    run = asyncio.create_task(WorkerRunner(handle_sigint=False).run(call.task))
     try:
         await asyncio.sleep(barge.STARTUP_S)
         asked = "Count from one to twenty"

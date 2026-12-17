@@ -7,7 +7,7 @@
 # more audio and will not reconnect, a TTS written off is handed no more text, an output
 # transport that timed out on a write drops every write after it. At 1.7.0 none of that
 # existed and every one of these outages self-healed. Nothing in pipecat ENDS anything
-# for it either: PipelineTask's processor_unusable_policy defaults to CONTINUE, so the
+# for it either: PipelineWorker's processor_unusable_policy defaults to CONTINUE, so the
 # session runs on — deaf, mute, or unable to reach the caller — for as long as the user
 # stays on it, with one logger.error to show for it.
 #

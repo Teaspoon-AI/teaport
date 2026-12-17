@@ -979,12 +979,12 @@ async def _run_talk(should_end=False, query=None):
         order.append(json.loads(text))
 
     saved = {k: getattr(gs, k) for k in
-             ("TalkWebsocketTransport", "build_agent_session", "PipelineRunner")}
+             ("TalkWebsocketTransport", "build_agent_session", "WorkerRunner")}
     saved_arbiter = gs.arb.ARBITER
     gs.TalkWebsocketTransport = make_transport
     gs.build_agent_session = build
     gs.arb.ARBITER = _Arbiter()
-    gs.PipelineRunner = _Runner
+    gs.WorkerRunner = _Runner
     try:
         await gs.run_relay_bot(SimpleNamespace(query_params=query or {}, send_text=send_text))
         await asyncio.gather(*gs._GREETINGS)      # the greeting's done, sent once it is over

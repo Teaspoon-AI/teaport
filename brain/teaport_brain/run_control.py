@@ -112,7 +112,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from teaport_brain.conversation_log import quoted
 from teaport_brain.endpointing import STT_FRAMES
-from teaport_brain.taken_turn import is_taken, taken
+from teaport_brain.taken_turn import TakenWords, is_taken, taken
 
 # The ?run_control= value a plugin that answers run_control questions sends.
 PROTOCOL = "1"
@@ -322,16 +322,18 @@ class RunControlClaims(FrameProcessor):
         self.notes = notes
         # taken_turn.TakenWords, where the session keeps one: a claimed final's words go
         # on record as OpenClaw's (set by agent_session).
-        self.taken_words = None
+        self.taken_words: TakenWords | None = None
         # The session's ControlWords, where it keeps them (agent_session): every question
         # and the plugin's verdict on it.
-        self.verdicts = None
+        self.verdicts: ControlWords | None = None
         self._wait_secs = wait_secs
         # The STT's frames held since the final asked about, in order; empty when not
         # asking. A lock keeps a release in one piece against frames still arriving.
         self._held: list = []
         self._lock = asyncio.Lock()
-        self._id = None
+        # The question awaiting the plugin's answer, "r<seq>"; None while none is. The
+        # base's _id is a counter int (pipecat's BaseObject); ours is the request's.
+        self._id: str | None = None  # ty: ignore[incompatible-attribute-override]
         self._seq = 0
         self._t0 = 0.0
         self._timer = None
@@ -353,7 +355,7 @@ class RunControlClaims(FrameProcessor):
             async with self._lock:
                 if self._held:
                     self._held.append(frame)  # a final among them is asked in its turn
-                elif self._asks(frame):
+                elif isinstance(frame, TranscriptionFrame) and self._asks(frame):
                     await self._ask(frame)
                 else:
                     await self.push_frame(frame, direction)

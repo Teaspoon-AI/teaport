@@ -168,7 +168,7 @@ stops the same way, before it downloads the repository, with `the release manife
 signature does not verify`, `the release manifest has no signature`, or, when the release
 tag no longer points at the commit the manifest names, `the tag was moved`.
 
-<!-- source: install.sh:408-456#44445033; brain/teaport_brain/manifest_sig.py:130-276#551854d4; install-bootstrap.sh:120-135,167-172#60c45e71 -->
+<!-- source: install.sh:408-456#44445033; brain/teaport_brain/manifest_sig.py:130-278#73db9ff2; install-bootstrap.sh:120-135,167-172#60c45e71 -->
 
 **Fix**
 
@@ -405,8 +405,9 @@ certificate. A browser lets you accept a warning; an application does not.
    and the end of the device's Wi-Fi address, for example
    `Teaport ab12 Local Authority`; the pairing page names it.
 4. Make a new code. Say "connect my phone" to the device, scan the code on its
-   screen, and choose **Use the OpenClaw app**; that pairs the app with no approval
-   step. Or make one on the Jetson, and scan it:
+   screen with the phone's camera app (not the OpenClaw app's scanner, which can't
+   read it), and choose **Use the OpenClaw app**; that pairs the app with no approval
+   step. Or make one on the Jetson, and scan that one in the OpenClaw app:
 
    ```bash
    openclaw qr
@@ -455,7 +456,8 @@ someone tried several wrong codes, which ends the code for safety.
 **Fix** If the dashboard or the app did not connect, trust the device's certificate
 first, as in [The phone does not pair](#the-phone-does-not-pair), steps 1 to 3 (the
 page links the certificate). Then ask the device again, for example "connect my
-phone", and scan the new code. Do not scan a photograph of an old code.
+phone", and scan the new code with the phone's camera app. Do not scan a photograph
+of an old code.
 
 If the page says that the connection could not start, the device could not make
 the dashboard link or the app's setup code. The code is over and the screen clears. Ask
@@ -664,7 +666,7 @@ secret to link the key to its owner later. When the key comes without it, the
 installer stops: the device could never be linked to its owner, and it isn't
 ready to ship. Nothing is written.
 
-<!-- source: brain/teaport_brain/license_key.py:742-756#8e39c30b; install.sh:869#84c3beeb -->
+<!-- source: brain/teaport_brain/license_key.py:746-760#8e39c30b; install.sh:869#84c3beeb -->
 
 **Fix** Provision the device again with a new factory record. Don't ship it.
 
@@ -832,7 +834,7 @@ and teaport tells you that the AI account has run out of credit.
 On the device's included trial credit, teaport says instead that its trial credit has
 run out, and asks you to connect your own account.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:155-171#83953e0c; brain/teaport_brain/llm_error_speaker.py:433-438#6694ea6f; brain/teaport_brain/owed.py:446-452#d2fd4910 -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:155-171#83953e0c; brain/teaport_brain/llm_error_speaker.py:435-440#6694ea6f; brain/teaport_brain/owed.py:446-452#d2fd4910 -->
 
 **Fix**
 
@@ -858,7 +860,7 @@ can't search at the moment, not that nothing was found. It does not try again by
 - The account behind the key is out of credit.
 - The provider blocks the device's network. DuckDuckGo, which needs no key, does this on some networks.
 
-<!-- source: brain/teaport_brain/tools.py:500-509#b330f880 -->
+<!-- source: brain/teaport_brain/tools.py:505-514#b330f880 -->
 
 **Fix**
 
@@ -912,7 +914,7 @@ reads the file right away, and the gateway only when it starts.
 token. It then skips the memory tools, and logs
 `no gateway token; skipping tool`.
 
-<!-- source: brain/teaport_brain/openclaw_client.py:156#d3cc622a; install.sh:2727-2729,3145,3209#a775366c -->
+<!-- source: brain/teaport_brain/openclaw_client.py:160#d3cc622a; install.sh:2727-2729,3145,3209#a775366c -->
 
 **Fix**
 
@@ -1002,7 +1004,7 @@ If neither the settings nor the setup page shows the step, one of these is true:
 
 <!-- source: brain/teaport_brain/login_apply.py:361-370#5640328f -->
 
-<!-- source: brain/teaport_brain/owner_login.py:136-140#3acb30a5; packaging/deb/sudoers-sync:33#89c77aa8; packaging/deb/sudoers-sync:106#d4ce799b -->
+<!-- source: brain/teaport_brain/owner_login.py:140-144#3acb30a5; packaging/deb/sudoers-sync:33#89c77aa8; packaging/deb/sudoers-sync:106#d4ce799b -->
 
 ### The device already has a login
 

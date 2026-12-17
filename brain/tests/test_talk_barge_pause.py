@@ -39,7 +39,7 @@ from pipecat.frames.frames import (  # noqa: E402
     TTSStoppedFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
-from pipecat.pipeline.task import PipelineTask  # noqa: E402
+from pipecat.pipeline.worker import PipelineWorker  # noqa: E402
 from pipecat.processors.frame_processor import FrameDirection  # noqa: E402
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams  # noqa: E402
 
@@ -125,7 +125,7 @@ class TalkRig(Rig):
             if with_pauser else None
         self.top, self.bottom = Tap(), Tap()
         self.ledger = TranscriptLedger(output=self.out)
-        self.task = PipelineTask(
+        self.task = PipelineWorker(
             Pipeline([p for p in [self.top, self.pauser, self.out, self.bottom] if p]),
             observers=[self.ledger], cancel_on_idle_timeout=False)
 
