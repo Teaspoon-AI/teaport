@@ -213,9 +213,9 @@ from teaport_brain.tts_text import has_speech
 from teaport_brain.word_tokens import word_tokens
 
 # On for every transport that can pause (playout_pause.PausablePlayout: SIP and /talk)
-# -- on /talk only with a switch of its own as well (talk_pauses), off by default. The
-# room mic has its own, off by default too: there the echo and the face are the box's own
-# to get right (#255; Known limits).
+# -- on /talk with a switch of its own as well (talk_pauses), and the room mic with its
+# own: there the echo and the face are the box's own to get right (#308's voice clock,
+# #346's bridge). Each can be turned off alone.
 ENABLED = setting("TEAPORT_BARGE_PAUSE")
 TALK_ENABLED = setting("TEAPORT_BARGE_PAUSE_TALK")
 ROOM_ENABLED = setting("TEAPORT_BARGE_PAUSE_ROOM")

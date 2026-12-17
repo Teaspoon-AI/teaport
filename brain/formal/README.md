@@ -3339,8 +3339,8 @@ The monitors:
   118k states, but not the pause cap (`pauseCap`, below). Everything holds but the
   accepted `NoStaleReply` residual, and `NoUnjudgedWords`, which is not checked there: a
   report later than the bound resumes the pause as the window did.
-- `ut_shipped_judge_all`: the judge on the shipped commit machinery, `ut_shipped_all`
-  (`retryMerges`, the speculation, early finals) with `JUDGE = "shipped"`, every property
+- `ut_shipped_judge_all`: the SIP front-end as shipped, the judge on by default:
+  `ut_shipped_all` (`retryMerges`, the speculation, early finals) with `JUDGE = "shipped"`, every property
   of both plus `NoResumeOverWords` and `NoUnjudgedWords`, under `WORDS_IN_TIME`: 298k
   states. The other judge rows run the pause rows' smaller environment (`retryOnQuiet`,
   no speculation, no early final: there `retryOnQuiet` and `retryMerges` are one
@@ -3625,10 +3625,12 @@ narrower than the code:
   between that `UserStoppedSpeakingFrame` and the commit is voided and re-delivered
   exactly as one a new turn's start would void.
 
-`ut_shipped_all` is the SIP front-end as shipped with everything on — `retryMerges`,
-`byContext`, `gate`, `shipped`, `inTime`, `EARLY_FINAL`, tool rounds, the in-transit
-call and its drop at the aggregator (`dropAtAggregator`) — and holds every property
-(172k states, a few seconds). `ut_shipped_timed` is the same with the hold's
+`ut_shipped_all` is the SIP front-end as shipped with everything on but the barge-in
+judge — `retryMerges`, `byContext`, `gate`, `shipped`, `inTime`, `EARLY_FINAL`, tool
+rounds, the in-transit call and its drop at the aggregator (`dropAtAggregator`) — and
+holds every property (172k states, a few seconds). The judge is on by default
+(`TEAPORT_BARGE_JUDGE`), so the front-end as shipped is `ut_shipped_judge_all` (the
+barge-in judge, below); `ut_shipped_all` is the same with the judge turned off. `ut_shipped_timed` is the same with the hold's
 timers as they are (`WORDS_IN_TIME = FALSE`: `Release` and `Cap` end holds whatever the
 caller does next) and holds every property but the accepted `NoStaleReply` residual
 (632k states, ~10 s): the timeout paths leave no queue paused (`NoSilencedBot`), a held
@@ -3637,13 +3639,12 @@ started is still the one a continuation drops. With
 `EARLY_FINAL = FALSE` (every row above) no commit finds the gate armed, so
 `retryOnQuiet` and `retryMerges` are one machine and those rows keep `retryOnQuiet`.
 Talk and the room mic run the same turn machine and fence, without the hold
-(`TEAPORT_REPLY_HOLD_TALK` defaults off) and, as shipped, without the pause
-(`TEAPORT_BARGE_PAUSE_TALK`, and `TEAPORT_BARGE_PAUSE_ROOM` for the room mic, default off
-until the playout timing across a pause is done, #255): `HOLD = "none"`, `PAUSE = "off"`, whose `NoStaleReply` and `NoSplitTurn` fail as
-before #85 — without a gate nothing knows the first reply has not played, so the second
-commit stays a second message there. With either switch the `/talk`
-transport pauses as the SIP one does (`playout_pause.py`): `HOLD = "none"`,
-`PAUSE = "shipped"`. `ut_talk_shipped_all` holds every property but those two
+(`TEAPORT_REPLY_HOLD_TALK` defaults off). As shipped they pause as the SIP transport
+does (`TEAPORT_BARGE_PAUSE_TALK`, and `TEAPORT_BARGE_PAUSE_ROOM` for the room mic, both
+on since the voice clock, #308, and the bridge's half, #346): `HOLD = "none"`,
+`PAUSE = "shipped"`. Either switch turned off gives `HOLD = "none"`, `PAUSE = "off"`,
+whose `NoStaleReply` and `NoSplitTurn` fail as before #85 — without a gate nothing knows
+the first reply has not played, so the second commit stays a second message there. `ut_talk_shipped_all` holds every property but those two
 (`ut_talk_shipped_nostalereply`, `ut_talk_shipped_nosplitturn`), so nothing in the
 pause's own properties leans on the hold: `ut_talk_judge_all` holds them with the judge
 on as well (`NoUnjudgedWords` too), and the witnesses (`ut_talk_pause_reach`, `ut_talk_judge_reach`) show the

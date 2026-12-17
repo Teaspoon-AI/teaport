@@ -27,7 +27,7 @@ The brain owns the conversation: barge-in, the heard-grounding ledger, memory re
 
 <!-- source: README.md:6-8#f5cf0fb3; brain/teaport_brain/persona.py:2-7#6b43c813; brain/teaport_brain/engine_tts.py:4-12#8b2db407; brain/README.md:29#147b489c -->
 
-The heard-grounding ledger records what you actually heard, the endpointing policy adds voice activity detection (VAD) gates, a Smart Turn threshold, and a barge-in guard, and on a phone call the playout pauses the moment you talk over the brain (on Talk too with `TEAPORT_BARGE_PAUSE_TALK`, and in the room with `TEAPORT_BARGE_PAUSE_ROOM`).
+The heard-grounding ledger records what you actually heard, the endpointing policy adds voice activity detection (VAD) gates, a Smart Turn threshold, and a barge-in guard, and the playout pauses the moment you talk over the brain, on a phone call, on Talk and in the room. `TEAPORT_BARGE_PAUSE_TALK` and `TEAPORT_BARGE_PAUSE_ROOM` turn it off on Talk and in the room.
 
 <!-- source: brain/README.md:28-34#9f165574 -->
 

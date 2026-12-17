@@ -359,7 +359,7 @@ async def test_a_talk_session_builds_the_pauser():
 
     from teaport_brain.echo_guard import PlayedWordsTap
     for front_end in ("talk", "room"):
-        # Off by default on Talk and in the room (TEAPORT_BARGE_PAUSE_TALK and _ROOM):
+        # Turned off on Talk or in the room (TEAPORT_BARGE_PAUSE_TALK or _ROOM):
         # /talk's transport is pipecat's own then, and nothing pauses.
         off_t = _talk_transport(_Socket(), pausable=False)
         assert not hasattr(off_t.output(), "supports_playout_pause")
@@ -397,7 +397,7 @@ async def test_a_talk_session_builds_the_pauser():
 async def test_the_room_and_talk_pause_by_their_own_switches():
     """/talk's transport pauses by TEAPORT_BARGE_PAUSE_ROOM for the box's own mic
     (?features=local) and by TEAPORT_BARGE_PAUSE_TALK for every other client: the room
-    can stay off while the app and browsers pause (its bridge's half of #255)."""
+    can be turned off while the app and browsers pause, and the other way round."""
     from types import SimpleNamespace
 
     from teaport_brain import barge_pause as bp, gateway_server as gs
