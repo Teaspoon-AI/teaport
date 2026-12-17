@@ -151,7 +151,7 @@ With OpenClaw on the device, the installer gives OpenClaw the device's OpenRoute
 
 The installer makes no file for a gateway on another host (`gateway.mode` is `remote`), which can't read it, or when it runs as root for another user, because the file then belongs to root, which OpenClaw refuses. Only the full installer sets this up: `teaport update` and `install.sh --only brain` don't change OpenClaw's configuration.
 
-<!-- source: install.sh:3340-3358#8abe2de9; install.sh:3393-3447#ef719aeb; brain/teaport_brain/agent_key.py:98-152#2e3b0620 -->
+<!-- source: install.sh:3340-3358#8abe2de9; install.sh:3393-3447#ef719aeb; brain/teaport_brain/agent_key.py:98-153#c6b901a0 -->
 
 ## OpenClaw memory search
 
@@ -163,7 +163,7 @@ A device installed without a key, such as one that gets its key later from `teap
 
 While OpenRouter is unreachable, OpenClaw's memory search returns an error instead of results. The language model is unreachable at the same time when it also runs on OpenRouter.
 
-<!-- source: install.sh:3449-3532#78cb878c; brain/teaport_brain/agent_key.py:383-563#5871b40b -->
+<!-- source: install.sh:3449-3532#78cb878c; brain/teaport_brain/agent_key.py:384-564#5871b40b -->
 
 ## OpenClaw web search
 
