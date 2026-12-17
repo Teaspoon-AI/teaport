@@ -5,7 +5,7 @@ description: Every setting teaport reads, the file it lives in, its default, and
 
 This page lists every setting teaport reads, the file it lives in, and what it does. See [Configure teaport](/guides/configuration/) for the configuration page, the secret files, and how to apply a change.
 
-<!-- source: brain/teaport_brain/config_schema.toml:1-2913#cb5e7c21 -->
+<!-- source: brain/teaport_brain/config_schema.toml:1-2913#0f214396 -->
 
 <!-- generated from brain/teaport_brain/config_schema.toml — edit that, then: python -m teaport_brain.config_schema -->
 
@@ -110,7 +110,7 @@ In `/etc/teaport/brain.env`. Each is explained at length where it is read, in en
 | `VAD_CONFIDENCE` | **0.7** (0–1) | Silero's speech-probability gate. |
 | `VAD_MIN_VOLUME` | **0.6** (0–1) | Silero's volume gate. |
 | `VAD_SAMPLE_RATE` | `16000` | The rate Silero runs at, shared: /talk and the room mic take it unless TALK_VAD_SAMPLE_RATE / ROOM_VAD_SAMPLE_RATE is set; phone calls have SIP_VAD_SAMPLE_RATE (8000 by default) and do not take it. 8000 decimates to 8 kHz before the model, which is right only for narrowband audio (the phone's 8 kHz G.711, upsampled by the gateway); on real wideband it throws away the top half of the band. One of `16000`, `8000`. |
-| `TEAPORT_INTERRUPT_MIN_WORDS` | **2** (≥ 1) | Transcribed words needed to interrupt the bot. 1 makes every word a barge-in, backchannels included. An utterance made only of TEAPORT_STOP_WORDS interrupts at any length, paused or not; while the barge-in pause has the bot paused, once the paused reply would have finished anyway one word is enough. |
+| `TEAPORT_INTERRUPT_MIN_WORDS` | **1** (≥ 1) | Transcribed words needed to interrupt the bot. At 1, every word is a barge-in, backchannels included: while the barge-in pause has the bot paused, the judge (TEAPORT_BARGE_JUDGE) decides them first, so an "okay" lets the reply go on. At 2, a lone word resumes a paused reply unjudged, and over a reply that cannot pause it is ignored. An utterance made only of TEAPORT_STOP_WORDS interrupts at any length, paused or not; while the barge-in pause has the bot paused, once the paused reply would have finished anyway one word is enough. |
 | `SIP_ENDPOINT_STOP_SECS` | — | ENDPOINT_STOP_SECS for phone calls (the SIP front-end) only. Empty: the shared ENDPOINT_STOP_SECS. One brain process serves both, and they were tuned apart. |
 | `SIP_SMARTTURN_STOP_SECS` | — | SMARTTURN_STOP_SECS for phone calls (the SIP front-end) only. Empty: the shared SMARTTURN_STOP_SECS. One brain process serves both, and they were tuned apart. |
 | `SIP_SMARTTURN_COMPLETE_THRESHOLD` | — | SMARTTURN_COMPLETE_THRESHOLD for phone calls (the SIP front-end) only. Empty: the shared SMARTTURN_COMPLETE_THRESHOLD. One brain process serves both, and they were tuned apart. |

@@ -579,6 +579,8 @@ def test_the_pause_and_the_judge_are_on_by_default_everywhere():
     names = ("TEAPORT_BARGE_PAUSE", "TEAPORT_BARGE_PAUSE_TALK", "TEAPORT_BARGE_PAUSE_ROOM",
              "TEAPORT_BARGE_JUDGE")
     assert all(setting(n, env={}) is True for n in names), names
+    # One word interrupts, so a lone "okay" over a paused reply is the judge's to decide.
+    assert setting("TEAPORT_INTERRUPT_MIN_WORDS", env={}) == 1
     env = {k: v for k, v in os.environ.items() if k not in names}
     out = subprocess.run(
         [sys.executable, "-c", "from teaport_brain import barge_pause as b; "

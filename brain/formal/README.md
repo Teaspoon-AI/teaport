@@ -3315,6 +3315,11 @@ The new steps:
 - `HeardOut` (#275): the engine's transcription report has passed the caller's speech,
   so every word of it has come. As shipped, `ResumeP` waits for it.
 
+The model has no word count. `Interject` is words that start a turn, and `OneWord` is a
+lone word under a guard of 2 (`TEAPORT_INTERRUPT_MIN_WORDS`). The default is 1, so every
+word is an `Interject`. `OneWord`'s branch that ignores the word is then one the code
+cannot take, so the rows check a superset of what it does.
+
 The monitors:
 - `resumeOverWords`: the reply resumed while words were held, and those words then
   started a turn. That is a question talked over while it was being judged.
@@ -3339,7 +3344,8 @@ The monitors:
   118k states, but not the pause cap (`pauseCap`, below). Everything holds but the
   accepted `NoStaleReply` residual, and `NoUnjudgedWords`, which is not checked there: a
   report later than the bound resumes the pause as the window did.
-- `ut_shipped_judge_all`: the SIP front-end as shipped, the judge on by default:
+- `ut_shipped_judge_all`: the SIP front-end as shipped with every optional machine on (the
+  speculation and early finals are not on by default), the judge on by default:
   `ut_shipped_all` (`retryMerges`, the speculation, early finals) with `JUDGE = "shipped"`, every property
   of both plus `NoResumeOverWords` and `NoUnjudgedWords`, under `WORDS_IN_TIME`: 298k
   states. The other judge rows run the pause rows' smaller environment (`retryOnQuiet`,
@@ -3648,7 +3654,8 @@ the first reply has not played, so the second commit stays a second message ther
 `ut_talk_shipped_all`, the pause with the judge off, holds every property but those two
 (`ut_talk_shipped_nostalereply`, `ut_talk_shipped_nosplitturn`), so nothing in the
 pause's own properties leans on the hold. The judge is on by default
-(`TEAPORT_BARGE_JUDGE`), so Talk and the room as shipped are `ut_talk_shipped_judge_all`:
+(`TEAPORT_BARGE_JUDGE`), so Talk and the room as shipped, with every optional machine on
+(the speculation and early finals are not on by default), are `ut_talk_shipped_judge_all`:
 the same row with `JUDGE = "shipped"`, which holds the same properties plus
 `NoResumeOverWords` and `NoUnjudgedWords` (141k states). `ut_talk_judge_all` holds them in the pause
 rows' smaller environment (`retryOnQuiet`, no speculation, no early final), and the witnesses (`ut_talk_pause_reach`, `ut_talk_judge_reach`) show the
