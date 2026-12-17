@@ -384,7 +384,7 @@ installer was given your own certificate (see
 nothing to trust, and the page leaves the step out.
 
 <!-- source: install.sh:4674-4678#3c1e6011 -->
-<!-- source: install.sh:4451-4502#01140e93; brain/teaport_brain/pairing.py:132-135,911-914#5e7da7f2; install.sh:4433-4436,4451-4506#4ad6d148 -->
+<!-- source: install.sh:4451-4502#01140e93; brain/teaport_brain/pairing.py:134-137,917-920#3e75e7f4; install.sh:4433-4436,4451-4506#4ad6d148 -->
 
 ## What's next
 

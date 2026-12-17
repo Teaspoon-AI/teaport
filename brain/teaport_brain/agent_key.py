@@ -127,7 +127,8 @@ def memory_setup(search, model: str, base: str = MEMORY_BASE_URL) -> str:
     s = search if isinstance(search, dict) else {}
     if not s.get("provider"):
         return "none"
-    r = s.get("remote") if isinstance(s.get("remote"), dict) else {}
+    r = s.get("remote")
+    r = r if isinstance(r, dict) else {}
     k = r.get("apiKey")
     if s["provider"] == "openai-compatible" and isinstance(k, dict) and k.get("provider") == ALIAS:
         return "current" if s.get("model") == model and r.get("baseUrl") == base else "ours"
@@ -140,7 +141,7 @@ def write_view(key: str | None, openrouter: bool, create: bool = False) -> bool:
     path = view_path()
     if not create and not os.path.isfile(path):
         return False
-    want = key.strip() if holds(key, openrouter) == KEY else PLACEHOLDER
+    want = key.strip() if key and holds(key, openrouter) == KEY else PLACEHOLDER
     with contextlib.suppress(OSError):
         if not os.path.islink(path):
             with open(path, encoding="utf-8") as f:

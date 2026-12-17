@@ -224,7 +224,7 @@ lost after the install, for example by a hand edit or a restored backup.
 Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
 have the same token, and the installer writes it to all of them.
 
-<!-- source: brain/teaport_brain/gateway_server.py:1015-1031#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2246-2255#e0f3e036; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3193#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:151#2589a37a; install.sh:5054-5057#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1048-1064#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2246-2255#e0f3e036; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3193#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:152#2261d6c0; install.sh:5054-5057#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -628,7 +628,7 @@ reads any value other than `off`, `warn`, or `on` as `on`.
    sudo systemctl restart teaport-engine
    ```
 
-<!-- source: install.sh:5832-5842#f16ef6c7; brain/teaport_brain/license_key.py:798-845#9b57e143 -->
+<!-- source: install.sh:5832-5842#f16ef6c7; brain/teaport_brain/license_key.py:802-849#9b57e143 -->
 
 ## The installer can't get a license key
 
@@ -847,7 +847,7 @@ run out, and asks you to connect your own account.
 3. Ask teaport something. The `answers (brain)` line reads `working`, and the
    note on the configuration page goes away, after the provider accepts a request.
 
-<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:829-835#b2285852 -->
+<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:832-838#b2285852 -->
 
 ## teaport says it can't search the web right now
 
@@ -880,7 +880,7 @@ can't search at the moment, not that nothing was found. It does not try again by
    log level. `http=-` means that the provider sent no status, for example when it
    is blocked or has no key.
 
-<!-- source: install.sh:3626-3702#f6418942; brain/teaport_brain/agent_key.py:227-263#3b265dc1; brain/teaport_brain/agent_key.py:296-345#51fe85bd; brain/teaport_brain/openclaw_client.py:191-195#410cd2d9 -->
+<!-- source: install.sh:3626-3702#f6418942; brain/teaport_brain/agent_key.py:227-263#3b265dc1; brain/teaport_brain/agent_key.py:296-345#51fe85bd; brain/teaport_brain/openclaw_client.py:195-199#410cd2d9 -->
 
 ## The gateway does not start: required secrets are unavailable
 

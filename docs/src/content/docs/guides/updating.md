@@ -12,7 +12,7 @@ The `teaport update --check` command compares the device with the release manife
 - An SSH connection to the device: every command on this page runs on it.
 - A device with teaport installed. `teaport update --check` reads `/opt/teaport/manifest.json`, the manifest the installer wrote, and exits with an error if the file is missing.
 
-<!-- source: brain/teaport_brain/updates.py:85-96,563-564#c715a888; install.sh:1587,5822#cb7eb1ce -->
+<!-- source: brain/teaport_brain/updates.py:86-97,566-567#c715a888; install.sh:1587,5822#cb7eb1ce -->
 
 ## Check for updates
 

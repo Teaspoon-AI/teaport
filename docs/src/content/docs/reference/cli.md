@@ -131,7 +131,7 @@ device has, or no brain package at all, offers nothing: the check says so, and
 | `--yes` | Installs without asking. Without it, the command asks first, and when it isn't run in a terminal it stops and names this option. |
 | `--status` | Prints how the last update went. It changes nothing. |
 
-<!-- source: cli/teaport:785-838#cdc96203; brain/teaport_brain/updates.py:535-574#8078c9b0 -->
+<!-- source: cli/teaport:785-838#cdc96203; brain/teaport_brain/updates.py:538-577#8078c9b0 -->
 
 Without `--channel`, the command uses the `TEAPORT_UPDATE_CHANNEL` setting in
 `/etc/teaport/brain.env`. When that is empty, it uses the channel the installed manifest
@@ -158,7 +158,7 @@ device's own channel, so `--channel` goes with `--check` only. It exits 0 when t
 is installed or there is nothing it installs, and 1 when the update fails.
 [Update teaport](/guides/updating/#apply-an-update) has the details.
 
-<!-- source: cli/teaport:690-700,722-763,785-838#7cef04d8; brain/teaport_brain/updates.py:66-71,323-328#7903fe49 -->
+<!-- source: cli/teaport:690-700,722-763,785-838#7cef04d8; brain/teaport_brain/updates.py:67-72,326-331#7903fe49 -->
 
 Press Ctrl+C to stop following: the update goes on. `teaport update --status` prints the
 last run's state, `running`, `done`, `failed`, or `interrupted` for a run that a power cut
@@ -281,7 +281,7 @@ card, and with 1 when it prints none: no password is fixed, setup mode doesn't a
 fixed one, the device has no Wi-Fi, or `--new-password` couldn't install the new
 file. Stopped by a signal, it prints no card and exits with another nonzero status.
 
-<!-- source: cli/teaport:890-936#8760cc59; brain/teaport_brain/provision.py:213-235#2bf0bf62; brain/teaport_brain/wifi_setup.py:215-230#73a41f3c -->
+<!-- source: cli/teaport:890-936#8760cc59; brain/teaport_brain/provision.py:213-235#2bf0bf62; brain/teaport_brain/wifi_setup.py:217-232#73a41f3c -->
 
 The card has no login for the device. On a device that ships ready to set up, the owner
 creates the login during setup, on the Wi-Fi setup page or in the settings, as
@@ -294,7 +294,7 @@ creates the login during setup, on the Wi-Fi setup page or in the settings, as
 | `--new-password` | Makes a new password, in the same format as the ones setup mode makes, and fixes it in `wifi-setup.env`. The command keeps the file's other setup settings and comments, installs the file owned by root and readable by the group of the user who runs the command (mode 640, like the installer's other settings files), and prints the card only after the file is in place. It uses `sudo`. If the file holds a line that isn't a setup setting (`WIFI_SETUP_...`) or a comment, or a carriage return, the command changes nothing and exits 1; fix the file by hand. |
 | `--json` | Prints the name, the password, and the QR code text as one JSON object. |
 
-<!-- source: brain/teaport_brain/provision.py:200-210#f749e8ed; brain/teaport_brain/wifi_setup.py:239-251#67817dfa; cli/teaport:890-936#8760cc59 -->
+<!-- source: brain/teaport_brain/provision.py:200-210#f749e8ed; brain/teaport_brain/wifi_setup.py:241-253#67817dfa; cli/teaport:890-936#8760cc59 -->
 
 Example:
 
