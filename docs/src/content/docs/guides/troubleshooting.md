@@ -224,7 +224,7 @@ lost after the install, for example by a hand edit or a restored backup.
 Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
 have the same token, and the installer writes it to all of them.
 
-<!-- source: brain/teaport_brain/gateway_server.py:1048-1064#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2246-2255#e0f3e036; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3193#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:152#2261d6c0; install.sh:5054-5057#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1048-1064#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2246-2255#e0f3e036; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3193#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:152#2261d6c0; install.sh:5059-5062#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -286,7 +286,7 @@ The dashboard shows no error.
    `openclaw dashboard` does not help here: the gateway's token is a reference to
    that file, and the command leaves it out of the address it prints.
 
-<!-- source: install.sh:5659-5671#ccc86a68 -->
+<!-- source: install.sh:5664-5676#ccc86a68 -->
 
 :::caution[The token must follow a `#`]
 A `#` makes a fragment, and the browser keeps a fragment. A `?` makes a query:
@@ -559,7 +559,7 @@ read Chinese through the Mandarin dictionary,
 speak without tones. The other voices are not affected. The installer's checks
 report `running WITHOUT the Mandarin dict`.
 
-<!-- source: install.sh:1693-1698#5b5b2217; install.sh:5553-5556#3dd0b60f -->
+<!-- source: install.sh:1693-1698#5b5b2217; install.sh:5558-5561#3dd0b60f -->
 
 **Fix**
 
@@ -589,7 +589,7 @@ when `engine.env` sets `VOX_TTS_WATERMARK=0`. If `engine.env` sets
 watermark, and the installer's checks report `running WITHOUT the AI
 watermark`.
 
-<!-- source: install.sh:1533-1535,4385-4389,5560-5562,1703-1705#41f37ed9 -->
+<!-- source: install.sh:1533-1535,4385-4389,5565-5567,1703-1705#41f37ed9 -->
 
 **Fix**
 
@@ -644,7 +644,7 @@ reads any value other than `off`, `warn`, or `on` as `on`.
    sudo systemctl restart teaport-engine
    ```
 
-<!-- source: install.sh:5832-5842#f16ef6c7; brain/teaport_brain/license_key.py:802-849#9b57e143 -->
+<!-- source: install.sh:5837-5847#f16ef6c7; brain/teaport_brain/license_key.py:802-849#9b57e143 -->
 
 ## The installer can't get a license key
 
@@ -896,7 +896,7 @@ can't search at the moment, not that nothing was found. It does not try again by
    log level. `http=-` means that the provider sent no status, for example when it
    is blocked or has no key.
 
-<!-- source: install.sh:3626-3702#f6418942; brain/teaport_brain/agent_key.py:228-264#3b265dc1; brain/teaport_brain/agent_key.py:297-346#51fe85bd; brain/teaport_brain/openclaw_client.py:195-199#410cd2d9 -->
+<!-- source: install.sh:3626-3702#f6418942; brain/teaport_brain/agent_key.py:228-264#3b265dc1; brain/teaport_brain/agent_key.py:297-346#51fe85bd; brain/teaport_brain/openclaw_client.py:222-226#410cd2d9 -->
 
 ## The gateway does not start: required secrets are unavailable
 
@@ -930,7 +930,7 @@ reads the file right away, and the gateway only when it starts.
 token. It then skips the memory tools, and logs
 `no gateway token; skipping tool`.
 
-<!-- source: brain/teaport_brain/openclaw_client.py:160#d3cc622a; install.sh:2727-2729,3145,3209#a775366c -->
+<!-- source: brain/teaport_brain/openclaw_client.py:187#d3cc622a; install.sh:2727-2729,3145,3209#a775366c -->
 
 **Fix**
 

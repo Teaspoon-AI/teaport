@@ -176,11 +176,11 @@ One engine setting takes no other value than the ones it names: `VOX_LICENSE_MOD
 
 The secret files live in `~/.config/teaport/`: `llm_key`, `openclaw_token`, `openclaw-talk-token`, `discord_bot_token`, `persona.md`, and `teaport-sip.conf`. The installer creates the directory with mode 700 and writes each secret with mode 600, and it keeps the secrets out of the units and images.
 
-<!-- source: install.sh:4829,4986#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2801-2803,4074-4075,4119-4121#ff1a95ff -->
+<!-- source: install.sh:4834,4991#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2801-2803,4074-4075,4119-4121#ff1a95ff -->
 
 You edit `persona.md` whenever you like. A repair writes the starter persona only when the file is missing, so your changes to it survive.
 
-<!-- source: install.sh:4839-4852#7403c329 -->
+<!-- source: install.sh:4844-4857#7403c329 -->
 
 For every secret, an environment variable that is set wins over the file: every reader checks the environment first. A secret that is also set in an env file is a trap, because a new value in the file changes nothing while the variable is set. If you edit the file, remove the matching line from the env file too, or empty its value. The configuration page does this for you: saving a secret writes the file and drops the env-file copy of the same name. The units that read the secret at startup then show as pending, because their environment holds the old value until the restart.
 

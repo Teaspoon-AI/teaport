@@ -282,7 +282,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1048-1064#ea7c84d6; brain/teaport_brain/settings_access.py:251-264#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3193#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:152#2261d6c0; install.sh:5054-5057#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1048-1064#ea7c84d6; brain/teaport_brain/settings_access.py:251-264#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2649-2673#eaaff6ad; install.sh:2706-2714,3193#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:152#2261d6c0; install.sh:5059-5062#6238ca85 -->
 
 ## OpenClaw's tokens
 
@@ -314,9 +314,9 @@ with its own tools; what the file keeps out is the copy in `openclaw.json` and i
 backups, which go into the agent's context whenever it reads its configuration. Any
 credential that the check finds as text is a warning.
 
-<!-- source: install.sh:3340-3358#8abe2de9; install.sh:5568-5624#610250f0 -->
+<!-- source: install.sh:3340-3358#8abe2de9; install.sh:5573-5629#610250f0 -->
 
-<!-- source: install.sh:2721-2729,2705-2710,2811-2818,5565#748f0346 -->
+<!-- source: install.sh:2721-2729,2705-2710,2811-2818,5570#748f0346 -->
 
 ## Related
 
