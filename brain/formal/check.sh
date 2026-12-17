@@ -355,8 +355,9 @@ run UserTurn.tla ut_shipped_timed                     "(expected: holds — the 
 run UserTurn.tla ut_shipped_judge_all                 "(expected: holds — SIP AS SHIPPED: ut_shipped_all with the barge-in judge, on by default: the gate on the shipped commit machinery, NoResumeOverWords and NoUnjudgedWords too)"
 run UserTurn.tla ut_talk_pause_reach                  "(expected: FAILS NoPauseInTailBand — witness: with TEAPORT_BARGE_PAUSE_TALK or _ROOM, Talk or the room pauses too, without the reply hold)"
 run UserTurn.tla ut_talk_judge_reach                  "(expected: FAILS NoJudging — witness: words held for a verdict are reachable on Talk with the pause on)"
-run UserTurn.tla ut_talk_shipped_all                  "(expected: holds — Talk or the room with TEAPORT_BARGE_PAUSE_TALK or _ROOM: the pause, no reply hold; every property but the two only the hold gives)"
-run UserTurn.tla ut_talk_judge_all                    "(expected: holds — the barge-in judge on Talk with the pause on: the same, with NoResumeOverWords)"
+run UserTurn.tla ut_talk_shipped_all                  "(expected: holds — Talk or the room with the pause (TEAPORT_BARGE_PAUSE_TALK or _ROOM) and the judge off: no reply hold; every property but the two only the hold gives)"
+run UserTurn.tla ut_talk_shipped_judge_all            "(expected: holds — TALK AND THE ROOM AS SHIPPED: ut_talk_shipped_all with the barge-in judge, on by default: the same, with NoResumeOverWords and NoUnjudgedWords)"
+run UserTurn.tla ut_talk_judge_all                    "(expected: holds — the barge-in judge on Talk with the pause on, the pause rows' smaller environment: the same, with NoResumeOverWords)"
 run UserTurn.tla ut_talk_shipped_nostalereply         "(expected: FAILS NoStaleReply — Talk has no reply hold (TEAPORT_REPLY_HOLD_TALK off): the reply plays over the resumed user, with the pause on as without)"
 run UserTurn.tla ut_talk_shipped_nosplitturn          "(expected: FAILS NoSplitTurn — the same: nothing drops the unplayed reply, so the continuation is a second message)"
 echo

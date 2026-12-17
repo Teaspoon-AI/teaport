@@ -569,6 +569,24 @@ async def test_a_block_that_was_not_sent_is_not_counted_as_heard():
     assert out._heard_until > 0.0
 
 
+def test_the_pause_and_the_judge_are_on_by_default_everywhere():
+    """As shipped, with none of the switches set: the room and Talk pause (talk_pauses)
+    and the judge decides words over a paused reply. A fresh interpreter, so the module's
+    import-time reads see an environment with none of them in it."""
+    import subprocess
+
+    from teaport_brain.settings import setting
+    names = ("TEAPORT_BARGE_PAUSE", "TEAPORT_BARGE_PAUSE_TALK", "TEAPORT_BARGE_PAUSE_ROOM",
+             "TEAPORT_BARGE_JUDGE")
+    assert all(setting(n, env={}) is True for n in names), names
+    env = {k: v for k, v in os.environ.items() if k not in names}
+    out = subprocess.run(
+        [sys.executable, "-c", "from teaport_brain import barge_pause as b; "
+         "print(b.talk_pauses(True), b.talk_pauses(False), b.JUDGE)"],
+        env=env, capture_output=True, text=True, timeout=120, check=True).stdout.split()
+    assert out[-3:] == ["True", "True", "True"], out
+
+
 def main():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
 

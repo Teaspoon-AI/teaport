@@ -74,14 +74,14 @@ On an XVF3800, the LED ring shows phone-call state: breathing red while a call r
 
 ## Talk over the device
 
-You can talk while the device is answering. Its voice stops about 0.2 seconds after you start, and what happens next depends on what you said:
-- A cough, a breath, or a sound with no words: the answer carries on from where it stopped.
-- "Okay", "mm-hmm" and the like: the device checks with the AI model whether you need an answer, and carries on if you don't. Each check is one short request on the AI account.
-- A question, a correction, or "wait": the answer stops and the device listens to you.
+You can talk while the device is answering. Its voice stops within about half a second of you starting, and what happens next depends on what you said:
+- A cough, a breath, or a single word such as "okay" or "mm-hmm": the answer carries on from where it stopped.
+- Two words or more, such as "okay, sure" or "what about Tuesday?": the device checks with the AI model whether you need an answer. If you don't, the answer carries on; if you do, it stops and the device listens to you. Each check is one short request on the AI account.
+- "Wait", "stop", "hold on" and the other stop words: the answer stops, even as a single word.
 
-`TEAPORT_BARGE_PAUSE_ROOM` turns the pause off, so the voice keeps playing until the device has understood your words. `TEAPORT_BARGE_JUDGE` turns the check off, so any two words stop the answer.
+`ROOM_INTERRUPT_MIN_WORDS` sets how many words count as more than a single word, 2 unless you change it. `TEAPORT_BARGE_PAUSE_ROOM` turns the pause off, so the voice keeps playing until the device has understood your words. `TEAPORT_BARGE_JUDGE` turns the check off, so two words or more always stop the answer.
 
-<!-- source: brain/teaport_brain/barge_pause.py:18-29#0cbfba6a; brain/teaport_brain/barge_pause.py:43-52#6aa6bfdc; brain/teaport_brain/config_schema.toml:1085-1093#6f58f951; brain/teaport_brain/config_schema.toml:1122-1129#995b983b -->
+<!-- source: brain/teaport_brain/barge_pause.py:18-29#0cbfba6a; brain/teaport_brain/barge_pause.py:121-122#5f9e31f2; brain/teaport_brain/barge_pause.py:43-52#6aa6bfdc; brain/teaport_brain/barge_pause.py:1289-1294#900a3738; brain/teaport_brain/config_schema.toml:799-807#811b1ff9; brain/teaport_brain/config_schema.toml:1085-1093#6f58f951; brain/teaport_brain/config_schema.toml:1122-1129#b4290fd5; brain/teaport_brain/config_schema.toml:1134-1139#93ac184e -->
 
 ## Echo
 

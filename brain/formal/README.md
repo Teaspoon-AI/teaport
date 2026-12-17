@@ -3644,10 +3644,14 @@ does (`TEAPORT_BARGE_PAUSE_TALK`, and `TEAPORT_BARGE_PAUSE_ROOM` for the room mi
 on since the voice clock, #308, and the bridge's half, #346): `HOLD = "none"`,
 `PAUSE = "shipped"`. Either switch turned off gives `HOLD = "none"`, `PAUSE = "off"`,
 whose `NoStaleReply` and `NoSplitTurn` fail as before #85 — without a gate nothing knows
-the first reply has not played, so the second commit stays a second message there. `ut_talk_shipped_all` holds every property but those two
+the first reply has not played, so the second commit stays a second message there.
+`ut_talk_shipped_all`, the pause with the judge off, holds every property but those two
 (`ut_talk_shipped_nostalereply`, `ut_talk_shipped_nosplitturn`), so nothing in the
-pause's own properties leans on the hold: `ut_talk_judge_all` holds them with the judge
-on as well (`NoUnjudgedWords` too), and the witnesses (`ut_talk_pause_reach`, `ut_talk_judge_reach`) show the
+pause's own properties leans on the hold. The judge is on by default
+(`TEAPORT_BARGE_JUDGE`), so Talk and the room as shipped are `ut_talk_shipped_judge_all`:
+the same row with `JUDGE = "shipped"`, which holds the same properties plus
+`NoResumeOverWords` and `NoUnjudgedWords` (141k states). `ut_talk_judge_all` holds them in the pause
+rows' smaller environment (`retryOnQuiet`, no speculation, no early final), and the witnesses (`ut_talk_pause_reach`, `ut_talk_judge_reach`) show the
 pause and the judging are reached without it. The room's own turn timing (`ROOM_*`, #159) and
 `SIP_ENDPOINT_STOP_SECS` are durations, which the model does not have.
 

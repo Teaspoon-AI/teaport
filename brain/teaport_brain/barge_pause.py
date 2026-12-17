@@ -1568,7 +1568,9 @@ class BargeInJudgeGate(FrameProcessor):
         except asyncio.TimeoutError:
             verdict, why = None, f" (none within {self._wait_secs:.1f}s)"
         except Exception as e:  # noqa: BLE001 -- a judge failure is no verdict
-            verdict, why = None, f" ({type(e).__name__}: {e})"
+            # The type only, as the other judges log it (owed.py): a provider's refusal
+            # can carry the link to the key's page (services.push_error_frame).
+            verdict, why = None, f" ({type(e).__name__})"
         self.verdicts[verdict] += 1
         logger.info(f"BARGE-JUDGE: {(verdict or 'no verdict').upper()}{why} on {quoted(said)} "
                     f"in {time.monotonic() - t0:.2f}s")
