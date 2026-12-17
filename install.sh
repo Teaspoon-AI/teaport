@@ -2571,11 +2571,15 @@ install_node_apt() {
 # prebuilt package has no binary; linux arm64 has one) and esbuild's (a check of its binary)
 # are allowed with it. Look again when openclaw.version moves.
 OPENCLAW_ALLOW_SCRIPTS=openclaw,@google/genai,esbuild,koffi,protobufjs
-# AGENT_ONBOARDED=1 once install_agent ran OpenClaw's own onboarding in this run: the agent
-# that OpenClaw has is then this installer's, main (phase_services names it).
+# AGENT_ONBOARDED=1 once install_agent ran OpenClaw's own onboarding: the agent that
+# OpenClaw has is then this installer's, main (phase_services names it). AGENT_ONBOARDED_MARK
+# keeps that across a run that stopped after onboarding (a first boot is retried, factory
+# #17), whose retry finds the OpenClaw it made and does not onboard again.
 AGENT_ONBOARDED=""
+AGENT_ONBOARDED_MARK="$STATE/openclaw-onboarded"
 # install_agent — run before detect_agent when the agent is asked for.
 install_agent() {
+  if [ -e "$AGENT_ONBOARDED_MARK" ]; then AGENT_ONBOARDED=1; fi
   detect_agent
   if [ -n "$AGENT_MODE" ]; then
     log "agent: $AGENT_MODE is already set up here — left as it is"; return 0
@@ -2613,6 +2617,7 @@ install_agent() {
     --skip-channels --skip-skills --skip-search --skip-ui --skip-hooks \
     || die "openclaw onboard failed (re-run to retry; or set it up by hand: openclaw onboard)"
   AGENT_ONBOARDED=1
+  if [ "$DRY_RUN" != 1 ]; then SUDO install -m 0644 /dev/null "$AGENT_ONBOARDED_MARK"; fi
   if [ "$DRY_RUN" = 1 ]; then
     log "  (dry run: nothing was installed, so the rest of this plan is for a voice-only box)"
   else

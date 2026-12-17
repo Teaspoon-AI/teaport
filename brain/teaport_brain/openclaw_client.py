@@ -754,8 +754,10 @@ async def _completions_consult(message: str, *,
                 loop.run_in_executor(None, _completions_sync, message, token, remaining),
                 timeout=remaining + 0.5)
         except Exception as e:  # noqa: BLE001 — warm lane is best-effort by design
-            if attempt == 1 and _needs_an_agent(e) and fall_back_to_main("a consult"):
-                continue   # the same turn, asked again at once of the fallback agent
+            if (attempt == 1 and _needs_an_agent(e)
+                    and (fall_back_to_main("a consult") or agent_id())):
+                continue   # the same turn, asked again at once of the fallback agent (this
+                # consult's switch, or another caller's made while it was in flight)
             failure, detail, answered, retry = _warm_lane_error(e)
             outcome = ConsultOutcome(None, failure, detail)
             logger.info("warm-lane consult attempt {} failed: {} ({})",
