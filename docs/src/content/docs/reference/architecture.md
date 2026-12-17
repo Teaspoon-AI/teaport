@@ -29,7 +29,7 @@ The brain owns the conversation: barge-in, the heard-grounding ledger, memory re
 
 The heard-grounding ledger records what you actually heard, the endpointing policy adds voice activity detection (VAD) gates, a Smart Turn threshold, and a barge-in guard, and the playout pauses the moment you talk over the brain, on a phone call, on Talk and in the room. `TEAPORT_BARGE_PAUSE_TALK` and `TEAPORT_BARGE_PAUSE_ROOM` turn it off on Talk and in the room.
 
-<!-- source: brain/README.md:28-34#9f165574 -->
+<!-- source: brain/README.md:28-34#5a4954a1 -->
 
 One process serves every front end: the `/talk` WebSocket and the phone line live in `teaport-brain`. Each session still gets a pipeline of its own, so one session's failure ends that session only.
 

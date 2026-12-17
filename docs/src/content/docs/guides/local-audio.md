@@ -72,6 +72,17 @@ On an XVF3800, the LED ring shows phone-call state: breathing red while a call r
 
 <!-- source: brain/teaport_brain/xvf_led.py:3-8#57bcea8d; install.sh:2281-2292#d37a478f; brain/teaport_brain/config_schema.toml:1912-1924#44d773d1 -->
 
+## Talk over the device
+
+You can talk while the device is answering. Its voice stops about 0.2 seconds after you start, and what happens next depends on what you said:
+- A cough, a breath, or a sound with no words: the answer carries on from where it stopped.
+- "Okay", "mm-hmm" and the like: the device checks with the AI model whether you need an answer, and carries on if you don't. Each check is one short request on the AI account.
+- A question, a correction, or "wait": the answer stops and the device listens to you.
+
+`TEAPORT_BARGE_PAUSE_ROOM` turns the pause off, so the voice keeps playing until the device has understood your words. `TEAPORT_BARGE_JUDGE` turns the check off, so any two words stop the answer.
+
+<!-- source: brain/teaport_brain/barge_pause.py:18-29#0cbfba6a; brain/teaport_brain/barge_pause.py:43-52#6aa6bfdc; brain/teaport_brain/config_schema.toml:1085-1093#6f58f951; brain/teaport_brain/config_schema.toml:1122-1129#995b983b -->
+
 ## Echo
 
 The XVF3800 cancels echo in hardware. The bridge replaces the chip's automatic gain with a fixed gain, and sets the chip's echo suppression to remove the device's own voice from the microphone while still letting your voice through when you talk over it. `LOCAL_AUDIO_ECHO_CONTROL` and `LOCAL_AUDIO_MIC_GAIN_DB` adjust the behavior.
