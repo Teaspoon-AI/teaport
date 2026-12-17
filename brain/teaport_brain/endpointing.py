@@ -203,9 +203,10 @@ if (_notice := phone_rate_notice()) is not None:
 # guard no longer has to keep them out. Over a reply that does not pause -- the
 # incoming-call question (unpausable), the last half second of a reply (_NEAR_END_S),
 # a reply whose pausing has stood down after wordless pauses, or a front end with its
-# pause switched off -- a single word now cuts it; set 2 for the old guard. 2, not 3, where it is set: pipecat counts
-# split() tokens, and the NATURAL stop command is two of them ("Okay, stop." / "please
-# stop") -- at 3 the bot talked straight through it (observed live 2026-07-21).
+# pause switched off -- a single word now cuts it; set 2 for the old guard. 2, not 3,
+# where it is set: pipecat counts split() tokens, and the NATURAL stop command is two of
+# them ("Okay, stop." / "please stop") -- at 3 the bot talked straight through it
+# (observed live 2026-07-21).
 # Tune via TEAPORT_INTERRUPT_MIN_WORDS.
 INTERRUPT_MIN_WORDS = cast(int, setting("TEAPORT_INTERRUPT_MIN_WORDS"))  # an int row
 

@@ -962,8 +962,9 @@ async def _barge_in(rig, interim, final_text):
 
 async def test_the_final_that_opens_the_turn_over_the_bot_speculates():
     """'Okay, stop.' spoken over the bot with a guard of 2 (TEAPORT_INTERRUPT_MIN_WORDS=2;
-    the default is 1): the interim is one word, under the guard, so the FINAL opens the turn -- and broadcasts the interruption -- in the same
-    controller call that speculates on it. The cut reply is not in the context yet;
+    the default is 1): the interim is one word, under the guard, so the FINAL opens the
+    turn -- and broadcasts the interruption -- in the same controller call that
+    speculates on it. The cut reply is not in the context yet;
     the Speculator's snapshot waits for it (CutReplyFence, test_barge_commit_order),
     so this is asked like any final under the wait, and so is the next one."""
     rig = Rig(Incomplete, min_words=2)
