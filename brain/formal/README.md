@@ -3318,7 +3318,10 @@ The new steps:
 The model has no word count. `Interject` is words that start a turn, and `OneWord` is a
 lone word under a guard of 2 (`TEAPORT_INTERRUPT_MIN_WORDS`). The default is 1, so every
 word is an `Interject`. `OneWord`'s branch that ignores the word is then one the code
-cannot take, so the rows check a superset of what it does.
+cannot take, so a row that holds checks a superset of what it does. The rows that FAIL
+on a one-word answer dropped (`ut_pause_asWritten_nolostanswer`,
+`ut_pause_aOnly_nolostanswer`, `ut_pause_tailAtPause_nolostanswer`) go through that
+branch: they describe the code with the guard set to 2.
 
 The monitors:
 - `resumeOverWords`: the reply resumed while words were held, and those words then

@@ -242,7 +242,7 @@ MAX_SECS = setting("TEAPORT_BARGE_PAUSE_MAX_S")
 # one: over the bot it is as often an answer to what is being said as an objection to
 # it. The bot's own "wait" coming back as echo is the room echo guard's to take
 # (echo_guard._taken), and the line's echo canceller's elsewhere; a cough the STT hears
-# as "stop" costs one cut reply, as a 2-word garble always has.
+# as "stop" costs one cut reply, as any garble over a reply that cannot pause does.
 STOP_WORDS = tuple(
     w.strip().lower() for w in setting("TEAPORT_STOP_WORDS").split(",")
     if w.strip())
@@ -933,7 +933,7 @@ def is_bare_stop(text: str, stop_words=STOP_WORDS) -> bool:
 #
 #   * when the bot is audible (BotStartedSpeakingFrame), a filler or an error line ("let
 #     me check") included -- after one, a word can cut the real reply still to come, as
-#     on main. The barge-in rules stand over it -- two words, or a stop word -- for every
+#     on main. The barge-in rules stand over it -- the word count, or a stop word -- for every
 #     word, a segment begun in the wait included: "Okay" in the wait and then "Okay, no,
 #     that is not what I asked." over the reply is a barge-in, and words over the bot
 #     often come with no onset (#215: 3 of 13 at 8 kHz). It stays over once the bot

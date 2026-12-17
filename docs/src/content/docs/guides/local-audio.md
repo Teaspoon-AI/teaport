@@ -76,12 +76,12 @@ On an XVF3800, the LED ring shows phone-call state: breathing red while a call r
 
 You can talk while the device is answering. Its voice stops within about half a second of you starting, and what happens next depends on what you said:
 - A cough, a breath, or a sound with no words: the answer carries on from where it stopped.
-- Words such as "okay", "mm-hmm" or "what about Tuesday?": the device checks with the AI model whether you need an answer. If you don't, the answer carries on; if you do, it stops and the device listens to you. Each check is one short request on the AI account.
+- Words such as "okay", "mm-hmm" or "what about Tuesday?": the device checks with the AI model whether you need an answer. If you don't, the answer carries on; if you do, it stops and the device listens to you. Each check is a short request on the AI account.
 - "Wait", "stop", "hold on" and the other stop words: the answer stops straight away, without a check.
 
-One word is enough to interrupt. `ROOM_INTERRUPT_MIN_WORDS` raises that in the room, and left empty it follows `TEAPORT_INTERRUPT_MIN_WORDS`. At 2, a lone word resumes the answer without a check. `TEAPORT_BARGE_PAUSE_ROOM` turns the pause off, so the voice keeps playing until the device has understood your words. `TEAPORT_BARGE_JUDGE` turns the check off, so any words that interrupt always stop the answer.
+The answer doesn't pause in its last half second, or after it has paused twice within 10 seconds for sounds with no words: words then stop it without a check. One word is enough to interrupt. `ROOM_INTERRUPT_MIN_WORDS` raises that in the room, and left empty it follows `TEAPORT_INTERRUPT_MIN_WORDS`. At 2, a lone word resumes the answer without a check. `TEAPORT_BARGE_PAUSE_ROOM` turns the pause off, so the voice keeps playing until the device has understood your words. `TEAPORT_BARGE_JUDGE` turns the check off, so any words that interrupt always stop the answer.
 
-<!-- source: brain/teaport_brain/barge_pause.py:18-29#0cbfba6a; brain/teaport_brain/barge_pause.py:121-122#5f9e31f2; brain/teaport_brain/barge_pause.py:43-52#6aa6bfdc; brain/teaport_brain/barge_pause.py:1289-1294#900a3738; brain/teaport_brain/config_schema.toml:799-807#c6b0c5b4; brain/teaport_brain/config_schema.toml:952-959#87be238e; brain/teaport_brain/config_schema.toml:1085-1093#6f58f951; brain/teaport_brain/config_schema.toml:1122-1129#b4290fd5; brain/teaport_brain/config_schema.toml:1134-1139#93ac184e -->
+<!-- source: brain/teaport_brain/barge_pause.py:18-29#0cbfba6a; brain/teaport_brain/barge_pause.py:121-122#5f9e31f2; brain/teaport_brain/barge_pause.py:43-52#6aa6bfdc; brain/teaport_brain/barge_pause.py:255-256#b6f995b9; brain/teaport_brain/barge_pause.py:280-284#a321a0c4; brain/teaport_brain/barge_pause.py:605-609#ceaaa227; brain/teaport_brain/barge_pause.py:1289-1294#900a3738; brain/teaport_brain/config_schema.toml:799-807#c6b0c5b4; brain/teaport_brain/config_schema.toml:952-959#87be238e; brain/teaport_brain/config_schema.toml:1085-1093#6f58f951; brain/teaport_brain/config_schema.toml:1122-1129#0110a9bd; brain/teaport_brain/config_schema.toml:1134-1139#93ac184e -->
 
 ## Echo
 
