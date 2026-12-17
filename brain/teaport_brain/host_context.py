@@ -230,9 +230,11 @@ async def fetch(front_end: str, *, patience: float = 0.0,
                 # no agent); 404 from a plugin that predates the route.
                 reason = body.get("error") if isinstance(body, dict) else None
                 why = f"gateway answered {status}" + (f" ({reason})" if reason else "")
-                if (status == 503 and reason == "agent_unresolved"
-                        and oc.fall_back_to_main(f"voice context ({front_end})")):
-                    continue   # asked again at once, naming the fallback agent
+                if (status == 503 and reason == "agent_unresolved" and aid is None
+                        and (oc.fall_back_to_main(f"voice context ({front_end})")
+                             or oc.agent_id())):
+                    continue   # asked again at once, naming the fallback agent (this
+                    # ask's switch, or another caller's made while it was asking)
                 if status == 503 and (retry_after is not None or not reason):
                     again = retry_after or 1.0
         if again is not None and loop.time() + again < deadline:

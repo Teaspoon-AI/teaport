@@ -168,16 +168,22 @@ def test_a_rerun_keeps_the_agent_and_the_front_door_name():
 
 def test_the_agent_this_installer_onboarded_is_named_and_an_operators_choice_stays():
     # An agent the owner adds later (by voice, too) must not move the box off the one the
-    # installer made: with --install-agent the box names main; an OpenClaw set up some
-    # other way keeps its own default (the brain falls back to main only when it has none).
-    made, out = _install(prelude="INSTALL_AGENT=openclaw; " + _agent("teaport-ab12.local"))
+    # installer made: when this run onboarded OpenClaw (install_agent) the box names main;
+    # an OpenClaw set up some other way keeps its own default (the brain falls back to main
+    # only when it has none), also on an --install-agent run that found it already there.
+    made, out = _install(prelude="AGENT_ONBOARDED=1; " + _agent("teaport-ab12.local"))
     assert made.get("OPENCLAW_AGENT_ID") == "main", out
     chosen = "".join(f"{k}={v}\n" for k, v in dict(made, OPENCLAW_AGENT_ID="work").items())
     kept, out = _install(brain_env=chosen,
-                         prelude="INSTALL_AGENT=openclaw; " + _agent("teaport-ab12.local"))
+                         prelude="AGENT_ONBOARDED=1; " + _agent("teaport-ab12.local"))
     assert kept["OPENCLAW_AGENT_ID"] == "work", out
-    theirs, out = _install(prelude="INSTALL_AGENT=; " + _agent("teaport-ab12.local"))
+    theirs, out = _install(prelude="INSTALL_AGENT=openclaw; AGENT_ONBOARDED=; "
+                           + _agent("teaport-ab12.local"))
     assert "OPENCLAW_AGENT_ID" not in theirs, out
+    # A later run (no onboarding this time) keeps what the first one named.
+    again = "".join(f"{k}={v}\n" for k, v in made.items())
+    later, out = _install(brain_env=again, prelude=_agent("teaport-ab12.local"))
+    assert later["OPENCLAW_AGENT_ID"] == "main", out
 
 
 ROUTING = {"provider": {"order": ["baseten", "groq"], "allow_fallbacks": True, "ignore": ["cerebras"]}}

@@ -83,8 +83,9 @@ def _voice_context_sync(token: str) -> bool:
             agent_problem = None
             return True
         reason = body.get("error") if isinstance(body, dict) else None
-        if (status, reason) == (503, "agent_unresolved") and oc.fall_back_to_main("the start's wait"):
-            continue
+        if ((status, reason) == (503, "agent_unresolved") and aid is None
+                and (oc.fall_back_to_main("the start's wait") or oc.agent_id())):
+            continue   # this ask's switch, or one another caller made meanwhile
         agent_problem = AGENT_PROBLEMS.get((status, reason))
         return agent_problem is not None
 

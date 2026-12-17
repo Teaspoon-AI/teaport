@@ -754,6 +754,8 @@ async def _completions_consult(message: str, *,
                 loop.run_in_executor(None, _completions_sync, message, token, remaining),
                 timeout=remaining + 0.5)
         except Exception as e:  # noqa: BLE001 — warm lane is best-effort by design
+            if attempt == 1 and _needs_an_agent(e) and fall_back_to_main("a consult"):
+                continue   # the same turn, asked again at once of the fallback agent
             failure, detail, answered, retry = _warm_lane_error(e)
             outcome = ConsultOutcome(None, failure, detail)
             logger.info("warm-lane consult attempt {} failed: {} ({})",
@@ -772,6 +774,23 @@ async def _completions_consult(message: str, *,
             return ConsultOutcome(None, "empty", "the agent finished with no text"), True
         return ConsultOutcome(text), True
     return outcome, answered
+
+
+# The /v1/chat/completions refusal for "openclaw" with several agents and none default
+# (OpenClaw 2026.10.5 AgentSelectionRequiredError, sent as a 400 invalid request):
+# "Multiple agents are configured, but <surface> has no explicit owner. ..."
+_NO_OWNER = re.compile(r"Multiple agents are configured, but .* has no explicit owner")
+
+
+def _needs_an_agent(e: BaseException) -> bool:
+    """This warm-lane failure is the gateway's own "pick an agent" 400, and nothing else:
+    any other 400 is the request's own fault, and keeps the box on the gateway's default."""
+    if not (isinstance(e, urllib.error.HTTPError) and e.code == 400):
+        return False
+    try:
+        return bool(_NO_OWNER.search(e.read().decode("utf-8", "replace")))
+    except Exception:  # noqa: BLE001 -- an unreadable body is not that refusal
+        return False
 
 
 # HTTP answers that mean the warm lane itself is missing (the chat-completions

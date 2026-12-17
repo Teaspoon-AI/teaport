@@ -2571,6 +2571,9 @@ install_node_apt() {
 # prebuilt package has no binary; linux arm64 has one) and esbuild's (a check of its binary)
 # are allowed with it. Look again when openclaw.version moves.
 OPENCLAW_ALLOW_SCRIPTS=openclaw,@google/genai,esbuild,koffi,protobufjs
+# AGENT_ONBOARDED=1 once install_agent ran OpenClaw's own onboarding in this run: the agent
+# that OpenClaw has is then this installer's, main (phase_services names it).
+AGENT_ONBOARDED=""
 # install_agent — run before detect_agent when the agent is asked for.
 install_agent() {
   detect_agent
@@ -2609,6 +2612,7 @@ install_agent() {
     --secret-input-mode plaintext --skip-daemon --skip-health \
     --skip-channels --skip-skills --skip-search --skip-ui --skip-hooks \
     || die "openclaw onboard failed (re-run to retry; or set it up by hand: openclaw onboard)"
+  AGENT_ONBOARDED=1
   if [ "$DRY_RUN" = 1 ]; then
     log "  (dry run: nothing was installed, so the rest of this plan is for a voice-only box)"
   else
@@ -4818,11 +4822,12 @@ phase_services() {
            "TEAPORT_FRONTDOOR_HOST=$FRONTDOOR_HOST" "TEAPORT_SETTINGS_PORT=$SETTINGS_PORT"
            "TEAPORT_FRONTDOOR_CERT=$cert"
            "TEAPORT_FRONTDOOR_CA_NAME=$FRONTDOOR_CA_NAME")
-    # --install-agent: the OpenClaw here is the one this installer onboarded, whose agent is
-    # main. Named, so an agent the owner adds later (by voice, too) leaves the box talking
-    # to main; an operator's own choice stays. An OpenClaw set up some other way keeps its
-    # own default agent (the brain falls back to main only when it has none).
-    if [ "${INSTALL_AGENT:-}" = openclaw ]; then agent+=("?OPENCLAW_AGENT_ID=main"); fi
+    # The OpenClaw this run onboarded (install_agent): its agent is main. Named, so an
+    # agent the owner adds later (by voice, too) leaves the box talking to main; an
+    # operator's own choice stays. An OpenClaw set up any other way, --install-agent on a
+    # box that already had one included, keeps its own default agent (the brain falls back
+    # to main only when it has none).
+    if [ "${AGENT_ONBOARDED:-}" = 1 ]; then agent+=("?OPENCLAW_AGENT_ID=main"); fi
   fi
   local routing=(); mapfile -t routing < <(llm_routing_seed)
   write_env "$ETC/brain.env" \

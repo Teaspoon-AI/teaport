@@ -53,7 +53,7 @@ OpenClaw yourself. OpenClaw gets no key of its own at this step: it reads the ke
 during setup from a file the brain writes. A device that already has an agent keeps it. The setting
 `TEAPORT_INSTALL_AGENT=openclaw` does the same as the option.
 
-With `--install-agent`, the installer also sets `OPENCLAW_AGENT_ID=main`, the agent that OpenClaw's setup makes. An agent you add to OpenClaw later doesn't change which agent the device talks to. To point the device at another agent, change the setting.
+When the installer sets up OpenClaw itself, it also sets `OPENCLAW_AGENT_ID=main`, the agent that OpenClaw's setup makes. An agent you add to OpenClaw later doesn't change which agent the device talks to. To point the device at another agent, change the setting.
 
 <!-- source: install.sh:4825#295c1c83 -->
 
