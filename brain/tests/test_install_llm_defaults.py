@@ -166,6 +166,58 @@ def test_a_rerun_keeps_the_agent_and_the_front_door_name():
     assert same(blind) == same(first), out
 
 
+def test_the_agent_this_installer_onboarded_is_named_and_an_operators_choice_stays():
+    # An agent the owner adds later (by voice, too) must not move the box off the one the
+    # installer made: when this run onboarded OpenClaw (install_agent) the box names main;
+    # an OpenClaw set up some other way keeps its own default (the brain falls back to main
+    # only when it has none), also on an --install-agent run that found it already there.
+    made, out = _install(prelude="AGENT_ONBOARDED=1; " + _agent("teaport-ab12.local"))
+    assert made.get("OPENCLAW_AGENT_ID") == "main", out
+    chosen = "".join(f"{k}={v}\n" for k, v in dict(made, OPENCLAW_AGENT_ID="work").items())
+    kept, out = _install(brain_env=chosen,
+                         prelude="AGENT_ONBOARDED=1; " + _agent("teaport-ab12.local"))
+    assert kept["OPENCLAW_AGENT_ID"] == "work", out
+    theirs, out = _install(prelude="INSTALL_AGENT=openclaw; AGENT_ONBOARDED=; "
+                           + _agent("teaport-ab12.local"))
+    assert "OPENCLAW_AGENT_ID" not in theirs, out
+    # A later run (no onboarding this time) keeps what the first one named.
+    again = "".join(f"{k}={v}\n" for k, v in made.items())
+    later, out = _install(brain_env=again, prelude=_agent("teaport-ab12.local"))
+    assert later["OPENCLAW_AGENT_ID"] == "main", out
+
+
+def _onboard(*, marked: bool, found: bool) -> tuple[str, bool]:
+    """install_agent as it is, its commands stubbed: (AGENT_ONBOARDED after it, whether
+    the mark is there after it). `found`: an OpenClaw is already set up here."""
+    t = pathlib.Path(tempdir("teaport-onboard-"))
+    mark = t / "openclaw-onboarded"
+    if marked:
+        mark.write_text("")
+    home = t / "home"
+    (home / ".openclaw").mkdir(parents=True)
+    body = (f'set -euo pipefail\nDRY_RUN=0 RUN_HOME="{home}" GATEWAY_PORT=18789 STATE="{t}"\n'
+            + _line("AGENT_ONBOARDED=") + _line("AGENT_ONBOARDED_MARK=")
+            + "log() { :; }; die() { echo DIE \"$*\"; exit 1; }; install_node_apt() { :; }\n"
+            + "openclaw_spec() { echo openclaw@x; }; have() { return 0; }\n"
+            + "SUDO() { if [ \"$1\" = install ]; then shift; command install \"$@\"; fi; }\n"
+            + f'run() {{ : > "{home}/.openclaw/openclaw.json"; }}\n'
+            + ("detect_agent() { AGENT_MODE=openclaw; }\n" if found
+               else "detect_agent() { AGENT_MODE=; }\n")
+            + _fn("install_agent") + 'install_agent\necho "onboarded=${AGENT_ONBOARDED}"\n')
+    out = subprocess.run(["bash", "-c", body], capture_output=True, text=True, check=True).stdout
+    return out.strip().rsplit("onboarded=", 1)[-1], mark.exists()
+
+
+def test_a_retry_after_onboarding_still_names_the_agent_this_installer_made():
+    # A first boot that onboarded and then stopped is retried: the retry finds the OpenClaw
+    # it made (no onboarding again), and the mark says it is this installer's.
+    assert _onboard(marked=True, found=True) == ("1", True)
+    # An OpenClaw already there that this installer did not make: not named.
+    assert _onboard(marked=False, found=True) == ("", False)
+    # Onboarded now: named, and marked for a retry.
+    assert _onboard(marked=False, found=False) == ("1", True)
+
+
 ROUTING = {"provider": {"order": ["baseten", "groq"], "allow_fallbacks": True, "ignore": ["cerebras"]}}
 
 

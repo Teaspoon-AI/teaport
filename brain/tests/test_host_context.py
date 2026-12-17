@@ -658,6 +658,36 @@ def test_the_room_and_phone_ask_the_plugin_with_the_gateway_token(monkeypatch):
                                             tools=(HOST_CONSULT,))
 
 
+def test_no_default_agent_asks_again_for_main_and_the_box_keeps_it(monkeypatch):
+    """Several agents and none marked default (one more made by voice is enough): the
+    voice context names none, so this session asks again for main, and the box names
+    main from then on, consults too (openclaw_client.agent_id)."""
+    from teaport_brain import openclaw_client as oc
+
+    monkeypatch.setattr(oc, "AGENT_ID", None)
+    monkeypatch.setattr(oc, "_fell_back", False)
+    unresolved = (503, {"error": "agent_unresolved"}, {})
+    seen, sink = _warnings()
+    try:
+        host, requests = _fetch(monkeypatch, 200, ROUTE_BODY, front_end="room",
+                                before=[unresolved])
+    finally:
+        from loguru import logger
+        logger.remove(sink)
+    assert host is not None
+    assert [r[0] for r in requests] == ["/teaport/voice-context?front_end=room",
+                                        "/teaport/voice-context?front_end=room&agent=main"]
+    assert oc.agent_id() == "main" and oc.agent_model() == "openclaw/main"
+    assert any("none is its default" in w and "OPENCLAW_AGENT_ID" in w for w in seen), seen
+    # Once switched, the next session names main from its first ask; and an operator's own
+    # agent is never switched: its agent_unresolved is the persona file, as before.
+    host, requests = _fetch(monkeypatch, 200, ROUTE_BODY, front_end="sip")
+    assert requests[0][0] == "/teaport/voice-context?front_end=sip&agent=main"
+    monkeypatch.setattr(oc, "AGENT_ID", "work")
+    host, requests = _fetch(monkeypatch, 200, ROUTE_BODY, front_end="sip", before=[unresolved])
+    assert host is None and len(requests) == 1 and oc.agent_id() == "work"
+
+
 def test_a_gateway_that_cannot_answer_falls_back_with_a_warning(monkeypatch):
     from loguru import logger
 

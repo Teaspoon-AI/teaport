@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import threading
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pinned_pipecat import require_pinned  # noqa: E402
@@ -248,6 +249,149 @@ def test_the_probe_wants_the_voice_context_and_a_memory_answer():
         assert agent_ready._probe_sync() is False               # no token
     finally:
         openclaw_client.GATEWAY_URL, openclaw_client._token = saved
+
+
+class _TwoAgents(_Gateway):
+    """OpenClaw with main and one more agent, neither marked default: the voice context
+    names no agent for an ask that names none, answers for main, and knows no other."""
+    agents = {"main"}
+
+    def do_GET(self):
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        agent = (q.get("agent") or [None])[0]
+        if agent is None:
+            self._send(503, {"error": "agent_unresolved"})
+        elif agent in self.agents:
+            self._send(200, {"version": 1, "instructions": "x", "tools": [], "agentId": agent})
+        else:
+            self._send(400, {"error": "agent_unknown"})
+
+
+def _serve(handler):
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def test_no_default_agent_falls_back_to_main_and_a_missing_agent_does_not_hold_the_box():
+    srv = _serve(_TwoAgents)
+    saved = (openclaw_client.GATEWAY_URL, openclaw_client._token, openclaw_client.AGENT_ID,
+             openclaw_client._fell_back, agent_ready.agent_problem)
+    openclaw_client.GATEWAY_URL = f"http://127.0.0.1:{srv.server_address[1]}"
+    openclaw_client._token = lambda: "test-token"
+    _TwoAgents.memory = 200
+    try:
+        # Unset: the gateway has no default to give, so the box names main from then on --
+        # the voice context and the consult lane alike.
+        openclaw_client.AGENT_ID, openclaw_client._fell_back = None, False
+        assert openclaw_client.agent_model() == "openclaw"
+        assert agent_ready._probe_sync() is True
+        assert openclaw_client.agent_id() == "main" and agent_ready.agent_problem is None
+        assert openclaw_client.agent_model() == "openclaw/main"
+        assert openclaw_client.agent_args() == ["--agent", "main"]
+        # main is gone too (an operator's OpenClaw): up all the same, the problem named.
+        _TwoAgents.agents = set()
+        assert agent_ready._probe_sync() is True and agent_ready.agent_problem == "unknown"
+        # The operator's own choice is never switched, and one that names no agent does
+        # not hold the box either.
+        _TwoAgents.agents = {"main"}
+        openclaw_client.AGENT_ID, openclaw_client._fell_back = "work", False
+        assert agent_ready._probe_sync() is True and agent_ready.agent_problem == "unknown"
+        assert openclaw_client.agent_id() == "work" and not openclaw_client._fell_back
+        assert not openclaw_client.fall_back_to_main("a test")
+        # The start's wait says so: ready, with the problem in /ready's status.
+        ready = agent_ready.AgentReady(has_agent=True, probe=agent_ready.probe, wait_s=5)
+        asyncio.run(ready.run())
+        assert ready.status() == {"ready": True, "gave_up": False, "agent": "unknown"}
+        # A plain 503 (starting) is still a "not yet" (and the probe forgets the problem).
+        _Gateway.voice, _Gateway.memory = 503, 200
+        srv2 = _serve(_Gateway)
+        openclaw_client.GATEWAY_URL = f"http://127.0.0.1:{srv2.server_address[1]}"
+        assert agent_ready._probe_sync() is False
+        srv2.shutdown()
+        srv2.server_close()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        (openclaw_client.GATEWAY_URL, openclaw_client._token, openclaw_client.AGENT_ID,
+         openclaw_client._fell_back, agent_ready.agent_problem) = saved
+        _TwoAgents.agents = {"main"}
+
+
+def test_a_consult_refused_for_no_agent_switches_to_main_and_asks_again():
+    """The consult lane meets the gateway's own "pick an agent" 400 when the agent was
+    added within this session (no voice context asked since): it switches to main and
+    asks once more; any other 400 keeps the gateway's default."""
+    import io
+    import urllib.error
+
+    oc = openclaw_client
+    saved = (oc.AGENT_ID, oc._fell_back, oc._completions_sync, oc._token)
+    models = []
+
+    def no_owner():
+        return urllib.error.HTTPError(
+            "http://gw/v1/chat/completions", 400, "Bad Request", {},
+            io.BytesIO(b'{"error":{"message":"Multiple agents are configured, but this '
+                       b'operation has no explicit owner. Select an agent explicitly."}}'))
+
+    def once(err):
+        def sync(message, token, timeout):
+            models.append(oc.agent_model())
+            if len(models) == 1:
+                raise err()
+            return "the answer"
+        return sync
+
+    try:
+        oc._token = lambda: "test-token"
+        oc.AGENT_ID, oc._fell_back = None, False
+        oc._completions_sync = once(no_owner)
+        out, answered = asyncio.run(oc._completions_consult("hello", timeout=30))
+        assert out.text == "the answer" and answered
+        assert models == ["openclaw", "openclaw/main"] and oc.agent_id() == "main"
+        # Another 400 is the request's own: no switch, and no retry of a 4xx.
+        models.clear()
+        oc._fell_back = False
+        oc._completions_sync = once(lambda: urllib.error.HTTPError(
+            "http://gw", 400, "Bad Request", {}, io.BytesIO(b'{"error":"bad model"}')))
+        out, _ = asyncio.run(oc._completions_consult("hello", timeout=30))
+        assert out.text is None and models == ["openclaw"] and oc.agent_id() is None
+    finally:
+        oc.AGENT_ID, oc._fell_back, oc._completions_sync, oc._token = saved
+
+
+def test_a_switch_another_caller_made_meanwhile_is_still_asked_for():
+    """Two callers ask with no agent at once (the start's wait and a phone call): the one
+    that loses the switch still asks again naming main, and records no problem."""
+    class Racer(_TwoAgents):
+        def do_GET(self):
+            if "agent=" not in self.path:
+                openclaw_client._fell_back = True   # the other caller's switch, made now
+            super().do_GET()
+
+    srv = _serve(Racer)
+    saved = (openclaw_client.GATEWAY_URL, openclaw_client._token, openclaw_client.AGENT_ID,
+             openclaw_client._fell_back, agent_ready.agent_problem)
+    openclaw_client.GATEWAY_URL = f"http://127.0.0.1:{srv.server_address[1]}"
+    openclaw_client._token = lambda: "test-token"
+    Racer.memory = 200
+    try:
+        openclaw_client.AGENT_ID, openclaw_client._fell_back = None, False
+        assert agent_ready._probe_sync() is True and agent_ready.agent_problem is None
+        openclaw_client._fell_back = False
+        from teaport_brain import host_context
+        saved_has = host_context.HAS_AGENT
+        host_context.HAS_AGENT = True
+        try:
+            assert asyncio.run(host_context.fetch("sip")) is not None
+        finally:
+            host_context.HAS_AGENT = saved_has
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        (openclaw_client.GATEWAY_URL, openclaw_client._token, openclaw_client.AGENT_ID,
+         openclaw_client._fell_back, agent_ready.agent_problem) = saved
 
 
 def main():
