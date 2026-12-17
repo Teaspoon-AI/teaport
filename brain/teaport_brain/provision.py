@@ -10,7 +10,7 @@
 #
 #   key    the key on stdin (never an argument: a process listing shows those), checked
 #          and saved as the setup-mode page saves one (ai_account.adopt: check_key, then
-#          save_key -- the brain's key file and OpenClaw's, both or neither, #281). Only a
+#          save_key -- the brain's key file, which OpenClaw's follows, #281). Only a
 #          key that works is saved. --starter also marks it as the trial key
 #          (credit.MARKER, the key's SHA-256: #280), so the box watches the key's credit
 #          and says when it runs low: written only once the save went through, so a save
@@ -45,19 +45,20 @@
 # after that, as modules read some settings at import. Logging is the units' too
 # (conversation_log.install: keys redacted, no variables in a traceback), at WARNING.
 #
-# SIGTERM and SIGHUP (an SSH session dropping) raise, as in the setup unit, so a save they
-# stop is put back by save_key's own clean-up instead of being left torn. As a
+# SIGTERM and SIGHUP (an SSH session dropping) raise, as in the setup unit, so the run
+# ends through its own clean-up (the marker unwritten, said below). As a
 # KeyboardInterrupt (Stopped): asyncio re-raises that from whatever callback or task it
 # lands in, where a plain exception would be logged and lost. A stop during the key check
 # ends the run once the check's own deadline has passed (check_key's thread is not
 # interrupted: about 10 s, 16 s with --new-key).
 #
 # A running brain needs nothing told: it reads the key file per session, the credit
-# monitor reads again within its poll or after the next conversation, and an OpenClaw
-# restart owed by the save is recorded for the brain's Restarter, as for the setup unit.
+# monitor reads again within its poll or after the next conversation, and OpenClaw's key
+# file follows the save here (agent_key.follow, its reload too); a reload still owed is the
+# brain's Restarter's to finish, as for the setup unit.
 #
-# Run as the box's run user (the CLI checks): the key file, the marker and OpenClaw's
-# store are that user's.
+# Run as the box's run user (the CLI checks): the key files and the marker are that
+# user's.
 #
 import argparse
 import fcntl
@@ -80,7 +81,7 @@ PASSWORD_NAME = "WIFI_SETUP_PASSWORD"
 LOCK = "provision.lock"
 
 # Exit codes. key: 0 saved; 3 the provider refused the key; 2 not saved for another
-# reason (no answer, OpenClaw did not take it, not a key at all, a setting in the way, a
+# reason (no answer, not a key at all, a setting in the way, a
 # usage error); 1 broken (an error this module did not expect: Python's own exit). card: 0
 # shown; 1 nothing to show (no password fixed, one setup would not use, no Wi-Fi device).
 OK, NO_CARD, NOT_DONE, REFUSED = 0, 1, 2, 3

@@ -632,43 +632,15 @@ def test_verify_runs_openclaws_secrets_audit_and_only_warns():
     assert "rc=0" in log and "could not be read" in log, log
 
 
-def test_the_shared_openrouter_key_is_said_not_warned():
-    # With TEAPORT_AGENT_SHARES_KEY on (the default), OpenClaw keeps the brain's key in plain
-    # text in its auth store: every default box has this one finding.
-    log, calls = _audit(1, [SHARED_KEY])
-    assert "warn:" not in log and "rc=0" in log, log
-    assert "OpenRouter key in OpenClaw's own auth store is plain text there" in log, log
-    # Beside another finding: the other is warned, the key only said.
-    log, calls = _audit(1, [SHARED_KEY, OTHER])
-    assert "warn:" in log and "channels.discord.token" in log and "openrouter:manual" not in log, log
-    # Only an OpenRouter api-key profile counts: another provider's key is warned, as is a
-    # profile named like one for another provider, an OpenRouter key in openclaw.json, and
-    # any other finding on the shared key's profile.
-    for other in (dict(SHARED_KEY, provider="anthropic", jsonPath="profiles.anthropic:manual.key"),
-                  dict(SHARED_KEY, provider="custom"),
-                  dict(SHARED_KEY, file="/h/.openclaw/openclaw.json", jsonPath="models.providers.openrouter.apiKey"),
-                  dict(SHARED_KEY, code="REF_UNRESOLVED")):
-        log, calls = _audit(1, [other])
-        assert "warn:" in log, (other, log)
-
-
-def test_memory_searchs_key_is_said_not_warned():
-    # openclaw_memory_embeddings writes the brain's key as memory.search.remote.apiKey in
-    # openclaw.json: every box with memory embeddings has this finding.
-    log, calls = _audit(1, [MEMORY_KEY])
-    assert "warn:" not in log and "rc=0" in log, log
-    assert "memory.search.remote.apiKey, the brain's key) is plain text in openclaw.json" in log, log
-    assert "auth store" not in log, log
-    log, calls = _audit(1, [MEMORY_KEY, SHARED_KEY])
-    assert "warn:" not in log and "auth store" in log and "memory.search.remote.apiKey" in log, log
-    # Only that path, only in openclaw.json; any other key there warns, OpenRouter's included.
-    for other in (dict(MEMORY_KEY, file="/h/.openclaw/.env"),
-                  dict(MEMORY_KEY, jsonPath="agents.entries.main.memory.search.remote.apiKey"),
-                  dict(MEMORY_KEY, jsonPath="models.providers.openrouter.apiKey", provider="openrouter"),
-                  dict(MEMORY_KEY, code="REF_UNRESOLVED"),
-                  dict(SHARED_KEY, jsonPath="profiles.openrouter:manual.token")):
-        log, calls = _audit(1, [other])
-        assert "warn:" in log, (other, log)
+def test_a_plain_openrouter_key_is_warned_like_any_other():
+    # OpenClaw reads the device key from a file now (openclaw_key_refs): an OpenRouter key in
+    # its auth store or in openclaw.json is no longer the installer's, and no finding is
+    # passed over.
+    for found in ([SHARED_KEY], [MEMORY_KEY], [SHARED_KEY, MEMORY_KEY, OTHER]):
+        log, calls = _audit(1, found)
+        assert "warn:" in log and "rc=0" in log and "found the above" in log, (found, log)
+        for f in found:
+            assert f["jsonPath"] in log, (f, log)
 
 
 def test_no_audit_as_root_for_another_user():

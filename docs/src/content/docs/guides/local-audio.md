@@ -23,7 +23,7 @@ sudo systemctl disable --now teaport-local-audio
 
 A bridge you disabled stays off when the installer runs again without the flag.
 
-<!-- source: install.sh:123-124,5407-5410#22836ff1; systemd/teaport-local-audio.service.in:6-7,18#65fb5796 -->
+<!-- source: install.sh:123-124,5395-5398#22836ff1; systemd/teaport-local-audio.service.in:6-7,18#65fb5796 -->
 
 ## Talk to the agent
 
@@ -49,7 +49,7 @@ You can also say "that's all"; the agent says a short goodbye and the microphone
 
 All of this works only while wake words are set, and only on the device's own microphone: a Talk session has no sleep, and a phone call ends when you hang up.
 
-<!-- source: brain/teaport_brain/wake_gate.py:3-12#609ddef1; brain/teaport_brain/agent_ready.py:4-14#a46bd8fe; brain/teaport_brain/agent_ready.py:30-35#be7dd60c; brain/teaport_brain/agent_ready.py:49#28b8b117; brain/teaport_brain/wake_words.py:5-11#7bc70717; brain/teaport_brain/config_schema.toml:1775#a4e8fb74; brain/teaport_brain/goodbye.py:13-19#bace4f09; brain/teaport_brain/goodbye.py:43-50#8ab45d2d; brain/teaport_brain/goodbye.py:53-58#76a042d2; brain/teaport_brain/goodbye.py:63-81#4363c977; brain/teaport_brain/goodbye.py:87-107#afe96c7b; brain/teaport_brain/goodbye.py:568#ffd4f075; brain/teaport_brain/agent_session.py:1101-1106#0a35e83a -->
+<!-- source: brain/teaport_brain/wake_gate.py:3-12#609ddef1; brain/teaport_brain/wake_words.py:5-11#7bc70717; brain/teaport_brain/config_schema.toml:1765#a4e8fb74; brain/teaport_brain/goodbye.py:13-19#bace4f09; brain/teaport_brain/goodbye.py:43-50#8ab45d2d; brain/teaport_brain/goodbye.py:53-58#76a042d2; brain/teaport_brain/goodbye.py:63-81#4363c977; brain/teaport_brain/goodbye.py:87-107#afe96c7b; brain/teaport_brain/goodbye.py:568#ffd4f075; brain/teaport_brain/agent_session.py:1101-1106#0a35e83a -->
 
 ## Tell visitors it's an AI
 
@@ -64,13 +64,13 @@ are answered right away.
 Whether or not the greeting is on, if someone asks whether they're talking to a
 person, the agent says it's an AI.
 
-<!-- source: brain/teaport_brain/ai_disclosure.py:27-35#94f0ce3b; brain/teaport_brain/config_schema.toml:2032#9a082601 -->
+<!-- source: brain/teaport_brain/ai_disclosure.py:27-35#94f0ce3b; brain/teaport_brain/config_schema.toml:2022#9a082601 -->
 
 ## The ring during a phone call
 
 On an XVF3800, the LED ring shows phone-call state: breathing red while a call rings, solid red while you are on it, and back to the ring's normal look after. The installer sets up the permissions this needs, a udev rule and the `teaport-hw` group, and a setting turns the behavior off.
 
-<!-- source: brain/teaport_brain/xvf_led.py:3-8#57bcea8d; install.sh:2281-2292#d37a478f; brain/teaport_brain/config_schema.toml:1912-1924#44d773d1 -->
+<!-- source: brain/teaport_brain/xvf_led.py:3-8#57bcea8d; install.sh:2281-2292#d37a478f; brain/teaport_brain/config_schema.toml:1902-1914#44d773d1 -->
 
 ## Talk over the device
 
@@ -87,7 +87,7 @@ The answer doesn't pause in its last half second, or after it has paused twice w
 
 The XVF3800 cancels echo in hardware. The bridge replaces the chip's automatic gain with a fixed gain, and sets the chip's echo suppression to remove the device's own voice from the microphone while still letting your voice through when you talk over it. `LOCAL_AUDIO_ECHO_CONTROL` and `LOCAL_AUDIO_MIC_GAIN_DB` adjust the behavior.
 
-<!-- source: brain/teaport_brain/xvf_echo.py:2-3,73-77#37dc7dcc; brain/teaport_brain/config_schema.toml:2733-2740,2753-2763#208b84d6 -->
+<!-- source: brain/teaport_brain/xvf_echo.py:2-3,73-77#37dc7dcc; brain/teaport_brain/config_schema.toml:2723-2730,2743-2753#208b84d6 -->
 
 ## What's next
 

@@ -181,9 +181,10 @@ print("%s\t%s" % (st, text))' 2>/dev/null)" || return 0
   local col="0"; case "${line%%$'\t'*}" in current) col="$GREEN" ;; available) col="$YEL" ;; esac
   printf '  %-28s %s\n' "release" "$(c "$col" "${line#*$'\t'}")"
 }
-# Whether OpenClaw pays with the brain's key (/health "agent_key", issue #281), as
-# "<state>\t<text>": off | absent | other | remote | none | unsynced | separate | shared | restart | mismatch,
-# or "unknown" when the brain does not say.
+# Whether OpenClaw is on the device key (/health "agent_key", issue #281), as
+# "<state>\t<text>": off | absent | other | none | own | shared | reload | restart, or
+# "unknown" when the brain does not say; "index" in place of own or shared while memory
+# search waits to build its index (its words appended).
 brain_agent_key() {
   brain_health | python3 -I -c 'import json, sys
 k = json.load(sys.stdin).get("agent_key")
@@ -191,26 +192,19 @@ if not isinstance(k, dict) or not k.get("state"):
     raise SystemExit(1)
 st, why = k["state"], k.get("reason") or ""
 text = {
-    "off": "not shared: " + why,
-    "absent": "not shared: " + why,
-    "other": "not shared: " + why,
-    "remote": "not shared: " + why,
-    "none": "nothing to share: the brain has no key",
-    "unsynced": "unknown, not yet synced: the next key saved in Settings gives OpenClaw the same one",
-    "separate": "OpenClaw has a key of its own (save the key in Settings to give it the same one)",
-    "shared": "OpenClaw uses the same key as the brain",
-    "restart": "OpenClaw has the same key as the brain, and restarts to use it once nobody is talking"
-               + (" (last try: %s)" % k["last_error"] if k.get("last_error") else ""),
-    "mismatch": "OpenClaw and the brain may be on different keys: " + why
-                + " -- save the key again in Settings",
-}.get(st, st + ": " + why)
+    "none": "no AI key is set on this device yet",
+    "restart": why + (" (last try: %s)" % k["last_error"] if k.get("last_error") else ""),
+}.get(st, why if st in ("own", "shared", "reload") else "not using the device key: " + why)
+if k.get("memory_index"):
+    text += "; " + k["memory_index"]
+    st = "index" if st in ("own", "shared") else st
 print("%s\t%s" % (st, text))' 2>/dev/null || printf 'unknown\t'
 }
-agent_key_line() {  # the shared key, as a status line; nothing where the brain does not say
+agent_key_line() {  # the device key in OpenClaw, as a status line; nothing where the brain does not say
   local line st col; line="$(brain_agent_key)"; st="${line%%$'\t'*}"
   case "$line" in unknown$'\t') return 0 ;; esac
-  case "$st" in shared) col="$GREEN" ;; restart|separate) col="$YEL" ;; mismatch) col="$RED" ;; *) col="0" ;; esac
-  printf '  %-28s %s\n' "model key (OpenClaw)" "$(c "$col" "${line#*$'\t'}")"
+  case "$st" in shared) col="$GREEN" ;; reload|restart|index) col="$YEL" ;; *) col="0" ;; esac
+  printf '  %-28s %s\n' "OpenClaw key" "$(c "$col" "${line#*$'\t'}")"
 }
 installed() { systemctl cat "$1.service" >/dev/null 2>&1; }
 # Not `grep -q`: under pipefail, grep leaving at its first match can SIGPIPE ss and
@@ -483,14 +477,13 @@ credit_check() {
     empty$'\t'*)    failc "trial credit: ${line#*$'\t'}" ;;
   esac
 }
-# agent_key_check — OpenClaw on the brain's key (brain_agent_key, #281): a failure while
-# a key change left the two on different keys, a warning while a restart is owed.
+# agent_key_check — OpenClaw on the device key (brain_agent_key, #281): a warning while it
+# has not read a new key yet, or while memory search waits to build its index.
 agent_key_check() {
   local line; line="$(brain_agent_key)"
   case "$line" in
-    shared$'\t'*)   ok "model key: ${line#*$'\t'}" ;;
-    restart$'\t'*)  warnc "model key: ${line#*$'\t'}" ;;
-    mismatch$'\t'*) failc "model key: ${line#*$'\t'}" ;;
+    shared$'\t'*|own$'\t'*) ok "OpenClaw key: ${line#*$'\t'}" ;;
+    reload$'\t'*|restart$'\t'*|index$'\t'*) warnc "OpenClaw key: ${line#*$'\t'}" ;;
   esac
 }
 
