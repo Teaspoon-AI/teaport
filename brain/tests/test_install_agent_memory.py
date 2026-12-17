@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 # test_install_agent_memory.py — the embedding model install.sh gives a host OpenClaw's
-# memory_search (write_memory_embed_patch, openclaw_memory_embeddings): bge-m3 on OpenRouter,
-# only where the owner chose no provider, with OpenClaw's own OpenRouter provider when it has
-# one and the brain's OpenRouter key otherwise; that key is kept current on every install. The functions are taken out of install.sh as they
-# are and run by bash against a stub `openclaw`. Keys are synthetic.
+# memory_search (openclaw_memory_embeddings): bge-m3 on OpenRouter, only where the owner chose
+# no provider, its key the device key file's reference (openclaw_key_refs); and the rest of
+# agent_openclaw's order. The functions are taken out of install.sh as they are and run by
+# bash against a stub `openclaw`. No key is involved.
 #
 # Run: python test_install_agent_memory.py   (or via pytest test_suite.py)
 #
-import hashlib
 import json
 import os
 import pathlib
-import stat
 import subprocess
+import sys
 
 import appliance
 from tempdirs import tempdir
 
 INSTALL = pathlib.Path(__file__).resolve().parents[2] / "install.sh"
+BRAIN = pathlib.Path(__file__).resolve().parents[1]
 OR_URL = "https://openrouter.ai/api/v1"
 
 
@@ -30,203 +30,117 @@ def _fn(name: str) -> str:
 
 def _helpers() -> str:
     return "".join(ln + "\n" for ln in INSTALL.read_text().splitlines()
-                   if ln.startswith(("log() ", "warn() ", "MEMORY_EMBED_MODEL=")))
+                   if ln.startswith(("log() ", "warn() ", "MEMORY_EMBED_", "OPENROUTER_KEY_")))
 
 
-def sha(key):
-    return hashlib.sha256(key.encode()).hexdigest()
+REF = {"source": "file", "provider": "teaport-openrouter-key", "id": "value"}
+SHOWN_REF = dict(REF, id="__OPENCLAW_REDACTED__")   # as `config get --json` prints it
+OURS = {"provider": "openai-compatible", "model": "baai/bge-m3",
+        "remote": {"baseUrl": OR_URL, "apiKey": REF}}
 
 
-def _openclaw_json(path, written):
-    """An openclaw.json whose memory.search key, as written, is `written` (None: no file)."""
-    if written is not None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"memory": {"search": {"remote": {"apiKey": written}}}}))
-
-
-def _patch(providers, llm_url, key="sk-or-v1-synthetic", current="", record=None, lines=False, written=None):
-    """write_memory_embed_patch's (rc, provider id, memory.search or None, patch file mode);
-    record: the installer's record (a key's sha256), None for none; lines: the whole stdout;
-    written: the key as openclaw.json has it (`config get` shows it redacted, a ${VAR} resolved)."""
+def _phase(current=None, fail=(), holds="key", env_extra=None, owe_fails=False, banner=""):
+    """openclaw_memory_embeddings against a stub openclaw: (rc, log, calls, patches, tmp).
+    current: memory.search as `config get --json` prints it (None: unset); holds:
+    OPENROUTER_KEY_HOLDS (openclaw_key_refs)."""
     t = pathlib.Path(tempdir())
-    out, keyfile, rec, cfg = t / "patch.json", t / "llm_key", t / "record", t / "openclaw.json"
-    if key is not None:
-        keyfile.write_text(key + "\n")
-    if record is not None:
-        rec.write_text(record + "\n")
-    _openclaw_json(cfg, written)
-    script = ("set -euo pipefail\n" + _helpers() + _fn("write_memory_embed_patch")
-              + 'write_memory_embed_patch "$1" "$2" "$3" "$4" "$5" "$6" "$7"\n')
-    p = subprocess.run(["bash", "-c", script, "-", str(out), current, providers, llm_url, str(keyfile), str(rec), str(cfg)],
-                       capture_output=True, text=True)
-    stdout = p.stdout.split() if lines else (p.stdout.split() or [""])[0]
-    if not out.exists():
-        return p.returncode, stdout, None, None
-    return (p.returncode, stdout, json.loads(out.read_text())["memory"]["search"],
-            stat.S_IMODE(out.stat().st_mode))
-
-
-def test_openclaws_own_openrouter_provider_is_used_by_id():
-    # As `config get models.providers --json` prints it: the key redacted, never needed here.
-    providers = json.dumps({"dgx": {"baseUrl": "http://192.0.2.10:8888/v1"},
-                            "openrouter": {"baseUrl": OR_URL, "apiKey": "__OPENCLAW_REDACTED__"}})
-    rc, out, search, _ = _patch(providers, "https://api.example.com/v1")
-    assert rc == 0 and out == "openrouter", (rc, out)
-    assert search == {"provider": "openrouter", "model": "baai/bge-m3"}, search
-
-
-def test_the_brains_openrouter_key_otherwise():
-    for providers in ("", "{}", json.dumps({"dgx": {"baseUrl": "http://192.0.2.10:8888/v1"}}), "not json"):
-        rc, out, search, mode = _patch(providers, OR_URL)
-        assert rc == 0 and out == "openai-compatible", (providers, rc, out)
-        assert search == {"provider": "openai-compatible", "model": "baai/bge-m3",
-                          "remote": {"baseUrl": OR_URL, "apiKey": "sk-or-v1-synthetic"}}, search
-        assert mode == 0o600, oct(mode)   # it holds the key
-    # The key's sha256 comes back for the installer's record; never the key itself.
-    rc, out, _, _ = _patch("", OR_URL, lines=True)
-    assert out == ["openai-compatible", sha("sk-or-v1-synthetic")], out
-    rc, out, _, _ = _patch(json.dumps({"openrouter": {"baseUrl": OR_URL}}), OR_URL, lines=True)
-    assert out == ["openrouter"], out   # OpenClaw's own provider: no key of the brain's
-
-
-def test_no_openrouter_no_embeddings():
-    for llm_url in ("https://api.example.com/v1", "https://openrouter.ai.example.com/v1", ""):
-        assert _patch("", llm_url)[0] == 3, llm_url
-    assert _patch("", OR_URL, key="")[0] == 3       # OpenRouter, but no key yet
-    assert _patch("", OR_URL, key=None)[0] == 3     # no key file at all
-    rc, out, search, _ = _patch(json.dumps({"or": {"baseUrl": "https://eu.openrouter.ai/api/v1"}}), "")
-    assert rc == 0 and search["provider"] == "or", search   # a subdomain is OpenRouter's
-
-
-OURS = json.dumps({"provider": "openai-compatible", "model": "baai/bge-m3",
-                   "remote": {"baseUrl": OR_URL, "apiKey": "__OPENCLAW_REDACTED__"}})
-
-
-def test_the_setting_an_install_wrote_gets_the_brains_current_key():
-    # The owner rotated the OpenRouter key: the brain has the new one, and so must OpenClaw,
-    # or memory search fails closed from then on.
-    old = sha("sk-or-v1-old")
-    rc, out, search, mode = _patch("", OR_URL, key="sk-or-v1-rotated", current=OURS, record=old, lines=True,
-                                   written="sk-or-v1-old")
-    assert rc == 5 and out == ["openai-compatible", sha("sk-or-v1-rotated")], (rc, out)
-    assert search == {"remote": {"apiKey": "sk-or-v1-rotated"}}, search
-    assert mode == 0o600, oct(mode)
-    # The same key as recorded: nothing to do.
-    assert _patch("", OR_URL, key="sk-or-v1-old", current=OURS, record=old, written="sk-or-v1-old")[:3] == (4, "openai-compatible", None)
-    # The brain moved off OpenRouter, or has no key: the setting is left as it is.
-    assert _patch("", "https://api.example.com/v1", current=OURS, record=old, written="sk-or-v1-old")[:3] == (4, "openai-compatible", None)
-    assert _patch("", OR_URL, key=None, current=OURS, record=old, written="sk-or-v1-old")[0] == 4
-
-
-def test_a_setting_the_installer_has_no_record_of_is_the_owners():
-    # The same provider, URL and model, and `config get` showing a plain key (it resolves a
-    # ${VAR} before it redacts), but not the key the record says the installer wrote: no
-    # record, a ${VAR} or a SecretRef in openclaw.json, or the owner's own key put in its
-    # place. Never overwritten with the brain's key.
-    old = sha("sk-or-v1-old")
-    assert _patch("", OR_URL, key="sk-or-v1-new", current=OURS, written="sk-or-v1-old")[:3] == (4, "openai-compatible", None)
-    for written in ("${OPENROUTER_API_KEY}", {"source": "env", "id": "OPENROUTER_API_KEY"}, "sk-or-v1-owners-own"):
-        assert _patch("", OR_URL, key="sk-or-v1-new", current=OURS, record=old, written=written)[:3] == \
-            (4, "openai-compatible", None), written
-    assert _patch("", OR_URL, key="sk-or-v1-new", current=OURS, record=old)[0] == 4   # no openclaw.json to read
-
-
-def test_the_owners_setting_is_never_touched():
-    owners = [{"provider": "none"}, {"provider": "openai", "model": "text-embedding-3-small"},
-              {"provider": "openrouter", "model": "baai/bge-m3"},   # by id: no key of ours in it
-              {"provider": "openai-compatible", "model": "baai/bge-m3",
-               "remote": {"baseUrl": "https://embed.example.com/v1"}},
-              {"provider": "openai-compatible", "model": "other/model", "remote": {"baseUrl": OR_URL}}]
-    for cur in owners:
-        rc, out, search, _ = _patch(json.dumps({"openrouter": {"baseUrl": OR_URL}}), OR_URL,
-                                    current=json.dumps(cur), record=sha("sk-or-v1-synthetic"))
-        assert rc == 4 and out == cur["provider"] and search is None, (cur, rc, search)
-
-
-def _phase(current="", fail=(), providers='{"openrouter": {"baseUrl": "%s"}}' % OR_URL, key=None, record=None,
-           written=None, config_file=None):
-    """config_file: where the stub's `openclaw config file` says the config is (and where
-    `written` goes); None: it says nothing, and the installer looks in ~/.openclaw."""
-    t = pathlib.Path(tempdir())
-    cfg = t / config_file if config_file else t / ".openclaw/openclaw.json"
-    _openclaw_json(cfg, written)
-    if key is not None:
-        (t / "llm_key").write_text(key + "\n")
-    if record is not None:
-        (t / "openclaw-memory-embeddings").write_text(record + "\n")
     calls, patches = t / "calls", t / "patches"
     oc = t / "openclaw"
     fails = " ".join(f'"{f}"' for f in fail)
+    shown = (banner + json.dumps(current, indent=2)) if current is not None else ""
+    (t / "shown").write_text(shown)
     oc.write_text("#!/bin/bash\n"
                   f'echo "$*" >> "{calls}"\n'
                   f'[ -t 0 ] && echo "stdin is a terminal" >> "{calls}"\n'
                   f'for f in {fails}; do [ "$1 $2" = "$f" ] && {{ echo "Reason: the embeddings provider said 402" >&2; exit 1; }}; done\n'
-                  f'if [ "$*" = "config get memory.search --json" ]; then [ -n {json.dumps(current)} ] && {{ printf %s {json.dumps(current)}; exit 0; }}; exit 1; fi\n'
-                  f'if [ "$*" = "config get models.providers --json" ]; then printf %s {json.dumps(providers)}; exit 0; fi\n'
-                  + (f'if [ "$*" = "config file" ]; then echo "Config file:"; echo "{cfg}"; exit 0; fi\n' if config_file else "")
-                  + f'if [ "$1 $2" = "config patch" ]; then cat "$4" >> "{patches}"; echo >> "{patches}"; fi\n'
+                  f'if [ "$*" = "config get memory.search --json" ]; then [ -s "{t}/shown" ] && {{ cat "{t}/shown"; exit 0; }}; exit 1; fi\n'
+                  f'if [ "$1 $2" = "config patch" ]; then cat "$4" >> "{patches}"; echo >> "{patches}"; fi\n'
                   "exit 0\n")
     oc.chmod(0o755)
-    script = ("set -euo pipefail\nDRY_RUN=0\n" + _helpers() + _fn("write_memory_embed_patch")
-              + _fn("openclaw_quiet") + _fn("openclaw_said") + _fn("openclaw_memory_embeddings")
-              + f'OPENCLAW="{oc}" LLM_BASE_URL={OR_URL} SECRETS="{t}" RUN_HOME="{t}" MEMORY_EMBED_RECORD="{t}/openclaw-memory-embeddings"\n'
+    py = t / "brain-python"   # the brain's python: its memory check is the real one; owe-index recorded
+    py.write_text(f'#!/bin/bash\n'
+                  f'if [ "$4" = memory-setup ]; then shift; PYTHONPATH="{BRAIN}" exec "{sys.executable}" "$@"; fi\n'
+                  f'echo "brain $*" >> "{calls}"\nexit {1 if owe_fails else 0}\n')
+    py.chmod(0o755)
+    script = ("set -euo pipefail\nDRY_RUN=0\n" + _helpers()
+              + _fn("memory_search_setup") + _fn("openclaw_quiet") + _fn("openclaw_said")
+              + _fn("openclaw_memory_embeddings")
+              + f'OPENCLAW="{oc}" OPENROUTER_KEY_HOLDS="{holds}" BRAIN_PY="{py}" RUN_HOME="{t}"\n'
               + "openclaw_memory_embeddings\n")
-    env = {k: v for k, v in os.environ.items() if k != "OPENCLAW_CONFIG_PATH"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TEAPORT_")}
+    env.update(env_extra or {})
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={**env, "TMPDIR": str(t)})
     read = lambda f: f.read_text().splitlines() if f.exists() else []
     return p.returncode, p.stdout + p.stderr, read(calls), [json.loads(x) for x in read(patches) if x], t
 
 
-def test_an_unset_provider_gets_bge_m3_and_the_index_is_rebuilt():
+def test_an_unset_provider_gets_bge_m3_on_the_device_key_and_the_index_is_rebuilt():
     rc, log, calls, patches, t = _phase()
     assert rc == 0, log
-    assert patches == [{"memory": {"search": {"provider": "openrouter", "model": "baai/bge-m3"}}}], patches
+    # The key is the device key file's reference (openclaw_key_refs), never a key.
+    assert patches == [{"memory": {"search": OURS}}], patches
     assert calls[-1] == "memory index --force", calls
     assert not [f for f in t.iterdir() if f.name.startswith("tmp")], "the patch file was left behind"
 
 
-def test_the_owners_provider_stays():
-    for chosen in ("none", "openai", "openrouter"):
-        rc, log, calls, patches, _ = _phase(current=json.dumps({"provider": chosen}))
-        assert rc == 0 and patches == [] and "memory index --force" not in calls, (chosen, calls)
-        assert "keeps its provider" in log, log
+def test_the_installers_own_setting_stays_and_follows_the_model():
+    shown = dict(OURS, remote=dict(OURS["remote"], apiKey=SHOWN_REF))
+    rc, log, calls, patches, _ = _phase(current=shown)
+    assert rc == 0 and patches == [] and "memory index --force" not in calls, (log, calls)
+    assert "on the device key" in log, log
+    # Another model asked for (TEAPORT_MEMORY_EMBED_MODEL): ours, so rewritten and reindexed.
+    rc, log, calls, patches, _ = _phase(current=shown, env_extra={"TEAPORT_MEMORY_EMBED_MODEL": "other/embed"})
+    assert patches == [{"memory": {"search": dict(OURS, model="other/embed")}}], patches
+    assert calls[-1] == "memory index --force" and "other/embed" in log, (log, calls)
 
 
-def test_the_brains_key_is_recorded_once_the_index_is_built():
-    rc, log, calls, patches, t = _phase(providers="{}", key="sk-or-v1-first")
-    rec = t / "openclaw-memory-embeddings"
-    assert rc == 0 and calls[-1] == "memory index --force", (log, calls)
-    assert rec.read_text().strip() == sha("sk-or-v1-first") and stat.S_IMODE(rec.stat().st_mode) == 0o600
-    assert "sk-or-v1-first" not in rec.read_text()
-    # OpenClaw's own provider: no record (no key of the brain's to follow).
-    rc, log, calls, patches, t = _phase(key="sk-or-v1-first", record=sha("stale"))
-    assert rc == 0 and not (t / "openclaw-memory-embeddings").exists(), log
+def test_the_owners_setting_is_never_touched():
+    owners = [{"provider": "none"}, {"provider": "openai", "model": "text-embedding-3-small"},
+              {"provider": "local"}, {"provider": "ollama", "model": "nomic-embed-text"},
+              {"provider": "openrouter", "model": "baai/bge-m3"},
+              {"provider": "openai-compatible", "model": "baai/bge-m3",
+               "remote": {"baseUrl": OR_URL, "apiKey": "__OPENCLAW_REDACTED__"}},
+              {"provider": "openai-compatible", "model": "baai/bge-m3",
+               "remote": {"baseUrl": OR_URL, "apiKey": dict(SHOWN_REF, provider="owners-file")}}]
+    for cur in owners:
+        rc, log, calls, patches, _ = _phase(current=cur)
+        assert rc == 0 and patches == [] and "memory index --force" not in calls, (cur, calls)
+        assert f"keeps its provider ({cur['provider']})" in log, log
 
 
-def test_a_changed_key_is_refreshed_and_checked_like_a_new_one():
-    rc, log, calls, patches, t = _phase(current=OURS, key="sk-or-v1-new", record=sha("sk-or-v1-old"), written="sk-or-v1-old")
-    assert rc == 0 and patches == [{"memory": {"search": {"remote": {"apiKey": "sk-or-v1-new"}}}}], (log, patches)
-    assert calls[-1] == "memory index --force" and "current key" in log, (log, calls)
-    assert (t / "openclaw-memory-embeddings").read_text().strip() == sha("sk-or-v1-new")
-    assert not [f for f in t.iterdir() if f.name.startswith("tmp")], "the patch file was left behind"
-    # A new key that cannot embed (a typo, a key at its limit) is taken back out, record and all.
-    rc, log, calls, patches, t = _phase(current=OURS, key="sk-or-v1-bad", record=sha("sk-or-v1-old"), written="sk-or-v1-old",
-                                        fail=("memory index",))
-    assert rc == 0 and "stays keyword-only" in log, log
-    assert patches[-1] == {"memory": {"search": {"provider": None, "model": None, "remote": None}}}, patches
-    assert not (t / "openclaw-memory-embeddings").exists()
-    # The config where OpenClaw says it is (OPENCLAW_STATE_DIR, OPENCLAW_CONFIG_PATH), not ~/.openclaw.
-    rc, log, calls, patches, t = _phase(current=OURS, key="sk-or-v1-new", record=sha("sk-or-v1-old"),
-                                        written="sk-or-v1-old", config_file="srv/oc/openclaw.json")
-    assert rc == 0 and patches[0] == {"memory": {"search": {"remote": {"apiKey": "sk-or-v1-new"}}}}, (log, patches)
-    # The key as recorded: nothing written, no rebuild.
-    rc, log, calls, patches, _ = _phase(current=OURS, key="sk-or-v1-old", record=sha("sk-or-v1-old"), written="sk-or-v1-old")
-    assert rc == 0 and patches == [] and "memory index --force" not in calls and "keeps its provider" in log, log
+def test_a_banner_before_the_json_still_reads_the_owners_setting():
+    # OpenClaw's CLI can print plugin or proxy lines before its JSON: the brain's parser
+    # (cli_json) skips them, so the owner's provider is never taken for none.
+    banner = "[plugins] loaded 3 plugins\n[proxy] using http://192.0.2.1:3128\n"
+    for cur in ({"provider": "ollama", "model": "nomic-embed-text"}, {"provider": "local"}):
+        rc, log, calls, patches, _ = _phase(current=cur, banner=banner)
+        assert rc == 0 and patches == [] and f"keeps its provider ({cur['provider']})" in log, (cur, log)
+    rc, log, calls, patches, _ = _phase(current=dict(OURS, remote=dict(OURS["remote"], apiKey=SHOWN_REF)),
+                                        banner=banner)
+    assert patches == [] and "on the device key" in log, log
 
 
-def test_nothing_to_embed_with_or_a_failure_never_fails_the_install():
-    rc, log, calls, patches, _ = _phase(providers="{}")   # and the stub has no key file
-    assert rc == 0 and patches == [] and "keyword-only" in log, log
+def test_no_key_yet_sets_it_up_and_owes_the_index_to_the_brain():
+    # A factory box gets its key later (`teaport key set --starter`): memory search is set
+    # up on the placeholder, and its index is not built on it (it would fail); the brain
+    # builds it once the device has a key (agent_key owe-index).
+    rc, log, calls, patches, _ = _phase(holds="none")
+    assert rc == 0 and patches == [{"memory": {"search": OURS}}], (log, patches)
+    assert "memory index --force" not in calls, calls
+    assert calls[-1] == "brain -I -m teaport_brain.agent_key owe-index --model baai/bge-m3 --base-url https://openrouter.ai/api/v1", calls
+    assert "the brain builds its index then" in log, log
+    rc, log, calls, patches, _ = _phase(holds="none", owe_fails=True)
+    assert rc == 0 and "warn:" in log and "openclaw memory index --force" in log, log
+
+
+def test_off_openrouter_or_without_the_key_file_no_embeddings():
+    for holds, why in (("other", "not OpenRouter"), ("", "does not read the device key file")):
+        rc, log, calls, patches, _ = _phase(holds=holds)
+        assert rc == 0 and patches == [] and "keyword-only" in log and why in log, (holds, log)
+        assert not [c for c in calls if c.startswith("brain ")], calls
+
+
+def test_a_failure_never_fails_the_install():
     rc, log, calls, patches, _ = _phase(fail=("config patch",))
     assert rc == 0 and "memory index --force" not in calls and "warn:" in log, log
     # An index that cannot be built (a dead key, no credit) takes the provider back out: a
@@ -273,7 +187,7 @@ def _agent(state, fail="", start_then_fail=False, extra_env=""):
     oc.chmod(0o755)
     stubs = "".join(f'{fn}() {{ echo "{fn}" >> "{calls}"; }}\n' for fn in (
         "resolve_gateway_token", "write_talk_patch", "add_docs_to_openclaw_wiki",
-        "openclaw_memory_embeddings", "openclaw_web_search", "user_manager", "openclaw_token_refs",
+        "openclaw_key_refs", "openclaw_memory_embeddings", "openclaw_web_search", "user_manager", "openclaw_token_refs",
         "openclaw_token_copies", "openclaw_unit_token"))
     stubs += ('plugin_tgz() { :; }\nplugin_consent_flag() { echo --accept-capabilities; }\n'
               'cap_openclaw_heap() { return 1; }\nas_user() { "$@"; }\ncontains() { case "$2" in *"$1"*) return 0;; esac; return 1; }\n')

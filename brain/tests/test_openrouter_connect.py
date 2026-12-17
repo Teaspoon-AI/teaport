@@ -52,7 +52,7 @@ import time
 import urllib.parse
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_settings_access as sa  # noqa: E402  (its pinned-pipecat check runs first)
@@ -494,15 +494,16 @@ def test_a_key_openrouter_just_gave_is_not_thrown_away():
             put = await c.put("/settings/api/config", json={"store": "brain_env",
                                                             "values": {"LLM_API_KEY": sa.FAKE_KEY}})
             assert put.status_code == 400 and put.json()["key_check"]["state"] == "unknown"
-        # OpenClaw did not take it (both or neither): held, and "Save it again" saves it.
+        # The save broke (a key file that could not be written): held, and "Save it again"
+        # saves it.
         home, check, *_rest = _setup()
         tries = []
 
-        async def refused_once(key, base_url):
+        async def refused_once(key):
             tries.append(key)
             if len(tries) == 1:
-                raise ai_account.NotSaved(ai_account.NOT_SHARED, "openclaw said no")
-            return await _REAL_SAVE(key, base_url)
+                raise HTTPException(status_code=500, detail="the key file could not be written")
+            return await _REAL_SAVE(key)
 
         ai_account.save_key = refused_once
         lines = []
@@ -511,7 +512,7 @@ def test_a_key_openrouter_just_gave_is_not_thrown_away():
             async with _client(cookie=_session()) as c:
                 q = await _start(c)
                 r = await c.post("/settings/openrouter", data={"code": FAKE_CODE, "state": q["state"]})
-                assert r.status_code == 400 and _esc(EN._(ai_account.NOT_SHARED)).rstrip(".") in r.text
+                assert r.status_code == 400 and _esc(EN._(openrouter_connect.SAVE_BROKE)).rstrip(".") in r.text
                 assert _key_file(home) is None
                 account = (await c.get("/settings/api/account")).json()
                 assert account["connect"]["retry"] is True and account["connect"]["pending"] is False
@@ -544,11 +545,11 @@ def test_a_held_key_is_never_saved_over_a_newer_one():
         home, *_rest = _setup()
         calls = []
 
-        async def refused_first(key, base_url):
+        async def refused_first(key):
             calls.append(key)
             if len(calls) == 1:
-                raise ai_account.NotSaved(ai_account.NOT_SHARED, "openclaw said no")
-            return await _REAL_SAVE(key, base_url)
+                raise HTTPException(status_code=500, detail="the key file could not be written")
+            return await _REAL_SAVE(key)
 
         ai_account.save_key = refused_first
         try:

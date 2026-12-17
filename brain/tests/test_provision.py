@@ -4,7 +4,7 @@
 #
 # What has to hold:
 #   - key set saves a key as the setup page does (ai_account.adopt): checked first, then
-#     the brain's key file and OpenClaw's, both or neither. Only a key that works is
+#     the brain's key file, which OpenClaw's key file follows. Only a key that works is
 #     saved; exit 0 saved, 3 refused by the provider, 2 anything else (an empty line or
 #     a non-key included: no verdict on a key). The key comes on stdin, never shows in
 #     the output. A run stopped by SIGTERM (or SIGHUP) mid-check saves nothing and says so.
@@ -55,6 +55,7 @@ import appliance  # noqa: E402
 from tempdirs import tempdir  # noqa: E402
 from test_agent_key import FAKE_CLI  # noqa: E402
 from teaport_brain import provision, wifi_setup  # noqa: E402
+from teaport_brain.agent_key import PLACEHOLDER  # noqa: E402
 
 BRAIN = pathlib.Path(__file__).resolve().parents[1]
 CLI = BRAIN.parent / "cli" / "teaport"
@@ -82,7 +83,7 @@ REAL_BEFORE = _snapshot()
 
 
 def _key(c="5"):
-    return "sk-or-v1-" + c * 64
+    return "-".join(("sk", "or", "v1", c * 64))
 
 
 # The child: urllib's opener answers as OpenRouter would (per FAKE_PROVIDER, a list of
@@ -119,12 +120,17 @@ sys.exit(provision.main(sys.argv[1:]))
 
 
 class Box:
-    """A run user's HOME, /etc/teaport, and test_agent_key's fake openclaw CLI."""
+    """A run user's HOME (with the installer's OpenClaw key file, a placeholder),
+    /etc/teaport, and test_agent_key's fake openclaw CLI."""
 
     def __init__(self, base_url=OPENROUTER, extra_env=""):
         self.home = tempdir("prov-home-")
         self.etc = tempdir("prov-etc-")
         self.cli_dir = tempdir("prov-cli-")
+        view = os.path.join(self.home, ".config", "teaport", "openclaw-openrouter-key")
+        os.makedirs(os.path.dirname(view), mode=0o700)
+        with open(os.open(view, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+            f.write(PLACEHOLDER + "\n")
         cli = os.path.join(self.cli_dir, "openclaw")
         with open(cli, "w") as f:
             f.write(FAKE_CLI)
@@ -132,15 +138,6 @@ class Box:
         with open(os.path.join(self.etc, "brain.env"), "w") as f:
             f.write(f"LLM_BASE_URL={base_url}\nTEAPORT_AGENT=openclaw\nOPENCLAW_BIN={cli}\n"
                     f"FAKE_OPENCLAW_DIR={self.cli_dir}\n{extra_env}")
-
-    def modes(self, *modes):
-        """What the fake CLI's next runs do, counted from here."""
-        with open(os.path.join(self.cli_dir, "modes"), "w") as f:
-            f.write("".join(m + "\n" for m in modes))
-        try:
-            os.remove(os.path.join(self.cli_dir, "n"))
-        except FileNotFoundError:
-            pass
 
     def _argv(self, args, provider):
         return [sys.executable, "-c", CHILD, json.dumps(list(provider)),
@@ -180,11 +177,9 @@ class Box:
         return self.read(".local", "state", "teaport", "starter_key_sha256")
 
     @property
-    def openclaw_keys(self):
-        try:
-            return open(os.path.join(self.cli_dir, "keys")).read().splitlines()
-        except FileNotFoundError:
-            return []
+    def openclaw_key(self):
+        """What OpenClaw's key file holds."""
+        return (self.read(".config", "teaport", "openclaw-openrouter-key") or "").strip()
 
 
 # ------------------------------------------------------------------ key set
@@ -201,9 +196,9 @@ def test_a_starter_key_is_saved_for_the_brain_and_openclaw_and_marked():
     assert key not in p.stdout + p.stderr
     assert box.key_file == key + "\n"
     assert box.marker.strip() == hashlib.sha256(key.encode()).hexdigest()
-    assert box.openclaw_keys == [key]  # on stdin, brain.env's OPENCLAW_BIN and agent setting
+    assert box.openclaw_key == key   # brain.env's OPENCLAW_BIN and agent setting: reloaded
     argv = open(os.path.join(box.cli_dir, "argv")).read()
-    assert "models auth paste-api-key --provider openrouter" in argv and key not in argv
+    assert argv == "secrets reload\n" and key not in argv
 
 
 def test_a_plain_save_writes_no_marker_and_says_it_in_words():
@@ -223,7 +218,7 @@ def test_a_refused_key_is_not_saved_and_the_marker_stays_as_it_was():
     out = json.loads(p.stdout)
     assert not out["ok"] and out["state"] == "refused" and "User not found" in out["reason"]
     assert box.key_file == old + "\n" and box.marker == marker
-    assert box.openclaw_keys == [old]
+    assert box.openclaw_key == old
 
 
 def test_a_refused_trial_key_writes_no_marker_where_there_was_none():
@@ -256,7 +251,7 @@ def test_a_run_stopped_mid_check_saves_nothing_and_says_so():
         p.stderr.close()
         assert p.returncode == provision.NOT_DONE, (sig, err)
         assert "stopped: the key was not saved" in err, err
-        assert box.key_file is None and box.marker is None and box.openclaw_keys == []
+        assert box.key_file is None and box.marker is None and box.openclaw_key == PLACEHOLDER
 
 
 def test_a_stop_inside_an_event_loop_callback_is_not_lost():
@@ -279,23 +274,12 @@ def test_a_stop_inside_an_event_loop_callback_is_not_lost():
             signal.signal(sig, h)
 
 
-def test_a_key_openclaw_does_not_take_is_not_saved():
-    box, old, new = Box(), _key("1"), _key("2")
-    assert box.run("--starter", key=old).returncode == 0
-    marker = box.marker
-    box.modes("fail")
-    p = box.run("--starter", key=new)
-    assert p.returncode == provision.NOT_DONE, p.stderr
-    assert "not saved" in p.stderr
-    assert box.key_file == old + "\n" and box.marker == marker
-
-
 def test_a_copy_in_brain_env_stops_the_save_and_is_named():
     box = Box(extra_env=f"LLM_API_KEY={_key('3')}\n")
     p = box.run(key=_key())
     assert p.returncode == provision.NOT_DONE
     assert "brain.env sets LLM_API_KEY" in p.stderr and _key("3") not in p.stderr
-    assert box.key_file is None and box.openclaw_keys == []
+    assert box.key_file is None and box.openclaw_key == PLACEHOLDER
 
 
 def test_starter_is_for_openrouter_only():
