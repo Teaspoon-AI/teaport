@@ -346,6 +346,22 @@ user signs in. A device with no screen never signs in.
 
    The output shows `Linger=yes`. The installer enables linger.
 
+## The device stops using your agent after you add an agent
+
+The device answers without your agent's instructions or memory, or holds its boot logo for five minutes after a restart, after you or the agent created another OpenClaw agent.
+
+**Cause** OpenClaw has several agents and none is marked as its default, so it can't say which agent the device talks to. A device set up with `install.sh --install-agent`, as a Teaspoon AI device is, names `main` in `OPENCLAW_AGENT_ID` and isn't affected. On any other device, the brain switches to `main` by itself and logs `OpenClaw has several agents and none is its default`. If OpenClaw has no agent named `main` either, the device talks without the agent and logs `OpenClaw is up, but no agent this box can use answers`.
+
+<!-- source: brain/teaport_brain/openclaw_client.py:111-130#6821a3b4; brain/teaport_brain/agent_ready.py:164-167#9d3b1290; install.sh:4825#295c1c83 -->
+
+**Fix** Set `OPENCLAW_AGENT_ID` to the agent the device should talk to, in the configuration page's **Agent consult and follow-ups** group or in `/etc/teaport/brain.env`. Then restart the brain:
+
+```bash
+sudo systemctl restart teaport-brain
+```
+
+<!-- source: brain/teaport_brain/config_schema.toml:1288-1294#633467f2 -->
+
 ## `openclaw qr` refuses to make a code
 
 The command prints:

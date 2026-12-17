@@ -17,7 +17,12 @@
 #
 #   * the teaport plugin's voice context (host_context.VOICE_CONTEXT_PATH: 503 while the
 #     gateway starts), within host_context.WAKE_TIMEOUT_S -- the one ask the wake's
-#     refresh_host makes, so an answer here is one the wake's ask gets too;
+#     refresh_host makes, so an answer here is one the wake's ask gets too. Two answers
+#     say the gateway is up but no agent this box can use answers: 503 agent_unresolved
+#     (several agents, none the default) and 400 agent_unknown (OPENCLAW_AGENT_ID names
+#     none). Waiting fixes neither, so they count as up, and AGENT_PROBLEMS names it
+#     (agent_problem, a warning, /ready's status). agent_unresolved first switches the
+#     box to openclaw_client.FALLBACK_AGENT and asks again;
 #   * the memory tool (POST /tools/invoke memory_search, within the search tool's own
 #     MEMORY_SEARCH_TIMEOUT: the first search after a boot is the cold one): an HTTP
 #     error while the agent database is still being opened, which outlasts the
@@ -54,16 +59,34 @@ PROBE_QUERY = "teaport startup check"
 PROBE_MIN_SCORE = 2.0
 # The memory tool's answers that mean "set up wrong or not at all": not worth waiting for.
 MEMORY_NOT_THERE = frozenset({403, 404})
+# The voice context's answers that mean "up, but no agent this box can use": the reason
+# each is reported as.
+AGENT_PROBLEMS = {(503, "agent_unresolved"): "unresolved", (400, "agent_unknown"): "unknown"}
+# What the last probe found wrong with the agent (an AGENT_PROBLEMS value), or None.
+agent_problem: str | None = None
 
 
 def _voice_context_sync(token: str) -> bool:
+    """Whether the gateway is up as far as the voice context says: its answer, or one of
+    AGENT_PROBLEMS (recorded in agent_problem). agent_unresolved switches to the
+    fallback agent and asks once more first."""
+    global agent_problem
     from teaport_brain import openclaw_client as oc
-    query = {"front_end": "room"}
-    if oc.AGENT_ID:
-        query["agent"] = oc.AGENT_ID
-    url = f"{oc.GATEWAY_URL}{host_context.VOICE_CONTEXT_PATH}?" + urllib.parse.urlencode(query)
-    status, body, _ = host_context._get_sync(url, token, host_context.WAKE_TIMEOUT_S)
-    return status == 200 and isinstance(body, dict)
+    while True:
+        query = {"front_end": "room"}
+        if (aid := oc.agent_id()):
+            query["agent"] = aid
+        url = (f"{oc.GATEWAY_URL}{host_context.VOICE_CONTEXT_PATH}?"
+               + urllib.parse.urlencode(query))
+        status, body, _ = host_context._get_sync(url, token, host_context.WAKE_TIMEOUT_S)
+        if status == 200 and isinstance(body, dict):
+            agent_problem = None
+            return True
+        reason = body.get("error") if isinstance(body, dict) else None
+        if (status, reason) == (503, "agent_unresolved") and oc.fall_back_to_main("the start's wait"):
+            continue
+        agent_problem = AGENT_PROBLEMS.get((status, reason))
+        return agent_problem is not None
 
 
 def _memory_sync(token: str) -> bool:
@@ -137,6 +160,11 @@ class AgentReady:
                             "the box is ready to talk"
                             + (f" ({self._ignored} wake(s) before it not heard)"
                                if self._ignored else ""))
+                if agent_problem:
+                    logger.warning(f"OpenClaw is up, but no agent this box can use answers "
+                                   f"(agent {agent_problem}) — the box talks without its "
+                                   "voice context (persona file); set OPENCLAW_AGENT_ID to "
+                                   "one of OpenClaw's agents")
                 break
             if self._clock() - start >= self._wait_s:
                 self.gave_up = True
@@ -147,7 +175,10 @@ class AgentReady:
         self.ready = True
 
     def status(self) -> dict:
-        return {"ready": self.ready, "gave_up": self.gave_up}
+        out = {"ready": self.ready, "gave_up": self.gave_up}
+        if self.ready and agent_problem:
+            out["agent"] = agent_problem
+        return out
 
 
 # The one wait: this process is the box's one brain.

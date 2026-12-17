@@ -4818,6 +4818,11 @@ phase_services() {
            "TEAPORT_FRONTDOOR_HOST=$FRONTDOOR_HOST" "TEAPORT_SETTINGS_PORT=$SETTINGS_PORT"
            "TEAPORT_FRONTDOOR_CERT=$cert"
            "TEAPORT_FRONTDOOR_CA_NAME=$FRONTDOOR_CA_NAME")
+    # --install-agent: the OpenClaw here is the one this installer onboarded, whose agent is
+    # main. Named, so an agent the owner adds later (by voice, too) leaves the box talking
+    # to main; an operator's own choice stays. An OpenClaw set up some other way keeps its
+    # own default agent (the brain falls back to main only when it has none).
+    if [ "${INSTALL_AGENT:-}" = openclaw ]; then agent+=("?OPENCLAW_AGENT_ID=main"); fi
   fi
   local routing=(); mapfile -t routing < <(llm_routing_seed)
   write_env "$ETC/brain.env" \

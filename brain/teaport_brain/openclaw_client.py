@@ -103,16 +103,43 @@ OPENCLAW_BIN = _find_openclaw_bin()
 # and the web tools are not named at all: remember_note writes OPENCLAW_MEMORY_DIR and
 # /tools/invoke carries no agent, so they stay with the gateway's default agent.
 AGENT_ID = cast(str | None, setting("OPENCLAW_AGENT_ID"))  # a string row, or None unset
+# With OPENCLAW_AGENT_ID unset, a gateway with several agents and none marked default has
+# no default to give: the voice context answers agent_unresolved. One more agent made by
+# voice ("create an agent called ...") is enough. Then this process talks to the agent
+# the installer makes, FALLBACK_AGENT, from that answer on: the voice context and the
+# consult lanes alike (agent_id), so the room's profile and its consults stay one agent.
+FALLBACK_AGENT = "main"
+_fell_back = False
+
+
+def agent_id() -> str | None:
+    """The agent this box names: OPENCLAW_AGENT_ID, else FALLBACK_AGENT once
+    fall_back_to_main ran, else None (the gateway's own default)."""
+    return AGENT_ID or (FALLBACK_AGENT if _fell_back else None)
+
+
+def fall_back_to_main(where: str) -> bool:
+    """The gateway has no default agent (agent_unresolved, seen at `where`): name
+    FALLBACK_AGENT from now on. True when this call made the switch, so its caller asks
+    again; False with OPENCLAW_AGENT_ID set or the switch already made."""
+    global _fell_back
+    if AGENT_ID or _fell_back:
+        return False
+    _fell_back = True
+    logger.warning(f"OpenClaw has several agents and none is its default ({where}) -- this "
+                   f"box talks to {FALLBACK_AGENT!r}; set OPENCLAW_AGENT_ID to choose another")
+    return True
 
 
 def agent_model() -> str:
     """The /v1/chat/completions model that reaches the agent this box talks to."""
-    return f"openclaw/{AGENT_ID}" if AGENT_ID else "openclaw"
+    aid = agent_id()
+    return f"openclaw/{aid}" if aid else "openclaw"
 
 
 def agent_args() -> list[str]:
-    """The `openclaw` CLI arguments naming the agent: OPENCLAW_AGENT_ID, else "main"."""
-    return ["--agent", AGENT_ID or "main"]
+    """The `openclaw` CLI arguments naming the agent: agent_id(), else FALLBACK_AGENT."""
+    return ["--agent", agent_id() or FALLBACK_AGENT]
 
 
 # 45 s, not 30: the sandbox-exec shim adds ~14 s of spawn tax (nemoclaw + docker

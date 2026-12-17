@@ -196,14 +196,16 @@ async def fetch(front_end: str, *, patience: float = 0.0,
     if not token:
         logger.warning(f"voice context ({front_end}): no gateway token — using {fallback}")
         return None
-    query = {"front_end": front_end}
-    if oc.AGENT_ID:  # the agent this box talks to, when the operator named one
-        query["agent"] = oc.AGENT_ID
-    url = f"{oc.GATEWAY_URL}{VOICE_CONTEXT_PATH}?" + urllib.parse.urlencode(query)
     loop = asyncio.get_running_loop()
     deadline = loop.time() + patience
     ask_timeout = timeout  # the first ask's; an ask again gets what is left (above)
     while True:
+        # The agent this box names (openclaw_client.agent_id): the operator's, the
+        # fallback once the gateway had no default to give, else the gateway's own.
+        query = {"front_end": front_end}
+        if (aid := oc.agent_id()):
+            query["agent"] = aid
+        url = f"{oc.GATEWAY_URL}{VOICE_CONTEXT_PATH}?" + urllib.parse.urlencode(query)
         again = None  # seconds to wait before asking again, when it is worth it
         try:
             status, body, retry_after = await asyncio.wait_for(
@@ -228,6 +230,9 @@ async def fetch(front_end: str, *, patience: float = 0.0,
                 # no agent); 404 from a plugin that predates the route.
                 reason = body.get("error") if isinstance(body, dict) else None
                 why = f"gateway answered {status}" + (f" ({reason})" if reason else "")
+                if (status == 503 and reason == "agent_unresolved"
+                        and oc.fall_back_to_main(f"voice context ({front_end})")):
+                    continue   # asked again at once, naming the fallback agent
                 if status == 503 and (retry_after is not None or not reason):
                     again = retry_after or 1.0
         if again is not None and loop.time() + again < deadline:
