@@ -198,10 +198,15 @@ if (_notice := phone_rate_notice()) is not None:
 # in chat" + "repeats itself" symptoms — an interrupted reply is spoken but not
 # charted, and the re-run regenerates it). When the bot is NOT speaking the strategy
 # self-relaxes to 1 word, so it never delays a normal turn. 1 disables the guard.
-# 2, not 3: pipecat counts split() tokens, and the NATURAL stop command is two of
-# them ("Okay, stop." / "please stop") — at 3 the bot talked straight through it
-# until the user repeated themselves (observed live 2026-07-21, 4.1s to cut). The
-# cost is that a two-word garble can now barge; accepted for a responsive stop.
+# 1 since the barge-in pause and its judge are on everywhere by default: a word over the
+# reply pauses it first, and the judge can let a backchannel or a garble resume it, so the
+# guard no longer has to keep them out. Over a reply that does not pause -- the
+# incoming-call question (unpausable), the last half second of a reply (_NEAR_END_S),
+# a reply whose pausing has stood down after wordless pauses, or a front end with its
+# pause switched off -- a single word now cuts it; set 2 for the old guard. 2, not 3,
+# where it is set: pipecat counts split() tokens, and the NATURAL stop command is two of
+# them ("Okay, stop." / "please stop") -- at 3 the bot talked straight through it
+# (observed live 2026-07-21).
 # Tune via TEAPORT_INTERRUPT_MIN_WORDS.
 INTERRUPT_MIN_WORDS = cast(int, setting("TEAPORT_INTERRUPT_MIN_WORDS"))  # an int row
 

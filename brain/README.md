@@ -30,7 +30,7 @@ harnesses. Some highlights:
 - `reply_hold` / `speech_onset` — hold a fresh reply while the caller is talking again; a
   faster "speech has begun" read off the VAD's own confidences.
 - `barge_pause` / `playout_pause` — pause playout the moment the user talks over the bot
-  (phone; Talk with TEAPORT_BARGE_PAUSE_TALK, the room with TEAPORT_BARGE_PAUSE_ROOM),
+  (the phone, Talk and the room; TEAPORT_BARGE_PAUSE_TALK and _ROOM turn the last two off),
   cancel on their words, resume on none.
 - `tools` / `openclaw_client` / `memory_recall` — tool calls, memory read/write, consults.
 

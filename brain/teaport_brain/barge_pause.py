@@ -213,9 +213,9 @@ from teaport_brain.tts_text import has_speech
 from teaport_brain.word_tokens import word_tokens
 
 # On for every transport that can pause (playout_pause.PausablePlayout: SIP and /talk)
-# -- on /talk only with a switch of its own as well (talk_pauses), off by default. The
-# room mic has its own, off by default too: there the echo and the face are the box's own
-# to get right (#255; Known limits).
+# -- on /talk with a switch of its own as well (talk_pauses), and the room mic with its
+# own: there the echo and the face are the box's own to get right (#308's voice clock,
+# #346's bridge). Each can be turned off alone.
 ENABLED = setting("TEAPORT_BARGE_PAUSE")
 TALK_ENABLED = setting("TEAPORT_BARGE_PAUSE_TALK")
 ROOM_ENABLED = setting("TEAPORT_BARGE_PAUSE_ROOM")
@@ -242,7 +242,7 @@ MAX_SECS = setting("TEAPORT_BARGE_PAUSE_MAX_S")
 # one: over the bot it is as often an answer to what is being said as an objection to
 # it. The bot's own "wait" coming back as echo is the room echo guard's to take
 # (echo_guard._taken), and the line's echo canceller's elsewhere; a cough the STT hears
-# as "stop" costs one cut reply, as a 2-word garble always has.
+# as "stop" costs one cut reply, as any garble over a reply that cannot pause does.
 STOP_WORDS = tuple(
     w.strip().lower() for w in setting("TEAPORT_STOP_WORDS").split(",")
     if w.strip())
@@ -933,7 +933,7 @@ def is_bare_stop(text: str, stop_words=STOP_WORDS) -> bool:
 #
 #   * when the bot is audible (BotStartedSpeakingFrame), a filler or an error line ("let
 #     me check") included -- after one, a word can cut the real reply still to come, as
-#     on main. The barge-in rules stand over it -- two words, or a stop word -- for every
+#     on main. The barge-in rules stand over it -- the word count, or a stop word -- for every
 #     word, a segment begun in the wait included: "Okay" in the wait and then "Okay, no,
 #     that is not what I asked." over the reply is a barge-in, and words over the bot
 #     often come with no onset (#215: 3 of 13 at 8 kHz). It stays over once the bot
@@ -1568,7 +1568,9 @@ class BargeInJudgeGate(FrameProcessor):
         except asyncio.TimeoutError:
             verdict, why = None, f" (none within {self._wait_secs:.1f}s)"
         except Exception as e:  # noqa: BLE001 -- a judge failure is no verdict
-            verdict, why = None, f" ({type(e).__name__}: {e})"
+            # The type only, as the other judges log it (owed.py): a provider's refusal
+            # can carry the link to the key's page (services.push_error_frame).
+            verdict, why = None, f" ({type(e).__name__})"
         self.verdicts[verdict] += 1
         logger.info(f"BARGE-JUDGE: {(verdict or 'no verdict').upper()}{why} on {quoted(said)} "
                     f"in {time.monotonic() - t0:.2f}s")

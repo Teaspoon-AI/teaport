@@ -668,7 +668,7 @@ class RecordingSpeculator:
 
 
 class Rig:
-    def __init__(self, analyzer_cls):
+    def __init__(self, analyzer_cls, min_words: int = INTERRUPT_MIN_WORDS):
         analyzer = analyzer_cls(sample_rate=SAMPLE_RATE,
                                 params=SmartTurnParams(stop_secs=SMARTTURN_STOP_SECS))
         analyzer.set_sample_rate(SAMPLE_RATE)
@@ -677,7 +677,7 @@ class Rig:
                                                   speculator=self.speculator)
         self.controller = UserTurnController(
             user_turn_strategies=UserTurnStrategies(
-                start=[MinWordsUserTurnStartStrategy(min_words=INTERRUPT_MIN_WORDS)],
+                start=[MinWordsUserTurnStartStrategy(min_words=min_words)],
                 stop=[self.strategy],
             ),
             user_turn_stop_timeout=3600,
@@ -961,15 +961,15 @@ async def _barge_in(rig, interim, final_text):
 
 
 async def test_the_final_that_opens_the_turn_over_the_bot_speculates():
-    """'Okay, stop.' spoken over the bot: the interim is one word, under the guard, so
-    the FINAL opens the turn -- and broadcasts the interruption -- in the same
-    controller call that speculates on it. The cut reply is not in the context yet;
+    """'Okay, stop.' spoken over the bot with a guard of 2 (TEAPORT_INTERRUPT_MIN_WORDS=2;
+    the default is 1): the interim is one word, under the guard, so the FINAL opens the
+    turn -- and broadcasts the interruption -- in the same controller call that
+    speculates on it. The cut reply is not in the context yet;
     the Speculator's snapshot waits for it (CutReplyFence, test_barge_commit_order),
     so this is asked like any final under the wait, and so is the next one."""
-    rig = Rig(Incomplete)
+    rig = Rig(Incomplete, min_words=2)
     async with running_controller(rig.controller):
         await rig.controller.process_frame(BotStartedSpeakingFrame())
-        assert INTERRUPT_MIN_WORDS == 2
         await _barge_in(rig, "Okay", "Okay, stop.")
         assert rig.controller._user_turn, "the final opened the turn"
         assert rig.inferences == 0, "INCOMPLETE was kept across the late start"

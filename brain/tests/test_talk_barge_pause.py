@@ -359,7 +359,7 @@ async def test_a_talk_session_builds_the_pauser():
 
     from teaport_brain.echo_guard import PlayedWordsTap
     for front_end in ("talk", "room"):
-        # Off by default on Talk and in the room (TEAPORT_BARGE_PAUSE_TALK and _ROOM):
+        # Turned off on Talk or in the room (TEAPORT_BARGE_PAUSE_TALK or _ROOM):
         # /talk's transport is pipecat's own then, and nothing pauses.
         off_t = _talk_transport(_Socket(), pausable=False)
         assert not hasattr(off_t.output(), "supports_playout_pause")
@@ -397,7 +397,7 @@ async def test_a_talk_session_builds_the_pauser():
 async def test_the_room_and_talk_pause_by_their_own_switches():
     """/talk's transport pauses by TEAPORT_BARGE_PAUSE_ROOM for the box's own mic
     (?features=local) and by TEAPORT_BARGE_PAUSE_TALK for every other client: the room
-    can stay off while the app and browsers pause (its bridge's half of #255)."""
+    can be turned off while the app and browsers pause, and the other way round."""
     from types import SimpleNamespace
 
     from teaport_brain import barge_pause as bp, gateway_server as gs
@@ -567,6 +567,26 @@ async def test_a_block_that_was_not_sent_is_not_counted_as_heard():
     sock.client_state = WebSocketState.CONNECTED            # the control: one that went out
     assert await out.write_audio_frame(OutputAudioRawFrame(_pcm(0), SR, 1)) is True
     assert out._heard_until > 0.0
+
+
+def test_the_pause_and_the_judge_are_on_by_default_everywhere():
+    """As shipped, with none of the switches set: the room and Talk pause (talk_pauses)
+    and the judge decides words over a paused reply. A fresh interpreter, so the module's
+    import-time reads see an environment with none of them in it."""
+    import subprocess
+
+    from teaport_brain.settings import setting
+    names = ("TEAPORT_BARGE_PAUSE", "TEAPORT_BARGE_PAUSE_TALK", "TEAPORT_BARGE_PAUSE_ROOM",
+             "TEAPORT_BARGE_JUDGE")
+    assert all(setting(n, env={}) is True for n in names), names
+    # One word interrupts, so a lone "okay" over a paused reply is the judge's to decide.
+    assert setting("TEAPORT_INTERRUPT_MIN_WORDS", env={}) == 1
+    env = {k: v for k, v in os.environ.items() if k not in names}
+    out = subprocess.run(
+        [sys.executable, "-c", "from teaport_brain import barge_pause as b; "
+         "print(b.talk_pauses(True), b.talk_pauses(False), b.JUDGE)"],
+        env=env, capture_output=True, text=True, timeout=120, check=True).stdout.split()
+    assert out[-3:] == ["True", "True", "True"], out
 
 
 def main():

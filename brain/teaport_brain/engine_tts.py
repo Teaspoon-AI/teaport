@@ -759,7 +759,7 @@ class EngineTTSService(TTSService):
             # end + 2.9..3.0 s on 8/8 replies; `based on TTSStoppedFrame` never once).
             # That tail is what the assistant aggregator waits out before running
             # the post-tool-call completion (3 s of dead air after every tool
-            # filler), what keeps the 2-word barge-in guard armed past the audio,
+            # filler), what keeps the barge-in guard armed past the audio,
             # and what the follow-up gate reads as "still talking".
             # stop_frame_timeout_s below remains the sweep for a context the LLM leaves
             # open mid-reply; one whose End has arrived closes at that End, audio or not

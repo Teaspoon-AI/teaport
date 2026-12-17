@@ -201,7 +201,7 @@ class EchoGuard:
 
         An interim that so far follows the bot word for word is "" however short: it is
         the start of an echo or of the user's words, and the next interim tells which --
-        pushed now, its first two words would already be a barge-in -- its first stop
+        pushed now, its first words would already be a barge-in -- its first stop
         word too (#216)."""
         since = self.bot.clock() if since is None else since
         heard = self.bot.since(since)
