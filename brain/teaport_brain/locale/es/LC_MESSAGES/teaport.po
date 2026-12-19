@@ -1046,3 +1046,6 @@ msgstr "Guardado. Teaport ya dice la hora en esta zona horaria."
 
 msgid "That isn't a time zone Teaport knows."
 msgstr "Teaport no conoce esa zona horaria."
+
+msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
+msgstr "Teaport ha mostrado varios códigos en los últimos minutos. Inténtalo de nuevo dentro de unos minutos."

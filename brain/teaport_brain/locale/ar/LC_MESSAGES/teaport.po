@@ -1055,3 +1055,6 @@ msgstr "تم الحفظ. يخبرك Teaport الآن بالوقت حسب هذه 
 
 msgid "That isn't a time zone Teaport knows."
 msgstr "هذه ليست منطقة زمنية يعرفها Teaport."
+
+msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
+msgstr "عرض Teaport عدة رموز في الدقائق القليلة الماضية. حاول مرة أخرى بعد بضع دقائق."

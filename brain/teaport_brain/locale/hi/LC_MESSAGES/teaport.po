@@ -1149,3 +1149,6 @@ msgstr "सहेज लिया गया। Teaport अब इसी सम�
 
 msgid "That isn't a time zone Teaport knows."
 msgstr "Teaport इस समय क्षेत्र को नहीं जानता।"
+
+msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
+msgstr "Teaport ने पिछले कुछ मिनटों में कई कोड दिखाए हैं। कुछ मिनट बाद फिर कोशिश करें।"

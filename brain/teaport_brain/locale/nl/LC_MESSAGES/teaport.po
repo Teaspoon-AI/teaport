@@ -1044,3 +1044,6 @@ msgstr "Opgeslagen. Teaport geeft de tijd nu in deze tijdzone."
 
 msgid "That isn't a time zone Teaport knows."
 msgstr "Die tijdzone kent Teaport niet."
+
+msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
+msgstr "Teaport heeft de afgelopen minuten meerdere codes getoond. Probeer het over een paar minuten opnieuw."

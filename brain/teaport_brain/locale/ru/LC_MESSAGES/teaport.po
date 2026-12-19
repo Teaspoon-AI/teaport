@@ -1052,3 +1052,6 @@ msgstr "Сохранено. Теперь Teaport называет время в 
 
 msgid "That isn't a time zone Teaport knows."
 msgstr "Teaport не знает такого часового пояса."
+
+msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
+msgstr "За последние несколько минут Teaport уже показал несколько кодов. Попробуйте снова через несколько минут."

@@ -1153,3 +1153,6 @@ msgstr "저장했습니다. 이제 Teaport는 이 시간대로 시간을 알려 
 
 msgid "That isn't a time zone Teaport knows."
 msgstr "Teaport가 모르는 시간대입니다."
+
+msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
+msgstr "Teaport가 최근 몇 분 동안 코드를 여러 번 표시했습니다. 몇 분 후에 다시 시도하세요."

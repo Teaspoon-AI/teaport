@@ -106,6 +106,7 @@ def _setup(host=HOST, port=PORT):
     settings_access._live = None
     settings_access._codes = pairing.CodeBook()
     settings_access._screen = None
+    settings_access._show_issued.clear()
     settings_access._clock = lambda: 1000.0
     settings_access._wall = lambda: 1_800_000_000.0
     os.environ["GATEWAY_TOKEN"] = TOKEN
@@ -1147,6 +1148,42 @@ def test_the_page_puts_a_code_on_the_screen_without_a_voice():
             await c.post("/settings/show")
         assert _code_of(screen) != code
     asyncio.run(run())
+
+
+def test_the_page_issues_few_codes_however_many_are_guessed_away():
+    """Without the cap, a host on the LAN could lock a code with MAX_WRONG wrong guesses,
+    press the button for a fresh one, and guess on without end (#558 review). New codes
+    from the button: SHOW_CODES in any SHOW_WINDOW_SECS, whoever asks; then a plain
+    message and no code until the window has moved on. A live code shown again is free."""
+    async def run():
+        _setup()
+        screen = Screen()
+        settings_access._screen = screen
+        now = [1000.0]
+        settings_access._clock = lambda: now[0]
+        settings_access._show_issued.clear()
+        codes = []
+        async with _client() as c:
+            for _ in range(settings_access.SHOW_CODES):
+                await c.post("/settings/show")
+                code = _code_of(screen)
+                assert code not in codes
+                codes.append(code)
+                await c.post("/settings/show")            # the live one again: not counted
+                assert _code_of(screen) == code
+                for _ in range(pairing.MAX_WRONG):         # guessed away: locked
+                    await c.post("/settings", data={"code": "ZZZZZZ"})
+                assert settings_access._find(code) != "live"
+            shown = len(screen.shown)
+            r = await c.post("/settings/show")
+            assert r.status_code == 429, r.status_code
+            assert i18n.get("en")._(settings_access.SHOW_LIMIT_TEXT).replace("'", "&#x27;") in r.text
+            assert len(screen.shown) == shown, "a code past the cap"
+            now[0] += settings_access.SHOW_WINDOW_SECS + 1
+            assert (await c.post("/settings/show")).status_code == 200
+            assert _code_of(screen) not in codes
+    asyncio.run(run())
+
 
 
 def test_another_site_cannot_make_the_screen_show_codes():

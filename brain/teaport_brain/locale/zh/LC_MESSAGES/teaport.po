@@ -1044,3 +1044,6 @@ msgstr "已保存。Teaport 现在按这个时区报时。"
 
 msgid "That isn't a time zone Teaport knows."
 msgstr "Teaport 不认识这个时区。"
+
+msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
+msgstr "Teaport 在过去几分钟里已经显示了好几个代码。请过几分钟再试。"

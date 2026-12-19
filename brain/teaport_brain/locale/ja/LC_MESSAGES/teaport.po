@@ -1149,3 +1149,6 @@ msgstr "保存しました。Teaportはこのタイムゾーンで時刻を伝�
 
 msgid "That isn't a time zone Teaport knows."
 msgstr "Teaportが知らないタイムゾーンです。"
+
+msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
+msgstr "Teaportはこの数分間に何度かコードを表示しました。数分後にもう一度お試しください。"

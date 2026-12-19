@@ -34,7 +34,13 @@
 #      the screen shows it, so it proves what the phrase proves -- someone can see the
 #      box. Unauthenticated, as the phrase is: anyone on the LAN can make the screen show a
 #      code, and learns nothing by it; a code that is live is shown again, never replaced,
-#      so pressing it cannot take the owner's code away from them. The setup page's
+#      so pressing it cannot take the owner's code away from them. And it makes few: the
+#      phrase needs someone in the room for each new code, the button only a request, so
+#      without a cap a host on the LAN could lock a code with pairing.MAX_WRONG wrong
+#      guesses, press for a fresh one and guess on without end. The button makes at most
+#      SHOW_CODES new codes in any SHOW_WINDOW_SECS, whoever presses (a locked code counts
+#      as gone: its replacement is one of them), then says to try again later: at most
+#      SHOW_CODES * MAX_WRONG guesses a window against 31^6 codes (#558 review). The setup page's
 #      joining page links to /settings (wifi_setup.render_joining), and a box set up with
 #      no voice shows a code on its screen once it is online (first_boot._follow_headless).
 #   4. config_ui's routes take the session in place of the token (authorized()), under
@@ -114,6 +120,11 @@ OFFLINE_TEXT = N_("I need to be online for that. Say \"set up Wi-Fi\" to get me 
 UNAVAILABLE_TEXT = N_("Sorry, my settings can't be reached from a phone on this box.")
 # The code-entry page's way in without a voice (show_code, #558).
 SHOW_BUTTON = N_("Show a code on Teaport's screen")
+SHOW_LIMIT_TEXT = N_("Teaport has shown several codes in the last few minutes. Try again in a "
+                     "few minutes.")
+# The cap on new codes from the button (show_code's module note).
+SHOW_CODES = 3
+SHOW_WINDOW_SECS = 600.0
 SHOWN_PAGE_TEXT = N_("Teaport's screen shows a code now. Point your phone's camera at it, or "
                      "type the code here.")
 
@@ -123,6 +134,8 @@ SHOWN_PAGE_TEXT = N_("Teaport's screen shows a code now. Point your phone's came
 _codes = pairing.CodeBook()
 _live: pairing.LiveCode | None = None
 _screen: display.Screen | None = None  # the screen showing the current code
+# When the page's button made its last new codes (_clock): SHOW_CODES at most a window.
+_show_issued: list[float] = []
 
 
 # What SettingsPhrase.open did: the code on the screen, the address and code read out,
@@ -369,7 +382,7 @@ def _form(t: i18n.T, action: str, typed: bool) -> str:
             f'<button type="submit">{html.escape(t._("Continue"))}</button></form>')
 
 
-def _enter(t: i18n.T, error: str = "", shown: bool = False) -> Response:
+def _enter(t: i18n.T, error: str = "", shown: bool = False, status: int = 200) -> Response:
     """/settings with no session: the code read aloud (or under the QR code) typed in --
     and, where the box's screen can show one, a button that puts a code there (#558).
     `shown`: the button was just pressed, and the screen shows the code."""
@@ -380,7 +393,7 @@ def _enter(t: i18n.T, error: str = "", shown: bool = False) -> Response:
         f'<p class="err">{html.escape(error)}</p>' if error else "",
         pairing.para(t._(SHOWN_PAGE_TEXT) if shown
                      else t._("Enter the code Teaport gave you. It works once.")),
-        _form(t, "/settings", typed=True), show, _trust(t))))
+        _form(t, "/settings", typed=True), show, _trust(t))), status)
 
 
 def _landing(t: i18n.T, code: str) -> Response:
@@ -504,6 +517,14 @@ async def show(request: Request) -> Response:
         return _NOT_FOUND
     if not screen_shows_codes():
         return _enter(t)
+    now = _clock()
+    _show_issued[:] = [at for at in _show_issued if now - at < SHOW_WINDOW_SECS]
+    if not (_live is not None and _live.code_usable()):
+        if len(_show_issued) >= SHOW_CODES:
+            logger.warning(f"settings: {SHOW_CODES} codes from the page's button in "
+                           f"{SHOW_WINDOW_SECS:g} s — no new one until the window moves on")
+            return _enter(t, t._(SHOW_LIMIT_TEXT), status=429)
+        _show_issued.append(now)
     try:
         _, shown = show_code(again=True)
     except pairing.PairingUnavailable as e:

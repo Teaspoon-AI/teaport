@@ -65,6 +65,7 @@ DYNAMIC = {
         "t._(CONNECT_SHOWN_TEXT if connect else SHOWN_TEXT)",    # and its offer (#282)
         "t._(CONNECT_SPOKEN_TEXT if connect else SPOKEN_TEXT)",
         "t._(SHOW_BUTTON)", "t._(SHOWN_PAGE_TEXT)",              # without a voice (#558)
+        "t._(SHOW_LIMIT_TEXT)",
     },
     "llm_error_speaker.py": {
         "t._(text)",                         # its notices: N_() there
