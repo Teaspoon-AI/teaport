@@ -129,7 +129,7 @@ A tool appears in a session only when what it needs is there: the agent gateway 
 
 Client tools run on the client, not in the brain: the client announces its features on `/talk` (`?features=volume,restart`), the brain sends a `client_tool` request, and the client returns the result. The room-microphone bridge is the only client that announces client-tool features; the phone and Discord announce none and never see these tools.
 
-<!-- source: brain/teaport_brain/tools.py:33-38#264a8cfb; brain/teaport_brain/local_audio.py:245-248#1adbafcf -->
+<!-- source: brain/teaport_brain/tools.py:33-38#264a8cfb; brain/teaport_brain/local_audio.py:246-249#1adbafcf -->
 
 Only the plugin's Talk session has a relay for `openclaw_agent_consult`. The plugin announces `relay` in its features when OpenClaw gives the session a tool-call handler. The brain also counts the run-control protocol, which only the plugin speaks, so a brain updated without its plugin keeps the relay. A consult on any other session goes straight to the agent: the brain sends no call to the client and does not wait for the relay to acknowledge one.
 

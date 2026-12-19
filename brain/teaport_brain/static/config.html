@@ -264,6 +264,7 @@
   .readonly { font-family: var(--mono); font-size: 14px; color: var(--muted); padding: 10px 12px; background: var(--surface); border: 1px dashed var(--border-strong); border-radius: var(--control-radius); overflow-wrap: anywhere; }
   .readonly .lock { display: block; color: var(--faint); font-size: 12.5px; font-family: var(--sans); margin-top: 2px; }
   .secret-state { font-size: 13px; color: var(--muted); }
+  .empty-choice { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
   .secret-state.set { color: var(--ok-ink); }
 
   /* Save bar */
@@ -569,8 +570,17 @@
     if (row.type === 'json') {
       return [h('textarea', { spellcheck: 'false', placeholder: '{ … }', oninput: (e) => setEdit(name, e.target.value.trim() === '' ? null : e.target.value) }, val ?? '')];
     }
-    // A row whose `empty` makes "" a value is never edited here (tests/test_config_schema.py
-    // keeps it installer tier): clearing this field means unset.
+    // A row whose `empty` makes "" a value (LOCAL_AUDIO_WAKE_WORDS: none) has a box for
+    // it, which writes "" and greys the field; clearing the field means unset, the default.
+    if (row.empty) {
+      const off = val === '';
+      const input = h('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', value: off ? '' : (val ?? ''), placeholder: 'default' in row ? String(row.default) : '', disabled: off,
+        oninput: (e) => setEdit(name, e.target.value.trim() === '' ? null : e.target.value) });
+      const tick = h('input', { type: 'checkbox', checked: off,
+        onchange: (e) => { input.disabled = e.target.checked; input.value = ''; setEdit(name, e.target.checked ? '' : null); } });
+      return [input, h('label', { class: 'empty-choice' }, tick, ' ' + row.empty)];
+    }
+    // Any other text row: clearing this field means unset.
     return [h('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', value: val ?? '', placeholder: 'default' in row ? String(row.default) : (row.required ? 'required' : ''),
       oninput: (e) => setEdit(name, e.target.value.trim() === '' ? null : e.target.value) })];
   };
