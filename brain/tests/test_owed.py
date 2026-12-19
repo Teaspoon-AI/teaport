@@ -1100,7 +1100,8 @@ async def test_a_cut_sync_answers_owed_line_holds_no_caller_words_with_logging_o
     the sizes of the caller's words and of what was heard, never the words."""
     from loguru import logger
     from teaport_brain import conversation_log
-    asked = "Is the Quillmere ferry running past the lighthouse tonight?"
+    asked = ("Could you check whether the Quillmere ferry is still running past the old "
+             "lighthouse tonight?")
     told = "The Quillmere ferry runs past the lighthouse until nine tonight."
     heard = "The Quillmere ferry runs"
     old, conversation_log.LOG_WORDS = conversation_log.LOG_WORDS, False
@@ -1116,7 +1117,8 @@ async def test_a_cut_sync_answers_owed_line_holds_no_caller_words_with_logging_o
     assert b.record("call-qf") is not None
     line = [x for x in lines if x.startswith("OWED: call-qf") and "sync answer" in x]
     assert len(line) == 1, lines
-    assert f"<{len(asked)} chars>" in line[0] and f"<{len(heard)} chars>" in line[0], line
+    assert len(asked) > 60, "longer than the line's cut, so the cut is what is sized"
+    assert f"<{len(asked[-60:])} chars>" in line[0] and f"<{len(heard)} chars>" in line[0], line
     for x in lines:
         assert "Quillmere" not in x and "lighthouse" not in x, x
 
