@@ -349,6 +349,25 @@ def test_a_request_that_is_no_turn_does_not_use_up_the_first_turn():
     assert got[0] and got[1] and got[2] is None, got
 
 
+def _built_speaker(**kw) -> LLMErrorSpeaker:
+    _no_model()
+    session = build_agent_session(TalkTransport(), **kw)
+    return next(p for p in _processors(session) if isinstance(p, LLMErrorSpeaker))
+
+
+def test_only_the_rooms_start_greeting_is_taken_for_unheard():
+    """What build_agent_session tells the speaker (#558 review): the room without wake
+    words greets as its bridge starts, maybe to nobody, and its first turn hears the line
+    again; a wake word's greeting, Talk's and a phone's were heard: no repeat."""
+    from teaport_brain.wake_gate import MicConversation, WakeGate
+    assert _lines(_built_speaker(front_end="room"), les.GREETING, les.TURN)[1]
+    gate = WakeGate(["hey teaport"], asleep=False, store=MicConversation())
+    for kw in ({"front_end": "room", "wake_gate": gate}, {"front_end": "talk"},
+               {"front_end": "sip"}):
+        got = _lines(_built_speaker(**kw), les.GREETING, les.TURN)
+        assert got[0] and got[1] is None, (kw, got)
+
+
 def test_what_a_request_is_is_read_from_its_last_message():
     sp = _speaker(unheard=True)
     sp._greetings = frozenset({AgentSession._GREETING})
