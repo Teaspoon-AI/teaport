@@ -846,25 +846,45 @@ def card_present(device: str) -> bool | None:
     return None if pcm_dir is None else os.path.isdir(os.path.dirname(pcm_dir))
 
 
-async def wait_for_card(device: str, secs: float) -> bool:
+async def wait_for_card(device: str, secs: float, seen_at: float | None = None,
+                        gone: bool | None = None) -> tuple[bool, float | None]:
     """Wait out a card backoff of `secs`, ending early (True) if the card is plugged back
-    in after being gone at least CARD_ABSENT_MIN_SECS. A card that is there but failed,
-    or one that only blinked off and on (flapping), waits the whole backoff."""
-    if card_present(device) is not False:
+    in after being gone at least CARD_ABSENT_MIN_SECS (a replug, whether the card had
+    failed while there or not). A card that stays there but failed, or one that only
+    blinked off and on (flapping), waits the whole backoff.
+
+    `seen_at` is when the card was last seen plugged in (time.monotonic()), carried
+    across waits by run_bridge; None: not seen this run, so gone all along (#563). The
+    absence is measured from it, not from this wait's start: a card missing since boot
+    and plugged in a second into a wait is a replug, not a flap. `gone`: the caller's
+    last look found it unplugged (default: when it was never seen), so a card there
+    as the wait starts was plugged in since -- a replug too, if gone long enough.
+    Returns (early, when the card was last seen plugged in) for the next wait.
+
+    The card is looked at every CARD_POLL_SECS. One there at a look counts as there
+    until the next look, so an absence is dated from the first look that missed it and
+    is under-counted by up to one poll, never over-counted: a replug is taken once the
+    card has been gone CARD_ABSENT_MIN_SECS to CARD_ABSENT_MIN_SECS + CARD_POLL_SECS
+    (5-7 s), and a blink shorter than CARD_ABSENT_MIN_SECS never is."""
+    now = time.monotonic()
+    there = card_present(device)
+    if there is None:
         await asyncio.sleep(secs)
-        return False
-    deadline = absent_since = time.monotonic()
-    deadline += secs
-    while time.monotonic() < deadline:
-        await asyncio.sleep(min(CARD_POLL_SECS, max(0.0, deadline - time.monotonic())))
-        if not card_present(device):
-            if absent_since is None:
-                absent_since = time.monotonic()  # gone again: a new absence starts
-        elif absent_since is not None:
-            if time.monotonic() - absent_since >= CARD_ABSENT_MIN_SECS:
-                return True
-            absent_since = None  # back too soon: a flap, not a replug
-    return False
+        return False, seen_at
+    was = not (seen_at is None if gone is None else gone)
+    deadline = now + secs
+    while True:
+        if was:
+            seen_at = now  # there at the last look: gone, if it is, from this one
+        elif there:
+            if seen_at is None or now - seen_at >= CARD_ABSENT_MIN_SECS:
+                return True, now
+            # back too soon: a flap, not a replug (seen from the next look on)
+        if now >= deadline:
+            return False, seen_at
+        await asyncio.sleep(min(CARD_POLL_SECS, max(0.0, deadline - now)))
+        now = time.monotonic()
+        was, there = there, card_present(device)
 
 
 def pcm_status_dir(device: str) -> str | None:
@@ -2341,12 +2361,17 @@ async def run_bridge() -> None:
             logger.warning(f"LOCAL_AUDIO_WAKE_WORDS={WAKE_WORDS!r} holds no word to listen "
                            "for: the box will never wake (set it empty to listen without one)")
         await rest_face(face)
+    seen_at = None  # when the card was last seen plugged in; None: not this run (#563)
     try:
         while True:
             card = Card(face, volume=volume, echo=echo)
             await ensure_hardware_pcm_max(pcm_card)  # a reopen re-pins (#507)
+            seen = card_present(card.device)
+            if seen:
+                seen_at = time.monotonic()
             try:
                 await card.open()
+                seen = True
                 logger.info(f"card ready: {card.device}")
                 if wake is not None:
                     await run_wake_sessions(card, wake)
@@ -2413,7 +2438,15 @@ async def run_bridge() -> None:
                                "(sooner if it is unplugged and plugged back in)")
             finally:
                 await card.close()
-            if await wait_for_card(card.device, card_wait):
+            if seen:
+                # There when this turn began, or opened: counted as there until it
+                # failed just now, wherever in the turn it went (a blink in open()).
+                seen_at = time.monotonic()
+            # Not there when this turn began and never opened: if it is there now, it
+            # was plugged in during the turn (a failing open()), a replug.
+            early, seen_at = await wait_for_card(card.device, card_wait, seen_at,
+                                                 gone=not seen)
+            if early:
                 logger.info(f"sound card {card.device} plugged in — retrying now")
                 card_wait = RETRY_SECS
             else:
