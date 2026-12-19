@@ -35,7 +35,7 @@ The brain runs one conversation at a time. A dashboard Talk session can take the
 
 Right after the device starts, it waits for the agent before it greets you, which takes about 40 seconds on the device. Anything said before then goes unanswered. A conversation started earlier wouldn't have the agent's instructions or its memory. If the agent hasn't come up after five minutes, the device greets you without it. If the speech engine is still starting when the bridge connects, the device waits for it quietly instead of saying that it can't hear you. It says so only when the engine stops answering after it has been up.
 
-<!-- source: brain/teaport_brain/agent_ready.py:13-16#4a15cc77; brain/teaport_brain/agent_ready.py:66#28b8b117; brain/teaport_brain/gateway_server.py:674-680#edca614e -->
+<!-- source: brain/teaport_brain/agent_ready.py:13-16#4a15cc77; brain/teaport_brain/agent_ready.py:66#28b8b117; brain/teaport_brain/gateway_server.py:695-701#a7c5230e -->
 
 ## Wake words
 
@@ -53,7 +53,7 @@ You can also say "that's all"; the agent says a short goodbye and the microphone
 
 All of this works only while wake words are set, and only on the device's own microphone: a Talk session has no sleep, and a phone call ends when you hang up.
 
-<!-- source: brain/teaport_brain/wake_gate.py:3-12#609ddef1; brain/teaport_brain/wake_words.py:5-11#7bc70717; brain/teaport_brain/config_schema.toml:1765#a4e8fb74; brain/teaport_brain/goodbye.py:13-19#bace4f09; brain/teaport_brain/goodbye.py:43-50#8ab45d2d; brain/teaport_brain/goodbye.py:53-58#76a042d2; brain/teaport_brain/goodbye.py:63-81#4363c977; brain/teaport_brain/goodbye.py:87-107#afe96c7b; brain/teaport_brain/goodbye.py:568#ffd4f075; brain/teaport_brain/agent_session.py:1110-1115#0a35e83a -->
+<!-- source: brain/teaport_brain/wake_gate.py:3-12#609ddef1; brain/teaport_brain/wake_words.py:5-11#7bc70717; brain/teaport_brain/config_schema.toml:1765#a4e8fb74; brain/teaport_brain/goodbye.py:13-19#bace4f09; brain/teaport_brain/goodbye.py:43-50#8ab45d2d; brain/teaport_brain/goodbye.py:53-58#76a042d2; brain/teaport_brain/goodbye.py:63-81#4363c977; brain/teaport_brain/goodbye.py:87-107#afe96c7b; brain/teaport_brain/goodbye.py:568#ffd4f075; brain/teaport_brain/agent_session.py:1113-1118#0a35e83a -->
 
 ## Tell visitors it's an AI
 

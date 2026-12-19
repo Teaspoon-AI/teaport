@@ -276,6 +276,17 @@ async def run(session) -> bool:
             async def push(frame):
                 await session.task.queue_frames([frame])
             await gate.wake(push, None, why="first-boot setup", greet=False)
+        # The room's first words have one owner (#559): a greeting still being said --
+        # asked of the model, spoken, or its error line -- is let finish before the
+        # welcome (bounded by the greeting's own limit, gateway_server's
+        # GREETING_DONE_MAX_SECS).
+        over = getattr(session, "greeting_over", None)
+        if over is not None and not over.done():
+            logger.info("first boot: the room's greeting is still being said — the "
+                        "welcome follows it")
+            await asyncio.shield(over)
+            if _finished(session):
+                return False
         # False: the owner's own setup is asking or running here: drive() leaves it to
         # them (BUSY), the boot's try spent as by any setup they start.
         began = True

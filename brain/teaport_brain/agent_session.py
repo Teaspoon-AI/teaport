@@ -527,6 +527,9 @@ class AgentSession:
     # A room without wake words held until the box is ready to talk (agent_ready.RoomHold;
     # gateway_server sets it), or None.
     room_hold = None
+    # Resolved once the session's greeting is over (gateway_server._greet_and_tell): what
+    # a first-boot welcome waits for (first_boot.run). None: no greeting began.
+    greeting_over = None
     # hold() has begun (set before its first await) and resume() has not run: with held,
     # what a line that ends meanwhile must read (say_start_notice).
     holding = False

@@ -187,6 +187,39 @@ def test_the_setup_shows_the_face_and_opens_a_room_held_for_openclaw(box, monkey
     asyncio.run(run())
 
 
+def test_the_welcome_waits_for_a_greeting_still_being_said(box):
+    """#559 review A: the room greeted as OpenClaw came up, and the setup was handed the
+    session while that greeting (or the model's error line) was still on its way: the
+    welcome waits for it to be over instead of talking over it."""
+    async def run():
+        session, _ = _room(asleep=False)
+        over = asyncio.get_running_loop().create_future()
+        session.greeting_over = over
+        orig = wv.connectivity
+        wv.connectivity = _online("none")
+        took = asyncio.ensure_future(first_boot.run(session))
+        await asyncio.sleep(0)
+        driver = asyncio.ensure_future(first_boot.drive(engine_up=_engine_up,
+                                                        headless=_no_headless))
+        try:
+            for _ in range(100):
+                if first_boot._room is not None and first_boot._room.turn.done():
+                    break
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.1)
+            assert session.wifi.said == [], "the welcome talked over the greeting"
+            over.set_result(None)
+            assert await asyncio.wait_for(driver, 5) is True
+            assert session.wifi.said[0] == EN._(wv.WELCOME_TEXT)
+        finally:
+            wv.connectivity = orig
+            for t in (took, driver):
+                if not t.done():
+                    t.cancel()
+            await session.wifi._stop_following()
+    asyncio.run(run())
+
+
 def test_new_and_online_writes_the_marker_and_stays_quiet(box):
     async def run():
         session, _ = _room()

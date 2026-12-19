@@ -574,16 +574,22 @@
     // it, which writes "" and greys the field; clearing the field means unset, the default.
     if (row.empty) {
       const off = val === '';
+      let typed = null;   // the field's words when "none" was ticked
       const input = h('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', value: off ? '' : (val ?? ''), placeholder: 'default' in row ? String(row.default) : '', disabled: off,
         oninput: (e) => setEdit(name, e.target.value.trim() === '' ? null : e.target.value) });
       const tick = h('input', { type: 'checkbox', checked: off,
         onchange: (e) => {
-          // Unticked: the value in the file back (unset where the file says none), so a
-          // save keeps the owner's own words.
-          const back = original(name) === '' ? null : original(name);
-          input.disabled = e.target.checked;
-          input.value = e.target.checked ? '' : (back ?? '');
-          setEdit(name, e.target.checked ? '' : back);
+          // Unticked: what the field held just before (typed and not saved yet), else the
+          // value in the file (unset where the file says none) -- the owner's own words.
+          if (e.target.checked) {
+            typed = input.value.trim() === '' ? null : input.value;
+            input.disabled = true; input.value = '';
+            setEdit(name, '');
+            return;
+          }
+          const back = typed ?? (original(name) === '' ? null : original(name));
+          input.disabled = false; input.value = back ?? '';
+          setEdit(name, back);
         } });
       return [input, h('label', { class: 'empty-choice' }, tick, ' ' + row.empty)];
     }

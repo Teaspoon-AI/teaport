@@ -298,7 +298,7 @@ async def test_a_quiet_retry_is_not_logged_as_an_error():
     sink = logger.add(lambda m: lines.append((m.record["level"].name, m.record["message"])),
                       level="DEBUG")
     saved = (agent_ready.READY, gs.stt_engine_seen, websockets.connect, stt_mod.websockets)
-    agent_ready.READY = agent_ready.AgentReady(has_agent=True, wait_s=20.0, clock=clock)
+    agent_ready.READY = agent_ready.AgentReady(has_agent=True, wait_s=20.0, since_boot=clock)
     gs.stt_engine_seen = lambda: False
     websockets.connect, stt_mod.websockets = refused, websockets
     try:
@@ -310,6 +310,33 @@ async def test_a_quiet_retry_is_not_logged_as_an_error():
     assert svc.stt_available is False
     assert not [m for lvl, m in lines if lvl == "ERROR"], lines
     assert any("4 quiet retries" in m for lvl, m in lines if lvl == "INFO"), lines
+
+
+async def test_a_handshake_cancelled_half_way_does_not_keep_its_socket():
+    """#559 review C: a cancel landing on the handshake's send, after the socket is the
+    service's, closes it: nothing else would, and it holds the engine's one slot."""
+    closed = []
+
+    class Sock(_FakeSocket):
+        async def send(self, payload):
+            raise asyncio.CancelledError()
+
+        async def close(self):
+            closed.append(1)
+    svc = _service()
+
+    async def fake_connect(url, *a, **kw):
+        return Sock()
+    real, websockets.connect = websockets.connect, fake_connect
+    real_mod, stt_mod.websockets = stt_mod.websockets, websockets
+    try:
+        try:
+            await svc._connect_websocket()
+        except asyncio.CancelledError:
+            pass
+    finally:
+        websockets.connect, stt_mod.websockets = real, real_mod
+    assert svc._websocket is None and closed == [1], (svc._websocket, closed)
 
 
 def main():

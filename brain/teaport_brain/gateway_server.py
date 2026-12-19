@@ -551,9 +551,16 @@ async def run_relay_bot(websocket: WebSocket):
             # end below): pipecat runs this handler as a task nobody cancels, and the
             # transport's cleanup waits for it, so a boot wait in here would outlive the
             # session and hold up its end (#559).
-            session_holder["start"] = asyncio.ensure_future(_room_start())
+            start = session_holder["start"] = asyncio.ensure_future(_room_start())
+            start.add_done_callback(_said_if_failed)
             return
         await _greet_and_tell()
+
+    def _said_if_failed(task) -> None:
+        """The room's start is a task nobody awaits: what went wrong in it is logged, as
+        pipecat logs a handler's error."""
+        if not task.cancelled() and (e := task.exception()) is not None:
+            logger.opt(exception=e).error(f"room: the session's start failed ({e!r})")
 
     def _ended() -> bool:
         """The session is over: its pipeline finished, or its client is gone."""
@@ -595,7 +602,21 @@ async def run_relay_bot(websocket: WebSocket):
 
     async def _greet_and_tell(told: bool = False):
         logger.info("OpenClaw relay client connected — greeting")
-        greeted = session_holder["greeting"] = await _greet_as_response(websocket, session)
+        # Over once its response is done (the greeting played, or its error line): a
+        # first-boot welcome waits for it (first_boot.run), so one never talks over the
+        # other.
+        over = asyncio.get_running_loop().create_future()
+        session.greeting_over = over
+
+        def finish(_task=None):
+            if not over.done():
+                over.set_result(None)
+        try:
+            greeted = session_holder["greeting"] = await _greet_as_response(websocket, session)
+        except BaseException:
+            finish()
+            raise
+        greeted.add_done_callback(finish)
         if session.should_end:
             # greet() spoke the can't-hear line instead of greeting. Nothing read this
             # before, so the session stayed up: the client saw a connected assistant
@@ -672,7 +693,7 @@ async def _keep_alive(session, ended, sleep=asyncio.sleep) -> None:
 
 async def _room_engine_wait(session, sleep=asyncio.sleep, ended=lambda: False) -> None:
     """A room session whose STT could not reach the engine, while the engine has never
-    been up since the brain started and the boot bound has not run out
+    been up since the brain started and the box booted less than the boot bound ago
     (agent_ready.in_boot_window): the engine is still loading after a boot, which is no
     news to the room. Retried quietly, every ENGINE_RETRY_S, instead of greet()'s spoken
     "my speech recognition isn't available" and an end -- after which a room without wake

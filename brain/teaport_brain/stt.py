@@ -1338,8 +1338,10 @@ class TeaportSTTService(WebsocketSTTService):
             await self._connect()
         finally:
             self._quiet_connect = False
-        if self._ending:
-            await self._disconnect()
+            # However the connect ended -- cancelled too -- an engine session open for a
+            # session that is ending is let go.
+            if self._ending and self._websocket is not None:
+                await self._disconnect()
 
     # ---- audio in ----------------------------------------------------------
 
@@ -3202,6 +3204,14 @@ class TeaportSTTService(WebsocketSTTService):
                     logger.info(f"{self}: STT slot acquired on attempt {attempt + 1} "
                                 "(the previous session's close was still settling)")
                 return
+            except asyncio.CancelledError:
+                # Cancelled mid-handshake: a socket already ours would be left open, its
+                # engine slot held, with nothing to close it. Closed before the cancel goes on.
+                ws, self._websocket = self._websocket, None
+                if ws is not None:
+                    with contextlib.suppress(Exception):
+                        await ws.close()
+                raise
             except Exception as e:  # 503 (engine session busy), refused, timeout, ...
                 # If connect succeeded but the handshake send failed, an OPEN socket
                 # holds the engine's single session slot — abandoning the reference

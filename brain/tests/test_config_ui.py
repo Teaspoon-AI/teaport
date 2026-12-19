@@ -960,6 +960,12 @@ def test_the_none_box_writes_empty_and_unticking_puts_the_value_back():
         "out.push({ value: input2.value, disabled: input2.disabled, checked: label2.kids[0].checked });\n"
         "label2.kids[0].onchange({ target: { checked: false } });\n"
         "out.push({ edit: edits.LOCAL_AUDIO_WAKE_WORDS, has: 'LOCAL_AUDIO_WAKE_WORDS' in edits, value: input2.value });\n"
+        "file.LOCAL_AUDIO_WAKE_WORDS = 'hey tea, tea port'; delete edits.LOCAL_AUDIO_WAKE_WORDS;\n"
+        "const [input3, label3] = control(row, true);\n"
+        "input3.value = 'hey kettle'; input3.oninput({ target: input3 });\n"
+        "label3.kids[0].onchange({ target: { checked: true } });\n"
+        "label3.kids[0].onchange({ target: { checked: false } });\n"
+        "out.push({ edit: edits.LOCAL_AUDIO_WAKE_WORDS, value: input3.value, disabled: input3.disabled });\n"
         "console.log(JSON.stringify(out));\n")
     got = _node(script)
     assert got[0] == {"value": "hey tea, tea port", "disabled": False, "checked": False}, got
@@ -968,6 +974,8 @@ def test_the_none_box_writes_empty_and_unticking_puts_the_value_back():
     # Set to none in the file: ticked; unticked, the field is unset (the default).
     assert got[3] == {"value": "", "disabled": True, "checked": True}, got
     assert got[4] == {"edit": None, "has": True, "value": ""}, got
+    # Words typed and not yet saved come back too (review nit), not the file's.
+    assert got[5] == {"edit": "hey kettle", "value": "hey kettle", "disabled": False}, got
 
 
 def test_the_page_shows_only_cards_with_something_on_show():

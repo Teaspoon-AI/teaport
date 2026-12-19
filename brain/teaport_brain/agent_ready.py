@@ -134,21 +134,26 @@ async def probe() -> bool:
         return False
 
 
+def seconds_since_boot() -> float:
+    """Seconds since the box booted (CLOCK_BOOTTIME: suspend included)."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
 class AgentReady:
     """The start's wait for the gateway (see the module note). `ready` goes True once,
     and stays."""
 
     def __init__(self, *, has_agent: bool | None = None, probe=probe,
                  wait_s: float = BOOT_WAIT_S, poll_s: float = POLL_S,
-                 clock=time.monotonic, sleep=asyncio.sleep):
+                 clock=time.monotonic, sleep=asyncio.sleep, since_boot=None):
         self._has_agent = agent_backend.HAS_AGENT if has_agent is None else has_agent
         self.ready = not self._has_agent
         self.gave_up = False
         self._probe, self._wait_s, self._poll_s = probe, wait_s, poll_s
         self._clock, self._sleep = clock, sleep
         self._ignored = 0   # wakes not heard while waiting
-        # The brain's start, for the boot bound (in_boot_window).
-        self._born = clock()
+        # Seconds since the box booted, for the boot bound (in_boot_window).
+        self._since_boot = since_boot or seconds_since_boot
         # Why the face is shown before the box is ready (show_face), or None.
         self.face_for: str | None = None
 
@@ -163,9 +168,10 @@ class AgentReady:
             logger.info("wake word heard while OpenClaw is still starting — not woken yet")
 
     def in_boot_window(self) -> bool:
-        """Still within BOOT_WAIT_S of the brain's start: the time the box's own parts
-        (OpenClaw, the speech engine) may take to come up after a boot."""
-        return self._clock() - self._born < self._wait_s
+        """Still within BOOT_WAIT_S of the box's boot (not the brain's start: a brain
+        restarted by itself later meets an engine that should be up): the time the box's
+        own parts (OpenClaw, the speech engine) may take to come up."""
+        return self._since_boot() < self._wait_s
 
     def show_face(self, why: str) -> None:
         """The box is about to speak before it is ready (`why`: the first-boot setup):

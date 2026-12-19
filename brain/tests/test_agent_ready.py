@@ -468,9 +468,17 @@ def test_the_face_shows_for_a_setup_before_the_box_is_ready():
         agent_ready.READY = saved
 
 
+def test_the_boot_window_counts_from_the_box_s_boot_not_the_brain_s_start():
+    """#559 review D: a brain restarted by itself long after the boot is past the window
+    at once (a down engine is said so), however recently its process started."""
+    ready = agent_ready.AgentReady(has_agent=True, wait_s=300.0, since_boot=lambda: 3600.0)
+    assert not ready.in_boot_window()
+    assert agent_ready.seconds_since_boot() > 0
+
+
 def test_the_boot_window_is_boot_wait_s_from_the_start():
     clock = Clock()
-    ready = agent_ready.AgentReady(has_agent=True, wait_s=300.0, clock=clock)
+    ready = agent_ready.AgentReady(has_agent=True, wait_s=300.0, since_boot=clock)
     assert ready.in_boot_window()
     clock.t = 299.0
     assert ready.in_boot_window()
@@ -507,7 +515,7 @@ async def test_a_room_before_the_engine_is_up_retries_quietly_within_the_boot_bo
     async def sleep(s):
         slept.append(s)
     try:
-        agent_ready.READY = agent_ready.AgentReady(has_agent=True)
+        agent_ready.READY = agent_ready.AgentReady(has_agent=True, since_boot=lambda: 10.0)
         gs.stt_engine_seen = lambda: False
         stt = _Stt([False, False, False, True])
         await gs._room_engine_wait(_engine_session(stt), sleep=sleep)
@@ -524,7 +532,7 @@ async def test_a_room_before_the_engine_is_up_retries_quietly_within_the_boot_bo
         await gs._room_engine_wait(_engine_session(stt), sleep=sleep)
         assert stt.reconnects == 0
         clock = Clock()
-        agent_ready.READY = agent_ready.AgentReady(has_agent=True, clock=clock)
+        agent_ready.READY = agent_ready.AgentReady(has_agent=True, since_boot=clock)
         clock.t = agent_ready.BOOT_WAIT_S
         stt = _Stt([False, True])
         await gs._room_engine_wait(_engine_session(stt), sleep=sleep)
@@ -534,7 +542,7 @@ async def test_a_room_before_the_engine_is_up_retries_quietly_within_the_boot_bo
 
 
 async def _dial_room(ready, query, *, stt=None, setup=False, leave=False, refresh=None,
-                     open_latch=True):
+                     open_latch=True, greet_fails=False):
     """One room /talk connection through run_relay_bot, the pipeline stubbed as pipecat
     runs it: on_client_connected is a task of its own, and the transport's cleanup waits
     for it before the pipeline's run returns. The bridge connects; then the latch opens
@@ -601,13 +609,16 @@ async def _dial_room(ready, query, *, stt=None, setup=False, leave=False, refres
                 if refresh is not None:
                     await refresh(hold)
             hold.refresh = ask
-        return SimpleNamespace(task=Task(), tts=SimpleNamespace(espeak_language="en-us"),
+        out.session = SimpleNamespace(task=Task(), tts=SimpleNamespace(espeak_language="en-us"),
                                followup_gate=SimpleNamespace(user_heard=False),
                                client_notes=SimpleNamespace(limits=lambda: {}),
                                should_end=False, stt=stt or _Stt([True]),
                                _stt_resolved=resolved, room_hold=hold)
+        return out.session
 
     async def greet_as_response(ws, session):
+        if greet_fails:
+            raise RuntimeError("the socket went away")
         greeted.append(session.room_hold.asleep if session.room_hold else None)
         return asyncio.ensure_future(asyncio.sleep(0))
 
@@ -671,6 +682,22 @@ async def test_a_room_without_wake_words_is_greeted_only_once_openclaw_is_up():
     # The bridge is told the session is ready while it waits (first boot may take it).
     assert sum(1 for f in r.queued if getattr(f, "message", None) == {"type": "ready"}) == 1
     assert r.handler_done
+    # What a first-boot setup waits for before its welcome (review A): over by now.
+    assert r.session.greeting_over is not None and r.session.greeting_over.done()
+
+
+async def test_a_room_start_that_fails_says_so():
+    """#559 review B: the room's start is a task of its own; what goes wrong in it is
+    logged as an error, not left to "Task exception was never retrieved"."""
+    lines = []
+    sink = logger.add(lambda m: lines.append((m.record["level"].name, str(m))), level="ERROR")
+    try:
+        ready = agent_ready.AgentReady(has_agent=True, probe=_true)
+        await _dial_room(ready, {"features": "volume,restart,local", "client": "local-audio"},
+                         greet_fails=True)
+    finally:
+        logger.remove(sink)
+    assert any(lvl == "ERROR" and "the socket went away" in m for lvl, m in lines), lines
 
 
 async def test_a_first_boot_setup_that_takes_the_held_room_is_its_greeting():
@@ -717,7 +744,7 @@ async def test_a_room_that_leaves_during_the_boot_wait_lets_its_session_go():
 async def test_a_room_whose_engine_never_comes_stops_retrying_when_it_leaves():
     """#559 review 1: an engine retried quietly at boot is not retried for a session
     that has ended."""
-    ready = agent_ready.AgentReady(has_agent=True, probe=_true)
+    ready = agent_ready.AgentReady(has_agent=True, probe=_true, since_boot=lambda: 10.0)
     stt = _Stt([False] * 10_000)
     from teaport_brain import gateway_server as gs
     saved = (gs.stt_engine_seen, gs.ENGINE_RETRY_S)
