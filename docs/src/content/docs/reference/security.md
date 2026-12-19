@@ -282,7 +282,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1052-1068#ea7c84d6; brain/teaport_brain/settings_access.py:309-322#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:152#2261d6c0; install.sh:5069-5072#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1052-1068#ea7c84d6; brain/teaport_brain/settings_access.py:309-322#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5069-5072#6238ca85 -->
 
 ## OpenClaw's tokens
 

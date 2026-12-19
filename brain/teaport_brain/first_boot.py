@@ -38,7 +38,9 @@
 # WHAT THE SCREEN SAYS (#558). From the moment the look decides on setup mode the box's
 # screen says setup is getting ready (_GettingReady), over the face, until the setup
 # network's own screen takes its place (the unit shows the same words while it scans).
-# A box with no room mic at all goes without a voice soon: no room session has dialled
+# A box with no room mic at all goes without a voice: at once when the hardware says so
+# (the local audio bridge's unit is not enabled, or the sound card its LOCAL_AUDIO_DEVICE
+# names is not plugged in: _no_room_mic); else, when no room session has dialled
 # the brain since it started, and the bridge has not asked it for news (/talk/status)
 # more than once -- the bridge asks every few seconds while its card is open and it
 # waits for a voice, and a wake-word bridge dials at least once a minute even while the
@@ -393,12 +395,69 @@ def _bridge_heard() -> bool:
             or _clock() - _bridge_asked <= BRIDGE_SEEN_SECS)
 
 
+LOCAL_AUDIO_UNIT = "teaport-local-audio.service"
+# How a unit that may run says so (systemctl is-enabled): any other word -- disabled,
+# masked, not-found -- is a box without the room mic's bridge.
+_ENABLED = ("enabled", "enabled-runtime", "static", "linked", "linked-runtime", "alias",
+            "indirect", "generated", "transient")
+
+
+def _local_audio_device() -> str:
+    """The room mic's device, as its bridge reads it: LOCAL_AUDIO_DEVICE in its own store
+    (local-audio.env, which the brain's unit does not load), else the row's default."""
+    from teaport_brain import config_ui
+    from teaport_brain.settings import parse_env
+    text = config_ui._read_text(config_ui._store_path("local_audio_env")) or ""
+    return cast("str", setting("LOCAL_AUDIO_DEVICE", env=parse_env(text)))
+
+
+def _local_audio_enabled() -> bool | None:
+    """Is the room mic's bridge enabled (install.sh enables it with
+    TEAPORT_ENABLE_LOCAL_AUDIO=1, and only then)? None when systemctl cannot say."""
+    import subprocess
+    try:
+        p = subprocess.run(["systemctl", "is-enabled", LOCAL_AUDIO_UNIT],
+                           capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    word = (p.stdout or "").strip().splitlines()[-1:] or [""]
+    if word[0] in _ENABLED:
+        return True
+    if word[0] in ("disabled", "masked", "masked-runtime", "not-found", "bad") or \
+            "No such file" in (p.stderr or "") or "not found" in (p.stderr or ""):
+        return False
+    return None
+
+
+def _no_room_mic() -> bool | None:
+    """The hardware's own word, before any wait (#558 review): True when the box has no
+    room mic at all -- its bridge's unit not enabled (no kit installed), or the card its
+    LOCAL_AUDIO_DEVICE names not plugged in (alsa_card.card_present) -- False when both
+    are there, None when it cannot be told (a device string that names no single card:
+    plughw:, default, a pipewire alias; systemctl not answering)."""
+    from teaport_brain import alsa_card
+    enabled = _local_audio_enabled()
+    if enabled is False:
+        logger.info(f"first boot: {LOCAL_AUDIO_UNIT} is not enabled — no room mic")
+        return True
+    device = _local_audio_device()
+    present = alsa_card.card_present(device)
+    if present is False:
+        logger.info(f"first boot: the room mic's sound card ({device}) is not plugged in")
+        return True
+    return None if enabled is None or present is None else False
+
+
 async def _room_mic_listens(sleep) -> bool:
-    """Could a room session answer an ask for the room? A room session has dialled, or the
-    bridge has asked for news more than once or lately (the constants' note), or a
-    session holds the engine; else it is given BRIDGE_WAIT_SECS more. False: no card, no
+    """Could a room session answer an ask for the room? Not at all when the hardware says
+    there is no room mic (_no_room_mic: the bridge's unit not enabled, its card not
+    plugged in) -- no wait. Otherwise: a room session has dialled, or the bridge has
+    asked for news more than once or lately (the constants' note), or a session holds
+    the engine; else it is given BRIDGE_WAIT_SECS more. False: no card, no
     bridge -- nobody to take an ask, and three would only keep the box waiting (#558)."""
     from teaport_brain import session_arbiter as arb
+    if await asyncio.to_thread(_no_room_mic):
+        return False  # no card, no bridge: nothing to wait for
     waited = 0.0
     while True:
         if _bridge_heard() or arb.ARBITER.status()["active"]:

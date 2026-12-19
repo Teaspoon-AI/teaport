@@ -27,14 +27,15 @@ been online and still has no internet a minute after it starts, it goes into set
 without a wake word or a question, and it introduces itself first. From that moment, a
 screen shows "Getting ready" under the title "Setup mode" until the setup network's details
 replace it. A device with no microphone at all skips the voice: it starts the setup network
-about a minute later, and the screen shows the way.
+right away when its microphone service isn't enabled or the microphone's sound card isn't
+plugged in, and otherwise about a minute later. The screen shows the way.
 If you cancel, it tells you to say "set up Wi-Fi" to try again, and it starts by itself
 again only at the next start-up. A setup you start by voice in the first minute counts as
 that start-up's try. The first time the device is online, it stops doing this for good; if
 that happens during setup mode, for example when you plug in a network cable, it leaves
 setup mode by itself.
 
-<!-- source: brain/teaport_brain/first_boot.py:28-46#0ede849f -->
+<!-- source: brain/teaport_brain/first_boot.py:28-48#253de467; brain/teaport_brain/first_boot.py:432-452#ffccfdc3 -->
 
 ### How a new device gets set up
 
@@ -44,7 +45,7 @@ and on whether it is online a minute after it starts:
 | | Online at start-up | Offline at start-up |
 |---|---|---|
 | **With a microphone and a speaker** | It never goes into setup mode by itself. To add your AI account, say "open my settings". | It goes into setup mode, introduces itself, and tells you what to do. The screen shows the setup network. |
-| **Without a microphone** | It never goes into setup mode by itself. To add your AI account, open the settings from your phone, as [Open the settings without your voice](/guides/configuration/#open-the-settings-without-your-voice) shows. | It starts the setup network without a voice. The screen shows "Getting ready", then the setup network's name, its password, and a QR code. |
+| **Without a microphone** | It never goes into setup mode by itself. To add your AI account, open the settings from your phone, as [Open the settings without your voice](/guides/configuration/#open-the-settings-without-your-voice) shows. | It starts the setup network without a voice, right away when the microphone's sound card isn't plugged in or its service isn't enabled. The screen shows "Getting ready", then the setup network's name, its password, and a QR code. |
 
 How each one recovers:
 
@@ -60,9 +61,9 @@ How each one recovers:
   screen, and to unplug it and plug it back in: it tries again at its next start-up, for as
   long as it has never been online.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:194-202#9fc1802f; brain/teaport_brain/first_boot.py:28-46#0ede849f -->
+<!-- source: brain/teaport_brain/wifi_setup.py:194-202#9fc1802f; brain/teaport_brain/first_boot.py:28-48#253de467; brain/teaport_brain/first_boot.py:432-452#ffccfdc3 -->
 
-<!-- source: brain/teaport_brain/wifi_voice.py:128-132#3b3a158c; brain/teaport_brain/first_boot.py:239-261#09ec2e2b; brain/teaport_brain/wifi_voice.py:747-755#4eeee6c0 -->
+<!-- source: brain/teaport_brain/wifi_voice.py:128-132#3b3a158c; brain/teaport_brain/first_boot.py:241-263#09ec2e2b; brain/teaport_brain/wifi_voice.py:747-755#4eeee6c0 -->
 
 If the device is already online, the phrase is ordinary speech. The agent hears it and can start the same procedure with its Wi-Fi setup tool; ask the agent to run it. If no model is set up yet, there is no agent to ask, so the phrase starts setup mode online too.
 

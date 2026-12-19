@@ -131,7 +131,8 @@ from loguru import logger
 
 from teaport_brain import conversation_log
 from teaport_brain.conversation_log import quoted
-from teaport_brain import display, xvf_echo
+from teaport_brain import alsa_card, display, xvf_echo
+from teaport_brain.alsa_card import pcm_status_dir
 from teaport_brain.tasks import cancel_and_wait
 from teaport_brain.face_mood import LEAD_WORDS, LazyVader, lead_words
 from teaport_brain.wake_words import parse_phrases as wake_phrases
@@ -839,10 +840,9 @@ def relay_to_device(raw: bytes, resampler: "soxr.ResampleStream") -> bytes:
 # holds past hw_ptr (snd-usb-audio's URBs in flight).
 
 def card_present(device: str) -> bool | None:
-    """Is the card `device` names plugged in? None when the device string does not name
-    one card (plughw:, default, a pipewire alias...): then nobody can tell."""
-    pcm_dir = pcm_status_dir(device)
-    return None if pcm_dir is None else os.path.isdir(os.path.dirname(pcm_dir))
+    """alsa_card.card_present, through this module's pcm_status_dir (shared with first
+    boot, #558)."""
+    return alsa_card.card_present(device, pcm_status_dir)
 
 
 async def wait_for_card(device: str, secs: float) -> bool:
@@ -866,30 +866,7 @@ async def wait_for_card(device: str, secs: float) -> bool:
     return False
 
 
-def pcm_status_dir(device: str) -> str | None:
-    """`hw:` ALSA device string -> its playback PCM's /proc dir; None for anything else
-    (plughw:, default, a pipewire alias...), which keeps the wall-clock timeline."""
-    if not device.startswith("hw:"):
-        return None
-    card = dev = None
-    positional = []
-    for arg in device[3:].split(","):
-        key, eq, val = arg.partition("=")
-        if not eq:
-            positional.append(arg)
-        elif key.upper() == "CARD":
-            card = val
-        elif key.upper() == "DEV":
-            dev = val
-    if card is None and positional:
-        card = positional.pop(0)
-    if dev is None:
-        dev = positional.pop(0) if positional else "0"
-    card, dev = (card or "").strip("\"'"), dev.strip("\"'")
-    if not card or not dev.isdigit() or not re.fullmatch(r"[A-Za-z0-9_-]+", card):
-        return None
-    return f"/proc/asound/{'card' + card if card.isdigit() else card}/pcm{dev}p"
-
+# pcm_status_dir: alsa_card's (imported above), shared with first boot (#558).
 
 def parse_pcm_status(text: str) -> dict | None:
     """The fields of one substream status file; None when closed or unparsable."""
