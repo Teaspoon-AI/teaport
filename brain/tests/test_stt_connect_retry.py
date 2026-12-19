@@ -339,6 +339,48 @@ async def test_a_handshake_cancelled_half_way_does_not_keep_its_socket():
     assert svc._websocket is None and closed == [1], (svc._websocket, closed)
 
 
+async def test_overlapping_connects_never_close_the_winner_s_socket():
+    """#559 review 4: two connects overlap (a reconnect while the start's is still out).
+    The one that fails or is cancelled closes its own socket only; the winner's stays
+    the service's."""
+    for how in ("cancelled", "failed"):
+        svc = _service()
+        closed = []
+
+        class Sock(_FakeSocket):
+            def __init__(self, name):
+                super().__init__()
+                self.name = name
+
+            async def close(self):
+                closed.append(self.name)
+        gate = asyncio.Event()
+        calls = []
+
+        async def fake_connect(url, *a, **kw):
+            calls.append(url)
+            if len(calls) == 1:              # the first connect: slow, then fails
+                await gate.wait()
+                raise OSError("refused")
+            return Sock("winner")
+        real, websockets.connect = websockets.connect, fake_connect
+        real_mod, stt_mod.websockets = stt_mod.websockets, websockets
+        try:
+            first = asyncio.ensure_future(svc._connect_websocket())
+            await asyncio.sleep(0.01)
+            await svc._connect_websocket()                    # the second wins
+            assert svc._websocket is not None and svc._websocket.name == "winner"
+            if how == "cancelled":
+                first.cancel()
+            else:
+                gate.set()
+            await asyncio.gather(first, return_exceptions=True)
+        finally:
+            websockets.connect, stt_mod.websockets = real, real_mod
+        assert closed == [], (how, closed)
+        assert svc._websocket is not None and svc._websocket.name == "winner", how
+
+
 def main():
     sync = [v for k, v in sorted(globals().items())
             if k.startswith("test_") and not asyncio.iscoroutinefunction(v)]

@@ -247,8 +247,9 @@ async def _look(connectivity=None, sleep=asyncio.sleep, still=lambda: True) -> s
 
 async def run(session) -> bool:
     """For a room session past its STT check (its WifiSetupVoice: session.wifi): it is
-    where first boot's setup can go (_room), until drive() hands it over -- then show the
-    face (agent_ready.show_face: the setup speaks before OpenClaw may be up), open a room
+    where first boot's setup can go (_room), until drive() hands it over -- then take the
+    room's first words from any greeting (AgentSession.claim_first_words: what is in flight
+    is cut, and none comes after), show the face (agent_ready.show_face: the setup speaks before OpenClaw may be up), open a room
     held for OpenClaw (agent_ready.RoomHold), wake it if it sleeps (WakeGate.wake, as a
     wake word would, without the greeting: the welcome is it) and go into setup mode
     with the welcome. True when it started. Runs as a task
@@ -264,6 +265,11 @@ async def run(session) -> bool:
         await room.turn
         if _finished(session):
             return False
+        # The setup outranks the greeting (#559): a greeting or reply in flight is cut,
+        # and none comes after, so the welcome is the room's only first words.
+        claim = getattr(session, "claim_first_words", None)
+        if claim is not None:
+            await claim("first-boot setup")
         # It speaks before OpenClaw may be up (it needs none): the face leaves the boot
         # logo now, and a room held for OpenClaw hears the owner's answers (#559).
         from teaport_brain import agent_ready
@@ -276,17 +282,6 @@ async def run(session) -> bool:
             async def push(frame):
                 await session.task.queue_frames([frame])
             await gate.wake(push, None, why="first-boot setup", greet=False)
-        # The room's first words have one owner (#559): a greeting still being said --
-        # asked of the model, spoken, or its error line -- is let finish before the
-        # welcome (bounded by the greeting's own limit, gateway_server's
-        # GREETING_DONE_MAX_SECS).
-        over = getattr(session, "greeting_over", None)
-        if over is not None and not over.done():
-            logger.info("first boot: the room's greeting is still being said — the "
-                        "welcome follows it")
-            await asyncio.shield(over)
-            if _finished(session):
-                return False
         # False: the owner's own setup is asking or running here: drive() leaves it to
         # them (BUSY), the boot's try spent as by any setup they start.
         began = True

@@ -1256,6 +1256,78 @@ async def test_first_boots_wait_ends_with_a_session_the_brain_ends():
     assert waits == ["cancelled"], waits
 
 
+# ---------------------------------------------------------------- the room's first words
+# #559: a first-boot setup outranks the greeting. When it takes the room it cuts what is
+# in flight (the greeting's request, its speech) and a greeting that comes after is
+# dropped, on every path: the room's greet() (no wake words, held or not; the wake-gate
+# room's connect awake) and a wake word's greeting (wake_gate.WakeGate.wake).
+
+def _greeter():
+    session = _session(_WS({}))
+    session.stt = SimpleNamespace(stt_available=True, slot_busy=None)
+    return session
+
+
+def _greeting_frames(frames):
+    from pipecat.frames.frames import LLMRunFrame
+    return [f for f in frames if isinstance(f, (LLMRunFrame, TTSSpeakFrame))]
+
+
+async def test_setup_cuts_a_greeting_slow_to_start_and_says_the_welcome_promptly():
+    """The greeting was asked of the model and nothing has come back yet (a slow model,
+    an offline box): setup cuts the request at once, not after it times out."""
+    session = _greeter()
+    await session.greet()
+    assert _greeting_frames(session.task.queued), session.task.queued
+    n = len(session.task.queued)
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()
+    await session.claim_first_words("first-boot setup")
+    assert loop.time() - t0 < 2.0
+    after = session.task.queued[n:]
+    assert any(isinstance(f, InterruptionWorkerFrame) for f in after), after
+    assert _greeting_frames(after) == []
+
+
+async def test_a_greeting_that_comes_after_setup_took_the_room_is_dropped():
+    """The no-wake room's greeting (and the held room's, after the latch) and the
+    wake-gate room's connect awake both go through greet(): neither speaks once setup
+    has the room."""
+    session = _greeter()
+    await session.claim_first_words("first-boot setup")
+    n = len(session.task.queued)
+    await session.greet()                                # the no-wake room / the hold
+    await session.greet(speak=False, hello=True)         # the wake-gate room, awake
+    await session.start_with_notice()                    # a wake's notice, then greeting
+    assert _greeting_frames(session.task.queued[n:]) == [], session.task.queued[n:]
+
+
+async def test_a_wake_word_greeting_is_cut_by_setup_and_none_comes_after():
+    from teaport_brain.wake_gate import MicConversation, WakeGate
+    from teaport_brain.wake_words import parse_phrases
+    session = _greeter()
+    gate = WakeGate(parse_phrases("wake up"), greeting="(greet me)", store=MicConversation())
+    gate.context = LLMContext([])
+    gate.may_greet = session.may_greet        # as build_agent_session wires it
+
+    async def push(frame):
+        await session.task.queue_frames([frame])
+    assert await gate.final("wake up", push) is None
+    assert _greeting_frames(session.task.queued), "the wake word greets"
+    n = len(session.task.queued)
+    await session.claim_first_words("first-boot setup")
+    assert any(isinstance(f, InterruptionWorkerFrame) for f in session.task.queued[n:])
+    # A second session's wake (asleep again) after setup has the room: no greeting.
+    gate2 = WakeGate(parse_phrases("wake up"), greeting="(greet me)", store=MicConversation())
+    gate2.context = LLMContext([])
+    gate2.may_greet = session.may_greet
+    m = len(session.task.queued)
+    assert await gate2.final("wake up", push) is None
+    assert _greeting_frames(session.task.queued[m:]) == []
+    woke = [f.message for f in session.task.queued[m:] if hasattr(f, "message")]
+    assert woke and woke[0]["greeted"] is False, woke
+
+
 def main():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

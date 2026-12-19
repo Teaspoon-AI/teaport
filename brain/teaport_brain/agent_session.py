@@ -465,6 +465,8 @@ class AgentSession:
             return
         if not hello:
             return
+        if not self.may_greet():
+            return  # a first-boot setup has the room: its welcome is the first words
         # A recorded call is armed here, never on a call that cannot be heard (above):
         # it starts as the notice plays (call_recording.py), or the greeting with the
         # notice off.
@@ -499,6 +501,8 @@ class AgentSession:
             await self.say_start_notice()
             if self.on_hold:
                 return  # a phone call put it on hold while the notice played: no greeting
+            if not self.may_greet():
+                return  # a first-boot setup took the room while the notice played
         # Without a model the cue goes in the same way: its request is the one the
         # no-model line answers (llm_error_speaker.py), so a greeting says it.
         self.context.add_message(
@@ -527,9 +531,9 @@ class AgentSession:
     # A room without wake words held until the box is ready to talk (agent_ready.RoomHold;
     # gateway_server sets it), or None.
     room_hold = None
-    # Resolved once the session's greeting is over (gateway_server._greet_and_tell): what
-    # a first-boot welcome waits for (first_boot.run). None: no greeting began.
-    greeting_over = None
+    # Who took this session's first words from the greeting (claim_first_words: a
+    # first-boot setup), or None: the greeting has them.
+    first_words: str | None = None
     # hold() has begun (set before its first await) and resume() has not run: with held,
     # what a line that ends meanwhile must read (say_start_notice).
     holding = False
@@ -566,9 +570,13 @@ class AgentSession:
         """A wake's new conversation (WakeGate.wake): the notice heard in full, then the
         greeting asked for -- queued from here, not pushed from inside the STT, which
         must not wait on a line that has to pass it."""
+        if not self.may_greet():
+            return
         await self.say_start_notice()
         if self.on_hold or getattr(self.task, "has_finished", lambda: False)():
             return  # on hold for a call, or over: no greeting into it
+        if not self.may_greet():
+            return  # a first-boot setup took the room while the notice played
         await self.task.queue_frames([LLMRunFrame()])
 
     async def _say_notice(self, notice: str) -> bool:
@@ -634,6 +642,37 @@ class AgentSession:
         The cut is the brain's, not the caller's: the owed book counts no cut telling and
         reads no words for it (owed.Owed.own_cut, #231) -- for as long as the block runs,
         not a timer the ledger's charting of the cut could lose to."""
+        async with self._own_cut(unpausable=unpausable):
+            gate = self.followup_gate
+            delivery = gate.watch_delivery()
+            await self.task.queue_frames([TTSSpeakFrame(line,
+                                                        append_to_context=append_to_context)])
+            yield delivery
+
+    def may_greet(self) -> bool:
+        """Whether a greeting may still be said: not once a first-boot setup took the
+        room's first words (claim_first_words). Every greeting path asks it: greet(),
+        start_with_notice() and a wake word's greeting (wake_gate.WakeGate.may_greet)."""
+        if self.first_words is None:
+            return True
+        logger.info(f"greeting dropped: {self.first_words} has the room")
+        return False
+
+    async def claim_first_words(self, why: str) -> None:
+        """A first-boot setup takes the room (#559): it outranks the greeting. Whatever is
+        in flight -- the greeting asked of the model and not back yet, its speech, a reply
+        -- is cut now, the brain's own cut (own_line's), and every greeting after this is
+        dropped (may_greet), so the welcome that follows is the room's only first words."""
+        self.first_words = why
+        logger.info(f"{why} takes the room's first words — cutting whatever is in flight")
+        async with self._own_cut():
+            pass
+
+    @contextlib.asynccontextmanager
+    async def _own_cut(self, *, unpausable: bool = False):
+        """Stop whatever is being said or on its way (an interruption), the brain's own
+        cut, and hold it while the block puts its own words in (own_line,
+        claim_first_words)."""
         owed = getattr(self.llm, "owed", None)
         if owed is not None:
             owed.own_cut = True
@@ -672,10 +711,7 @@ class AgentSession:
             if cutting and pauser is not None:
                 cutting = False
                 pauser.own_cut(False)
-            delivery = gate.watch_delivery()
-            await self.task.queue_frames([TTSSpeakFrame(line,
-                                                        append_to_context=append_to_context)])
-            yield delivery
+            yield
         finally:
             if owed is not None:
                 owed.own_cut = False
@@ -1811,6 +1847,8 @@ def build_agent_session(transport, *, voice: str | None = None,
     if wake_gate is not None and start_notice is not None:
         wake_gate.notice_due = lambda: start_notice.line() is not None
         wake_gate.start_with_notice = session.start_with_notice
+    if wake_gate is not None:
+        wake_gate.may_greet = session.may_greet   # a first-boot setup outranks it (#559)
     session.wake_gate = wake_gate
     session.room_hold = room_hold
     session.owed = owed    # what the caller is still owed (owed.py)

@@ -3161,8 +3161,17 @@ class TeaportSTTService(WebsocketSTTService):
         self._gen_started = False
         logger.debug(f"{self}: connecting to the engine at {self._url}")
         for attempt in range(_CONNECT_ATTEMPTS):
+            # This attempt's own socket: what its failure or cancel may close. Another
+            # connect may overlap it (a reconnect while the start's is still out); its
+            # socket is never this one's to close.
+            conn = None
             try:
                 conn = await websockets.connect(self._url)
+                if self._websocket is not None:
+                    # An overlapping connect won meanwhile: its session is the one.
+                    with contextlib.suppress(Exception):
+                        await conn.close()
+                    return
                 self._websocket = conn
                 # The engine counts the audio of this session from here; so does its
                 # transcription report (SPEECH_DECODED). No await in between: run_stt
@@ -3205,24 +3214,16 @@ class TeaportSTTService(WebsocketSTTService):
                                 "(the previous session's close was still settling)")
                 return
             except asyncio.CancelledError:
-                # Cancelled mid-handshake: a socket already ours would be left open, its
+                # Cancelled mid-handshake: this attempt's socket would be left open, its
                 # engine slot held, with nothing to close it. Closed before the cancel goes on.
-                ws, self._websocket = self._websocket, None
-                if ws is not None:
-                    with contextlib.suppress(Exception):
-                        await ws.close()
+                await self._drop_attempt(conn)
                 raise
             except Exception as e:  # 503 (engine session busy), refused, timeout, ...
                 # If connect succeeded but the handshake send failed, an OPEN socket
                 # holds the engine's single session slot — abandoning the reference
                 # leaks the slot until TCP notices ("talks but can't hear" for every
-                # later session). Close it before dropping it.
-                ws, self._websocket = self._websocket, None
-                if ws is not None:
-                    try:
-                        await ws.close()
-                    except Exception:  # noqa: BLE001 — best-effort cleanup
-                        pass
+                # later session). Close it before dropping it -- this attempt's own.
+                await self._drop_attempt(conn)
                 # A 503 means the engine is up and its single slot is taken — which,
                 # right after an eviction, usually means "taken by the close we are
                 # still waiting on". Both front-ends hand that over to a bare
@@ -3256,6 +3257,16 @@ class TeaportSTTService(WebsocketSTTService):
                 # Do NOT re-raise: let the pipeline start so the brain can speak a
                 # pre-computed warning instead of silently 'talking but not hearing'.
                 return
+
+    async def _drop_attempt(self, conn) -> None:
+        """A connect attempt that failed or was cancelled: close its own socket, and let
+        the service's go only if it is that one (another connect's is not)."""
+        if conn is None:
+            return
+        if self._websocket is conn:
+            self._websocket = None
+        with contextlib.suppress(Exception):
+            await conn.close()
 
     async def _disconnect_websocket(self):
         try:

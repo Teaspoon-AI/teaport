@@ -602,21 +602,7 @@ async def run_relay_bot(websocket: WebSocket):
 
     async def _greet_and_tell(told: bool = False):
         logger.info("OpenClaw relay client connected — greeting")
-        # Over once its response is done (the greeting played, or its error line): a
-        # first-boot welcome waits for it (first_boot.run), so one never talks over the
-        # other.
-        over = asyncio.get_running_loop().create_future()
-        session.greeting_over = over
-
-        def finish(_task=None):
-            if not over.done():
-                over.set_result(None)
-        try:
-            greeted = session_holder["greeting"] = await _greet_as_response(websocket, session)
-        except BaseException:
-            finish()
-            raise
-        greeted.add_done_callback(finish)
+        greeted = session_holder["greeting"] = await _greet_as_response(websocket, session)
         if session.should_end:
             # greet() spoke the can't-hear line instead of greeting. Nothing read this
             # before, so the session stayed up: the client saw a connected assistant

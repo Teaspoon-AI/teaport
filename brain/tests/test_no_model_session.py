@@ -187,6 +187,8 @@ def test_a_room_conversation_without_a_model_is_neither_kept_nor_continued():
     session = build_agent_session(TalkTransport(), front_end="room", wake_gate=gate,
                                   client_features=frozenset({"local"}))
     assert gate.remembers is False
+    # A wake word's greeting asks the session whether a first-boot setup has the room (#559).
+    assert gate.may_greet == session.may_greet
 
     async def run():
         async def push(_frame):

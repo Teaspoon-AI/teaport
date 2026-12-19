@@ -135,8 +135,10 @@ async def probe() -> bool:
 
 
 def seconds_since_boot() -> float:
-    """Seconds since the box booted (CLOCK_BOOTTIME: suspend included)."""
-    return time.clock_gettime(time.CLOCK_BOOTTIME)
+    """Seconds since the box booted (CLOCK_BOOTTIME: suspend included), or the monotonic
+    clock where there is none (on Linux it counts from boot too, suspend aside)."""
+    boottime = getattr(time, "CLOCK_BOOTTIME", None)
+    return time.clock_gettime(boottime) if boottime is not None else time.monotonic()
 
 
 class AgentReady:

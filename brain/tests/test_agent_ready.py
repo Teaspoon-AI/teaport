@@ -476,6 +476,18 @@ def test_the_boot_window_counts_from_the_box_s_boot_not_the_brain_s_start():
     assert agent_ready.seconds_since_boot() > 0
 
 
+def test_the_boot_clock_falls_back_to_the_monotonic_one():
+    """#559 review 5: where time has no CLOCK_BOOTTIME, seconds since boot read as the
+    monotonic clock (on Linux that is since boot too, suspend aside)."""
+    import time as real_time
+    fake = SimpleNamespace(monotonic=lambda: 42.0, clock_gettime=real_time.clock_gettime)
+    saved, agent_ready.time = agent_ready.time, fake
+    try:
+        assert agent_ready.seconds_since_boot() == 42.0
+    finally:
+        agent_ready.time = saved
+
+
 def test_the_boot_window_is_boot_wait_s_from_the_start():
     clock = Clock()
     ready = agent_ready.AgentReady(has_agent=True, wait_s=300.0, since_boot=clock)
@@ -682,8 +694,6 @@ async def test_a_room_without_wake_words_is_greeted_only_once_openclaw_is_up():
     # The bridge is told the session is ready while it waits (first boot may take it).
     assert sum(1 for f in r.queued if getattr(f, "message", None) == {"type": "ready"}) == 1
     assert r.handler_done
-    # What a first-boot setup waits for before its welcome (review A): over by now.
-    assert r.session.greeting_over is not None and r.session.greeting_over.done()
 
 
 async def test_a_room_start_that_fails_says_so():

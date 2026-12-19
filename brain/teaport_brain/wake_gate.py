@@ -131,6 +131,9 @@ class WakeGate:
         # for the greeting (AgentSession.start_with_notice). None: there is none.
         self.notice_due = None
         self.start_with_notice: Callable[[], Awaitable[None]] | None = None
+        # Whether a greeting may still be said (AgentSession.may_greet: not once a
+        # first-boot setup took the room, #559). None: always.
+        self.may_greet: Callable[[], bool] | None = None
         self._starting: set = set()  # its task, held while it runs
         # Awaited once, at the wake: a session built without OpenClaw's voice context
         # (the gateway could not answer when it opened) asks for it again
@@ -195,6 +198,8 @@ class WakeGate:
             if self.owed is not None:
                 self.owed.restore(self.store.records)
         greet = greet and not restored
+        if greet and self.may_greet is not None and not self.may_greet():
+            greet = False   # a first-boot setup has the room: its welcome is the greeting
         logger.info((f'wake word "{phrase}" heard — ' if phrase is not None
                      else f"woken for {why} — ")
                     + (f"continuing the conversation ({len(restored)} messages)" if restored
