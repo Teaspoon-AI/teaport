@@ -70,6 +70,8 @@ def box(monkeypatch):
         return screen
     monkeypatch.setattr(first_boot, "_new_screen", new_screen)
     monkeypatch.setattr(first_boot, "_headless_run", None)
+    monkeypatch.setattr(first_boot, "_bridge_polls", 0)
+    monkeypatch.setattr(first_boot, "_room_dialled_at", float("-inf"))
     monkeypatch.setattr(first_boot, "FOLLOW_START_SECS", 0.0)
 
     boots = iter(range(1, 1000))
@@ -1323,6 +1325,63 @@ def test_a_room_mic_listens_while_the_bridge_asks_for_news(box, monkeypatch):
         assert await first_boot._room_mic_listens(polled_meanwhile) and len(slept) == 3
     monkeypatch.setattr(first_boot, "_bridge_asked", float("-inf"))
     asyncio.run(run())
+
+
+def _mic_clock(monkeypatch):
+    monkeypatch.setattr(first_boot, "_room_mic_listens", _real_listens)
+    from teaport_brain import session_arbiter as arb
+    monkeypatch.setattr(arb.ARBITER, "status", lambda: {"active": False})
+    now = [1000.0]
+    monkeypatch.setattr(first_boot, "_clock", lambda: now[0])
+    for name, value in (("_bridge_asked", float("-inf")), ("_bridge_polls", 0),
+                        ("_room_dialled_at", float("-inf"))):
+        monkeypatch.setattr(first_boot, name, value)
+
+    async def sleep(secs):
+        sleep.slept.append(secs)
+        now[0] += secs
+    sleep.slept = []
+    return now, sleep
+
+
+def test_a_wake_word_bridge_in_its_retry_wait_is_a_room_mic(box, monkeypatch):
+    """Wake words, the engine still loading: the bridge's asleep session ends at once
+    (no STT) and it waits 3, 6, ... 60 s before it dials again, touching /talk/status once
+    a cycle (#558 review). Its dials say a room mic is there, however long ago."""
+    now, sleep = _mic_clock(monkeypatch)
+    first_boot.room_dialled()
+    first_boot.bridge_asked()
+    now[0] += 50.0                      # mid-wait: neither a dial nor a poll lately
+    assert asyncio.run(first_boot._room_mic_listens(sleep)) and sleep.slept == []
+
+
+def test_a_bridge_that_dials_during_the_wait_is_a_room_mic(box, monkeypatch):
+    """A brain restarted under a bridge whose redial waits up to RETRY_MAX_SECS: its dial
+    may come well past BRIDGE_SEEN_SECS, and the wait covers it."""
+    now, sleep = _mic_clock(monkeypatch)
+
+    async def dial_at_40(secs):
+        await sleep(secs)
+        if sum(sleep.slept) >= 40.0 and first_boot._room_dialled_at == float("-inf"):
+            first_boot.room_dialled()
+    assert first_boot.BRIDGE_WAIT_SECS > 60.0
+    assert asyncio.run(first_boot._room_mic_listens(dial_at_40))
+
+
+def test_one_poll_at_the_bridges_start_and_no_dial_is_no_room_mic(box, monkeypatch):
+    """No card: the bridge asks the brain once as it starts, then waits for the card,
+    dialling nothing. That box goes without a voice after the wait."""
+    now, sleep = _mic_clock(monkeypatch)
+    first_boot.bridge_asked()
+    now[0] += 60.0
+    assert not asyncio.run(first_boot._room_mic_listens(sleep))
+    assert sum(sleep.slept) == first_boot.BRIDGE_WAIT_SECS
+
+
+def test_the_room_dial_is_noted_for_first_boot():
+    from teaport_brain import gateway_server
+    import inspect
+    assert "first_boot.room_dialled()" in inspect.getsource(gateway_server.run_relay_bot)
 
 
 def test_a_session_holding_the_engine_counts_as_a_room_mic(box, monkeypatch):

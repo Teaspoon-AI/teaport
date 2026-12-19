@@ -27,14 +27,14 @@ been online and still has no internet a minute after it starts, it goes into set
 without a wake word or a question, and it introduces itself first. From that moment, a
 screen shows "Getting ready" under the title "Setup mode" until the setup network's details
 replace it. A device with no microphone at all skips the voice: it starts the setup network
-right away, and the screen shows the way.
+about a minute later, and the screen shows the way.
 If you cancel, it tells you to say "set up Wi-Fi" to try again, and it starts by itself
 again only at the next start-up. A setup you start by voice in the first minute counts as
 that start-up's try. The first time the device is online, it stops doing this for good; if
 that happens during setup mode, for example when you plug in a network cable, it leaves
 setup mode by itself.
 
-<!-- source: brain/teaport_brain/first_boot.py:28-44#8f51c40f -->
+<!-- source: brain/teaport_brain/first_boot.py:28-46#0ede849f -->
 
 ### How a new device gets set up
 
@@ -60,9 +60,9 @@ How each one recovers:
   screen, and to unplug it and plug it back in: it tries again at its next start-up, for as
   long as it has never been online.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:194-202#9fc1802f; brain/teaport_brain/first_boot.py:28-44#8f51c40f -->
+<!-- source: brain/teaport_brain/wifi_setup.py:194-202#9fc1802f; brain/teaport_brain/first_boot.py:28-46#0ede849f -->
 
-<!-- source: brain/teaport_brain/wifi_voice.py:128-132#3b3a158c; brain/teaport_brain/first_boot.py:237-259#09ec2e2b; brain/teaport_brain/wifi_voice.py:747-755#4eeee6c0 -->
+<!-- source: brain/teaport_brain/wifi_voice.py:128-132#3b3a158c; brain/teaport_brain/first_boot.py:239-261#09ec2e2b; brain/teaport_brain/wifi_voice.py:747-755#4eeee6c0 -->
 
 If the device is already online, the phrase is ordinary speech. The agent hears it and can start the same procedure with its Wi-Fi setup tool; ask the agent to run it. If no model is set up yet, there is no agent to ask, so the phrase starts setup mode online too.
 

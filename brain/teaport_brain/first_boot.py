@@ -38,10 +38,12 @@
 # WHAT THE SCREEN SAYS (#558). From the moment the look decides on setup mode the box's
 # screen says setup is getting ready (_GettingReady), over the face, until the setup
 # network's own screen takes its place (the unit shows the same words while it scans).
-# A box with no room mic at all goes without a voice at once: the local audio bridge asks
-# the brain for news (/talk/status) every few seconds while its card is open and it
-# waits for a voice, and only then can it answer an ask for the room, so a bridge not
-# heard from (no card, no bridge) means three asks would go unanswered (_room_mic_listens).
+# A box with no room mic at all goes without a voice soon: no room session has dialled
+# the brain since it started, and the bridge has not asked it for news (/talk/status)
+# more than once -- the bridge asks every few seconds while its card is open and it
+# waits for a voice, and a wake-word bridge dials at least once a minute even while the
+# engine loads, so neither means no card, no bridge, and three asks would go unanswered.
+# Given a minute and more first (_room_mic_listens).
 #
 # WHERE IT LIVES. In the brain: drive(), its own task from start-up (gateway_server),
 # decides, then hands the setup to the room's session -- one more way into its Wi-Fi
@@ -369,23 +371,32 @@ def room_wanted() -> dict | None:
 # When the local audio bridge last asked the brain for news (/talk/status, which only it
 # polls): gateway_server.talk_status notes each ask. -inf: never, in this process.
 _bridge_asked = -math.inf
+_bridge_polls = 0
+# When a room session (the local audio bridge's /talk) last dialled the brain: -inf, never.
+_room_dialled_at = -math.inf
 
 
 def bridge_asked() -> None:
     """The room's bridge asked /talk/status now (gateway_server.talk_status)."""
-    global _bridge_asked
-    _bridge_asked = _clock()
+    global _bridge_asked, _bridge_polls
+    _bridge_asked, _bridge_polls = _clock(), _bridge_polls + 1
+
+
+def room_dialled() -> None:
+    """A room session dialled the brain (gateway_server.run_relay_bot), however it ends."""
+    global _room_dialled_at
+    _room_dialled_at = _clock()
 
 
 def _bridge_heard() -> bool:
-    return _clock() - _bridge_asked <= BRIDGE_SEEN_SECS
+    return (_room_dialled_at > -math.inf or _bridge_polls >= 2
+            or _clock() - _bridge_asked <= BRIDGE_SEEN_SECS)
 
 
 async def _room_mic_listens(sleep) -> bool:
-    """Could a room session answer an ask for the room? The bridge has asked the brain for
-    news lately (BRIDGE_SEEN_SECS: it polls while its card is open and it waits for a
-    voice), or a session holds the engine (one starting up, between its dial and its STT
-    check, or the room's own); else it is given BRIDGE_WAIT_SECS more. False: no card, no
+    """Could a room session answer an ask for the room? A room session has dialled, or the
+    bridge has asked for news more than once or lately (the constants' note), or a
+    session holds the engine; else it is given BRIDGE_WAIT_SECS more. False: no card, no
     bridge -- nobody to take an ask, and three would only keep the box waiting (#558)."""
     from teaport_brain import session_arbiter as arb
     waited = 0.0
@@ -425,14 +436,16 @@ ENGINE_WAIT_SECS = 300.0
 ENGINE_POLL_SECS = 5.0
 ROOM_WAIT_SECS = 45.0
 ROOM_ASKS = 3
-# The local audio bridge asks the brain for news (/talk/status) every
-# local_audio.WANTED_POLL_SECS (3 s) while its card is open and it waits for a voice --
-# the only time it can take an ask for the room. Heard from within BRIDGE_SEEN_SECS: a
-# room mic could answer. Not heard from: waited for at most BRIDGE_WAIT_SECS more (a
-# bridge between two sessions, or one just started), then the box has no room mic that
-# answers (no card, no bridge), and the setup network starts at once (_room_mic_listens).
+# What says a room mic is there (_room_mic_listens): a room session has dialled the brain
+# since it started (a wake-word bridge dials again after each session its STT ended, at
+# most local_audio.RETRY_MAX_SECS, 60 s, apart: the engine still loading at boot, a brain
+# restart's redial), or the bridge has asked for news (/talk/status) more than once, or
+# within BRIDGE_SEEN_SECS (it polls every local_audio.WANTED_POLL_SECS, 3 s, while its
+# card is open and it waits for a voice). One ask at its start and nothing since is a
+# bridge with no card (it waits for one, asking nothing). None of these: waited for at
+# most BRIDGE_WAIT_SECS more, past the bridge's longest retry wait, then no room mic.
 BRIDGE_SEEN_SECS = 15.0
-BRIDGE_WAIT_SECS = 15.0
+BRIDGE_WAIT_SECS = 75.0
 BRIDGE_POLL_SECS = 1.0
 # How long a room session may take to say the welcome and start the unit
 # (begin_first_boot) before drive() stops waiting -- and stops: it may have started.
@@ -576,8 +589,8 @@ async def _set_up(sleep, engine_up, headless, busy, taken, mic) -> bool:
     """Due: the room session's setup, or the voiceless one (_attempt)."""
     if _room is None and not await (mic or _room_mic_listens)(sleep):
         # Nobody to ask: no engine to wait for either (the setup network needs none).
-        logger.info(f"first boot: no room mic is listening (the local audio bridge has not "
-                    f"asked the brain for news in {BRIDGE_SEEN_SECS + BRIDGE_WAIT_SECS:g} s: "
+        logger.info("first boot: no room mic is listening (no room session has dialled the "
+                    "brain, and the local audio bridge has not asked it for news but once: "
                     "no sound card, or no bridge) — not asking it for a session")
         return await _headless_now(sleep, busy, headless)
     await _engine(engine_up or _engine_answers, sleep)
