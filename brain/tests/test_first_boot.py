@@ -1574,6 +1574,77 @@ def test_the_log_says_what_decided(box, monkeypatch, capsys):
     assert said and "NoSuchCardHere" in said[0] and "has not asked" not in said[0], said
 
 
+def test_a_dial_during_the_second_look_wins(box, monkeypatch):
+    """The bridge dials while the hardware is looked at the second time: a room mic."""
+    now, sleep = _mic_clock(monkeypatch)
+    looks = []
+
+    def look():
+        looks.append(True)
+        if len(looks) == 2:
+            first_boot.room_dialled()
+        return True
+    monkeypatch.setattr(first_boot, "_no_room_mic", look)
+    assert asyncio.run(first_boot._room_mic_listens(sleep)) and len(looks) == 2
+
+
+def test_the_recheck_outlasts_the_bridges_flap_bound(box):
+    """A card that blinks off the bus for less than local_audio's flap bound counts as
+    there for the bridge: the second look comes after it, and one of its looks."""
+    from teaport_brain import alsa_card, local_audio
+    assert first_boot.CARD_RECHECK_SECS >= alsa_card.CARD_ABSENT_MIN_SECS + alsa_card.CARD_POLL_SECS
+    assert local_audio.CARD_ABSENT_MIN_SECS == alsa_card.CARD_ABSENT_MIN_SECS
+    assert local_audio.CARD_POLL_SECS == alsa_card.CARD_POLL_SECS
+
+
+def test_both_looks_are_made_on_a_thread(box, monkeypatch):
+    now, sleep = _mic_clock(monkeypatch)
+    on_thread, called = [], []
+    real = asyncio.to_thread
+
+    async def to_thread(fn, *a, **kw):
+        on_thread.append(fn)
+        return await real(fn, *a, **kw)
+    monkeypatch.setattr(first_boot.asyncio, "to_thread", to_thread)
+
+    def look():
+        called.append(True)
+        return True
+    monkeypatch.setattr(first_boot, "_no_room_mic", look)
+    asyncio.run(first_boot._room_mic_listens(sleep))
+    assert len(called) == 2 and on_thread.count(look) == 2
+
+
+def test_a_reason_from_a_first_look_the_second_took_back_is_not_kept(box, monkeypatch):
+    """No card, then the card there (unknown, a device the second time): the bridge's
+    wait decides, and the log's reason is not the first look's stale one."""
+    now, sleep = _mic_clock(monkeypatch)
+    looks = iter([True, None])
+
+    def look():
+        result = next(looks)
+        if result:
+            first_boot._no_mic_why = "synthetic stale reason"
+        return result
+    monkeypatch.setattr(first_boot, "_no_room_mic", look)
+    assert not asyncio.run(first_boot._room_mic_listens(sleep))
+    assert first_boot._no_mic_why == ""
+
+
+def test_the_device_is_read_as_systemd_reads_the_files(monkeypatch):
+    """systemd ignores an `export K=v` line, and keeps the quoted part of a quoted value
+    with a comment after it (settings.parse_env does neither; left so for its callers)."""
+    from teaport_brain import config_ui
+    etc = tempdir("firstboot-etc-")
+    monkeypatch.setattr(config_ui, "ETC_DIR", etc)
+    with open(os.path.join(etc, "local-audio.env"), "w") as f:
+        f.write("export LOCAL_AUDIO_DEVICE=hw:CARD=Exported,DEV=0\n")
+    assert first_boot._local_audio_device() == "hw:CARD=Array,DEV=0"
+    with open(os.path.join(etc, "local-audio.env"), "w") as f:
+        f.write('LOCAL_AUDIO_DEVICE="hw:CARD=Quoted,DEV=0" # the mic\n')
+    assert first_boot._local_audio_device() == "hw:CARD=Quoted,DEV=0"
+
+
 _real_no_room_mic = first_boot._no_room_mic
 
 

@@ -9,6 +9,13 @@ import os
 import re
 from collections.abc import Callable
 
+# How often a card that is not plugged in is looked for, and how long one must be gone to
+# count as unplugged rather than flapping (a brownout, a bad cable, a USB re-enumeration):
+# the bridge's replug wait (local_audio.wait_for_card) and first boot's second look
+# (first_boot.CARD_RECHECK_SECS) both go by them.
+CARD_POLL_SECS = 2.0
+CARD_ABSENT_MIN_SECS = 5.0
+
 
 def pcm_status_dir(device: str) -> str | None:
     """`hw:` ALSA device string -> its playback PCM's /proc dir; None for anything else

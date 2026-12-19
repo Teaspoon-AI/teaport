@@ -59,12 +59,13 @@
 import asyncio
 import math
 import os
+import re
 import time
 from typing import cast
 
 from loguru import logger
 
-from teaport_brain import display, wifi_apply, wifi_setup, wifi_voice
+from teaport_brain import alsa_card, display, wifi_apply, wifi_setup, wifi_voice
 from teaport_brain import settings
 from teaport_brain.settings import setting
 
@@ -414,8 +415,29 @@ def _local_audio_device() -> str | None:
         text = config_ui._read_text(config_ui._store_path(store))
         if text is None:
             return None
-        env.update(parse_env(text))
+        env.update(_as_systemd_reads(parse_env, text))
     return cast("str", setting("LOCAL_AUDIO_DEVICE", env=env))
+
+
+# A quoted value with a comment after it: systemd keeps the quoted part.
+_QUOTED_THEN_COMMENT = re.compile(r"""^\s*(["'])(.*?)\1\s+#.*$""")
+
+
+def _as_systemd_reads(parse_env, text: str) -> dict[str, str]:
+    """`text`'s assignments as systemd's EnvironmentFile takes them, where that differs
+    from settings.parse_env (left as it is for its other callers; measured on systemd
+    249): an `export K=v` line is ignored, and a quoted value followed by a ` # comment`
+    is the quoted part. Values unquoted as systemd does (settings.unquote): what the
+    bridge's process finds in its environment."""
+    from teaport_brain.settings import unquote
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        if re.match(r"\s*export\s", line):
+            continue
+        for key, value in parse_env(line).items():
+            m = _QUOTED_THEN_COMMENT.match(value)
+            out[key] = unquote(f"{m.group(1)}{m.group(2)}{m.group(1)}" if m else value)
+    return out
 
 
 def _local_audio_enabled() -> bool | None:
@@ -459,9 +481,11 @@ def _no_room_mic() -> bool | None:
 
 # Why the last look said there is no room mic, for the log line that says so.
 _no_mic_why = ""
-# The hardware said no room mic: looked at once more this much later before it counts
-# (a card a moment off USB, the XVF3800 re-enumerating), the bridge's word first again.
-CARD_RECHECK_SECS = 2.5
+# The hardware said no room mic: looked at once more this much later before it counts --
+# longer than a card may blink off the bus and still count as there (the bridge's own
+# flap bound, alsa_card.CARD_ABSENT_MIN_SECS, plus one of its looks): a card a moment off
+# USB, the XVF3800 re-enumerating. The bridge's word is asked again before and after.
+CARD_RECHECK_SECS = alsa_card.CARD_ABSENT_MIN_SECS + alsa_card.CARD_POLL_SECS
 
 
 async def _room_mic_listens(sleep) -> bool:
@@ -485,7 +509,10 @@ async def _room_mic_listens(sleep) -> bool:
         await sleep(CARD_RECHECK_SECS)
         if bridge():
             return True
-        if await asyncio.to_thread(_no_room_mic):
+        gone = await asyncio.to_thread(_no_room_mic)
+        if bridge():  # a dial during the second look still wins
+            return True
+        if gone:
             return False  # no card, no bridge, said twice: nothing to wait for
     _no_mic_why = ""
     waited = 0.0

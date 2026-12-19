@@ -160,12 +160,12 @@ RETRY_MAX_SECS = 60.0
 # While a card that is not plugged in waits out its backoff, look for it this often: it
 # is retried as soon as it appears (a replug is noticed in seconds, not a minute).
 # Looking costs nothing and dials nobody, so the backoff still protects other sessions.
-CARD_POLL_SECS = 2.0
+CARD_POLL_SECS = alsa_card.CARD_POLL_SECS  # shared with first boot's recheck
 # ...but only a card gone this long counts as unplugged and plugged back in. One that
 # drops off the bus and comes straight back (a brownout, a bad cable) is a flapping card:
 # it keeps its backoff, or the bridge would retry it -- and, between failures, redial the
 # brain -- every few seconds forever.
-CARD_ABSENT_MIN_SECS = 5.0
+CARD_ABSENT_MIN_SECS = alsa_card.CARD_ABSENT_MIN_SECS  # the same
 # Capture must deliver its first byte within this, or the card counts as dead.
 CAPTURE_START_SECS = 5.0
 # A voice in the room, between sessions: chunks louder than WAKE_DB (dBFS RMS on the
