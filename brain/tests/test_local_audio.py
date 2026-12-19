@@ -1475,7 +1475,7 @@ def test_a_replugged_card_ends_the_backoff_early(monkeypatch, tmp_path):
             card_dir.mkdir()
         asyncio.get_running_loop().create_task(plug_in_later())
         t0 = asyncio.get_running_loop().time()
-        early = await la.wait_for_card("hw:CARD=Array,DEV=0", 30)
+        early, _ = await la.wait_for_card("hw:CARD=Array,DEV=0", 30, time.monotonic())
         return early, asyncio.get_running_loop().time() - t0
 
     early, took = asyncio.run(run())
@@ -1483,7 +1483,7 @@ def test_a_replugged_card_ends_the_backoff_early(monkeypatch, tmp_path):
 
     async def present_but_failing():
         t0 = asyncio.get_running_loop().time()
-        early = await la.wait_for_card("hw:CARD=Array,DEV=0", 0.3)   # card_dir exists now
+        early, _ = await la.wait_for_card("hw:CARD=Array,DEV=0", 0.3)   # card_dir exists now
         return early, asyncio.get_running_loop().time() - t0
 
     early, took = asyncio.run(present_but_failing())
@@ -1505,11 +1505,61 @@ def test_a_flapping_card_keeps_its_backoff(monkeypatch, tmp_path):
             card_dir.mkdir()                     # back after 0.05 s: a flap
         asyncio.get_running_loop().create_task(blink())
         t0 = asyncio.get_running_loop().time()
-        early = await la.wait_for_card("hw:CARD=Array,DEV=0", 0.6)
+        early, _ = await la.wait_for_card("hw:CARD=Array,DEV=0", 0.6, time.monotonic())
         return early, asyncio.get_running_loop().time() - t0
 
     early, took = asyncio.run(run())
     assert not early and took >= 0.59
+
+
+def test_a_card_missing_since_boot_is_taken_the_moment_it_is_plugged_in(monkeypatch, tmp_path):
+    """#563: a card absent through earlier waits (never seen this run, or seen long
+    ago) that appears early in a wait is a replug, not a flap: the absence is measured
+    from when it was last seen, not from this wait's start."""
+    card_dir = tmp_path / "Array"
+    monkeypatch.setattr(la, "pcm_status_dir", lambda dev: str(card_dir / "pcm0p"))
+    monkeypatch.setattr(la, "CARD_POLL_SECS", 0.02)
+    monkeypatch.setattr(la, "CARD_ABSENT_MIN_SECS", 0.3)
+
+    async def run(seen_at):
+        async def plug_in_soon():
+            await asyncio.sleep(0.05)            # well inside CARD_ABSENT_MIN_SECS
+            card_dir.mkdir()
+        asyncio.get_running_loop().create_task(plug_in_soon())
+        t0 = asyncio.get_running_loop().time()
+        early, seen = await la.wait_for_card("hw:CARD=Array,DEV=0", 30, seen_at)
+        return early, seen, asyncio.get_running_loop().time() - t0
+
+    # an earlier wait, card absent throughout: it carries "not seen" on
+    early, seen = asyncio.run(la.wait_for_card("hw:CARD=Array,DEV=0", 0.05))
+    assert not early and seen is None
+    early, seen, took = asyncio.run(run(seen))
+    assert early and took < 1.0, took            # not the 30 s backoff
+    assert seen is not None
+    card_dir.rmdir()
+    early, _, took = asyncio.run(run(time.monotonic() - 10))   # seen, but long gone
+    assert early and took < 1.0, took
+
+
+def test_a_blink_right_after_a_session_still_keeps_its_backoff(monkeypatch, tmp_path):
+    """The flap rule holds across waits too: a card seen a moment ago (it failed mid
+    session), gone, and back at once waits out its backoff."""
+    card_dir = tmp_path / "Array"
+    monkeypatch.setattr(la, "pcm_status_dir", lambda dev: str(card_dir / "pcm0p"))
+    monkeypatch.setattr(la, "CARD_POLL_SECS", 0.02)
+    monkeypatch.setattr(la, "CARD_ABSENT_MIN_SECS", 0.3)
+
+    async def run():
+        async def blink():
+            await asyncio.sleep(0.05)
+            card_dir.mkdir()
+        asyncio.get_running_loop().create_task(blink())
+        t0 = asyncio.get_running_loop().time()
+        early, seen = await la.wait_for_card("hw:CARD=Array,DEV=0", 0.6, time.monotonic())
+        return early, seen, asyncio.get_running_loop().time() - t0
+
+    early, seen, took = asyncio.run(run())
+    assert not early and took >= 0.59 and seen is not None
 
 
 def test_card_present_from_real_device_strings(tmp_path, monkeypatch):
