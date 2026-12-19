@@ -165,14 +165,14 @@ these steps; the helper only relies on the marker.
 
 A device that ships ready to set up has its engine license key, but no one's acceptance of the engine license: the owner accepts it during setup. The run user must not be able to put an acceptance on the device that the owner didn't see, so neither helper takes an acceptance ID, and both talk only to Teaspoon AI's license server at `https://get.teaspoon.tech/api`, which is built into them. They ignore any other address in the installed release manifest or in a record on the device, and send nothing to it.
 
-<!-- source: brain/teaport_brain/license_accept.py:55-58#649cfed7; brain/teaport_brain/license_link.py:29-31#1cffbc65 -->
+<!-- source: brain/teaport_brain/license_accept.py:56-59#649cfed7; brain/teaport_brain/license_link.py:29-31#1cffbc65 -->
 
 - `license_accept.py` takes the owner's email address and the hash of the license text that the page showed. It sends the acceptance to Teaspoon AI itself, and records the ID that Teaspoon AI returns in `/var/lib/teaport/eula-accepted.json`, which only root can write. Offline, it keeps the email address in `/var/lib/teaport/eula-queued.json`, also root's, and sends it after the device is online. It works only while the setup marker `/var/lib/teaport-owner/license-pending` is there. It replaces an acceptance that is recorded or waiting only when the request asks for that, and only until the acceptance is linked.
 - `license_link.py` takes nothing. It reads the recorded acceptance, the license key `/etc/teaport/license.json`, and the link secret `/etc/teaport/license-link.secret`, which only root can read, and asks Teaspoon AI to link the acceptance to the key. The key file holds no secret, and the run user can read it, so the secret is what proves that the request comes from the device. For the run user, the helper works only while the setup marker is there; linking removes it. The settings' phone session can't stand in: it is signed with a key that the run user can read. Root, and an administrator who signs in and runs it with `sudo`, can always run it.
 
 A device that ships ready to set up comes with a Commercial License, its license key. Only the link records who owns the device: Teaspoon AI takes an acceptance from anyone, so the owner's acceptance is for personal use with no license ID, says whether the device is for personal use or for a business, and names no license key, and the device's owner is the acceptance that the device itself linked to its key, with its secret. No helper that the run user reaches writes, renames, or removes the license key, the revocation list `/etc/teaport/license-revocations.json`, or the link secret.
 
-<!-- source: brain/teaport_brain/license_accept.py:9-30#eded53ef; brain/teaport_brain/license_accept.py:63-72#9e4a5bc0; brain/teaport_brain/license_link.py:12-27#097421cb; brain/teaport_brain/license_link.py:108-112#3fe1d6ca -->
+<!-- source: brain/teaport_brain/license_accept.py:9-30#eded53ef; brain/teaport_brain/license_accept.py:64-73#9e4a5bc0; brain/teaport_brain/license_link.py:12-27#097421cb; brain/teaport_brain/license_link.py:108-112#3fe1d6ca -->
 
 ### The window before the link
 
@@ -180,7 +180,7 @@ Until the device links an acceptance to its key, software that runs as the run u
 
 The setup page and the settings show whose acceptance is recorded until setup finishes, with the part before the `@` hidden except for its first and last character, one `*` for each character in between, and the whole domain: `owner@example.com` shows as `o***r@example.com`, and a look-alike such as `ox@ex.com` shows as `o*@ex.com`. A domain with letters from another script shows in its ASCII form (`xn--...`). An address with an invisible, control, or compatibility character, such as a fullwidth letter or a Kelvin sign, is refused. This also refuses the zero-width joiner and non-joiner that some Persian and Indic domain names need: an accepted trade-off. The run user never sees the whole address there. The masked address is a hint, not a proof: another address with the same first and last character, the same length, and the same domain looks the same. When in doubt, the remedy is support.
 
-<!-- source: brain/teaport_brain/license_accept.py:14-27#28616033; brain/teaport_brain/license_accept.py:492-567#c20779ef -->
+<!-- source: brain/teaport_brain/license_accept.py:14-27#28616033; brain/teaport_brain/license_accept.py:500-575#c20779ef -->
 
 The link needs the license key file and its link secret on the device. While a device doesn't hold both, nothing links and the setup marker stays: an acceptance recorded before the owner's login exists can be replaced until then, and after that only with `sudo`.
 

@@ -104,7 +104,7 @@ To accept the license on the setup page, follow these steps:
 
 The setup network has no internet, so the device keeps your acceptance and sends it to Teaspoon AI itself after it is online, within about 15 minutes. Teaspoon AI records your email address, whether the device is for personal use or for a business, the license version and the exact text that you accepted, and a hash of the device's serial number. The device keeps its own copy of the record, readable only by root, as [The engine's license](/reference/licenses/#the-engines-license) describes.
 
-<!-- source: brain/teaport_brain/license_accept.py:10-13,31-36,38-53,60-63#fcfc1935; packaging/deb/teaport-license-owner.timer:12-13#8d460fc9 -->
+<!-- source: brain/teaport_brain/license_accept.py:10-13,31-36,38-54,61-64#b9bde398; packaging/deb/teaport-license-owner.timer:12-13#8d460fc9 -->
 
 Then the device links your acceptance to its license key, which records you with Teaspoon AI as the device's owner. It can do that only when it holds its license key file and the link secret that came with it. While a device doesn't hold both, your acceptance stays recorded but not linked, and the device links it as soon as it has them. Setup is finished when the link is made.
 
@@ -112,7 +112,7 @@ Then the device links your acceptance to its license key, which records you with
 
 After you tap **Connect**, the page says that it is saving your login and license, and then that the device is joining your network. The setup network has no internet, so the device keeps your acceptance right away, from the copy of the license that the page showed you, and doesn't wait for Teaspoon AI's license server.
 
-<!-- source: brain/teaport_brain/license_accept.py:38-46#3c854d59 -->
+<!-- source: brain/teaport_brain/license_accept.py:38-47#ddf1ecef -->
 
 If the device doesn't accept the form, it doesn't start the join: the setup page comes back with the reason at the top:
 
@@ -128,11 +128,11 @@ If the device has no copy of the license to show, the step says that setup finis
 
 Until setup finishes, the step shows whose acceptance is recorded. It shows the email address with the part before the `@` hidden, except for its first and last character, one `*` for each character in between: `owner@example.com` shows as `o***r@example.com`. If that isn't your address, someone or something on the device accepted the license before you. The hidden address is only a hint: a different address can look the same. If you're unsure, contact support.
 
-<!-- source: brain/teaport_brain/license_accept.py:492-529#96d21c2b; brain/teaport_brain/wifi_setup.py:451-482#0985bb0d -->
+<!-- source: brain/teaport_brain/license_accept.py:500-537#96d21c2b; brain/teaport_brain/wifi_setup.py:451-482#0985bb0d -->
 
 While the device has no login yet, you can put your own acceptance in its place: type your email address in the step, choose personal use or a business, select the checkbox, and tap **Connect**. After you create your login, only that login can replace it, through `sudo`, as the next section shows; nothing that runs without your password can. [Security model](/reference/security/#the-window-before-the-link) describes this window.
 
-<!-- source: brain/teaport_brain/license_accept.py:14-27#28616033; brain/teaport_brain/license_accept.py:546-567#40b09503; brain/teaport_brain/wifi_setup.py:940-948#859eee77 -->
+<!-- source: brain/teaport_brain/license_accept.py:14-27#28616033; brain/teaport_brain/license_accept.py:554-575#40b09503; brain/teaport_brain/wifi_setup.py:940-948#859eee77 -->
 
 If the acceptance on a linked device isn't yours, contact Teaspoon AI. Support sends you the commands that you run on the device with your login, to accept the license in place of the other acceptance and link yours to the device's key, as [Security model](/reference/security/#the-window-before-the-link) shows. The device's link secret proves that you hold the device: holding the device outranks any record.
 

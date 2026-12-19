@@ -763,15 +763,15 @@ def test_offline_the_license_shown_is_found_by_its_sha_among_the_copies_kept(tmp
     assert e.value.why == la.UNAVAILABLE
 
 
-def test_offline_after_setup_an_administrator_hears_at_once_it_needs_the_internet(tmp_path):
+@pytest.mark.parametrize("state", ["limited", "portal"])
+def test_after_setup_nms_word_is_not_taken_for_offline(tmp_path, state):
+    """NetworkManager can say limited or portal for good on a network that works (its
+    probe host blocked: a Pi-hole, a corporate proxy). The quick queue is setup's alone
+    (the marker): an administrator's acceptance after setup still fetches and sends."""
     box, server = _box(tmp_path, gate=False, caller=ADMIN_UID)
-    la.handle(box, "text", {})
-    server.calls.clear()
-    _no_internet(box)
-    with pytest.raises(la.Refused) as e:
-        _accept(box)
-    assert e.value.why == la.UNAVAILABLE and server.posts() == []
-    assert not os.path.exists(box.queue)
+    _no_internet(box, state)
+    assert _accept(box) == {"ok": True, "state": la.RECORDED}
+    assert server.posts() and any(u.endswith("/manifest/stable.json") for u, _ in server.calls)
 
 
 def test_connectivity_that_cannot_be_told_tries_the_network():

@@ -37,8 +37,9 @@
 #
 # Offline (the setup page has no internet: the box is not on the owner's network yet), the
 # email waits in QUEUE_PATH, root's 0600, and this helper sends it itself when the box is
-# next online. Offline is NetworkManager's own last word (Box.offline: its cached
-# connectivity, none, limited or portal; read at once, no check run), and then nothing
+# next online. While setup is unfinished (the marker) and NetworkManager's own last word
+# says offline (Box.quick: its cached connectivity, none, limited or portal; read at
+# once, no check run), nothing
 # here waits on the network: no manifest fetched, no POST tried -- each would only wait
 # out NET_SECS on a setup network with no internet, and the page that waits would look
 # frozen (#558). The license is then the one the page showed, by the SHA-256 it names: the
@@ -265,6 +266,13 @@ class Box:
             self._offline = self._connectivity() in ("none", "limited", "portal")
         return self._offline
 
+    def quick(self) -> bool:
+        """Nothing waits on the network: setup is unfinished (the marker) and the box is
+        offline. Only during setup: after it, NetworkManager's limited or portal can be a
+        network that works with its probe host blocked (a Pi-hole, a corporate proxy), and
+        an administrator's acceptance goes through the network as ever (#558 review)."""
+        return self.gate.present() and self.offline()
+
     def text_path(self, version: str) -> str:
         return os.path.join(self.state_dir, f"EULA-v{version}.txt")
 
@@ -414,7 +422,7 @@ def current(box: Box) -> dict | None:
     answer) the installed one's."""
     installed = _read_json(box.installed_manifest) or {}
     channel = installed.get("channel") if installed.get("channel") in CHANNELS else "stable"
-    if box.offline():
+    if box.quick():
         return _eula_of(installed)
     status, data = box.net(f"{MANIFEST_BASE}/{channel}.json")
     if status == 200:
@@ -437,7 +445,7 @@ def license_text(box: Box, eula: dict) -> str | None:
     except OSError:
         data = None
     if data is None or hashlib.sha256(data).hexdigest() != eula["sha256"]:
-        if box.offline():
+        if box.quick():
             return None
         status, data = box.net(eula["url"], limit=MAX_TEXT)
         if status != 200 or hashlib.sha256(data).hexdigest() != eula["sha256"]:
@@ -666,7 +674,7 @@ def accept(box: Box, req: dict) -> dict:
         if req.get("owner_use") not in OWNER_USES:
             raise Refused("owner_use: personal or business", USE)
         # Offline, the copy the page showed (by its SHA-256): no manifest to fetch (#558).
-        eula = (_shown(box, req.get("eula_sha256")) if box.offline() else None) or current(box)
+        eula = (_shown(box, req.get("eula_sha256")) if box.quick() else None) or current(box)
         if not eula or license_text(box, eula) is None:
             raise Refused("the license text is not on this box, and it cannot be fetched now", UNAVAILABLE)
         if req.get("eula_sha256") != eula["sha256"]:
@@ -682,7 +690,7 @@ def accept(box: Box, req: dict) -> dict:
         write_file(box.queue, (json.dumps(q) + "\n").encode(), 0o600)
         # Offline: queued at once, for the timer to send once the box is online -- a POST
         # now would only wait out NET_SECS on a network with no internet (#558).
-        got = QUEUED if box.offline() else send(box)
+        got = QUEUED if box.quick() else send(box)
         if got == QUEUED and not box.gate.present():
             # An administrator's, after setup: no timer sends a queue then (flush()), so it
             # is sent now or not at all.
