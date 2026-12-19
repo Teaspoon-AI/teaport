@@ -820,7 +820,9 @@ async def timezone_state(request: Request):
     from teaport_brain import box_timezone
     _authorize(request)
     t = _reader(request)
-    return {"zone": box_timezone.current(), "zones": await asyncio.to_thread(box_timezone.zones),
+    # On threads: either may wait on timedatectl.
+    return {"zone": await asyncio.to_thread(box_timezone.current),
+            "zones": await asyncio.to_thread(box_timezone.zones),
             "text": {k: t._(v) for k, v in TIMEZONE_TEXT.items()}}
 
 
@@ -838,7 +840,8 @@ async def timezone_set(request: Request):
     zone = body.get("zone") if isinstance(body, dict) else None
     t = _reader(request)
     if not await asyncio.to_thread(box_timezone.valid, zone):
-        return {"ok": False, "zone": box_timezone.current(), "message": t._(TIMEZONE_TEXT["unknown"])}
+        return {"ok": False, "zone": await asyncio.to_thread(box_timezone.current),
+                "message": t._(TIMEZONE_TEXT["unknown"])}
     await _privileged("timezone", cast(str, zone))
     logger.info(f"config: the box's time zone is {zone} now")
     return {"ok": True, "zone": zone, "message": t._(TIMEZONE_TEXT["saved"])}

@@ -44,7 +44,7 @@ On a device with a front door, the owner can reach the same page from a phone wi
 
 When a model is set up, you can also ask in your own words, for example "I need to change my AI key". The model then opens the settings the same way the phrase does, with the same code on the screen. This works in the room and in Talk on a device whose settings site is set up, never on a phone call or through the Discord bridge, and `TEAPORT_TOOL_OPEN_SETTINGS` turns it off.
 
-<!-- source: brain/teaport_brain/tools.py:2213-2219#c2a8ba3d -->
+<!-- source: brain/teaport_brain/tools.py:2214-2220#c2a8ba3d -->
 
 1. The device shows a QR code under the title "Settings", with the code itself under it. Open the phone's camera app and point it at the QR code, then tap the link that the camera shows. A device without a screen that draws QR codes reads out an address, `DEVICE_NAME.local/settings` for example, and a six-character code instead: open the address in the phone's browser and enter the code there.
 2. Tap **Continue**. You can use the code one time, within five minutes. Asking again replaces it.
@@ -90,7 +90,7 @@ The time zone is set with `timedatectl set-timezone`, through the same root help
 
 On a device that ships ready to set up, such as a Teaspoon AI device, you create the device's login yourself: an administrator account named `teaport` that signs in with SSH and runs commands with `sudo`. The Wi-Fi setup page offers this step (see [Create your login](/guides/wifi-setup/#create-your-login)). A device that went online another way, over Ethernet or with Wi-Fi setup by voice, never shows that page, so the settings offer the same step instead: a **Create your login** card at the top, until a login exists. A device that you installed yourself never shows the card.
 
-<!-- source: brain/teaport_brain/config_ui.py:905-962#a82259db; brain/teaport_brain/static/config.html:378#aad8baf1; brain/teaport_brain/static/config.html:876-915#181ce55e -->
+<!-- source: brain/teaport_brain/config_ui.py:908-965#a82259db; brain/teaport_brain/static/config.html:378#aad8baf1; brain/teaport_brain/static/config.html:876-915#181ce55e -->
 
 To create your login in the settings, follow these steps:
 
@@ -122,7 +122,7 @@ If you forgot the current password, the settings can't change it; see [You forgo
 
 On a device that ships ready to set up, you accept the engine license, the license of the device's speech engine, during setup. The Wi-Fi setup page offers this step (see [Accept the license](/guides/wifi-setup/#accept-the-license)). A device that went online another way, or whose setup page had no copy of the license to show, offers the same step in the settings: a **Read the license** card at the top, before **Create your login**, until the license is accepted. Setup finishes only after that, and the **Create your login** card says to accept the license first; the speech engine works all the while. A device that you installed yourself never shows the card.
 
-<!-- source: brain/teaport_brain/config_ui.py:981-1049#13912845; brain/teaport_brain/config_ui.py:950-956#7c51670f; brain/teaport_brain/static/config.html:377#d26e338c; brain/teaport_brain/static/config.html:916-974#58e17d0c -->
+<!-- source: brain/teaport_brain/config_ui.py:984-1052#13912845; brain/teaport_brain/config_ui.py:953-959#7c51670f; brain/teaport_brain/static/config.html:377#d26e338c; brain/teaport_brain/static/config.html:916-974#58e17d0c -->
 
 To accept the license in the settings, follow these steps:
 

@@ -301,5 +301,47 @@ def test_the_tool_answers_with_it(monkeypatch):
     assert got == [{"local_time": "Friday December 18, 2026 11:00 PM", "time_zone": "Europe/Rome"}]
 
 
+def _ticks_while(coro_fn):
+    """Run coro_fn() beside a 10 ms ticker: how many ticks it got in -- none when the
+    awaited call blocked the event loop."""
+    async def run():
+        ticks = []
+
+        async def tick():
+            while True:
+                await asyncio.sleep(0.01)
+                ticks.append(True)
+        t = asyncio.ensure_future(tick())
+        await asyncio.sleep(0)
+        try:
+            await coro_fn()
+        finally:
+            t.cancel()
+        return len(ticks)
+    return asyncio.run(run())
+
+
+def test_the_slow_zone_reads_stay_off_the_event_loop(zones, monkeypatch):
+    """current() may wait on timedatectl (up to 10 s, a plain /etc/localtime): the async
+    callers -- the tool, Settings' card -- run it on a thread (#558 review)."""
+    from teaport_brain import tools
+    monkeypatch.setenv("GATEWAY_TOKEN", "t0k3n")
+
+    def slow(*a, **kw):
+        time.sleep(0.3)
+        return "Etc/UTC"
+    monkeypatch.setattr(box_timezone, "current", slow)
+
+    async def result(value):
+        pass
+    assert _ticks_while(lambda: tools._get_current_time(SimpleNamespace(result_callback=result))) > 5
+
+    async def card():
+        async with _client() as c:
+            await c.get("/api/timezone")
+            await c.put("/api/timezone", json={"zone": "Europe/Atlantis"})
+    assert _ticks_while(card) > 10
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
