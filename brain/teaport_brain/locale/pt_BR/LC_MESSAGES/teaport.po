@@ -1047,3 +1047,96 @@ msgstr "O Teaport não conhece esse fuso horário."
 
 msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
 msgstr "O Teaport mostrou vários códigos nos últimos minutos. Tente de novo daqui a alguns minutos."
+
+# The box's voice language and wake phrase (#558, box_voice.py).
+msgctxt "language"
+msgid "English"
+msgstr "inglês"
+
+msgctxt "language"
+msgid "Spanish"
+msgstr "espanhol"
+
+msgctxt "language"
+msgid "Italian"
+msgstr "italiano"
+
+msgctxt "language"
+msgid "Mandarin Chinese"
+msgstr "chinês mandarim"
+
+msgctxt "language"
+msgid "French"
+msgstr "francês"
+
+msgctxt "language"
+msgid "Portuguese"
+msgstr "português"
+
+msgctxt "language"
+msgid "Hindi"
+msgstr "hindi"
+
+msgctxt "language"
+msgid "Japanese"
+msgstr "japonês"
+
+msgid "Teaport will speak English: this language isn't available as a voice yet."
+msgstr "O Teaport vai falar inglês: este idioma ainda não está disponível como voz."
+
+msgid "Teaport will speak {language}."
+msgstr "O Teaport vai falar {language}."
+
+msgid "To talk to Teaport, say \"{phrase}\"."
+msgstr "Para falar com o Teaport, diga “{phrase}”."
+
+msgid "To talk to me, say \"{phrase}\"."
+msgstr "Para falar comigo, diga “{phrase}”."
+
+#. Translators: before the room's wake phrase on the "connected" screen ("Say  wake up"); at most 10 columns.
+msgctxt "screen"
+msgid "Say"
+msgstr "Diga"
+
+# The voice picker (#558, voices.py, wifi_setup.py, config_ui.py).
+msgctxt "voice"
+msgid "female"
+msgstr "feminina"
+
+msgctxt "voice"
+msgid "male"
+msgstr "masculina"
+
+msgctxt "voice"
+msgid "American"
+msgstr "EUA"
+
+msgctxt "voice"
+msgid "British"
+msgstr "Reino Unido"
+
+msgctxt "voice"
+msgid "{name} ({details})"
+msgstr "{name} ({details})"
+
+msgctxt "voice"
+msgid ", "
+msgstr ", "
+
+msgid "Voice"
+msgstr "Voz"
+
+msgid "Choose how Teaport sounds"
+msgstr "Escolha como o Teaport soa"
+
+msgid "Listen"
+msgstr "Ouvir"
+
+msgid "The voice Teaport speaks with. It sets the language Teaport speaks, too."
+msgstr "A voz com que o Teaport fala. Ela também define o idioma em que ele fala."
+
+msgid "Saved. Teaport speaks with this voice from your next conversation."
+msgstr "Salvo. O Teaport vai falar com esta voz a partir da sua próxima conversa."
+
+msgid "That isn't a voice Teaport can speak."
+msgstr "O Teaport não consegue falar com essa voz."

@@ -1,0 +1,6 @@
+{
+  "_note": "Preview clips of the setup voices (brain/teaport_brain/voices.py). Made by tools/make_voice_clips.py through an engine running the pinned Kokoro model (manifest/stable.json models.kokoro), so each carries the engine's AI watermark. tests/test_voices.py fails when the pin moves: then run the script again on a GPU host.",
+  "model": "Kokoro_espeak_F16.gguf",
+  "model_sha256": "bcda111bec780ba854b2aff76f0894d24ee4b3008f133d8586d628d1bffbe673",
+  "clips": {}
+}

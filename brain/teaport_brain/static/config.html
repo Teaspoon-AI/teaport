@@ -379,6 +379,7 @@
       <section class="account" id="login" hidden></section>
       <section class="account" id="account" hidden></section>
       <section class="account" id="timezone" hidden></section>
+      <section class="account" id="voice" hidden></section>
       <div class="adv-toggle" id="advtoggle" hidden><button class="btn-ghost" type="button" id="advbtn"><span class="btn-label" id="advlabel">Show advanced</span></button></div>
       <header class="intro adv" id="top">
         <div class="eyebrow">This box</div>
@@ -1030,6 +1031,55 @@
       h('div', { class: 'group-body' }, form, out));
     sec.hidden = false;
   };
+  // ---- the box's voice (#558): the setup page set it from its language; changed here,
+  // through PUT /api/voice (saved in brain.env like any setting). The languages and their
+  // voices are the setup page's list (voices.choices); a voice with a preview clip can be
+  // heard (GET /config/voices/<id>.mp3). The next conversation speaks the new voice.
+  const renderVoice = async () => {
+    const sec = $('#voice');
+    let v;
+    try { v = (await api('/api/voice')).body; } catch (e) { sec.hidden = true; return; }
+    const T = v.text || {};
+    const langs = v.languages || [];
+    if (!langs.length) { sec.hidden = true; return; }
+    const clip = h('audio', { preload: 'none' });
+    const lang = h('select', { 'aria-label': T.language },
+      ...langs.map((l) => h('option', { value: l.lang, selected: l.lang === v.lang }, l.name)));
+    const pick = h('select', { 'aria-label': T.voice });
+    const listen = h('button', { class: 'btn-ghost', type: 'button', hidden: true, onclick: () => {
+      clip.src = BASE + '/config/voices/' + encodeURIComponent(pick.value) + '.mp3'; clip.play();
+    } }, h('span', { class: 'btn-label' }, T.listen));
+    const fill = () => {
+      const l = langs.find((x) => x.lang === lang.value) || langs[0];
+      pick.replaceChildren(...l.voices.map((x) => h('option', { value: x.id, selected: x.id === v.voice }, x.label)));
+      shown();
+    };
+    const shown = () => {
+      const l = langs.find((x) => x.lang === lang.value) || langs[0];
+      const x = l.voices.find((y) => y.id === pick.value);
+      listen.hidden = !(x && x.clip); clip.pause();
+    };
+    lang.addEventListener('change', fill);
+    pick.addEventListener('change', shown);
+    const wake = h('p', { class: 'group-blurb' }, v.wake || '');
+    const out = h('p', { class: 'acct-msg', 'aria-live': 'polite' });
+    const save = h('button', { class: 'btn-primary', type: 'submit' }, T.save);
+    const form = h('form', { class: 'acct-form', onsubmit: async (e) => {
+      e.preventDefault();
+      save.disabled = true; out.className = 'acct-msg'; out.textContent = '';
+      try {
+        const res = await api('/api/voice', { method: 'PUT', body: JSON.stringify({ voice: pick.value }) });
+        out.className = 'acct-msg ' + (res.body.ok ? 'ok' : 'err'); out.textContent = res.body.message || '';
+        if (res.body.ok) { v.voice = res.body.voice; wake.textContent = res.body.wake || ''; }
+      } catch (err) { out.className = 'acct-msg err'; out.textContent = err.message; }
+      finally { save.disabled = false; }
+    } }, lang, pick, h('div', { class: 'acct-actions' }, save, listen), clip);
+    fill();
+    sec.replaceChildren(
+      h('div', { class: 'group-head' }, h('h2', {}, T.title), h('p', { class: 'group-blurb' }, T.intro)),
+      h('div', { class: 'group-body' }, form, wake, out));
+    sec.hidden = false;
+  };
   // Back from OpenRouter can bring this page back from the browser's cache, as it was
   // before the sign-in started: read the account step again (the code field, #282).
   window.addEventListener('pageshow', (e) => { if (e.persisted && data) renderAccount(); });
@@ -1274,6 +1324,7 @@
       renderLogin();
       renderAccount();
       renderTimezone();
+      renderVoice();
       if (banner) renderBanners(banner);
     } catch (e) {
       if (e.status === 401 && BASE && location.hash !== '#token') {

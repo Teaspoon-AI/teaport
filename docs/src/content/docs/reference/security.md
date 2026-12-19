@@ -140,7 +140,7 @@ origin is accepted. One whose origin is `null`, which some captive browsers send
 does a sandboxed frame on any site, is accepted only when the browser also says the post
 comes from the page itself.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:872-887#362b2378; brain/teaport_brain/wifi_setup.py:965-973#b08542fe -->
+<!-- source: brain/teaport_brain/wifi_setup.py:970-985#362b2378; brain/teaport_brain/wifi_setup.py:1062-1070#b08542fe -->
 
 The setup page answers only devices on the setup network itself, whose addresses are in
 its subnet (`10.42.0.0/24`). Listening on the setup address alone isn't enough: a device
@@ -150,7 +150,7 @@ mode. The page drops any connection from outside the subnet before it reads anyt
 The rule that sends port 80 to the page doesn't name the setup network's interface,
 because the code picks the Wi-Fi device when setup runs.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:705-724#30298a1c -->
+<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:776-795#30298a1c -->
 
 Teaspoon AI's provisioning, which runs outside this repository when it prepares a
 Teaspoon AI device for shipping, writes the marker, refuses a device that already has a
@@ -245,7 +245,7 @@ Anyone who can reach the setup page or the settings can create the login first, 
 - The setup page is plain HTTP over the setup network's WPA2 password. Someone who knows
   that password and recorded the phone joining the network can read what the phone
   sends, including the login password.
-<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:872-887#362b2378 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:970-985#362b2378 -->
 
 The setup page makes the step required, so on a device set up through that page the
 window ends at setup. The exception is a create that fails because of the device, not
@@ -273,7 +273,7 @@ network the device is on. So a machine on your network that sends its traffic fo
 guards everything there. `/health`, which takes no token, answers the device itself
 only.
 
-<!-- source: brain/teaport_brain/gateway_server.py:95-98#7fde5257; install.sh:4779-4792#623ec6d0; brain/teaport_brain/gateway_server.py:903-914#bdb551ba -->
+<!-- source: brain/teaport_brain/gateway_server.py:95-98#7fde5257; install.sh:4779-4792#623ec6d0; brain/teaport_brain/gateway_server.py:911-922#bdb551ba -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
@@ -282,7 +282,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1166-1182#ea7c84d6; brain/teaport_brain/settings_access.py:309-322#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5078-5081#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1174-1190#ea7c84d6; brain/teaport_brain/settings_access.py:309-322#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5078-5081#6238ca85 -->
 
 ## The settings code without a voice
 

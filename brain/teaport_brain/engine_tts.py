@@ -20,7 +20,7 @@ import json
 import math
 import os
 import time
-import urllib.request
+import urllib.request  # noqa: F401 -- voices.fetch_served goes through it (tests patch it here)
 from contextlib import aclosing
 from typing import Any, AsyncGenerator, cast
 
@@ -40,6 +40,7 @@ from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.tts_service import TTSService
 
 from teaport_brain.conversation_log import quoted
+from teaport_brain import i18n, voices
 from teaport_brain import tts_text as tts_text_lead  # noqa: E402  (shared caption-lead constant)
 from teaport_brain.settings import ROWS, normalize, parse, setting
 from teaport_brain.reply_hold import PlayoutHoldFrame
@@ -303,52 +304,18 @@ class _SeamTrim:
             return held[:0]  # trailing padding past the trail: dropped
         return held  # no sound at all: pass it through untrimmed
 
-# Voice names encode their language in the FIRST letter (af_heart/am_* = American
-# English, ef_*/em_* = Spanish, ...). Map that letter to the language the engine's G2P uses
-# (which doubles as the engine lang_code letter). This is what makes the engine multilingual:
-# pick a voice and the language follows. The brain sends the voice; the engine derives G2P.
-_PREFIX_ESPEAK = {
-    "a": "en-us",  # American English
-    "b": "en-gb",  # British English
-    "e": "es",     # Spanish
-    "f": "fr-fr",  # French
-    "h": "hi",     # Hindi
-    "i": "it",     # Italian
-    "p": "pt-br",  # Brazilian Portuguese
-    "j": "ja",     # Japanese  (espeak g2p — lower quality than misaki)
-    "z": "cmn",    # Mandarin  (the engine's port of misaki's G2P, teaport-engine #122)
-}
-_ESPEAK_PREFIX = {v: k for k, v in _PREFIX_ESPEAK.items()}  # "es" -> "e", etc.
+# Voice names encode their language in the FIRST letter (af_heart = American English,
+# ef_dora = Spanish, ...): i18n.VOICE_PREFIX_ESPEAK maps that letter to the language the
+# engine's G2P uses, and i18n.voice_espeak resolves a voice / language request. They live
+# there, standard library only, so the setup unit (wifi_setup.py, which cannot afford this
+# module's imports) reads a voice's language by the same rule (#558).
+_PREFIX_ESPEAK = i18n.VOICE_PREFIX_ESPEAK
+_ESPEAK_PREFIX = i18n.ESPEAK_VOICE_PREFIX
 
-# Voice inventory of the engine GGUF (all 54 upstream voices; the four male-Mandarin
-# zm_* packs were added with teaport-engine PR #122). Grouped by the language the
-# prefix letter implies. Source of truth for the list_voices / switch_voice tools.
-ENGINE_VOICES = {
-    "en-us": ["af_heart", "af_alloy", "af_aoede", "af_bella", "af_jessica",
-              "af_kore", "af_nicole", "af_nova", "af_river", "af_sarah", "af_sky",
-              "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam",
-              "am_michael", "am_onyx", "am_puck", "am_santa"],
-    "en-gb": ["bf_alice", "bf_emma", "bf_isabella", "bf_lily",
-              "bm_daniel", "bm_fable", "bm_george", "bm_lewis"],
-    "es": ["ef_dora", "em_alex", "em_santa"],
-    "fr-fr": ["ff_siwis"],
-    "hi": ["hf_alpha", "hf_beta", "hm_omega", "hm_psi"],
-    "it": ["if_sara", "im_nicola"],
-    "ja": ["jf_alpha", "jf_gongitsune", "jf_nezumi", "jf_tebukuro", "jm_kumo"],
-    "pt-br": ["pf_dora", "pm_alex", "pm_santa"],
-    "cmn": ["zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi",
-            "zm_yunjian", "zm_yunxi", "zm_yunxia", "zm_yunyang"],
-}
-
-# Names a voice is called by in conversation, where its id would be read out as letters.
-# Mandarin only for now: in a Mandarin reply the model spoke "zf_xiaobei" as a garbled
-# run of letter sounds and the caller could not tell the voices apart (teaport#415).
-# These are the Azure neural voices the packs are named after (the Kokoro voice list
-# gives no names); to confirm with a native speaker.
-VOICE_NAMES = {
-    "zf_xiaobei": "晓北", "zf_xiaoni": "晓妮", "zf_xiaoxiao": "晓晓", "zf_xiaoyi": "晓伊",
-    "zm_yunjian": "云健", "zm_yunxi": "云希", "zm_yunxia": "云夏", "zm_yunyang": "云扬",
-}
+# The voice inventory, the names voices are called by, and the languages' English names:
+# voices.py, standard library only, so the setup page and Settings show the same list
+# (#558). Source of truth for the list_voices / switch_voice tools.
+ENGINE_VOICES, VOICE_NAMES, LANG_NAMES = voices.ENGINE_VOICES, voices.VOICE_NAMES, voices.LANG_NAMES
 
 # What the engine's model holds, from its GET /v1/audio/voices: ENGINE_VOICES is every
 # voice a current engine model has, but a box keeps the model it was installed with until
@@ -360,7 +327,7 @@ VOICE_NAMES = {
 # failure is not, so the next session asks again. The brain asks at startup, off the
 # event loop (prefetch_served_voices), so a session normally finds the answer kept and
 # never makes the blocking call itself.
-_ENGINE_HTTP = "http" + _ENGINE_WS[2:] if _ENGINE_WS.startswith("ws") else _ENGINE_WS
+_ENGINE_HTTP = voices.engine_http(_ENGINE_WS)
 _served_voices = None
 
 
@@ -372,19 +339,12 @@ def served_voices(timeout: float = 1.0, quiet: bool = False):
     global _served_voices
     if _served_voices is None:
         try:
-            with urllib.request.urlopen(_ENGINE_HTTP + "/v1/audio/voices",
-                                        timeout=timeout) as r:
-                voices = json.load(r).get("voices")
-            served = (frozenset(v for v in voices if isinstance(v, str))
-                      if isinstance(voices, list) else frozenset())
-            if any(v in served for vs in ENGINE_VOICES.values() for v in vs):
-                _served_voices = served
-                withheld = sorted(v for vs in ENGINE_VOICES.values() for v in vs
-                                  if v not in served)
-                logger.info(f"engine voices: {len(served)}"
-                            + (f"; not in its model: {', '.join(withheld)}" if withheld else ""))
-            else:
-                raise ValueError(f"no known voice in {str(voices)[:80]}")
+            served = voices.fetch_served(_ENGINE_HTTP, timeout)
+            _served_voices = served
+            withheld = sorted(v for vs in ENGINE_VOICES.values() for v in vs
+                              if v not in served)
+            logger.info(f"engine voices: {len(served)}"
+                        + (f"; not in its model: {', '.join(withheld)}" if withheld else ""))
         except Exception as e:  # noqa: BLE001
             (logger.debug if quiet else logger.warning)(
                 f"engine voice list unavailable, offering every voice: {e!r}")
@@ -404,36 +364,10 @@ def offered_voices(served=None) -> dict:
     """ENGINE_VOICES without the voices the engine's model lacks (served_voices()), by
     language; a language left with none is dropped. `served`: the set to filter by, for
     tests; by default the engine is asked."""
-    served = served_voices() if served is None else served
-    if not served:
-        return ENGINE_VOICES
-    offered = {lang: [v for v in vs if v in served] for lang, vs in ENGINE_VOICES.items()}
-    return {lang: vs for lang, vs in offered.items() if vs}
+    return voices.offered(served_voices() if served is None else served)
 
 
-LANG_NAMES = {
-    "en-us": "English (US)", "en-gb": "English (UK)", "es": "Spanish",
-    "fr-fr": "French", "hi": "Hindi", "it": "Italian", "ja": "Japanese",
-    "pt-br": "Portuguese", "cmn": "Chinese (Mandarin)",
-}
-
-
-def _resolve_lang(language, voice):
-    """Resolve (engine_lang_code_letter, espeak_lang) for a voice / language request.
-
-    `language` may be an engine lang_code letter ("a"), an espeak/BCP-47-ish code
-    ("es", "fr-fr", "pt-BR"), or None — in which case the language is inferred from the
-    voice's first letter. An explicit `language` is what OpenClaw drives for multilingual.
-    """
-    if language:
-        code = language.strip().lower()
-        if len(code) == 1 and code in _PREFIX_ESPEAK:
-            return code, _PREFIX_ESPEAK[code]
-        letter = _ESPEAK_PREFIX.get(code) or _ESPEAK_PREFIX.get(code.split("-")[0]) \
-            or (voice or "a")[0]
-        return letter, code
-    letter = (voice or "a")[0]
-    return letter, _PREFIX_ESPEAK.get(letter, "en-us")
+_resolve_lang = i18n.voice_espeak
 
 
 def _require_context_end_hook():

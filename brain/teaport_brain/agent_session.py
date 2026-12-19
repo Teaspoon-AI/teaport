@@ -1210,7 +1210,15 @@ def build_agent_session(transport, *, voice: str | None = None,
                     and any(t.name == goodbye.TOOL for t in session_tools) else None)
     fixed = [p for p in (settings_phrase, sleep_phrase) if p is not None]
     voice_lang = lambda: getattr(tts, "espeak_language", "en-us")  # noqa: E731
-    wifi = (WifiSetupVoice(lang_fn=voice_lang, model=llm is not None, phrases=fixed)
+    def box_voice_set(voice: str) -> None:
+        """Wi-Fi setup set the box's voice (box_voice.py, #558): this session speaks it at
+        once, and its wake gate, on the voice language's phrase, listens for the new one."""
+        tts.set_voice(voice)
+        if wake_gate is not None:
+            wake_gate.follow_voice(voice)
+
+    wifi = (WifiSetupVoice(lang_fn=voice_lang, model=llm is not None, phrases=fixed,
+                           set_voice=box_voice_set)
             if any(t.name == "wifi_setup" for t in session_tools) else None)
     # The session's fixed phrases, one processor (wifi_voice.PhraseVoice): Wi-Fi setup's
     # where it is on, else one for the phrases above alone.

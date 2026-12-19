@@ -181,7 +181,7 @@ The Talk token moves to its file only when the installer installs the teaport pl
 
 Because the gateway reads its token only when it starts, the configuration page does not change `OPENCLAW_GATEWAY_TOKEN`. A new token in the file reaches the brain right away and the gateway only at its next start. The file must never be empty or missing: then the gateway does not start.
 
-<!-- source: install.sh:3157-3166,3862#2ceeec44; brain/teaport_brain/config_schema.toml:1277-1285#87f92fb9 -->
+<!-- source: install.sh:3157-3166,3862#2ceeec44; brain/teaport_brain/config_schema.toml:1278-1286#87f92fb9 -->
 
 <!-- source: install.sh:2730-2753#6d262028; plugin/provider.js:455-468#d72aed9f -->
 

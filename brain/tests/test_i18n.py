@@ -55,6 +55,8 @@ DYNAMIC = {
         "_reader(request)._(check.note)",    # ai_account.NO_ACCOUNT_CREDIT: N_() there (#282)
         "t._(ai_account.RAN_OUT_OF_CREDIT)",  # N_() there
         "t._(TIMEZONE_TEXT['unknown'])", "t._(TIMEZONE_TEXT['saved'])",  # N_() there (#558)
+        "t._(VOICE_TEXT['unknown'])", "t._(VOICE_TEXT['saved'])",  # N_() there (#558)
+        "t._(WAKE_LINE)",                    # N_() there (#558)
     },
     "goodbye.py": {
         "voice.t._(SLEEP_TEXT)",             # N_() there: the sleep phrase's line
@@ -94,6 +96,7 @@ DYNAMIC = {
         "t._(error)",                        # parse_form's messages: N_() here
         "t._(msgid)",                        # SAVING's values: N_() here (#558)
         "t._(SETTINGS_LATER)",               # N_() there (#558)
+        "t._(WAKE_LINE)",                    # N_() there (#558)
     },
     "wifi_voice.py": {
         "t.p('pattern', english)",           # PATTERNS

@@ -328,16 +328,24 @@ def _qp_float(value, default: float) -> float:
 
 def wake_gate_for(qp, features) -> "wake_gate.WakeGate | None":
     """The session's wake gate from its query (?wake=, ?awake=, ?conversation_secs=), or
-    None without ?wake=. Only the room (?features=local) shares the mic conversation, and
-    only its wake waits for OpenClaw after a boot (agent_ready.py)."""
-    if qp.get("wake") is None:
+    None without ?wake= or ?wake_by_voice=1. ?wake_by_voice=1 (the bridge with
+    LOCAL_AUDIO_WAKE_WORDS unset, #558): the phrase of the language the session's voice
+    speaks, picked now -- the box's voice as it is at this dial (TTS_VOICE, which Wi-Fi
+    setup may have set since the bridge started), or the session's own (?voice=).
+    Only the room (?features=local) shares the mic conversation, and only its wake waits
+    for OpenClaw after a boot (agent_ready.py)."""
+    by_voice = qp.get("wake") is None and qp.get("wake_by_voice") == "1"
+    if qp.get("wake") is None and not by_voice:
         return None
     room = "local" in features
+    phrases = (wake_gate.voice_phrases(qp.get("voice") or setting("TTS_VOICE"),
+                                       qp.get("language") or setting("TTS_LANGUAGE"))
+               if by_voice else wake_gate.parse_phrases(qp.get("wake") or ""))
     return wake_gate.WakeGate(
-        wake_gate.parse_phrases(qp.get("wake") or ""), asleep=qp.get("awake") != "1",
+        phrases, asleep=qp.get("awake") != "1",
         conversation_secs=_qp_float(qp.get("conversation_secs"), 7200.0),
         store=wake_gate.MIC if room else wake_gate.MicConversation(),
-        ready=agent_ready.READY if room else None)
+        ready=agent_ready.READY if room else None, by_voice=by_voice)
 
 
 async def run_relay_bot(websocket: WebSocket):

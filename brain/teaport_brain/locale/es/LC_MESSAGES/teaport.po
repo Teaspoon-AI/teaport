@@ -1049,3 +1049,96 @@ msgstr "Teaport no conoce esa zona horaria."
 
 msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
 msgstr "Teaport ha mostrado varios códigos en los últimos minutos. Inténtalo de nuevo dentro de unos minutos."
+
+# The box's voice language and wake phrase (#558, box_voice.py).
+msgctxt "language"
+msgid "English"
+msgstr "inglés"
+
+msgctxt "language"
+msgid "Spanish"
+msgstr "español"
+
+msgctxt "language"
+msgid "Italian"
+msgstr "italiano"
+
+msgctxt "language"
+msgid "Mandarin Chinese"
+msgstr "chino mandarín"
+
+msgctxt "language"
+msgid "French"
+msgstr "francés"
+
+msgctxt "language"
+msgid "Portuguese"
+msgstr "portugués"
+
+msgctxt "language"
+msgid "Hindi"
+msgstr "hindi"
+
+msgctxt "language"
+msgid "Japanese"
+msgstr "japonés"
+
+msgid "Teaport will speak English: this language isn't available as a voice yet."
+msgstr "Teaport hablará en inglés: este idioma aún no está disponible como voz."
+
+msgid "Teaport will speak {language}."
+msgstr "Teaport hablará en {language}."
+
+msgid "To talk to Teaport, say \"{phrase}\"."
+msgstr "Para hablar con Teaport, di «{phrase}»."
+
+msgid "To talk to me, say \"{phrase}\"."
+msgstr "Para hablar conmigo, di «{phrase}»."
+
+#. Translators: before the room's wake phrase on the "connected" screen ("Say  wake up"); at most 10 columns.
+msgctxt "screen"
+msgid "Say"
+msgstr "Di"
+
+# The voice picker (#558, voices.py, wifi_setup.py, config_ui.py).
+msgctxt "voice"
+msgid "female"
+msgstr "mujer"
+
+msgctxt "voice"
+msgid "male"
+msgstr "hombre"
+
+msgctxt "voice"
+msgid "American"
+msgstr "EE. UU."
+
+msgctxt "voice"
+msgid "British"
+msgstr "Reino Unido"
+
+msgctxt "voice"
+msgid "{name} ({details})"
+msgstr "{name} ({details})"
+
+msgctxt "voice"
+msgid ", "
+msgstr ", "
+
+msgid "Voice"
+msgstr "Voz"
+
+msgid "Choose how Teaport sounds"
+msgstr "Elige cómo suena Teaport"
+
+msgid "Listen"
+msgstr "Escuchar"
+
+msgid "The voice Teaport speaks with. It sets the language Teaport speaks, too."
+msgstr "La voz con la que habla Teaport. También decide el idioma en que habla."
+
+msgid "Saved. Teaport speaks with this voice from your next conversation."
+msgstr "Guardado. Teaport hablará con esta voz desde tu próxima conversación."
+
+msgid "That isn't a voice Teaport can speak."
+msgstr "Teaport no puede hablar con esa voz."

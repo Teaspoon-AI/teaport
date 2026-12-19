@@ -224,7 +224,7 @@ lost after the install, for example by a hand edit or a restored backup.
 Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
 have the same token, and the installer writes it to all of them.
 
-<!-- source: brain/teaport_brain/gateway_server.py:1166-1182#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2246-2255#e0f3e036; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5078-5081#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1174-1190#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2247-2256#e0f3e036; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5078-5081#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -360,7 +360,7 @@ The device answers without your agent's instructions or memory after you or the 
 sudo systemctl restart teaport-brain
 ```
 
-<!-- source: brain/teaport_brain/config_schema.toml:1288-1294#40069168 -->
+<!-- source: brain/teaport_brain/config_schema.toml:1289-1295#40069168 -->
 
 ## `openclaw qr` refuses to make a code
 
@@ -868,7 +868,7 @@ run out, and asks you to connect your own account.
 3. Ask teaport something. The `answers (brain)` line reads `working`, and the
    note on the configuration page goes away, after the provider accepts a request.
 
-<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:877-883#b2285852 -->
+<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:925-931#b2285852 -->
 
 ## teaport says it can't search the web right now
 
@@ -924,7 +924,7 @@ a new token and starts the gateway. Phones and browsers then sign in again with
 the new token: open the address that the installer prints at the end, with
 `#token=`.
 
-<!-- source: brain/teaport_brain/config_schema.toml:1281-1285#6ce42e5f; install.sh:2732-2734#e763059e -->
+<!-- source: brain/teaport_brain/config_schema.toml:1282-1286#6ce42e5f; install.sh:2732-2734#e763059e -->
 
 Don't write the file by hand with a new token while the brain runs: the brain
 reads the file right away, and the gateway only when it starts.
@@ -995,7 +995,7 @@ Teaspoon AI device, the service account, the user the brain runs as, has no pass
 and no SSH key, so nobody can sign in before then. A device that you installed yourself
 has the login of the user you installed it as, and never offers this step.
 
-<!-- source: brain/teaport_brain/login_apply.py:361-370#5640328f; brain/teaport_brain/static/config.html:909#4105a4f1 -->
+<!-- source: brain/teaport_brain/login_apply.py:361-370#5640328f; brain/teaport_brain/static/config.html:910#4105a4f1 -->
 
 **Fix**
 

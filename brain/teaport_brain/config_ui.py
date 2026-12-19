@@ -158,19 +158,11 @@ def _authorize(request: Request) -> None:
 
 # The env-file reader is settings.py's (settings.parse_env), so a tool that loads a file
 # before any setting is read (tests/appliance.load_env_file) need not import this module.
+# The writer too: the setup unit, which cannot import this module, writes brain.env by
+# the same rule (box_voice.py, #558).
 _KV_RE = settings.ENV_LINE
-unquote = settings.unquote
-
-
-def quote(value: str) -> str:
-    """Bare when it can be; double-quoted with escapes when whitespace, quotes,
-    a hash or a backslash would otherwise change what systemd reads."""
-    if value and not re.search(r"[\s\"'#\\]", value):
-        return value
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-
-
-parse_env = settings.parse_env
+unquote, parse_env = settings.unquote, settings.parse_env
+quote, render_env = settings.quote, settings.render_env
 
 
 def parse_conf(text: str) -> dict[str, str]:
@@ -189,34 +181,6 @@ def parse_conf(text: str) -> dict[str, str]:
             key, _, value = line.partition("=")
             out[key.strip(" \t\r\n")] = value.strip(" \t\r\n")
     return out
-
-
-def render_env(text: str, updates: dict[str, str | None]) -> str:
-    """Apply {key: value | None} to an env file's text, keeping every line we
-    do not touch — comments, blank lines, keys the schema does not know —
-    where it was. None removes the key; a new key is appended."""
-    lines = text.splitlines()
-    seen: set[str] = set()
-    out: list[str] = []
-    for line in lines:
-        m = _KV_RE.match(line)
-        key = m.group(1) if m and not line.lstrip().startswith("#") else None
-        if key in updates:
-            seen.add(key)
-            value = updates[key]
-            if value is None:
-                continue
-            # Only the LAST occurrence of a duplicated key wins in systemd, so
-            # keep exactly one: the first is rewritten, later ones dropped.
-            if any(l.startswith(f"{key}=") for l in out):
-                continue
-            out.append(f"{key}={quote(value)}")
-        else:
-            out.append(line)
-    for key, value in updates.items():
-        if key not in seen and value is not None:
-            out.append(f"{key}={quote(value)}")
-    return "\n".join(out) + ("\n" if out else "")
 
 
 # ------------------------------------------------------------------ schema helpers
@@ -845,6 +809,90 @@ async def timezone_set(request: Request):
     await _privileged("timezone", cast(str, zone))
     logger.info(f"config: the box's time zone is {zone} now")
     return {"ok": True, "zone": zone, "message": t._(TIMEZONE_TEXT["saved"])}
+
+
+# The box's voice, in the reader's language (GET /api/voice, #558).
+VOICE_TEXT = {
+    "title": N_("Voice"),
+    "intro": N_("The voice Teaport speaks with. It sets the language Teaport speaks, too."),
+    "language": N_("Language"),
+    "voice": N_("Choose how Teaport sounds"),
+    "listen": N_("Listen"),
+    "save": N_("Save"),
+    "saved": N_("Saved. Teaport speaks with this voice from your next conversation."),
+    "unknown": N_("That isn't a voice Teaport can speak."),
+}
+
+
+def _voice_card(t: i18n.T, env: dict[str, str]) -> dict:
+    """The Voice card's data: the languages and their voices (voices.choices, the list
+    the setup page shows), named in t's language, which have a preview clip, the voice
+    the box speaks now and the room's wake phrase with it (box_voice.wake_phrase)."""
+    from teaport_brain import box_voice, engine_tts, voices
+    served = engine_tts.served_voices(quiet=True)
+    merged = {**os.environ, **env}
+    current = settings.setting("TTS_VOICE", env=merged)
+    lang = i18n.voice_lang(current, settings.setting("TTS_LANGUAGE", env=merged))
+    langs = [{"lang": code, "name": box_voice.language_name(t, code),
+              "voices": [{"id": v, "label": voices.label(t, v),
+                          "clip": voices.preview(v) is not None}
+                         for v in voices.choices(code, served)]}
+             for code in voices.OFFERED]
+    wake = box_voice.wake_phrase(env, box_voice.read_env(box_voice.LOCAL_AUDIO_ENV), lang)
+    return {"voice": current, "lang": lang, "languages": [x for x in langs if x["voices"]],
+            "wake": t._(WAKE_LINE).format(phrase=wake) if wake else "",
+            "text": {k: t._(v) for k, v in VOICE_TEXT.items()}}
+
+
+# The wake phrase's line (the setup page's joining line says the same).
+WAKE_LINE = N_('To talk to Teaport, say "{phrase}".')
+
+
+@router.get("/api/voice")
+async def voice_state(request: Request):
+    """The box's voice and the voices it can speak with (#558)."""
+    _authorize(request)
+    return await asyncio.to_thread(_voice_card, _reader(request), await brain_env())
+
+
+@router.put("/api/voice")
+async def voice_set(request: Request):
+    """{voice}: the box's voice, saved in brain.env like any setting (save_values: as
+    root, through config_apply), TTS_LANGUAGE dropped so the voice's own language is the
+    box's. This brain takes it at once (its environment, which each session reads as it
+    starts): the next conversation speaks it, no restart. {ok, voice, message, wake}."""
+    from teaport_brain import engine_tts, voices
+    _authorize(request)
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="the request is not JSON") from None
+    voice = body.get("voice") if isinstance(body, dict) else None
+    t = _reader(request)
+    served = await asyncio.to_thread(engine_tts.served_voices, 1.0, True)
+    if not (isinstance(voice, str) and any(voice in voices.choices(code, served)
+                                           for code in voices.OFFERED)):
+        return {"ok": False, "message": t._(VOICE_TEXT["unknown"])}
+    status, content = await save_values(request, {"store": "brain_env", "values": {
+        "TTS_VOICE": voice, "TTS_LANGUAGE": None}})
+    if status != 200:
+        return JSONResponse(status_code=status, content=content)
+    os.environ["TTS_VOICE"] = voice
+    os.environ.pop("TTS_LANGUAGE", None)
+    logger.info(f"config: the box's voice is {voice} now")
+    card = await asyncio.to_thread(_voice_card, t, await brain_env())
+    return {"ok": True, "voice": voice, "message": t._(VOICE_TEXT["saved"]), "wake": card["wake"]}
+
+
+@router.get("/config/voices/{name}", include_in_schema=False)
+async def voice_clip(name: str):
+    """A voice's preview clip (voices.preview): static, like the fonts."""
+    from teaport_brain import voices
+    path = voices.preview(name.removesuffix(".mp3")) if name.endswith(".mp3") else None
+    if path is None:
+        raise HTTPException(status_code=404)
+    return FileResponse(path, media_type="audio/mpeg",
+                        headers={"Cache-Control": "public, max-age=86400"})
 
 
 async def brain_env() -> dict[str, str]:
