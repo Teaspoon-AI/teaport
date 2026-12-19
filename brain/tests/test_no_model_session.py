@@ -324,9 +324,51 @@ def _speaker(unheard: bool) -> LLMErrorSpeaker:
 
 
 def _lines(speaker, *kinds):
+    """Each request in turn, answered to the end: the line said for each (None: none)."""
+    said = []
+
+    async def say(text):
+        said.append(text)
+    speaker._say = say
+
     async def run():
-        return [await speaker._no_model_line(kind) for kind in kinds]
+        out = []
+        for kind in kinds:
+            n = len(said)
+            await speaker._answer_without_model(kind)
+            out.append(said[n] if len(said) > n else None)
+        return out
     return asyncio.run(run())
+
+
+def test_a_first_turn_answer_cut_before_it_is_spoken_leaves_the_repeat_for_the_next():
+    """An interruption cancels the no-model answer before its line is pushed (#559 cuts
+    it so): the first turn has not heard the line, so the next turn in the window still
+    may (#558 review). Simulated with a task cancel while the line is on its way."""
+    sp = _speaker(unheard=True)
+    said, hold = [], asyncio.Event()
+
+    async def say(text):
+        await hold.wait()  # on its way: the cancel lands here
+        said.append(text)
+
+    async def run():
+        sp._say = say
+        greeting = asyncio.ensure_future(sp._answer_without_model(les.GREETING))
+        await asyncio.sleep(0)
+        hold.set()
+        await greeting
+        hold.clear()
+        cut = asyncio.ensure_future(sp._answer_without_model(les.TURN))
+        await asyncio.sleep(0.01)
+        cut.cancel()
+        await asyncio.gather(cut, return_exceptions=True)
+        assert len(said) == 1, said
+        hold.set()
+        await sp._answer_without_model(les.TURN)
+        return said
+    said = asyncio.run(run())
+    assert len(said) == 2, "the next turn in the window went unanswered"
 
 
 def test_a_room_start_greeting_then_a_turn_hears_it_again():

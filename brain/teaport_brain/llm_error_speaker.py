@@ -478,9 +478,8 @@ class LLMErrorSpeaker(FrameProcessor):
         first_turn = kind == TURN and not self._turn_told and self._said_unheard
         if now - self._said < _DEBOUNCE_SECS and not first_turn:
             return None
-        if kind == TURN:
-            self._turn_told = True
-        self._said_unheard = kind == OTHER or (kind == GREETING and self._greeting_unheard)
+        # The first-turn state moves only once the line is pushed (_spoken): an answer
+        # cut before that (an interruption cancels it) has told the first turn nothing.
         self._said = now
         if self._wifi is not None and not await self._wifi.box_online():
             return NO_MODEL_WIFI_TEXT
@@ -491,6 +490,13 @@ class LLMErrorSpeaker(FrameProcessor):
             if self._owner:
                 return self._spent_text()
         return NO_MODEL_SETTINGS_TEXT if self._settings else NO_MODEL_TEXT
+
+    def _spoken(self, kind: str) -> None:
+        """The no-model line was pushed to be spoken for a request of `kind`: the first
+        turn has heard it (TURN), and whether this use may have reached nobody."""
+        if kind == TURN:
+            self._turn_told = True
+        self._said_unheard = kind == OTHER or (kind == GREETING and self._greeting_unheard)
 
     def _kind(self, frame: LLMContextFrame) -> str:
         """What the request is: GREETING (its last message the session's greeting cue),
@@ -522,6 +528,8 @@ class LLMErrorSpeaker(FrameProcessor):
             await self.push_frame(OutputTransportMessageUrgentFrame(message=dict(RESTART_CALL)),
                                   FrameDirection.DOWNSTREAM)
         await self._say(text)
+        if text not in (NO_MODEL_READY_TEXT, NO_MODEL_READY_NEW_TEXT):
+            self._spoken(kind)
         if text is NO_MODEL_READY_NEW_TEXT:
             await self._end_for_the_next("no model: one can be made now")
 
