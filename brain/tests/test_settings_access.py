@@ -1186,6 +1186,39 @@ def test_the_page_issues_few_codes_however_many_are_guessed_away():
 
 
 
+def test_the_cap_is_the_buttons_alone_and_a_code_never_made_costs_nothing():
+    """The cap stops a LAN host spending codes; it must not lock out the owner who is at
+    the box: "open my settings" and the screen's QR after a voiceless setup prove
+    presence, and are not counted (#558 review). A press that made no code (no front
+    door name: PairingUnavailable) gives its slot back."""
+    async def run():
+        _setup()
+        screen = Screen()
+        settings_access._screen = screen
+        real_start = settings_access.start
+
+        def unavailable():
+            raise pairing.PairingUnavailable("synthetic: no front door host")
+        settings_access.start = unavailable
+        try:
+            async with _client() as c:
+                await c.post("/settings/show")
+        finally:
+            settings_access.start = real_start
+        assert settings_access._show_issued == [], "a code never made took a slot"
+        settings_access._show_issued[:] = [1000.0] * settings_access.SHOW_CODES
+        async with _client() as c:
+            assert (await c.post("/settings/show")).status_code == 429
+        v = Voice(screen)
+        assert await v._heard("Open my settings.")
+        spoken = _code_of(screen)
+        assert v.said == [i18n.get("en")._(settings_access.SHOWN_TEXT)]
+        settings_access._live.code_dead = True        # used: the screen QR makes a new one
+        _, shown = settings_access.show_code(again=True)
+        assert shown and _code_of(screen) != spoken
+    asyncio.run(run())
+
+
 def test_another_site_cannot_make_the_screen_show_codes():
     async def run():
         _setup()

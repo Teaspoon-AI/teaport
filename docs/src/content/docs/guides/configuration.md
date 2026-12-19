@@ -58,7 +58,7 @@ The settings open at `https://DEVICE_NAME.local:8443/settings/config`: a port of
 
 Until the phone trusts the device's certificate, the browser warns that the connection is not private. The pages link to the steps that install the device's certificate on each kind of phone and computer.
 
-<!-- source: brain/teaport_brain/settings_access.py:538-547#35429dc2 -->
+<!-- source: brain/teaport_brain/settings_access.py:544-553#35429dc2 -->
 
 ### Open the settings without your voice
 

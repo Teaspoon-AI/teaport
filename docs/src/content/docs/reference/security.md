@@ -284,6 +284,12 @@ a token the brain does not start; see
 
 <!-- source: brain/teaport_brain/gateway_server.py:1052-1068#ea7c84d6; brain/teaport_brain/settings_access.py:309-322#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5069-5072#6238ca85 -->
 
+## The settings code without a voice
+
+The button on the settings sign-in page that shows a code on the device's screen needs no sign-in, as saying "open my settings" needs none: only someone who can see the screen can use the code. To keep anyone on your network from guessing codes, the button makes at most three new codes in 10 minutes. The trade-off: someone on your network can use up those three, so that the button only says to try again later. To get a code anyway, say "open my settings" at the device, which doesn't count toward the limit, or restart the device, which starts the count again.
+
+<!-- source: brain/teaport_brain/settings_access.py:31-43#377a5479 -->
+
 ## OpenClaw's tokens
 
 The agent reads OpenClaw's configuration, `~/.openclaw/openclaw.json`, with its ordinary

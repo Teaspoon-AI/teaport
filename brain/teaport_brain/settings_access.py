@@ -517,18 +517,24 @@ async def show(request: Request) -> Response:
         return _NOT_FOUND
     if not screen_shows_codes():
         return _enter(t)
+    # The cap is this button's alone: "open my settings" and the screen's QR after a
+    # voiceless setup prove someone is at the box, and are never counted (#558 review).
     now = _clock()
     _show_issued[:] = [at for at in _show_issued if now - at < SHOW_WINDOW_SECS]
+    counted = False
     if not (_live is not None and _live.code_usable()):
         if len(_show_issued) >= SHOW_CODES:
             logger.warning(f"settings: {SHOW_CODES} codes from the page's button in "
                            f"{SHOW_WINDOW_SECS:g} s — no new one until the window moves on")
             return _enter(t, t._(SHOW_LIMIT_TEXT), status=429)
         _show_issued.append(now)
+        counted = True
     try:
         _, shown = show_code(again=True)
     except pairing.PairingUnavailable as e:
         logger.warning(f"settings: no code to show: {e.reason}")
+        if counted:
+            _show_issued.remove(now)  # no code was made: its slot back
         shown = False
     if shown:
         logger.info("settings: a code was put on the screen from the Settings page")
