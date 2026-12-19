@@ -300,7 +300,7 @@ The installer copies the file next to `license.json`, has the engine check it as
 
 The installer writes each file whole: a new file next to it, created with its final mode, then renamed into place. The package never ships or owns them, so an update, a removal, or a purge of the package leaves them as they are. `teaport-license-renew.timer` renews the key every day, and so does every `teaport update`.
 
-<!-- source: brain/teaport_brain/license_key.py:358-385#420177e1; packaging/nfpm.yaml:168-195#f9b1b163; packaging/deb/postinst:135-139#0d4ef6d9 -->
+<!-- source: brain/teaport_brain/license_key.py:358-385#420177e1; packaging/nfpm.yaml:168-195#f9b1b163; packaging/deb/postinst:115-119#0d4ef6d9 -->
 
 `TEAPORT_LICENSE_MODE` sets how strictly the engine checks the key, as `VOX_LICENSE_MODE` in `engine.env`:
 
@@ -405,11 +405,11 @@ The package also installs `teaport-license-owner.timer`, enabled by the package 
 
 It also installs `teaport-license-renew.timer`, enabled the same way and started when the package is installed. Every day, and 20 minutes after start-up, it runs `teaport-license-renew.service` as root, which renews the engine license key, or asks for one when the device has none yet. See [The engine license key](#the-engine-license-key).
 
-<!-- source: packaging/nfpm.yaml:168-195#f9b1b163; packaging/deb/teaport-license-renew.service:1-20#ad9f745e; packaging/deb/teaport-license-renew.timer:10-16#10b1215b; packaging/deb/postinst:135-139#0d4ef6d9 -->
+<!-- source: packaging/nfpm.yaml:168-195#f9b1b163; packaging/deb/teaport-license-renew.service:1-20#ad9f745e; packaging/deb/teaport-license-renew.timer:10-16#10b1215b; packaging/deb/postinst:115-119#0d4ef6d9 -->
 
 The package also installs the user documentation, these pages as Markdown, in `/usr/share/teaport/docs/`, and `docs-wiki-sync` in `/usr/lib/teaport/`. With OpenClaw on the device, the installer turns on OpenClaw's memory wiki and runs `docs-wiki-sync`, which writes one wiki page for each section of the documentation, so that the agent can look up how to set up or fix teaport. Each update of the package refreshes those pages, as the user that runs the brain. Your own wiki pages are not changed, and a plain memory search does not return the documentation.
 
-<!-- source: packaging/nfpm.yaml:78-284#e07ad8de; install.sh:3296-3327#5e6652e8; packaging/deb/postinst:154#34a9a5ff -->
+<!-- source: packaging/nfpm.yaml:78-284#e07ad8de; install.sh:3296-3327#5e6652e8; packaging/deb/postinst:134#34a9a5ff -->
 
 **`/var/lib/teaport-owner/`**
 

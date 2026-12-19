@@ -213,8 +213,6 @@ def _postinst(tmp, systemd: bool):
     for old, new in (("/etc/systemd/system/teaport-wifi-setup.service.d/60-teaport-no-root-steps.conf", str(stopgap)),
                      ("/etc/systemd/system/teaport-wifi-setup.service.d/61-teaport-wifi-helper.conf",
                       str(stopgap.parent / "61-teaport-wifi-helper.conf")),
-                     ("/etc/systemd/system/teaport-wifi-setup.service.d/62-teaport-wifi-watchdog.conf",
-                      str(stopgap.parent / "62-teaport-wifi-watchdog.conf")),
                      ("/etc/systemd/system/teaport-wifi-setup.service", str(unit)),
                      ("/etc/systemd/system/$net", tmp + "/etc/$net"), ("/usr/lib/systemd/system/$net", tmp + "/usr/$net"),
                      ("/usr/lib/teaport/sudoers-sync", "true"), ("/opt/teaport", tmp + "/opt"),
@@ -360,34 +358,6 @@ def test_the_setup_units_hard_stop_is_a_watchdog_not_a_running_time():
     # Inside it: the Wi-Fi helper's longest call, which the main loop waits on.
     from teaport_brain import wifi
     assert int(service["WatchdogSec"]) > wifi.HELPER_SECS
-
-
-def test_a_package_only_update_lifts_an_old_units_running_time():
-    """A unit rendered before #558 keeps RuntimeMaxSec=900, and a bare package upgrade
-    (dpkg, apt) renders no unit -- only install.sh does (--only brain, which teaport update
-    runs). The postinst's drop-in gives such a unit the watchdog in its place until then,
-    and goes once the unit is rendered anew."""
-    import subprocess
-    tmp = tempdir("teaport-postinst-watchdog-")
-    unit, stopgap, script, env = _postinst(tmp, systemd=False)
-    dropin = stopgap.parent / "62-teaport-wifi-watchdog.conf"
-    old = (UNITS / "teaport-wifi-setup.service.in").read_text().replace(
-        "WatchdogSec=600\nWatchdogSignal=SIGTERM\nNotifyAccess=main\n", "RuntimeMaxSec=900\n")
-    assert "RuntimeMaxSec=900" in old
-    unit.write_text(old)
-    p = subprocess.run(["sh", str(script), "configure"], capture_output=True, text=True, env=env)
-    assert p.returncode == 0, p.stderr
-    both = _directives(old + dropin.read_text())
-    last = {}
-    for sec, k, v in both:
-        if sec == "Service":
-            last[k] = v
-    assert last["RuntimeMaxSec"] == "infinity" and last["WatchdogSec"] == "600"
-    assert last["NotifyAccess"] == "main" and last["WatchdogSignal"] == "SIGTERM"
-    # Rendered anew: the drop-in goes.
-    unit.write_text((UNITS / "teaport-wifi-setup.service.in").read_text())
-    p = subprocess.run(["sh", str(script), "configure"], capture_output=True, text=True, env=env)
-    assert p.returncode == 0 and not dropin.exists(), p.stderr
 
 
 if __name__ == "__main__":

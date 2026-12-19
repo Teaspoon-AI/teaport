@@ -74,26 +74,6 @@ if [ -f "$wifi" ] && grep -q '^NoNewPrivileges=yes' "$wifi"; then
   reload=1
 fi
 
-# A Wi-Fi setup unit rendered before its hard stop became a watchdog (#558) has
-# RuntimeMaxSec=900: a first-time setup, which waits for a phone with no time limit, would
-# be stopped at 15 minutes. A drop-in puts the watchdog in its place until install.sh
-# renders the unit again (install.sh --only brain does, which `teaport update` runs; a bare
-# dpkg or apt upgrade renders nothing), and goes here once the unit has no RuntimeMaxSec=.
-watchdog_dropin=/etc/systemd/system/teaport-wifi-setup.service.d/62-teaport-wifi-watchdog.conf
-if [ -f "$wifi" ] && grep -q '^RuntimeMaxSec=' "$wifi"; then
-  want="$(printf '%s\n' "# teaport-brain postinst: Wi-Fi setup's hard stop is a watchdog (#558)," \
-    "# until install.sh renders the new teaport-wifi-setup (install.sh --only brain does)." \
-    "[Service]" "RuntimeMaxSec=infinity" "WatchdogSec=600" "WatchdogSignal=SIGTERM" "NotifyAccess=main")"
-  if [ ! -f "$watchdog_dropin" ] || [ "$(cat "$watchdog_dropin")" != "$want" ]; then
-    mkdir -p "$(dirname "$watchdog_dropin")"
-    printf '%s\n' "$want" > "$watchdog_dropin"
-    reload=1
-  fi
-elif [ -e "$watchdog_dropin" ]; then
-  rm -f "$watchdog_dropin"
-  reload=1
-fi
-
 # Not under systemd (a container, a chroot, an image build): nothing to reload or restart.
 [ -d /run/systemd/system ] || exit 0
 # Always a reload: the package ships units (teaport-update.service,

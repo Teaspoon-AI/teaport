@@ -207,9 +207,7 @@ The device drops the network profile it tried, the setup network comes back, and
 
 ## If nothing has connected after 10 minutes
 
-The device leaves setup mode on its own, undoes a half-finished join, and restores the connection it had before. This limit applies only when the device had a connection to go back to. A device that has never been online, with `TEAPORT_SETUP_ON_FIRST_BOOT` on and no connection to go back to, keeps its setup network up until a phone joins a network through it. If the setup service stops responding for 10 minutes, systemd stops it, and the device restores the previous connection the same way. On a device whose setup service was installed before this watchdog, a package update adds it with a drop-in, `/etc/systemd/system/teaport-wifi-setup.service.d/62-teaport-wifi-watchdog.conf`, until `install.sh` renders the service again.
-
-<!-- source: packaging/deb/postinst:77-98#66e168ff -->
+The device leaves setup mode on its own, undoes a half-finished join, and restores the connection it had before. This limit applies only when the device had a connection to go back to. A device that has never been online, with `TEAPORT_SETUP_ON_FIRST_BOOT` on and no connection to go back to, keeps its setup network up until a phone joins a network through it. If the setup service stops responding for 10 minutes, systemd stops it, and the device restores the previous connection the same way.
 
 <!-- source: brain/teaport_brain/wifi_setup.py:68-74#d4ac659c; systemd/teaport-wifi-setup.service.in:85-92#24052372 -->
 
