@@ -2,5 +2,192 @@
   "_note": "Preview clips of the setup voices (brain/teaport_brain/voices.py). Made by tools/make_voice_clips.py through an engine running the pinned Kokoro model (manifest/stable.json models.kokoro), so each carries the engine's AI watermark. tests/test_voices.py fails when the pin moves: then run the script again on a GPU host.",
   "model": "Kokoro_espeak_F16.gguf",
   "model_sha256": "bcda111bec780ba854b2aff76f0894d24ee4b3008f133d8586d628d1bffbe673",
-  "clips": {}
+  "clips": {
+    "af_heart": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "0eb4ada0f9d56acce51d0d831b4e500370adedeeea65995c47724eb11213c736",
+      "secs": 2.92
+    },
+    "af_alloy": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "1f481cd94a98ffb8d24081b856465becc72b3f9c08033744dd96bfb88901b248",
+      "secs": 3.38
+    },
+    "af_aoede": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "5e175b403aea8361dfb46047a4a0b7359b6ef9623ca3cd9cd2b8fe925f04ca35",
+      "secs": 2.73
+    },
+    "af_bella": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "9f7a1bdfb10388dcbc2ec1a3fa7ab9e05ebbfc0f7829f64a7ea92276574c1c34",
+      "secs": 3.15
+    },
+    "af_jessica": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "8cb9e41deb742f3ca9c9777392c2aa3a76a35649173216941094eb3693a844ff",
+      "secs": 2.85
+    },
+    "af_kore": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "6bf715017792e110fce09cfc2ef6ca810d598df08eb5e7abbf24c14797be98d1",
+      "secs": 2.77
+    },
+    "af_nicole": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "7242dfafc6317ed8ca17cfee5b4defa7629a705e40d4aff2e4b690413c584059",
+      "secs": 4.3
+    },
+    "af_nova": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "024bf2f38d9736ce9a21b0bb7e04cd9e56ec96203eca55a79d6211ba73a22ce6",
+      "secs": 3.23
+    },
+    "af_river": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "e37e9d3cfb68a552c4e5718dc493bbebc523f7d040e1e756b0b767ad51a035eb",
+      "secs": 2.85
+    },
+    "af_sarah": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "e86c760e9cd71f078d9478efc758383f71c7c321ae6e00b43113ef9fbd663292",
+      "secs": 3.35
+    },
+    "af_sky": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "e9bde2637662adcd363749f002738516a1ee319dc02c76c9aa47e5c1ca015d91",
+      "secs": 3.02
+    },
+    "am_adam": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "defac7e5a6edb739dfab51a33913fbd345bc219d80917d8c9760784af6391724",
+      "secs": 3.0
+    },
+    "am_echo": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "48641ab1d3570cbbd78f744db4d1a82111215b79481396323a1fb382000a92b2",
+      "secs": 3.25
+    },
+    "am_eric": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "4f0cf2e292df1ec52d7b31507a759a0dc162aae231bd9e4998aa25155de50d99",
+      "secs": 2.73
+    },
+    "am_fenrir": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "1f63926babb8969bb2e0bb0b54b25638101be9649d060d683d837c28821302f9",
+      "secs": 2.65
+    },
+    "am_liam": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "e510db2c10576ed07f17393ff95fd6dab4be7a5d4a432f821f2a76f49b529ec1",
+      "secs": 2.88
+    },
+    "am_michael": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "31651a25c018e2396327bf77d6d23bd7dc4c95cb6744c3aa7accd6de7d6e3eb2",
+      "secs": 3.23
+    },
+    "am_onyx": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "322ec3f4a483ec220df07ea20e12d424a3271fd2e25117714fa721556d07e4c3",
+      "secs": 3.2
+    },
+    "am_puck": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "509d4c95928f1da56720411466ebea89a0025a50dca3594c954a2ddb4a482b74",
+      "secs": 2.6
+    },
+    "am_santa": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "6fcfd023d8f8611f8b48a84f4e843595c4d30856dbfd976c37317ca0db45e79f",
+      "secs": 3.2
+    },
+    "bf_alice": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "3bc904d2bbbded7394be0ff93d34247176d51cbc6c9fb0502a79d772386fb051",
+      "secs": 3.35
+    },
+    "bf_emma": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "71da263db4a26cd50de167bd0d0089ebd8eb32bfdc352ad73f2de99a180a7141",
+      "secs": 3.4
+    },
+    "bf_isabella": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "64e6600d5ba559f903d2d9adc5d8c2db657c8e45aa545dee7935102dd526e4fd",
+      "secs": 3.5
+    },
+    "bf_lily": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "dc01afc8642e1c172a236857211fd874cb020093810ccfe5514137ee2aae1f3c",
+      "secs": 3.38
+    },
+    "bm_daniel": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "0a8e932027c665c066f1d52fa798732c22d39da8a91c5e2b2e1d685f1b3ebcde",
+      "secs": 3.27
+    },
+    "bm_fable": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "d5949dca4785f2143be029779eb555f93b459457aebf6aa3b04711453d428ba4",
+      "secs": 3.65
+    },
+    "bm_george": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "9f112e2a2557cc1d2a53ea922dd725612bd9161a8fab65d79b3e48bedaa075df",
+      "secs": 3.9
+    },
+    "bm_lewis": {
+      "text": "Hi, I'm Teaport. This is how I sound.",
+      "sha256": "fa7832000b2218b7b35fceb92f2057042d18df72f0f05f7cf5ec62011d7aa9db",
+      "secs": 3.77
+    },
+    "ef_dora": {
+      "text": "Hola, soy Teaport. Así es como sueno.",
+      "sha256": "f9ceecbe31bb8b8cc2a7d767f90c624b98811a2743517d0b7c23139a2745ca4d",
+      "secs": 2.55
+    },
+    "em_alex": {
+      "text": "Hola, soy Teaport. Así es como sueno.",
+      "sha256": "10c82f5c6457b179607b1a176d7e4875243a5a3aec62b5239f59fa40e2530d8d",
+      "secs": 2.6
+    },
+    "em_santa": {
+      "text": "Hola, soy Teaport. Así es como sueno.",
+      "sha256": "86b7e77c3f66e13e637d5883a69df6de2b40ffa1baab2487840d070b8b97feb3",
+      "secs": 2.62
+    },
+    "if_sara": {
+      "text": "Ciao, sono Teaport. Ecco come suono.",
+      "sha256": "e06c5e08407977d16daaf0a0814c83c64d6f94ff361ad4a9e5cda672e6c618d8",
+      "secs": 2.88
+    },
+    "im_nicola": {
+      "text": "Ciao, sono Teaport. Ecco come suono.",
+      "sha256": "312ec13dfaa3e6ea5bef74ca2e3fb7a378bd86dc26ba304755ea2a41c12cc1ec",
+      "secs": 2.88
+    },
+    "zf_xiaobei": {
+      "text": "你好，我是 Teaport。这就是我的声音。",
+      "sha256": "c208e3719803736518564e14104ccdae10592188c8416ab389ccbff558f2e468",
+      "secs": 4.58
+    },
+    "zf_xiaoni": {
+      "text": "你好，我是 Teaport。这就是我的声音。",
+      "sha256": "a5755201ed5dd2f44b34fe1c4a5b0780ab8833fcdc486de4ba35c3d220c324fd",
+      "secs": 3.88
+    },
+    "zf_xiaoxiao": {
+      "text": "你好，我是 Teaport。这就是我的声音。",
+      "sha256": "9cfa70178a6e45ab0e7f759bf3d9c36bafb479b6d4a80cab558d929ca6f5e4ac",
+      "secs": 3.55
+    },
+    "zf_xiaoyi": {
+      "text": "你好，我是 Teaport。这就是我的声音。",
+      "sha256": "e6225915fa52fd564570cd8f284a153aa98e657b566faf63fea7e9c8c6c1d0c8",
+      "secs": 3.73
+    }
+  },
+  "bitrate": "32k"
 }
