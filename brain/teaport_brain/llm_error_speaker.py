@@ -81,7 +81,13 @@
 # (an LLMContextFrame: the user's turn, the greeting, a wake word's greeting) is taken
 # here and answered with one fixed line, on the vague line's clock (once per window,
 # whatever is said in between) -- one processor and one clock for "there is no answer",
-# whatever the reason. Which line (_no_model_line):
+# whatever the reason -- with one exception: the first turn of the user's own in a
+# session hears it even inside the window, when the line's last use may have reached
+# nobody: the room's start greeting (no wake words: the bridge greets an empty room as it
+# starts, at boot), or a request that was no one's turn (a notice). Without it the owner's
+# first words, and every word for the window after, met silence (#558). A greeting
+# someone surely heard (a wake word's, Talk's, a phone's) keeps the window: no repeat.
+# Which line (_no_model_line):
 #   * where spoken Wi-Fi setup is on and the box is offline, how to get it online (its
 #     page takes the AI account's key too, #279);
 #   * where "open my settings" is heard (settings_access.py, #279), that the account is
@@ -202,6 +208,8 @@ ACCOUNT_CATEGORIES = frozenset({ErrorCategory.AUTHENTICATION,
 
 # One spoken notice per window, however many frames arrive.
 _DEBOUNCE_SECS = setting("TEAPORT_LLM_ERROR_SPEECH_DEBOUNCE")
+# What a request for a reply is, to the no-model line (LLMErrorSpeaker._kind).
+GREETING, TURN, OTHER = "greeting", "turn", "other"
 # The full account line's window, as a multiple of that one (so 0 still means every
 # time).
 ACCOUNT_DEBOUNCE_FACTOR = 10
@@ -379,7 +387,8 @@ class LLMErrorSpeaker(FrameProcessor):
 
     def __init__(self, lang_fn=None, *, no_model: bool = False, wifi=None, gate=None,
                  model_back=None, end=None, restarts: bool = False, phrases=None,
-                 settings: bool = False, why=None, owner: bool = False):
+                 settings: bool = False, why=None, owner: bool = False, greetings=(),
+                 greeting_unheard: bool = False):
         super().__init__()
         self._lang_fn = lang_fn or (lambda: None)
         self.no_model = no_model
@@ -395,6 +404,17 @@ class LLMErrorSpeaker(FrameProcessor):
         self.model_back = model_back or (lambda: False)
         self.end = end
         self._ready_said = False
+        # The session's greeting cues (AgentSession._GREETING...): a request whose last
+        # user message is one of them is the greeting's, not a turn of the user's.
+        self._greetings = frozenset(greetings)
+        # The session's greeting may play to nobody (the room's start greeting, no wake
+        # words): the module note.
+        self._greeting_unheard = greeting_unheard
+        # The user's own first turn has had the no-model line.
+        self._turn_told = False
+        # The line's last use may have reached nobody (an unheard greeting, a notice):
+        # the user's first turn may say it again inside the window.
+        self._said_unheard = False
         # -inf, not 0.0: time.monotonic() is time since BOOT on Linux, so 0.0 is not a
         # "never spoken" sentinel — it is boot. On an appliance that starts the brain a
         # few seconds after boot, `now - 0.0` is smaller than the debounce window, and
@@ -449,17 +469,22 @@ class LLMErrorSpeaker(FrameProcessor):
         return credit.EMPTY_TEXT if self._settings else credit.EMPTY_PLAIN_TEXT
 
     # -- no model (#277)
-    async def _no_model_line(self) -> str | None:
+    async def _no_model_line(self, kind: str = "turn") -> str | None:
         """The line for a request with no model to answer it, or None (debounced); moves
-        the clock. Asked as the request comes, so a key written meanwhile is found."""
+        the clock. Asked as the request comes, so a key written meanwhile is found.
+        `kind` (GREETING, TURN, OTHER: _kind): the user's first turn is answered inside
+        the window when the line's last use may have reached nobody (the module note)."""
         if self.model_back():
             if self._ready_said:
                 return None
             self._ready_said = True
             return NO_MODEL_READY_TEXT if self._restarts else NO_MODEL_READY_NEW_TEXT
         now = time.monotonic()
-        if now - self._said < _DEBOUNCE_SECS:
+        first_turn = kind == TURN and not self._turn_told and self._said_unheard
+        if now - self._said < _DEBOUNCE_SECS and not first_turn:
             return None
+        # The first-turn state moves only once the line is pushed (_spoken): an answer
+        # cut before that (an interruption cancels it) has told the first turn nothing.
         self._said = now
         if self._wifi is not None and not await self._wifi.box_online():
             return NO_MODEL_WIFI_TEXT
@@ -471,13 +496,36 @@ class LLMErrorSpeaker(FrameProcessor):
                 return self._spent_text()
         return NO_MODEL_SETTINGS_TEXT if self._settings else NO_MODEL_TEXT
 
-    async def _answer_without_model(self) -> None:
+    def _spoken(self, kind: str) -> None:
+        """The no-model line was pushed to be spoken for a request of `kind`: the first
+        turn has heard it (TURN), and whether this use may have reached nobody."""
+        if kind == TURN:
+            self._turn_told = True
+        self._said_unheard = kind == OTHER or (kind == GREETING and self._greeting_unheard)
+
+    def _kind(self, frame: LLMContextFrame) -> str:
+        """What the request is: GREETING (its last message the session's greeting cue),
+        TURN (a user's words), OTHER (no one's turn: its last message not a user's, or a
+        user message that is the brain's own notice, SYSTEM_NOTICE_TAG first -- how
+        client_notes puts its notes and notices into the context; owed's notes never
+        reach it, being built into the request by owed.render, not the context)."""
+        from teaport_brain.followup_gate import SYSTEM_NOTICE_TAG
+        messages = [m for m in frame.context.get_messages() if isinstance(m, dict)]
+        last = messages[-1] if messages else {}
+        if last.get("role") != "user":
+            return OTHER
+        content = last.get("content")
+        if isinstance(content, str) and content.startswith(SYSTEM_NOTICE_TAG):
+            return OTHER
+        return GREETING if isinstance(content, str) and content in self._greetings else TURN
+
+    async def _answer_without_model(self, kind: str = "turn") -> None:
         # Cut before it speaks (an interruption: the user's next turn, or the brain's own
         # cut -- a first-boot setup taking the room, #559): no line, and its clocks put
         # back, so the next request is answered.
         said, ready_said = self._said, self._ready_said
         try:
-            text = await self._no_model_line()
+            text = await self._no_model_line(kind)
         except asyncio.CancelledError:
             self._said, self._ready_said = said, ready_said
             raise
@@ -493,6 +541,8 @@ class LLMErrorSpeaker(FrameProcessor):
             await self.push_frame(OutputTransportMessageUrgentFrame(message=dict(RESTART_CALL)),
                                   FrameDirection.DOWNSTREAM)
         await self._say(text)
+        if text not in (NO_MODEL_READY_TEXT, NO_MODEL_READY_NEW_TEXT):
+            self._spoken(kind)
         if text is NO_MODEL_READY_NEW_TEXT:
             await self._end_for_the_next("no model: one can be made now")
 
@@ -527,7 +577,7 @@ class LLMErrorSpeaker(FrameProcessor):
                 self._gate.request_rendered()
                 self._gate.release_claim()
             # A task: the online check may take a few seconds, and nothing waits on it.
-            task = self._spawn(self._answer_without_model())
+            task = self._spawn(self._answer_without_model(self._kind(frame)))
             self._answering.add(task)
             task.add_done_callback(self._answering.discard)
             return

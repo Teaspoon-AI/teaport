@@ -61,9 +61,17 @@
 #      Settings, online, and joins without it: the join is how the box gets online to
 #      fetch it, and setup stays unfinished until then (license_link.py). Only setup
 #      waits: the engine runs all the while.
+#      The page also sends the phone's time zone (Intl's, by its script: a hidden field,
+#      tz), and the box takes it as the join begins while its own zone is still the one
+#      it shipped with (box_timezone.py, #558): no internet needed, and "what time is it?"
+#      answers in the owner's time from then on.
 #   5. ten minutes without success, or the unit stopped (a spoken "cancel", SIGTERM):
 #      the access point goes down, a half-done join is undone, and the connection the
-#      box had before is brought back up.
+#      box had before is brought back up. A first-time setup (first_time: a box never
+#      online, with no connection to bring back) has no ten minutes: its setup network
+#      stays up until a phone joins a network through it, or it is stopped (#558). The
+#      unit's hard stop is its watchdog (WatchdogSec=, pinged from the main loop: _alive),
+#      not a running time, so a setup that waits is not cut short while one that hangs is.
 #
 # The setup network's name and password, and then how the join goes, are also on the
 # box's display if it has one (display.py: the OLED avatar's screens), with a QR code
@@ -86,6 +94,7 @@
 import argparse
 import html
 import json
+import math
 import os
 import random
 import re
@@ -105,8 +114,9 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 
-from teaport_brain import ai_account, conversation_log, display, i18n, owner_license, owner_login
-from teaport_brain import license_accept
+from teaport_brain import ai_account, box_timezone, conversation_log, display, i18n
+from teaport_brain import owner_license, owner_login
+from teaport_brain import license_accept, sdnotify
 from teaport_brain.i18n import N_
 from teaport_brain.settings import setting, state_dir
 from teaport_brain.wifi import AP_ADDRESS, AP_PREFIX, CONNECT_WAIT_SECS, NM, PAGE_CSS, logo_html
@@ -122,11 +132,24 @@ REQUEST_TIMEOUT_SECS = 10
 # it says the login is still being created.
 POST_WAIT_SECS = 30
 MAX_CLIENTS = 32
+# How long a run, as it ends, waits for the time zone it is setting (Setup._take_zone).
+ZONE_WAIT_SECS = 5.0
 # How long the setup network's address may take to show on the device once NM says the
 # network is up (only a warning when it does not: the page is bound to it regardless).
 ADDRESS_WAIT_SECS = 5.0
 SSID_PREFIX = "teaport-"
+# How long a setup network waits for a phone to join a network through it: MINUTES, then
+# the connection the box had is put back. Not on a box's first-time setup (first_time:
+# never online, and no connection to put back), which waits until a phone joins (#558).
 MINUTES = 10
+# The brain's marker that the box has been online (first_boot.is_new), in the state
+# directory this unit shares with it: absent, the box is new.
+DONE_MARKER = "setup-done"
+# Read here only for first_time(): the marker is written only with it on.
+FIRST_BOOT = cast("bool", setting("TEAPORT_SETUP_ON_FIRST_BOOT"))  # a flag row
+# The screen's id on the box's display: the brain's "getting ready" one (first_boot) uses
+# it too, so this unit's screens take its place.
+SCREEN_ID = "wifi-setup"
 # The default password (setup_password): GROUPS groups of GROUP_LEN characters joined by
 # "-", from lowercase letters and digits a reader cannot confuse (no 0/o, no 1/l/i) nor a
 # listener (no q: in Japanese it is キュー, which sounds as 9, きゅう). 30^12, about
@@ -168,6 +191,17 @@ SSID = cast("str", setting("WIFI_SETUP_SSID", default=""))  # a string row: the 
 
 def log(msg: str) -> None:
     print(f"[wifi-setup] {msg}", flush=True)
+
+
+def first_time(previous: dict | None, enabled: bool | None = None,
+               directory: str | None = None) -> bool:
+    """A first-time setup: the box has never been online (first boot's marker absent,
+    with first boot on: only then is it written) and has no connection to put back. Its
+    setup network waits until a phone joins: a timeout would put back nothing, and on a
+    box with no microphone only a power cycle would start it again (#558)."""
+    on = FIRST_BOOT if enabled is None else enabled
+    return (bool(on) and previous is None
+            and not os.path.exists(os.path.join(directory or state_dir(), DONE_MARKER)))
 
 
 # ------------------------------------------------------------------ the screens' language
@@ -297,7 +331,8 @@ PAGE = """<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="ut
 <h1>{heading}</h1>
 <p>{intro}</p>
 {error}
-<form method="post" action="/connect?lang={lang_q}" onsubmit="this.querySelector('button[type=submit]').disabled=true">
+<form method="post" action="/connect?lang={lang_q}" onsubmit="this.querySelector('button[type=submit]').disabled=true;var p=document.getElementById('saving');if(p)p.hidden=false;try{{this.tz.value=Intl.DateTimeFormat().resolvedOptions().timeZone||''}}catch(e){{}}">
+<input type="hidden" name="tz" value="">
 {networks}
 <label class="net"><input type="radio" name="ssid" value="" {other_checked}>
 <span>{other}</span></label>
@@ -308,7 +343,7 @@ PAGE = """<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="ut
 {eula}
 {login}
 {account}
-<button type="submit">{connect}</button>
+{saving}<button type="submit">{connect}</button>
 </form></main></body></html>"""
 
 JOINING = """<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="utf-8">
@@ -362,6 +397,18 @@ def sign_in_later() -> bool:
     site = (bool((cast("str | None", setting("TEAPORT_FRONTDOOR_HOST")) or "").strip())
             and bool(setting("TEAPORT_SETTINGS_PORT")))
     return ai_account.sign_in_after_setup(cast("str | None", setting("LLM_BASE_URL")), None, site)
+
+
+def settings_link() -> str | None:
+    """Where the owner opens the box's settings from their phone once it is on their
+    Wi-Fi: https://<front door>:<TEAPORT_SETTINGS_PORT>/settings, the page that takes a
+    code and, where the screen can show one, puts it there (settings_access.origin, read
+    here without its import, which this unit cannot afford). None without a Settings site."""
+    host = (cast("str | None", setting("TEAPORT_FRONTDOOR_HOST")) or "").strip()
+    port = setting("TEAPORT_SETTINGS_PORT")
+    if not host or not port:
+        return None
+    return f"https://{host}{'' if port == 443 else f':{port}'}/settings"
 
 
 def render_account(t: i18n.T) -> str:
@@ -445,6 +492,20 @@ def parse_eula(body: bytes) -> tuple[str, bool, str, str]:
 # The license step's place on the page (render_page's `eula`): not offered.
 NO_EULA = object()
 
+# What the page says once Connect is tapped, while the login is made and the license
+# acceptance recorded (both before the join, as the form arrives): without it the page
+# looked frozen for as long as they took (#558). Then the "joining" page says the rest.
+SAVING = {(True, True): N_("Saving your login and license…"),
+          (True, False): N_("Saving your login…"),
+          (False, True): N_("Saving your license…")}
+
+
+def render_saving(t: i18n.T, login: bool, eula: bool) -> str:
+    """The line shown after Connect (SAVING), hidden until then; "" with neither step."""
+    msgid = SAVING.get((login, eula))
+    return (f'<p class="hint" id="saving" role="status" hidden>{html.escape(t._(msgid))}</p>'
+            if msgid else "")
+
 
 def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
                 account: bool = False, login: bool = False, login_required: bool = True,
@@ -480,6 +541,7 @@ def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
         password=html.escape(t._("Password")),
         show=html.escape(t._("Show password")),
         connect=html.escape(t._("Connect")),
+        saving=render_saving(t, login, eula is not NO_EULA and eula is not None),
         login=render_login(t, login_required) if login else "",
         # Not NO_EULA (checked above): the step's license text, or None for its "later" line.
         eula=("" if eula is NO_EULA else render_eula(t, cast("dict | None", eula), eula_accepted))
@@ -510,11 +572,22 @@ def _isolate(text: str, names: list[str]) -> str:
     return "".join(out) + html.escape(text[pos:])
 
 
-def render_joining(ssid: str, t: i18n.T, login: bool = False) -> str:
-    """`login`: the owner's login was just created with this form; the page says so."""
+# The joining page's last line, where the box has a Settings site (#558): the way back
+# into Settings that needs no voice.
+SETTINGS_LATER = N_("To open Teaport's settings later, go to {link} on your phone once it's "
+                    "back on your Wi-Fi.")
+
+
+def render_joining(ssid: str, t: i18n.T, login: bool = False, settings: str | None = None) -> str:
+    """`login`: the owner's login was just created with this form; the page says so.
+    `settings`: the Settings page's address (settings_link), said last, as a link."""
     strong = f"<strong><bdi>{html.escape(ssid)}</bdi></strong>"
     ready = (f'<p>{html.escape(owner_login.say(t, owner_login.TEXT["created"]))}</p>'
              if login else "")
+    if settings:
+        a = (f'<a href="{html.escape(settings, quote=True)}" dir="ltr">'
+             f'{html.escape(settings)}</a>')
+        ready += f'<p>{html.escape(t._(SETTINGS_LATER)).format(link=a)}</p>'
     return JOINING.format(
         lang=_lang_attr(t), dir=t.dir, css=PAGE_CSS, logo=logo_html(), login=ready,
         title=html.escape(t._("Teaport is joining")),
@@ -523,6 +596,14 @@ def render_joining(ssid: str, t: i18n.T, login: bool = False) -> str:
                              "back to {network}. Teaport will say out loud whether it "
                              "connected; if it could not, the setup network comes back and "
                              "you can try again.")).format(network=strong))
+
+
+def parse_tz(body: bytes) -> str:
+    """The phone's time zone from the posted form (its script fills it in), "" for none or
+    one that is not a zone's name."""
+    form = urllib.parse.parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+    tz = (form.get("tz") or [""])[0].strip()
+    return tz if box_timezone.ZONE_NAME.fullmatch(tz) else ""
 
 
 def parse_key(body: bytes) -> str:
@@ -581,6 +662,12 @@ SCREEN_WORD_COLUMNS = {
     "Joining": _ALONE,
     "Connected to": _ALONE,
     "Could not join": _ALONE,
+    # Before the setup network is up (wifi_setup._run, first_boot._GettingReady), and the
+    # three lines after a setup with no voice timed out (first_boot._again, #558).
+    "Getting ready": _ALONE,
+    "Timed out": _ALONE,
+    "Unplug Teaport,": _ALONE,
+    "plug it back in": _ALONE,
 }
 
 
@@ -604,7 +691,7 @@ def wifi_qr(ssid: str, password: str) -> str:
 
 
 class Stopped(Exception):
-    """SIGTERM: systemctl stop (a spoken "cancel"), a restart, or RuntimeMaxSec."""
+    """SIGTERM: systemctl stop (a spoken "cancel"), a restart, or the unit's watchdog."""
 
 
 def _on_sigterm(signum, frame):
@@ -676,6 +763,10 @@ class Setup:
         # offered (an OpenRouter endpoint: main); None, and the page has no such step.
         self.account = account
         self.key = ""  # the key posted with the last Wi-Fi choice (never logged)
+        self.tz = ""   # the phone's time zone, posted with it (box_timezone, #558)
+        self.zone_thread: threading.Thread | None = None  # setting it (_take_zone)
+        # How the zone is set (box_timezone.apply), and whether the box has one yet; tests'.
+        self.set_zone, self.zone_unset = box_timezone.apply, box_timezone.unset
         # The owner's login (#421): asked once, as the run begins (_run), whether one is
         # pending here; the page offers the step while it is. Only a create from this
         # page changes that (and a login made elsewhere meanwhile is the helper's
@@ -710,6 +801,8 @@ class Setup:
         self.previous: dict | None = None  # the profile to put back, {"name", "uuid"}
         self.created: str | None = None    # a profile the last join made, until dropped
         self.deadline = time.monotonic() + minutes * 60
+        # A first-time setup (first_time): no deadline, the setup network waits for a phone.
+        self.unlimited = False
         self.networks: list[dict] = []
         # The last failed join: (network, reason) — the reason an English msgid, put in
         # the reader's language per request (error_text). "" in the status file for none.
@@ -820,10 +913,13 @@ class Setup:
                     return self._send(200, outcome(t) if outcome else setup.page("", t), extra=remember)
                 try:
                     if setup.request is not None:   # the join is already asked for
-                        return self._send(200, render_joining(setup.request[0], t), extra=remember)
+                        return self._send(200, render_joining(setup.request[0], t,
+                                                              settings=settings_link()),
+                                          extra=remember)
                     setup.outcome, join = self._answer(body, ssid, error)
                     if join:   # asked for before the answer goes out; begun (wake) after it
                         setup.key = parse_key(body) if setup.account is not None else ""
+                        setup.tz = parse_tz(body)
                         setup.lang = t  # the screens from here on (_text)
                         setup.request = (ssid, password, hidden)
                     try:
@@ -861,7 +957,8 @@ class Setup:
                                 else owner_login.WHY[why])
                         return page(lambda t: owner_login.say(t, said))
                     made = True
-                return (lambda t: render_joining(ssid, t, login=made)), True
+                settings = settings_link()
+                return (lambda t: render_joining(ssid, t, login=made, settings=settings)), True
 
         return Handler
 
@@ -999,6 +1096,10 @@ class Setup:
             self.status.set("error", reason=NO_WIFI_DEVICE)
             return 1
         self.previous = self.nm.active(dev)
+        if first_time(self.previous):
+            self.unlimited, self.deadline = True, math.inf
+            log("first-time setup (never online, no connection to put back): no time "
+                "limit, the setup network stays up until a phone joins")
         try:
             return self._run(dev, ssid, password)
         except Stopped:
@@ -1008,6 +1109,11 @@ class Setup:
             return 3
 
     def _close(self) -> None:
+        if self.zone_thread is not None:
+            self.zone_thread.join(ZONE_WAIT_SECS)  # a zone being set, a few seconds more
+            if self.zone_thread.is_alive():
+                log("time zone: not set yet, still waiting on the system — the run ends "
+                    "without it, and the box keeps the zone it has")
         if self.screen:
             self.screen.close()  # a "connected" screen stays its few seconds
         self.unpublish()
@@ -1018,6 +1124,12 @@ class Setup:
     def _show(self, title: str, lines: list[str], secs: float | None = None,
               qr: str | None = None) -> bool:
         return bool(self.screen and self.screen.show(title, lines, secs, qr=qr))
+
+    @staticmethod
+    def _alive() -> None:
+        """The unit's watchdog (WatchdogSec=): this run's main loop is still turning. A
+        no-op outside the unit (no $NOTIFY_SOCKET)."""
+        sdnotify.notify("WATCHDOG=1")
 
     def _text(self) -> display.ScreenText:
         """display's rule for the next screen, asked of the avatar now (it can restart
@@ -1048,6 +1160,38 @@ class Setup:
                 "reason": check.reason, "ours": check.ours,
                 "no_credit": check.note == ai_account.NO_ACCOUNT_CREDIT}
 
+    def _take_zone(self) -> None:
+        """The phone's time zone, posted with the join, for the box -- while the box's own
+        is still the one it shipped with (box_timezone.unset): a later setup from a phone
+        elsewhere does not undo a zone the owner chose. On a thread of its own: the helper
+        may take up to box_timezone.APPLY_SECS, and the join does not wait on it (#558
+        review); the run waits for it at most ZONE_WAIT_SECS as it closes."""
+        tz, self.tz = self.tz, ""
+        if not tz:
+            return
+        if self.zone_thread is not None and self.zone_thread.is_alive():
+            # A join after a failed one: the last zone is still being set (the same
+            # phone's, as a rule). One at a time, never an orphan.
+            log("time zone: the last one is still being set — this one left alone")
+            return
+        self.zone_thread = threading.Thread(target=self._set_zone_now, args=(tz,),
+                                            daemon=True, name="time-zone")
+        self.zone_thread.start()
+
+    def _set_zone_now(self, tz: str) -> None:
+        """Best effort: a zone that cannot be set is logged, and nothing else changes.
+        "Still the zone it shipped with" is asked twice: now, and right before the helper
+        runs (box_timezone.apply's `still`), seconds later -- the box may be online by
+        then, and a zone chosen in Settings meanwhile stays."""
+        try:
+            if not self.zone_unset():
+                log("time zone: the box has one already — the phone's left alone")
+                return
+            ok, why = self.set_zone(tz, still=self.zone_unset)
+        except Exception as e:  # noqa: BLE001 — never in the join's way
+            ok, why = False, type(e).__name__
+        log(f"time zone: {tz}" if ok else f"time zone {tz!r} not set: {why}")
+
     def _put_back(self, quick: bool = False) -> None:
         """The way out without a new network (the timeout, a stop, an error): the setup
         network down, a half-done join undone, and the old connection back up. `quick`
@@ -1066,6 +1210,10 @@ class Setup:
 
     def _run(self, dev: str, ssid: str, password: str) -> int:
         self.status.set("scanning")
+        # Until the network's own details: the words the brain's screen said already on
+        # a first boot (first_boot._GettingReady, under the same id).
+        s = self._text()
+        self._show(s.p("screen", "Setup mode"), [s.p("screen", "Getting ready")])
         self.login_offered = self.login is not None and self.login.pending()
         self.license_offered = self.license is not None and self.license.pending()
         accepted = self.license.accepted() if self.license is not None and not self.license_offered else None
@@ -1127,8 +1275,10 @@ class Setup:
                                 url], qr=code)
             self.status.set("ap_up", ssid=ssid, password=password, url=url,
                             address=self.address, error=self.error, screen=shown,
-                            qr=shown and code is not None, unicode=shown and s.unicode)
+                            qr=shown and code is not None, unicode=shown and s.unicode,
+                            time_limit=not self.unlimited)
             while not self.wake.wait(timeout=1.0):
+                self._alive()
                 if time.monotonic() >= self.deadline:
                     self.status.set("timeout")
                     self._put_back()
@@ -1136,17 +1286,21 @@ class Setup:
             # The wake is set only once the request is (do_POST): the tuple is there.
             target, pw, hidden = cast("tuple[str, str, bool]", self.request)
             time.sleep(1.5)  # let the "joining" page reach the phone first
+            self._take_zone()
             self.status.set("joining", target=target)
             s = self._text()  # in the language of the page that asked (self.lang)
             self._show(s.p("screen", "Setup mode"),
                        [s.p("screen", "Joining"), s.text(target, "your network")])
             self.unpublish()
             self.nm.ap_down()
+            self._alive()  # the join takes up to wifi.HELPER_SECS, inside the watchdog's
             ok, why, self.created = self.nm.join(dev, target, pw, hidden)
+            self._alive()
             if ok and self.nm.online(dev):
                 if self.created:     # kept: it is the box's network now, and not deletable
                     self.nm.keep(self.created)
                 self.created = None
+                self._alive()  # the key's check, online: its own deadline, inside the watchdog's
                 account = self._adopt_key()
                 self.status.set("connected", target=target,
                                 **({"account": account} if account else {}))
@@ -1197,7 +1351,7 @@ def main(argv=None) -> int:
     # unit reads brain.env for it (teaport-wifi-setup.service).
     base_url = cast("str | None", setting("LLM_BASE_URL"))  # a url row: the value, or unset
     setup = Setup(nm, status, port=args.port, minutes=args.minutes,
-                  screen=display.Screen("wifi-setup"),
+                  screen=display.Screen(SCREEN_ID),
                   account=base_url if ai_account.is_openrouter(base_url) else None,
                   lang=lang, login=owner_login.Login(), license=owner_license.License())
     signal.signal(signal.SIGTERM, _on_sigterm)

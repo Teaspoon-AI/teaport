@@ -54,7 +54,8 @@ def test_the_step_is_on_the_page_only_while_a_login_is_pending():
     assert "Use at least 12 characters." in page and "later" not in page
     assert page.count('required minlength="12"') == 2
     # The form's button goes grey on the first tap: a second one posts nothing.
-    assert "onsubmit=\"this.querySelector('button[type=submit]').disabled=true\"" in page
+    # (and the saving line shows, and the phone's time zone goes with it: #558)
+    assert "onsubmit=\"this.querySelector('button[type=submit]').disabled=true;" in page
     assert 'name="login_password"' not in ws.render_page([], "", EN)
     # A password manager saves it as the login's (#508), and the owner can see what the
     # phone suggested and is asked to keep it: the phone's setup window may save nothing.

@@ -224,7 +224,7 @@ lost after the install, for example by a hand edit or a restored backup.
 Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
 have the same token, and the installer writes it to all of them.
 
-<!-- source: brain/teaport_brain/gateway_server.py:1162-1178#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2246-2255#e0f3e036; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:152#2261d6c0; install.sh:5078-5081#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1166-1182#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2246-2255#e0f3e036; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5078-5081#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -770,7 +770,12 @@ doesn't serve that name, give the model too, at the prompt or in `TEAPORT_LLM_MO
 **Cause** No model is configured: `LLM_BASE_URL` is not set, or there is no key in
 `LLM_API_KEY` or `~/.config/teaport/llm_key`. teaport still listens, and spoken
 Wi-Fi setup still works. Anything else you say gets one fixed line, at most once in
-`TEAPORT_LLM_ERROR_SPEECH_DEBOUNCE` seconds:
+`TEAPORT_LLM_ERROR_SPEECH_DEBOUNCE` seconds. The greeting says it too. On the room microphone
+without wake words, the device greets the room when it starts, maybe to nobody, so the
+first thing you say there hears the line again, even right after that greeting. Which line it says depends on where you talk to it:
+
+<!-- source: brain/teaport_brain/llm_error_speaker.py:81-91#0a81755c -->
+
 
 - On the room microphone, while teaport is offline and spoken Wi-Fi setup is on:
   "I can't answer questions until I'm set up. Say "set up Wi-Fi" to get me online."
@@ -783,7 +788,7 @@ Wi-Fi setup still works. Anything else you say gets one fixed line, at most once
 - A phone caller hears a short line that teaport can't take calls now, and then the
   call ends. A caller never hears setup instructions.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:175-188#aeaad70d -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:181-194#aeaad70d -->
 
 **Fix**
 
@@ -816,7 +821,7 @@ its configuration page. For other failures, such as a provider that is busy or s
 teaport says "Sorry, I couldn't get an answer just then" instead, and those
 failures usually pass.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:133-153#6767a7cb -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:139-159#6767a7cb -->
 
 **Fix**
 
@@ -850,7 +855,7 @@ and teaport tells you that the AI account has run out of credit.
 On the device's included trial credit, teaport says instead that its trial credit has
 run out, and asks you to connect your own account.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:157-173#83953e0c; brain/teaport_brain/llm_error_speaker.py:440-445#6694ea6f; brain/teaport_brain/owed.py:446-452#d2fd4910 -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:163-179#83953e0c; brain/teaport_brain/llm_error_speaker.py:460-465#6694ea6f; brain/teaport_brain/owed.py:446-452#d2fd4910 -->
 
 **Fix**
 
@@ -863,7 +868,7 @@ run out, and asks you to connect your own account.
 3. Ask teaport something. The `answers (brain)` line reads `working`, and the
    note on the configuration page goes away, after the provider accepts a request.
 
-<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:832-838#b2285852 -->
+<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:877-883#b2285852 -->
 
 ## teaport says it can't search the web right now
 
@@ -876,7 +881,7 @@ can't search at the moment, not that nothing was found. It does not try again by
 - The account behind the key is out of credit.
 - The provider blocks the device's network. DuckDuckGo, which needs no key, does this on some networks.
 
-<!-- source: brain/teaport_brain/tools.py:505-514#b330f880 -->
+<!-- source: brain/teaport_brain/tools.py:508-517#b330f880 -->
 
 **Fix**
 
@@ -990,7 +995,7 @@ Teaspoon AI device, the service account, the user the brain runs as, has no pass
 and no SSH key, so nobody can sign in before then. A device that you installed yourself
 has the login of the user you installed it as, and never offers this step.
 
-<!-- source: brain/teaport_brain/login_apply.py:361-370#5640328f; brain/teaport_brain/static/config.html:906#4105a4f1 -->
+<!-- source: brain/teaport_brain/login_apply.py:361-370#5640328f; brain/teaport_brain/static/config.html:909#4105a4f1 -->
 
 **Fix**
 

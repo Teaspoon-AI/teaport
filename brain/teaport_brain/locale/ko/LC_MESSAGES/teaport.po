@@ -221,6 +221,26 @@ msgctxt "screen"
 msgid "Could not join"
 msgstr "연결 실패"
 
+#. Translators: under Setup mode while the setup network is being made ready; at most 18 columns.
+msgctxt "screen"
+msgid "Getting ready"
+msgstr "준비 중"
+
+#. Translators: under Setup mode: setup ended because nobody joined in time; at most 18 columns.
+msgctxt "screen"
+msgid "Timed out"
+msgstr "시간 초과"
+
+#. Translators: the first half of how to try setup again: unplug the box (the next line: and plug it back in); at most 18 columns.
+msgctxt "screen"
+msgid "Unplug Teaport,"
+msgstr "Teaport 전원을"
+
+#. Translators: the second half (after Unplug Teaport,): and plug it back in; at most 18 columns.
+msgctxt "screen"
+msgid "plug it back in"
+msgstr "뽑았다 다시 꽂기"
+
 msgctxt "digit"
 msgid "0"
 msgstr "공"
@@ -1097,3 +1117,42 @@ msgstr "이 Teaport의 라이선스 연결이 끊겼어요. Teaport 비밀 정�
 
 msgid "This Teaport's license link failed. Contact Teaspoon AI support."
 msgstr "이 Teaport의 라이선스 연결에 실패했어요. Teaspoon AI 지원팀에 문의해 주세요."
+
+msgid "Saving your login and license…"
+msgstr "로그인과 라이선스를 저장하는 중…"
+
+msgid "Saving your login…"
+msgstr "로그인을 저장하는 중…"
+
+msgid "Saving your license…"
+msgstr "라이선스를 저장하는 중…"
+
+msgid "Show a code on Teaport's screen"
+msgstr "Teaport 화면에 코드 표시"
+
+msgid "Teaport's screen shows a code now. Point your phone's camera at it, or type the code here."
+msgstr "이제 Teaport 화면에 코드가 표시됩니다. 휴대폰 카메라를 코드에 대거나 여기에 코드를 입력하세요."
+
+msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
+msgstr "나중에 Teaport 설정을 열려면 휴대폰이 다시 Wi-Fi에 연결된 후 {link}(으)로 이동하세요."
+
+msgid "Time zone"
+msgstr "시간대"
+
+msgid "Teaport tells the time in this time zone."
+msgstr "Teaport는 이 시간대로 시간을 알려 줍니다."
+
+msgid "Use this phone's time zone"
+msgstr "이 휴대폰의 시간대 사용"
+
+msgid "Save"
+msgstr "저장"
+
+msgid "Saved. Teaport tells the time in this time zone now."
+msgstr "저장했습니다. 이제 Teaport는 이 시간대로 시간을 알려 줍니다."
+
+msgid "That isn't a time zone Teaport knows."
+msgstr "Teaport가 모르는 시간대입니다."
+
+msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
+msgstr "Teaport가 최근 몇 분 동안 코드를 여러 번 표시했습니다. 몇 분 후에 다시 시도하세요."

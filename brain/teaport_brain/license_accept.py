@@ -37,8 +37,15 @@
 #
 # Offline (the setup page has no internet: the box is not on the owner's network yet), the
 # email waits in QUEUE_PATH, root's 0600, and this helper sends it itself when the box is
-# next online: `flush`, which teaport-license-owner.timer runs as root (OnBootSec, then every
-# few minutes, only while a queue or the marker is there). A timer, not NetworkManager's
+# next online. While setup is unfinished (the marker) and NetworkManager's own last word
+# says offline (Box.quick: its cached connectivity, none, limited or portal; read at
+# once, no check run), nothing
+# here waits on the network: no manifest fetched, no POST tried -- each would only wait
+# out NET_SECS on a setup network with no internet, and the page that waits would look
+# frozen (#558). The license is then the one the page showed, by the SHA-256 it names: the
+# installed manifest's, or a copy kept on the box (_shown). Queued, it is sent by `flush`,
+# which teaport-license-owner.timer runs as root (OnBootSec, then every few minutes, only
+# while a queue or the marker is there). A timer, not NetworkManager's
 # dispatcher or the brain's own online watcher (first_boot.py): the watcher runs as the run
 # user, and a dispatcher hook runs once per event while a POST can fail for a reason that
 # lasts (the license server busy, a captive network): it needs a retry either way, and a
@@ -143,6 +150,8 @@ MAX_REQUEST = 4096
 MAX_MANIFEST = 1 << 20
 MAX_TEXT = 1 << 20
 NET_SECS = 20
+# How long NetworkManager's cached connectivity may take to read (Box.offline).
+NM_SECS = 5
 # The license server's own rule for an email (worker/src/index.js accept()), so a typo is
 # the page's to show, not a queued request the server later refuses.
 EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
@@ -229,10 +238,12 @@ class Box:
                  installed_manifest: str = INSTALLED_MANIFEST, appliance_id: str = APPLIANCE_ID,
                  machine_id: str = MACHINE_ID, build_record: str = BUILD_RECORD,
                  net=fetch, now=time.time, login: Marker | None = None,
-                 caller: int | None = None, run_uid=None, token=lambda: secrets.token_urlsafe(18)):
+                 caller: int | None = None, run_uid=None, token=lambda: secrets.token_urlsafe(18),
+                 connectivity=lambda: "unknown"):
         """`login`: the login's pending marker; `caller`: SUDO_UID as sudo set it (None:
         root's own call); `run_uid`: the brain's user's uid, or a function giving it (None:
-        it cannot be told). The defaults are a test's: root's own call."""
+        it cannot be told); `connectivity`: NetworkManager's word for the box's (Box.offline).
+        The defaults are a test's: root's own call, connectivity that cannot be told."""
         self.state_dir, self.gate = state_dir, gate or Marker()
         self.login = login or Marker(LOGIN_PENDING_PATH)
         self.caller, self._run_uid = caller, run_uid
@@ -244,6 +255,23 @@ class Box:
         self.linked = os.path.join(state_dir, os.path.basename(LINKED_PATH))
         self.lock = os.path.join(state_dir, LOCK_NAME)
         self.net, self.now = net, now
+        self._connectivity = connectivity
+        self._offline: bool | None = None
+
+    def offline(self) -> bool:
+        """The box has no internet, as NetworkManager last found (asked once per request):
+        none, limited or portal. Anything else -- full, unknown, no answer -- is not
+        offline, and the network is tried as ever."""
+        if self._offline is None:
+            self._offline = self._connectivity() in ("none", "limited", "portal")
+        return self._offline
+
+    def quick(self) -> bool:
+        """Nothing waits on the network: setup is unfinished (the marker) and the box is
+        offline. Only during setup: after it, NetworkManager's limited or portal can be a
+        network that works with its probe host blocked (a Pi-hole, a corporate proxy), and
+        an administrator's acceptance goes through the network as ever (#558 review)."""
+        return self.gate.present() and self.offline()
 
     def text_path(self, version: str) -> str:
         return os.path.join(self.state_dir, f"EULA-v{version}.txt")
@@ -262,7 +290,19 @@ class Box:
     @classmethod
     def real(cls) -> "Box":
         raw = os.environ.get("SUDO_UID")   # sudo sets it itself: the run user cannot
-        return cls(caller=int(raw) if raw and raw.isdigit() else None, run_uid=_run_uid)
+        return cls(caller=int(raw) if raw and raw.isdigit() else None, run_uid=_run_uid,
+                   connectivity=_nm_connectivity)
+
+
+def _nm_connectivity() -> str:
+    """NetworkManager's cached connectivity (no check run: that waits out its own probe),
+    "unknown" when it cannot say."""
+    try:
+        p = subprocess.run(["nmcli", "-t", "-f", "CONNECTIVITY", "general"], capture_output=True,
+                           text=True, timeout=NM_SECS, env=TOOL_ENV)
+        return p.stdout.strip() if p.returncode == 0 else "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
 
 
 def _run_uid() -> int | None:
@@ -378,10 +418,12 @@ def _eula_of(manifest: dict) -> dict | None:
 
 
 def current(box: Box) -> dict | None:
-    """The license to accept now (_eula_of): the channel's manifest, else (offline) the
-    installed one's."""
+    """The license to accept now (_eula_of): the channel's manifest, else (offline, or no
+    answer) the installed one's."""
     installed = _read_json(box.installed_manifest) or {}
     channel = installed.get("channel") if installed.get("channel") in CHANNELS else "stable"
+    if box.quick():
+        return _eula_of(installed)
     status, data = box.net(f"{MANIFEST_BASE}/{channel}.json")
     if status == 200:
         try:
@@ -403,6 +445,8 @@ def license_text(box: Box, eula: dict) -> str | None:
     except OSError:
         data = None
     if data is None or hashlib.sha256(data).hexdigest() != eula["sha256"]:
+        if box.quick():
+            return None
         status, data = box.net(eula["url"], limit=MAX_TEXT)
         if status != 200 or hashlib.sha256(data).hexdigest() != eula["sha256"]:
             return None
@@ -411,6 +455,34 @@ def license_text(box: Box, eula: dict) -> str | None:
         return data.decode("utf-8")
     except ValueError:
         return None
+
+
+def _shown(box: Box, sha256) -> dict | None:
+    """Offline, the license the page showed, by the SHA-256 it names: the installed
+    manifest's when that is the one, else a copy kept on the box (EULA-v<version>.txt,
+    written by this helper or install.sh, root's) whose text has that SHA-256 -- one the
+    page fetched online and showed before the box went offline. None for neither. Whether
+    it is still the current license, the license server says when the queue is sent: if
+    not, the queue is dropped and the step offered again (send)."""
+    if not (isinstance(sha256, str) and re.fullmatch(r"[0-9a-f]{64}", sha256)):
+        return None
+    installed = _read_json(box.installed_manifest) or {}
+    eula = _eula_of(installed)
+    if eula and eula["sha256"] == sha256 and license_text(box, eula) is not None:
+        return eula
+    channel = installed.get("channel") if installed.get("channel") in CHANNELS else "stable"
+    try:
+        names = sorted(os.listdir(box.state_dir))
+    except OSError:
+        return None
+    for name in names:
+        m = re.fullmatch(r"EULA-v([A-Za-z0-9._-]{1,32})\.txt", name)
+        if not m:
+            continue
+        data = _read_text(os.path.join(box.state_dir, name))
+        if data is not None and hashlib.sha256(data.encode("utf-8")).hexdigest() == sha256:
+            return {"channel": channel, "version": m.group(1), "url": None, "sha256": sha256}
+    return None
 
 
 # ------------------------------------------------------------------ the record
@@ -601,7 +673,8 @@ def accept(box: Box, req: dict) -> dict:
             raise Refused("that is not an email address", EMAIL_BAD)
         if req.get("owner_use") not in OWNER_USES:
             raise Refused("owner_use: personal or business", USE)
-        eula = current(box)
+        # Offline, the copy the page showed (by its SHA-256): no manifest to fetch (#558).
+        eula = (_shown(box, req.get("eula_sha256")) if box.quick() else None) or current(box)
         if not eula or license_text(box, eula) is None:
             raise Refused("the license text is not on this box, and it cannot be fetched now", UNAVAILABLE)
         if req.get("eula_sha256") != eula["sha256"]:
@@ -615,7 +688,9 @@ def accept(box: Box, req: dict) -> dict:
         # dropped leaves the box's receipt as it was, which install.sh and `teaport update`
         # get their tokens with.
         write_file(box.queue, (json.dumps(q) + "\n").encode(), 0o600)
-        got = send(box)
+        # Offline: queued at once, for the timer to send once the box is online -- a POST
+        # now would only wait out NET_SECS on a network with no internet (#558).
+        got = QUEUED if box.quick() else send(box)
         if got == QUEUED and not box.gate.present():
             # An administrator's, after setup: no timer sends a queue then (flush()), so it
             # is sent now or not at all.
