@@ -247,9 +247,11 @@ async def _look(connectivity=None, sleep=asyncio.sleep, still=lambda: True) -> s
 
 async def run(session) -> bool:
     """For a room session past its STT check (its WifiSetupVoice: session.wifi): it is
-    where first boot's setup can go (_room), until drive() hands it over -- then wake it
-    if it sleeps (WakeGate.wake, as a wake word would, without the greeting: the welcome
-    is it) and go into setup mode with the welcome. True when it started. Runs as a task
+    where first boot's setup can go (_room), until drive() hands it over -- then show the
+    face (agent_ready.show_face: the setup speaks before OpenClaw may be up), open a room
+    held for OpenClaw (agent_ready.RoomHold), wake it if it sleeps (WakeGate.wake, as a
+    wake word would, without the greeting: the welcome is it) and go into setup mode
+    with the welcome. True when it started. Runs as a task
     nobody awaits, cancelled with the session, so whatever goes wrong is logged here;
     drive() hears how it went (_Room.answer) whatever happens."""
     wifi = getattr(session, "wifi", None)
@@ -262,6 +264,13 @@ async def run(session) -> bool:
         await room.turn
         if _finished(session):
             return False
+        # It speaks before OpenClaw may be up (it needs none): the face leaves the boot
+        # logo now, and a room held for OpenClaw hears the owner's answers (#559).
+        from teaport_brain import agent_ready
+        agent_ready.READY.show_face("first-boot setup")
+        hold = getattr(session, "room_hold", None)
+        if hold is not None:
+            hold.open("first-boot setup")
         gate = getattr(session, "wake_gate", None)
         if gate is not None and gate.asleep:
             async def push(frame):

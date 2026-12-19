@@ -164,6 +164,29 @@ def test_new_and_offline_goes_into_setup_mode_with_the_welcome_and_no_wake_word(
     asyncio.run(run())
 
 
+def test_the_setup_shows_the_face_and_opens_a_room_held_for_openclaw(box, monkeypatch):
+    """#559: the first-boot setup speaks before OpenClaw may be up. A room without wake
+    words held for it (agent_ready.RoomHold) hears the owner's answers, and /ready lets
+    the face leave the boot logo -- but the latch stays shut for everything else."""
+    from teaport_brain import agent_ready
+    ready = agent_ready.AgentReady(has_agent=True)
+    monkeypatch.setattr(agent_ready, "READY", ready)
+
+    async def run():
+        session, _ = _room()
+        session.wake_gate = None
+        session.room_hold = agent_ready.RoomHold(ready)
+        assert not ready.face_due()
+        assert await _run(session, "none")
+        assert not session.room_hold.asleep
+        assert session.room_hold.opened_for == "first-boot setup"
+        assert ready.face_due() and not ready.is_ready()
+        assert ready.status() == {"ready": False, "gave_up": False, "face": "first-boot setup"}
+        assert session.wifi.said[0] == EN._(wv.WELCOME_TEXT)
+        await session.wifi._stop_following()
+    asyncio.run(run())
+
+
 def test_new_and_online_writes_the_marker_and_stays_quiet(box):
     async def run():
         session, _ = _room()

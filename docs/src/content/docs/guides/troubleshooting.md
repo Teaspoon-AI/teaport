@@ -224,7 +224,7 @@ lost after the install, for example by a hand edit or a restored backup.
 Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
 have the same token, and the installer writes it to all of them.
 
-<!-- source: brain/teaport_brain/gateway_server.py:1048-1064#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2246-2255#e0f3e036; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:152#2261d6c0; install.sh:5069-5072#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1108-1124#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2246-2255#e0f3e036; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:152#2261d6c0; install.sh:5069-5072#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -352,7 +352,7 @@ The device answers without your agent's instructions or memory after you or the 
 
 **Cause** OpenClaw has several agents and none is marked as its default, so it can't say which agent the device talks to. A device whose OpenClaw the installer set up itself, with `install.sh --install-agent`, names `main` in `OPENCLAW_AGENT_ID` and isn't affected. On any other device, the brain switches to `main` by itself and logs `OpenClaw has several agents and none is its default`. If OpenClaw has no agent named `main` either, the device talks without the agent and logs `OpenClaw is up, but no agent this box can use answers`.
 
-<!-- source: brain/teaport_brain/openclaw_client.py:111-130#6821a3b4; brain/teaport_brain/agent_ready.py:165-168#9d3b1290; install.sh:4835#d9cea38b -->
+<!-- source: brain/teaport_brain/openclaw_client.py:111-130#6821a3b4; brain/teaport_brain/agent_ready.py:199-202#9d3b1290; install.sh:4835#d9cea38b -->
 
 **Fix** Set `OPENCLAW_AGENT_ID` to the agent the device should talk to, in the configuration page's **Agent consult and follow-ups** group or in `/etc/teaport/brain.env`. Then restart the brain:
 

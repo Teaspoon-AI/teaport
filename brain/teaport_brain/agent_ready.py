@@ -10,8 +10,20 @@
 #   * the room's wake words are not heard until then (wake_gate.WakeGate, `ready`): the
 #     bridge's session stays asleep, and the wake that comes after it gets OpenClaw's
 #     voice context;
+#   * the room without wake words is not greeted, and not answered, until then
+#     (RoomHold, #559): its session opens, and its STT hears the room, but every final is
+#     dropped inside the STT as an asleep wake gate drops it -- counted, and said once in
+#     the log, never quoted -- and the greeting comes once the box is ready;
 #   * GET /ready (gateway_server) answers 503 until then, 200 after: the OLED face keeps
 #     the boot logo up until it does (the avatar's --ready checks).
+#
+# One thing speaks before it, and shows the face when it does (show_face): a new box's
+# first-boot setup (first_boot.run), which needs no OpenClaw -- it gets the box online --
+# and is for an owner who may be waiting on an offline box. Held for the latch it could
+# wait out the whole BOOT_WAIT_S in silence; so it goes ahead, and the face leaves the
+# boot logo as it starts, so the box never talks while it looks like it is booting. The
+# latch itself stays shut: only the setup's own session hears the room (it opens its
+# RoomHold, or wakes its wake gate); wake words and every other greeting still wait.
 #
 # Ready means both of what a conversation needs answered:
 #
@@ -135,6 +147,10 @@ class AgentReady:
         self._probe, self._wait_s, self._poll_s = probe, wait_s, poll_s
         self._clock, self._sleep = clock, sleep
         self._ignored = 0   # wakes not heard while waiting
+        # The brain's start, for the boot bound (in_boot_window).
+        self._born = clock()
+        # Why the face is shown before the box is ready (show_face), or None.
+        self.face_for: str | None = None
 
     def is_ready(self) -> bool:
         return self.ready
@@ -145,6 +161,24 @@ class AgentReady:
         self._ignored += 1
         if self._ignored == 1:
             logger.info("wake word heard while OpenClaw is still starting — not woken yet")
+
+    def in_boot_window(self) -> bool:
+        """Still within BOOT_WAIT_S of the brain's start: the time the box's own parts
+        (OpenClaw, the speech engine) may take to come up after a boot."""
+        return self._clock() - self._born < self._wait_s
+
+    def show_face(self, why: str) -> None:
+        """The box is about to speak before it is ready (`why`: the first-boot setup):
+        /ready answers 200 from now on, so the face leaves the boot logo as it does.
+        Nothing else opens: wakes and the room's greeting still wait."""
+        if self.ready or self.face_for is not None:
+            return
+        self.face_for = why
+        logger.info(f"{why} speaks before OpenClaw is up — showing the face now")
+
+    def face_due(self) -> bool:
+        """Whether the face should be up (/ready's 200): ready, or speaking already."""
+        return self.ready or self.face_for is not None
 
     async def run(self) -> None:
         if self.ready:
@@ -179,7 +213,85 @@ class AgentReady:
         out = {"ready": self.ready, "gave_up": self.gave_up}
         if self.ready and agent_problem:
             out["agent"] = agent_problem
+        if not self.ready and self.face_for is not None:
+            out["face"] = self.face_for
         return out
+
+
+class RoomHold:
+    """A room session without wake words while the box is not ready to talk (the module
+    note, #559). Its STT asks it before every push, as it asks a wake gate (stt.py's
+    wake_gate: `asleep`, `phrases`, `final`): while it holds, every final is a wordless
+    close and no interim goes anywhere, so nothing the room says reaches the model, the
+    agent, a caption or the ledger. open() ends it: the latch opened (the session greets
+    then), or a first-boot setup took the session (its welcome is the greeting)."""
+
+    # No phrase wakes it: only open() does.
+    phrases: list = []
+
+    def __init__(self, ready: AgentReady | None = None, poll_s: float = 0.25,
+                 sleep=asyncio.sleep):
+        self._ready = ready
+        self._poll_s, self._sleep = poll_s, sleep
+        self.opened_for: str | None = None
+        self.dropped = 0   # finals with words, not answered while it held
+        # Asks for OpenClaw's voice context again, for a session built without it
+        # (build_agent_session's refresh_host); None: nothing to ask.
+        self.refresh = None
+
+    def ready(self) -> AgentReady:
+        return self._ready if self._ready is not None else READY
+
+    @property
+    def asleep(self) -> bool:
+        return self.opened_for is None
+
+    async def final(self, text: str, push) -> str | None:
+        """The text to push, or None (a wordless close) while it holds -- counted, and
+        said once in the log, never the words."""
+        if not self.asleep:
+            return text
+        self.dropped += 1
+        if self.dropped == 1:
+            logger.info("the room spoke while OpenClaw is still starting — not answered yet")
+        return None
+
+    def open(self, why: str) -> None:
+        if self.opened_for is not None:
+            return
+        self.opened_for = why
+        logger.info(f"room: listening ({why})"
+                    + (f" — {self.dropped} thing(s) said before it not answered"
+                       if self.dropped else ""))
+
+    async def reopen(self, why: str) -> None:
+        """The box is ready: the voice context asked for again (bounded by its own short
+        timeout; a failure keeps the persona), then open -- before the greeting."""
+        refresh, self.refresh = self.refresh, None
+        if refresh is not None:
+            try:
+                await refresh()
+            except Exception as e:  # noqa: BLE001 — the greeting must go on
+                logger.warning(f"room: the voice context could not be asked again ({e!r})")
+        self.open(why)
+
+    async def until_ready(self, keep_alive=None) -> bool:
+        """Until the box is ready (True) or something else opened the hold meanwhile
+        (False: a first-boot setup took the session). `keep_alive`, awaited now and then,
+        keeps the session from idling out while it waits."""
+        waited = 0.0
+        while self.asleep and not self.ready().is_ready():
+            await self._sleep(self._poll_s)
+            waited += self._poll_s
+            if keep_alive is not None and waited >= KEEP_ALIVE_S:
+                waited = 0.0
+                await keep_alive()
+        return self.asleep
+
+
+# How often a held room session tells its pipeline it is still in use (RoomHold.until_ready):
+# well inside pipecat's idle timeout (300 s), which counts only speech.
+KEEP_ALIVE_S = 30.0
 
 
 # The one wait: this process is the box's one brain.

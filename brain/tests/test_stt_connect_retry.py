@@ -101,6 +101,8 @@ async def test_a_rejection_is_retried_and_can_succeed():
     assert attempts == 3, f"made {attempts} attempt(s); the retry did not happen"
     assert svc.stt_available is True, (
         "declared itself deaf even though a retry connected — this is the false-busy bug")
+    # The engine has been up in this process (#559: a room's quiet boot wait ends here).
+    assert stt_mod.engine_seen()
 
 
 async def test_a_rejection_that_never_clears_still_gives_up():

@@ -524,6 +524,9 @@ class AgentSession:
     start_notice: StartNotice | None = None
     # The mic path's wake gate (wake_gate.WakeGate), or None (build_agent_session sets it).
     wake_gate = None
+    # A room without wake words held until the box is ready to talk (agent_ready.RoomHold;
+    # gateway_server sets it), or None.
+    room_hold = None
     # hold() has begun (set before its first await) and resume() has not run: with held,
     # what a line that ends meanwhile must read (say_start_notice).
     holding = False
@@ -947,6 +950,7 @@ def build_agent_session(transport, *, voice: str | None = None,
                         reply_hold_enabled: bool = False,
                         client_features: frozenset = frozenset(),
                         wake_gate=None,
+                        room_hold=None,
                         front_end: str | None = None,
                         via: str | None = None,
                         host=None,
@@ -993,6 +997,9 @@ def build_agent_session(transport, *, voice: str | None = None,
     - wake_gate: the mic path's wake words (wake_gate.WakeGate; /talk ?wake=, from the
       local audio bridge). The STT consults it before it pushes any transcript, and it
       gets this session's context, to continue the mic conversation in and greet into.
+    - room_hold: a room without wake words held until the box is ready to talk
+      (agent_ready.RoomHold, #559). The STT consults it as it would a wake gate; its
+      refresh asks for OpenClaw's voice context again before the greeting.
     - front_end: "sip", "talk" or "room" (the box's own mic, a /talk client) -- whose
       turn-taking knobs the session uses (endpointing.turn_settings: SIP_*/TALK_*/ROOM_*
       over the shared values). Only the turn-taking and a tool call's filler caption
@@ -1050,6 +1057,8 @@ def build_agent_session(transport, *, voice: str | None = None,
     # Where the analyzer last heard the caller, so a commit is never drawn over their
     # resumed words (stt.py, THE CALLER'S VOICE).
     stt.vad_analyzer = vad_analyzer
+    if room_hold is not None and wake_gate is None:
+        stt.wake_gate = room_hold
     if wake_gate is not None:
         stt.wake_gate = wake_gate
         # TEAPORT_ENDPOINT_DEBUG's census, asleep and awake apart (endpoint_debug.py).
@@ -1175,12 +1184,15 @@ def build_agent_session(transport, *, voice: str | None = None,
         # (#277): turns nobody answered, restored into the next session that has a model,
         # would be answered there out of nowhere, its greeting skipped.
         wake_gate.remembers = llm is not None
-    if wake_gate is not None and host is None and agent_backend.HAS_AGENT:
+    # The one that asks for the voice context again: the wake gate, or the room's hold.
+    reopens = wake_gate if wake_gate is not None else room_hold
+    if reopens is not None and host is None and agent_backend.HAS_AGENT:
         # A room session opened while the gateway could not answer (starting or
         # restarting: teaport-brain is not ordered after it) was built from the persona
         # file, and would keep it for the whole conversation. Its wake asks once more
         # (wake_gate.WakeGate.refresh, with a short timeout: the user is about to be
-        # answered) and puts OpenClaw's text in place: the system message's content,
+        # answered), as does a held room before its greeting (agent_ready.RoomHold),
+        # and puts OpenClaw's text in place: the system message's content,
         # mutated in place -- the context holds that dict, so nothing shifts under the
         # corrector's positional window, and the conversation a wake restores carries
         # no system message (wake_gate.MicConversation) -- and the consult's schema.
@@ -1194,7 +1206,7 @@ def build_agent_session(transport, *, voice: str | None = None,
                 tool_ctx, host_schemas=host_tool_schemas(fresh.tools))))
             logger.info("woke with OpenClaw's voice context in place of the persona file")
 
-        wake_gate.refresh = refresh_host
+        reopens.refresh = refresh_host
     if AGENT_FIRST:
         logger.info("AGENT-FIRST mode active: every turn delegates to the OpenClaw agent")
     if lang_name:
@@ -1797,6 +1809,7 @@ def build_agent_session(transport, *, voice: str | None = None,
         wake_gate.notice_due = lambda: start_notice.line() is not None
         wake_gate.start_with_notice = session.start_with_notice
     session.wake_gate = wake_gate
+    session.room_hold = room_hold
     session.owed = owed    # what the caller is still owed (owed.py)
     session.goodbye_sleep = goodbye_sleep  # the room's goodbye backstop (goodbye.py), or None
     session.sleep_phrase = sleep_phrase    # the room's "go to sleep" (goodbye.py), or None

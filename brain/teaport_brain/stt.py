@@ -54,7 +54,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from collections.abc import Callable, Container
-from typing import AsyncGenerator, Optional, cast
+from typing import TYPE_CHECKING, AsyncGenerator, Optional, cast
 
 import numpy as np
 from loguru import logger
@@ -96,6 +96,8 @@ from teaport_brain.endpointing import (
 from teaport_brain.settings import setting
 from teaport_brain.speech_onset import SpeechOnsetMixin
 from teaport_brain.wake_gate import WakeGate
+if TYPE_CHECKING:
+    from teaport_brain.agent_ready import RoomHold
 from teaport_brain.wake_words import find_wake
 from teaport_brain.word_tokens import word_tokens
 
@@ -777,6 +779,17 @@ _CONNECT_OPEN_TIMEOUT_S = 10.0
 CONNECT_BUDGET_S = (_CONNECT_ATTEMPTS * _CONNECT_OPEN_TIMEOUT_S
                     + (_CONNECT_ATTEMPTS - 1) * _CONNECT_RETRY_S)
 
+# Whether any session in this process has had an engine session open (#559). Until one
+# has, an engine that cannot be reached is most likely still loading after a boot, which
+# the room waits out quietly (gateway_server._room_engine_wait); after, one that cannot be
+# reached has gone away, and is said so.
+_engine_seen = False
+
+
+def engine_seen() -> bool:
+    """An STT connect has succeeded in this process."""
+    return _engine_seen
+
 
 try:
     import websockets
@@ -1044,7 +1057,9 @@ class TeaportSTTService(WebsocketSTTService):
         # The mic path's wake words (wake_gate.WakeGate), set by build_agent_session for
         # a session that opens asleep: asked before any transcript is pushed or logged,
         # so the room's words never become a frame while it sleeps. None: every word goes.
-        self.wake_gate: WakeGate | None = None
+        # Or the room's boot hold (agent_ready.RoomHold, set by gateway_server): asleep
+        # until the box is ready to talk, then open; no phrase wakes it.
+        self.wake_gate: WakeGate | RoomHold | None = None
         # The room mic's echo guard (echo_guard.EchoGuard), set by build_agent_session:
         # the bot's own words, heard back through the speaker, are taken off the front of
         # every transcript before it is pushed. None: nothing is taken off.
@@ -1302,9 +1317,15 @@ class TeaportSTTService(WebsocketSTTService):
     async def resume(self):
         """Take an engine session again after hold(). stt_available goes back to None
         and resolves as at the start, so the session can say whether it hears again."""
+        await self.reconnect("back from hold")
+
+    async def reconnect(self, why: str):
+        """Connect to the engine again (resume; or a connect that failed at the start,
+        retried: gateway_server._room_engine_wait). stt_available goes back to None and
+        resolves as at the start."""
         self._stt_available = None
         self._slot_busy = None
-        logger.info(f"{self}: back from hold — reconnecting to the engine")
+        logger.info(f"{self}: {why} — reconnecting to the engine")
         await self._connect()
 
     # ---- audio in ----------------------------------------------------------
@@ -3162,6 +3183,8 @@ class TeaportSTTService(WebsocketSTTService):
                     update["continuous"] = True
                 await conn.send(json.dumps(update))
                 self._stt_available = True
+                global _engine_seen
+                _engine_seen = True
                 if attempt:
                     logger.info(f"{self}: STT slot acquired on attempt {attempt + 1} "
                                 "(the previous session's close was still settling)")

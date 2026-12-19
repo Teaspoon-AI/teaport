@@ -121,6 +121,29 @@ async def test_nothing_before_a_wake_word_becomes_a_frame_a_message_or_a_log():
     assert not any("neighbours" in ln or "secret" in ln for ln in lines), lines
 
 
+async def test_a_room_held_for_openclaw_is_heard_by_nobody_until_it_opens():
+    """#559: a room without wake words, before the box is ready to talk: its STT drops
+    what it hears exactly as an asleep gate does, and passes everything once open."""
+    from teaport_brain import agent_ready
+    lines = []
+    sink = logger.add(lambda m: lines.append(str(m)), level="TRACE")
+    try:
+        stt = Recorder()
+        hold = agent_ready.RoomHold(agent_ready.AgentReady(has_agent=True))
+        stt.wake_gate = hold
+        await _say(stt, ROOM)
+        assert _texts(stt.pushed) == []
+        assert all(isinstance(f, SegmentDoneFrame) for f in stt.pushed), stt.pushed
+        hold.open("the box is ready to talk")
+        stt.pushed.clear()
+        await _say(stt, "what time is it")
+    finally:
+        logger.remove(sink)
+    assert hold.dropped == 1
+    assert "what time is it" in _texts(stt.pushed), stt.pushed
+    assert not any("neighbours" in ln for ln in lines), lines
+
+
 async def test_the_wake_phrase_cuts_the_final_and_what_follows_is_the_first_turn():
     stt, gate = _session()
     await _say(stt, "money again. Hey Teaport, what's the weather")
