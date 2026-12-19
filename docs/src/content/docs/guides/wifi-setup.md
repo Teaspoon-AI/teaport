@@ -187,7 +187,7 @@ Signing in to OpenRouter instead of pasting a key does not work in setup mode: n
 
 <!-- source: brain/teaport_brain/wifi_setup.py:371-390#5ec65422 -->
 
-<!-- source: brain/teaport_brain/wifi_setup.py:365-368#85aa669c; brain/teaport_brain/wifi_setup.py:1096-1109#3ae9aa03; brain/teaport_brain/wifi_setup.py:1267-1270#6c905221; brain/teaport_brain/wifi_voice.py:133-144#457019ed; systemd/teaport-wifi-setup.service.in:38-42#ddd3d10e -->
+<!-- source: brain/teaport_brain/wifi_setup.py:365-368#85aa669c; brain/teaport_brain/wifi_setup.py:1096-1109#3ae9aa03; brain/teaport_brain/wifi_setup.py:1267-1270#6c905221; brain/teaport_brain/wifi_voice.py:133-144#457019ed; systemd/teaport-wifi-setup.service.in:39-43#ddd3d10e -->
 
 ## If the device connects
 
@@ -205,7 +205,7 @@ The device drops the network profile it tried, the setup network comes back, and
 
 The device leaves setup mode on its own, undoes a half-finished join, and restores the connection it had before. This limit applies only when the device had a connection to go back to. A device that has never been online, with `TEAPORT_SETUP_ON_FIRST_BOOT` on and no connection to go back to, keeps its setup network up until a phone joins a network through it. If the setup service stops responding for 10 minutes, systemd stops it, and the device restores the previous connection the same way.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:64-70#d4ac659c -->
+<!-- source: brain/teaport_brain/wifi_setup.py:64-70#d4ac659c; systemd/teaport-wifi-setup.service.in:85-92#24052372 -->
 
 ## Leave setup mode
 
@@ -217,7 +217,7 @@ sudo systemctl stop teaport-wifi-setup
 
 The device takes the setup network down, undoes a half-finished join, and restores the previous connection.
 
-<!-- source: systemd/teaport-wifi-setup.service.in:72-74#70ebb3ad; brain/teaport_brain/wifi_setup.py:1113#21bb505f -->
+<!-- source: systemd/teaport-wifi-setup.service.in:73-75#70ebb3ad; brain/teaport_brain/wifi_setup.py:1113#21bb505f -->
 
 ## What's next
 
