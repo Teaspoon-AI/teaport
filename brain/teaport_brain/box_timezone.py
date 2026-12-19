@@ -89,10 +89,19 @@ def valid(name) -> bool:
     return isinstance(name, str) and bool(ZONE_NAME.fullmatch(name)) and name in zones()
 
 
-def apply(name: str, run=subprocess.run) -> tuple[bool, str]:
-    """Set the box's zone to `name`, through config_apply as root: (done, why not)."""
+# apply()'s answer when `still` says no: the zone was chosen meanwhile.
+CHOSEN = "the box has a time zone already"
+
+
+def apply(name: str, run=subprocess.run, still=None) -> tuple[bool, str]:
+    """Set the box's zone to `name`, through config_apply as root: (done, why not).
+    `still`: asked right before the helper runs, after the zone list (which can take
+    seconds) -- False, and nothing is set (CHOSEN): the setup unit's "still the zone it
+    shipped with", so a zone chosen in Settings meanwhile is never overwritten."""
     if not valid(name):
         return False, "not a time zone this box knows"
+    if still is not None and not still():
+        return False, CHOSEN
     try:
         p = run(["sudo", "-n", SYSTEM_PYTHON, APPLY_HELPER, "timezone", name],
                 capture_output=True, text=True, timeout=APPLY_SECS)

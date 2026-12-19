@@ -1111,6 +1111,9 @@ class Setup:
     def _close(self) -> None:
         if self.zone_thread is not None:
             self.zone_thread.join(ZONE_WAIT_SECS)  # a zone being set, a few seconds more
+            if self.zone_thread.is_alive():
+                log("time zone: not set yet, still waiting on the system — the run ends "
+                    "without it, and the box keeps the zone it has")
         if self.screen:
             self.screen.close()  # a "connected" screen stays its few seconds
         self.unpublish()
@@ -1166,17 +1169,25 @@ class Setup:
         tz, self.tz = self.tz, ""
         if not tz:
             return
+        if self.zone_thread is not None and self.zone_thread.is_alive():
+            # A join after a failed one: the last zone is still being set (the same
+            # phone's, as a rule). One at a time, never an orphan.
+            log("time zone: the last one is still being set — this one left alone")
+            return
         self.zone_thread = threading.Thread(target=self._set_zone_now, args=(tz,),
                                             daemon=True, name="time-zone")
         self.zone_thread.start()
 
     def _set_zone_now(self, tz: str) -> None:
-        """Best effort: a zone that cannot be set is logged, and nothing else changes."""
+        """Best effort: a zone that cannot be set is logged, and nothing else changes.
+        "Still the zone it shipped with" is asked twice: now, and right before the helper
+        runs (box_timezone.apply's `still`), seconds later -- the box may be online by
+        then, and a zone chosen in Settings meanwhile stays."""
         try:
             if not self.zone_unset():
                 log("time zone: the box has one already — the phone's left alone")
                 return
-            ok, why = self.set_zone(tz)
+            ok, why = self.set_zone(tz, still=self.zone_unset)
         except Exception as e:  # noqa: BLE001 — never in the join's way
             ok, why = False, type(e).__name__
         log(f"time zone: {tz}" if ok else f"time zone {tz!r} not set: {why}")

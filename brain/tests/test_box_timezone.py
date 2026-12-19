@@ -216,7 +216,7 @@ def _join_with_zone(unset: bool, tz: str = "Europe/Rome") -> list:
     setup = ws.Setup(_NM(), status, port=0, minutes=1.0, bind="127.0.0.1")
     setup.publish = lambda name: None
     setup.unpublish = lambda: None
-    setup.set_zone = lambda zone: set_to.append(zone) or (True, "")
+    setup.set_zone = lambda zone, still=None: set_to.append(zone) or (True, "")
     setup.zone_unset = lambda: unset
     result = {}
     t = threading.Thread(target=lambda: result.setdefault("rc", setup.run("teaport-9e35", "47190352")))
@@ -250,7 +250,7 @@ def test_a_zone_that_hangs_does_not_hold_the_join_back():
     setup.unpublish = lambda: None
     setup.zone_unset = lambda: True
 
-    def hangs(zone):
+    def hangs(zone, still=None):
         release.wait(30)
         return True, ""
     setup.set_zone = hangs
@@ -268,6 +268,94 @@ def test_a_zone_that_hangs_does_not_hold_the_join_back():
     release.set()
     assert result.get("rc") == 0 and joined
     assert joined[0] - t0[0] < 4.0, joined[0] - t0[0]   # the 1.5 s pause, not the zone
+
+
+def _run_with_zone(set_zone, unset=lambda: True, tz="Asia/Tokyo"):
+    """A setup run that joins once with `tz`, its zone set by `set_zone`: (setup, rc,
+    seconds from the join's post to run()'s return)."""
+    status = ws.Status(tempdir(), "test")
+    setup = ws.Setup(_NM(), status, port=0, minutes=1.0, bind="127.0.0.1")
+    setup.publish = lambda name: None
+    setup.unpublish = lambda: None
+    setup.zone_unset = unset
+    setup.set_zone = set_zone
+    result = {}
+    t = threading.Thread(target=lambda: result.setdefault("rc", setup.run("teaport-9e35", "47190352")))
+    t.start()
+    deadline = time.time() + 10
+    while status.data.get("phase") != "ap_up" and time.time() < deadline:
+        time.sleep(0.02)
+    body = urllib.parse.urlencode({"ssid": "home", "password": "homepass1", "tz": tz}).encode()
+    t0 = time.monotonic()
+    urllib.request.urlopen(f"http://127.0.0.1:{setup.port}/connect", body).read()
+    t.join(ws.ZONE_WAIT_SECS + 15)
+    return setup, result.get("rc"), time.monotonic() - t0
+
+
+def test_the_run_waits_a_little_for_a_zone_being_set():
+    """A zone a second slow is set before the run ends (the close's bounded wait), on a
+    daemon thread: one that hangs never keeps the unit's process alive."""
+    done = []
+
+    def slow(zone, still=None):
+        time.sleep(1.0)
+        done.append(zone)
+        return True, ""
+    setup, rc, _ = _run_with_zone(slow)
+    assert rc == 0 and done == ["Asia/Tokyo"], "the run ended before the zone was set"
+    assert setup.zone_thread.daemon
+
+
+def test_a_zone_still_being_set_as_the_run_ends_is_said(monkeypatch, capsys):
+    monkeypatch.setattr(ws, "ZONE_WAIT_SECS", 0.3)
+    release = threading.Event()
+
+    def hangs(zone, still=None):
+        release.wait(20)
+        return True, ""
+    try:
+        setup, rc, secs = _run_with_zone(hangs)
+    finally:
+        release.set()
+    assert rc == 0 and secs < 10, secs
+    assert "time zone: not set yet, still waiting on the system" in capsys.readouterr().out
+
+
+def test_a_zone_chosen_meanwhile_is_not_overwritten(zones):
+    """Still the zone it shipped with as the thread starts, chosen in Settings by the
+    time the helper would run: box_timezone.apply asks again, and sets nothing."""
+    ran = []
+    looks = iter([True, False])
+
+    def run(argv, **kw):
+        ran.append(argv)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    setup, rc, _ = _run_with_zone(lambda zone, still=None: box_timezone.apply(zone, run=run, still=still),
+                                  unset=lambda: next(looks))
+    assert rc == 0 and ran == [], "the owner's zone was overwritten"
+    assert box_timezone.apply("Asia/Tokyo", run=run, still=lambda: False) == (False, box_timezone.CHOSEN)
+
+
+def test_a_second_join_does_not_orphan_the_zone_being_set():
+    """A join that failed, then another: the zone of the first is still being set -- no
+    second thread beside it."""
+    setup = ws.Setup(_NM(), ws.Status(tempdir(), "test"), port=0, minutes=1.0, bind="127.0.0.1")
+    release = threading.Event()
+    calls = []
+
+    def hangs(zone, still=None):
+        calls.append(zone)
+        release.wait(10)
+        return True, ""
+    setup.set_zone, setup.zone_unset = hangs, lambda: True
+    setup.tz = "Asia/Tokyo"
+    setup._take_zone()
+    first = setup.zone_thread
+    setup.tz = "Europe/Rome"
+    setup._take_zone()
+    release.set()
+    first.join(5)
+    assert setup.zone_thread is first and calls == ["Asia/Tokyo"]
 
 
 def test_a_zone_the_owner_chose_is_not_undone_by_a_later_setup():
@@ -352,22 +440,23 @@ def test_the_tool_answers_with_it(monkeypatch):
 
 
 def _ticks_while(coro_fn):
-    """Run coro_fn() beside a 10 ms ticker: how many ticks it got in -- none when the
-    awaited call blocked the event loop."""
+    """Run coro_fn() beside a 10 ms ticker: the longest the ticker was kept waiting, in
+    seconds -- each slow read (0.3 s) made on the event loop shows as a gap that long."""
     async def run():
-        ticks = []
+        ticks = [time.monotonic()]
 
         async def tick():
             while True:
                 await asyncio.sleep(0.01)
-                ticks.append(True)
+                ticks.append(time.monotonic())
         t = asyncio.ensure_future(tick())
         await asyncio.sleep(0)
         try:
             await coro_fn()
         finally:
+            ticks.append(time.monotonic())
             t.cancel()
-        return len(ticks)
+        return max(b - a for a, b in zip(ticks, ticks[1:]))
     return asyncio.run(run())
 
 
@@ -381,10 +470,13 @@ def test_the_slow_zone_reads_stay_off_the_event_loop(zones, monkeypatch):
         time.sleep(0.3)
         return "Etc/UTC"
     monkeypatch.setattr(box_timezone, "current", slow)
+    # The list and the check can wait on timedatectl too (its list, read once).
+    monkeypatch.setattr(box_timezone, "zones", lambda: slow() and ZONES)
+    monkeypatch.setattr(box_timezone, "valid", lambda name: bool(slow()) and False)
 
     async def result(value):
         pass
-    assert _ticks_while(lambda: tools._get_current_time(SimpleNamespace(result_callback=result))) > 5
+    assert _ticks_while(lambda: tools._get_current_time(SimpleNamespace(result_callback=result))) < 0.2
 
     # Each read on its own: either one back on the loop fails here (#558 review).
     async def get():
@@ -394,8 +486,8 @@ def test_the_slow_zone_reads_stay_off_the_event_loop(zones, monkeypatch):
     async def put():
         async with _client() as c:
             await c.put("/api/timezone", json={"zone": "Europe/Atlantis"})
-    assert _ticks_while(get) > 5
-    assert _ticks_while(put) > 5
+    assert _ticks_while(get) < 0.2
+    assert _ticks_while(put) < 0.2
 
 
 if __name__ == "__main__":
