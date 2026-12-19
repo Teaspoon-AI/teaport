@@ -1281,13 +1281,14 @@ def test_the_wait_tells_the_units_watchdog(monkeypatch):
 # (python -m teaport_brain.wifi_setup, no shell), posts the join after WAIT seconds, and
 # exits with Setup.run's code -- 3 if the watchdog's SIGTERM stopped it.
 _WATCHDOG_RUN = r"""
-import signal, sys, tempfile, threading, time, urllib.parse, urllib.request
+import signal, sys, threading, time, urllib.parse, urllib.request
 sys.path.insert(0, sys.argv[1])
 import test_wifi_setup as t
+from tempdirs import tempdir
 from teaport_brain import wifi_setup as ws
 WAIT = float(sys.argv[2])
 ws.first_time = lambda previous: True
-status = ws.Status(tempfile.mkdtemp(), "watchdog")
+status = ws.Status(tempdir("watchdog-"), "watchdog")
 setup = ws.Setup(t.FakeNM([(True, "", "home")], previous=None), status, port=0,
                  minutes=0.0001, bind="127.0.0.1")
 t._no_avahi(setup)
