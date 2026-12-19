@@ -379,6 +379,9 @@ def test_what_a_request_is_is_read_from_its_last_message():
     assert sp._kind(frame({"role": "user", "content": "hello"},
                           {"role": "system", "content": "a notice"})) == les.OTHER
     assert sp._kind(frame({"role": "user", "content": [{"type": "text", "text": "hi"}]})) == les.TURN
+    # The brain's own notices are user messages under SYSTEM_NOTICE_TAG (client_notes, owed).
+    from teaport_brain.followup_gate import SYSTEM_NOTICE_TAG
+    assert sp._kind(frame({"role": "user", "content": f"{SYSTEM_NOTICE_TAG}\nsynthetic"})) == les.OTHER
 
 
 async def test_the_line_is_said_in_the_voices_language():

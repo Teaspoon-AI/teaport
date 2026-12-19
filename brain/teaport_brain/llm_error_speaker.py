@@ -494,12 +494,17 @@ class LLMErrorSpeaker(FrameProcessor):
 
     def _kind(self, frame: LLMContextFrame) -> str:
         """What the request is: GREETING (its last message the session's greeting cue),
-        TURN (a user's words), OTHER (its last message no user's: a notice)."""
+        TURN (a user's words), OTHER (no one's turn: its last message not a user's, or a
+        user message that is the brain's own notice, SYSTEM_NOTICE_TAG first -- how
+        client_notes and owed put notices in)."""
+        from teaport_brain.followup_gate import SYSTEM_NOTICE_TAG
         messages = [m for m in frame.context.get_messages() if isinstance(m, dict)]
         last = messages[-1] if messages else {}
         if last.get("role") != "user":
             return OTHER
         content = last.get("content")
+        if isinstance(content, str) and content.startswith(SYSTEM_NOTICE_TAG):
+            return OTHER
         return GREETING if isinstance(content, str) and content in self._greetings else TURN
 
     async def _answer_without_model(self, kind: str = "turn") -> None:
