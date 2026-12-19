@@ -1483,7 +1483,8 @@ def test_a_replugged_card_ends_the_backoff_early(monkeypatch, tmp_path):
 
     async def present_but_failing():
         t0 = asyncio.get_running_loop().time()
-        early, _ = await la.wait_for_card("hw:CARD=Array,DEV=0", 0.3)   # card_dir exists now
+        early, _ = await la.wait_for_card("hw:CARD=Array,DEV=0", 0.3,   # card_dir exists now
+                                           time.monotonic(), gone=False)
         return early, asyncio.get_running_loop().time() - t0
 
     early, took = asyncio.run(present_but_failing())
@@ -1521,13 +1522,13 @@ def test_a_card_missing_since_boot_is_taken_the_moment_it_is_plugged_in(monkeypa
     monkeypatch.setattr(la, "CARD_POLL_SECS", 0.02)
     monkeypatch.setattr(la, "CARD_ABSENT_MIN_SECS", 0.3)
 
-    async def run(seen_at):
+    async def run(seen_at, gone=None):
         async def plug_in_soon():
             await asyncio.sleep(0.05)            # well inside CARD_ABSENT_MIN_SECS
             card_dir.mkdir()
         asyncio.get_running_loop().create_task(plug_in_soon())
         t0 = asyncio.get_running_loop().time()
-        early, seen = await la.wait_for_card("hw:CARD=Array,DEV=0", 30, seen_at)
+        early, seen = await la.wait_for_card("hw:CARD=Array,DEV=0", 30, seen_at, gone)
         return early, seen, asyncio.get_running_loop().time() - t0
 
     # an earlier wait, card absent throughout: it carries "not seen" on
@@ -1537,7 +1538,7 @@ def test_a_card_missing_since_boot_is_taken_the_moment_it_is_plugged_in(monkeypa
     assert early and took < 1.0, took            # not the 30 s backoff
     assert seen is not None
     card_dir.rmdir()
-    early, _, took = asyncio.run(run(time.monotonic() - 10))   # seen, but long gone
+    early, _, took = asyncio.run(run(time.monotonic() - 10, True))   # seen, but long gone
     assert early and took < 1.0, took
 
 
@@ -1607,14 +1608,14 @@ def _bridge_card_waits(monkeypatch, opens, at_wait, waits, plugged_at_start=True
     monkeypatch.setattr(la, "Card", Card)
     real = la.wait_for_card
 
-    async def wait(device, secs, *a):
+    async def wait(device, secs, *a, **kw):
         i = len(ended)
         if i == waits:
             raise _StopBridge
         if i < len(at_wait) and at_wait[i] is not None:
             at_wait[i](plugged)
         t0 = time.monotonic()
-        got = await real(device, secs, *a)
+        got = await real(device, secs, *a, **kw)
         ended.append((got[0], time.monotonic() - t0))
         return got
     monkeypatch.setattr(la, "wait_for_card", wait)
@@ -1681,6 +1682,57 @@ def test_the_bridge_keeps_the_backoff_of_a_card_that_blinks_while_it_opens(monke
                                [_later(0.05, _plug)], waits=1)
     assert [e for e, _ in ended] == [False], ended
     assert ended[0][1] >= 0.39, ended
+
+
+def _present_failing_wait(monkeypatch, tmp_path, gone_at, back_at, secs=0.6):
+    """A card there but failing waits `secs`; it is unplugged `gone_at` s in and
+    plugged back `back_at` s in. Returns (early, how long the wait took)."""
+    card_dir = tmp_path / "Array"
+    card_dir.mkdir()
+    monkeypatch.setattr(la, "pcm_status_dir", lambda dev: str(card_dir / "pcm0p"))
+    monkeypatch.setattr(la, "CARD_POLL_SECS", 0.02)
+    monkeypatch.setattr(la, "CARD_ABSENT_MIN_SECS", 0.2)
+
+    async def run():
+        async def unplug_and_back():
+            await asyncio.sleep(gone_at)
+            card_dir.rmdir()
+            await asyncio.sleep(back_at - gone_at)
+            card_dir.mkdir()
+        asyncio.get_running_loop().create_task(unplug_and_back())
+        t0 = asyncio.get_running_loop().time()
+        early, _ = await la.wait_for_card("hw:CARD=Array,DEV=0", secs, time.monotonic())
+        return early, asyncio.get_running_loop().time() - t0
+    return asyncio.run(run())
+
+
+def test_a_failing_card_that_only_blinks_keeps_its_backoff(monkeypatch, tmp_path):
+    """Round 2 of the #563 review, 1: a card there but failing that blinks off for
+    0.05 s mid-wait is a flap: the whole backoff, not a retry now."""
+    early, took = _present_failing_wait(monkeypatch, tmp_path, gone_at=0.1, back_at=0.15)
+    assert not early and took >= 0.59, (early, took)
+
+
+def test_a_failing_card_really_replugged_is_retried_at_once(monkeypatch, tmp_path):
+    """Round 2 of the #563 review, 2: a card there but failing, unplugged for longer than
+    CARD_ABSENT_MIN_SECS and plugged back in, is a replug: retried at once."""
+    early, took = _present_failing_wait(monkeypatch, tmp_path, gone_at=0.05, back_at=0.35,
+                                        secs=3)
+    assert early and took < 1.0, (early, took)
+
+
+def test_the_bridge_retries_a_card_missing_since_boot_that_appears_while_it_opens(monkeypatch):
+    """Round 2 of the #563 review, 3: missing since boot, plugged in while a failing
+    open() runs: there when the wait starts, but it appeared during the turn -- a
+    replug, retried at once, not a card there but failing."""
+    async def plugged_in_while_opening(plugged):
+        await asyncio.sleep(0.05)
+        plugged["now"] = True
+        raise la.CardError("no capture yet")
+    ended = _bridge_card_waits(monkeypatch, [plugged_in_while_opening, _fails], [],
+                               waits=1, plugged_at_start=False)
+    assert [e for e, _ in ended] == [True], ended
+    assert ended[0][1] < 0.1, ended
 
 
 def test_card_present_from_real_device_strings(tmp_path, monkeypatch):
