@@ -351,6 +351,9 @@ def _session(plays=True, recording=None):
     s.muted_while_queued = []
     s._OWN_LINE_SETTLE_S = 0.0
     s.barge_pauser = None
+    # own_line's bookkeeping, as __init__ sets it: the lines not queued yet (a first-boot
+    # claim waits for them) and the brain's own cuts open (#559).
+    s._placing, s._own_cuts = set(), 0
     deliveries = []
 
     class _Gate:

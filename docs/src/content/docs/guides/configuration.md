@@ -15,20 +15,20 @@ You can make the edit in two places: the brain's configuration page, or the conf
 - The gateway token `GATEWAY_TOKEN`: the shared secret that clients use at `/talk`. The installer writes it to `/etc/teaport/brain.env`. You enter it on the page once, and the browser remembers it after that. The installer writes the same token into the plugin configuration.
 - An SSH connection to the device, for the procedure that edits files. On a device that ships ready to set up, sign in as `teaport`, the login you created during setup; see [Create your login in the settings](#create-your-login-in-the-settings) if you have none yet.
 
-<!-- source: brain/teaport_brain/config_ui.py:25-33#6f064266; brain/teaport_brain/config_schema.toml:2246-2255#e0f3e036; install.sh:4796#31d4462b -->
+<!-- source: brain/teaport_brain/config_ui.py:25-33#6f064266; brain/teaport_brain/config_schema.toml:2246-2255#e0f3e036; install.sh:4805#31d4462b -->
 
 ## Change a setting in the configuration page
 
 The brain serves the page at `https://DEVICE_NAME.local:8443/settings/config`, on the device's settings site (see [Open the settings from your phone](/guides/configuration/#open-the-settings-from-your-phone)). On the device itself it also serves the page at `http://127.0.0.1:7861/config` (port 7861 is the default; if you changed `BRAIN_PORT`, the page moves with it). That plain-HTTP address answers only the device itself, so the token never crosses the network unencrypted; from another computer without the settings site, tunnel to it over SSH, for example `ssh -L 7861:127.0.0.1:7861 DEVICE_IP`, and open `http://127.0.0.1:7861/config`. The page edits the env files and the secret files where the settings live, and shows each value as the running services read it. It never displays a secret: for a secret it shows whether one is set, and it accepts a new value.
 
-<!-- source: brain/teaport_brain/config_ui.py:109-126#bd8be0ba; brain/teaport_brain/settings_access.py:283-295#82127577; brain/teaport_brain/config_ui.py:8-12,43-49#a24a491a; brain/teaport_brain/config_schema.toml:2221-2231#39346419; brain/teaport_brain/static/config.html:446-456#2b63b6f7 -->
+<!-- source: brain/teaport_brain/config_ui.py:109-126#bd8be0ba; brain/teaport_brain/settings_access.py:283-295#82127577; brain/teaport_brain/config_ui.py:8-12,43-49#a24a491a; brain/teaport_brain/config_schema.toml:2221-2231#39346419; brain/teaport_brain/static/config.html:447-457#2b63b6f7 -->
 
 To change a setting there:
 
 1. Open `https://DEVICE_NAME.local:8443/settings/config#token` and enter `GATEWAY_TOKEN`. The browser remembers it. Over the SSH tunnel, open `http://127.0.0.1:7861/config`, which asks for the same token. The installer always writes a token, and the brain does not start without one; the settings site never opens without a token or a phone session.
 2. Find the setting: type its name or words from its description in the search field, or open the group that covers it. At first the page shows the settings most devices need. Turn on **Show tuning & diagnostics** to list the rest, along with the groups for parts the device has not set up. The page shows each value as the services read it, which is not always the way the file spells it.
 
-   <!-- source: brain/teaport_brain/static/config.html:389,391,1094,1098#316e5355 -->
+   <!-- source: brain/teaport_brain/static/config.html:390,392,1117,1121#316e5355 -->
 3. Enter the new value and save. The page checks the value against the schema, its type and its bounds, before it writes anything.
 4. The page then lists every service that still runs the old values: a service whose configuration file changed after the unit started. Restart each one from the page, or apply the restarts yourself as [Apply the change](/guides/configuration/#apply-the-change) describes.
 
@@ -40,7 +40,7 @@ Each save also writes a timestamped copy of the previous file next to the origin
 
 On a device with a front door, the owner can reach the same page from a phone without the token. Say "open my settings" at the device, or in a Talk conversation. You can also ask it as a question, such as "Can you open my settings?". A sentence that only mentions the settings, such as "How do I open my settings?", or one that goes on after the request, goes to the assistant as usual, which, with a model set up, answers it in words. Said while the assistant is talking, the phrase stops the answer, and the device shows the code and tells you so straight away, at the device and in Talk. The phrase works without the agent and without a model, so it also works before an AI account is set up. A phone call never hears it.
 
-<!-- source: brain/teaport_brain/settings_access.py:16-20#8a2ca8e8; brain/teaport_brain/wifi_voice.py:470-488#c2e5be2a; brain/teaport_brain/agent_session.py:1096-1100#abcad8a7; brain/teaport_brain/wifi_voice.py:281-290#58fd5ac9 -->
+<!-- source: brain/teaport_brain/settings_access.py:16-20#8a2ca8e8; brain/teaport_brain/wifi_voice.py:470-488#c2e5be2a; brain/teaport_brain/agent_session.py:1200-1204#abcad8a7; brain/teaport_brain/wifi_voice.py:281-290#58fd5ac9 -->
 
 When a model is set up, you can also ask in your own words, for example "I need to change my AI key". The model then opens the settings the same way the phrase does, with the same code on the screen. This works in the room and in Talk on a device whose settings site is set up, never on a phone call or through the Discord bridge, and `TEAPORT_TOOL_OPEN_SETTINGS` turns it off.
 
@@ -70,7 +70,7 @@ A device without a microphone can't hear "open my settings". If it has a screen 
 
 Only someone who can see the device's screen can use the code, as with the spoken phrase. While a code can still be used, tapping the button again shows the same code, so nobody else on your network can replace the code that you are typing. The button makes at most three new codes in 10 minutes; after that, the page asks you to try again in a few minutes. A device that joined Wi-Fi through the setup page without a voice also shows a settings code on its screen by itself, a few seconds after it connects.
 
-<!-- source: brain/teaport_brain/settings_access.py:31-45#36020cd7; brain/teaport_brain/first_boot.py:962-968#0be9d73a -->
+<!-- source: brain/teaport_brain/settings_access.py:31-45#36020cd7; brain/teaport_brain/first_boot.py:993-999#0be9d73a -->
 
 If the device is on no network at all and spoken Wi-Fi setup is on, the device asks you to get it online first: a phone cannot reach it yet. A home network without internet is enough. In setup mode the setup page takes the key too, as [Connect the device to Wi-Fi](/guides/wifi-setup/#connect-your-ai-account) shows.
 
@@ -90,7 +90,7 @@ The time zone is set with `timedatectl set-timezone`, through the same root help
 
 On a device that ships ready to set up, such as a Teaspoon AI device, you create the device's login yourself: an administrator account named `teaport` that signs in with SSH and runs commands with `sudo`. The Wi-Fi setup page offers this step (see [Create your login](/guides/wifi-setup/#create-your-login)). A device that went online another way, over Ethernet or with Wi-Fi setup by voice, never shows that page, so the settings offer the same step instead: a **Create your login** card at the top, until a login exists. A device that you installed yourself never shows the card.
 
-<!-- source: brain/teaport_brain/config_ui.py:908-965#a82259db; brain/teaport_brain/static/config.html:378#aad8baf1; brain/teaport_brain/static/config.html:876-915#181ce55e -->
+<!-- source: brain/teaport_brain/config_ui.py:908-965#a82259db; brain/teaport_brain/static/config.html:379#aad8baf1; brain/teaport_brain/static/config.html:899-938#181ce55e -->
 
 To create your login in the settings, follow these steps:
 
@@ -116,13 +116,13 @@ To change the password, follow these steps:
 
 If you forgot the current password, the settings can't change it; see [You forgot the login's password](/guides/troubleshooting/#you-forgot-the-logins-password).
 
-<!-- source: brain/teaport_brain/owner_login.py:83-107#3c50b4ec; brain/teaport_brain/login_apply.py:398-422#f34e5f0d; brain/teaport_brain/static/config.html:882-893#c1f74473 -->
+<!-- source: brain/teaport_brain/owner_login.py:83-107#3c50b4ec; brain/teaport_brain/login_apply.py:398-422#f34e5f0d; brain/teaport_brain/static/config.html:905-916#c1f74473 -->
 
 ## Accept the license in the settings
 
 On a device that ships ready to set up, you accept the engine license, the license of the device's speech engine, during setup. The Wi-Fi setup page offers this step (see [Accept the license](/guides/wifi-setup/#accept-the-license)). A device that went online another way, or whose setup page had no copy of the license to show, offers the same step in the settings: a **Read the license** card at the top, before **Create your login**, until the license is accepted. Setup finishes only after that, and the **Create your login** card says to accept the license first; the speech engine works all the while. A device that you installed yourself never shows the card.
 
-<!-- source: brain/teaport_brain/config_ui.py:984-1052#13912845; brain/teaport_brain/config_ui.py:953-959#7c51670f; brain/teaport_brain/static/config.html:377#d26e338c; brain/teaport_brain/static/config.html:916-974#58e17d0c -->
+<!-- source: brain/teaport_brain/config_ui.py:984-1052#13912845; brain/teaport_brain/config_ui.py:953-959#7c51670f; brain/teaport_brain/static/config.html:378#d26e338c; brain/teaport_brain/static/config.html:939-997#58e17d0c -->
 
 To accept the license in the settings, follow these steps:
 
@@ -134,7 +134,7 @@ To accept the license in the settings, follow these steps:
 
 Until setup finishes, the card shows whose acceptance is recorded, with part of the email address hidden. If it isn't yours and the device has no login yet, open **Not you?**, and accept the license with your own email address: tap **Accept again**. After the login exists, only the login can replace it, through `sudo`. See [If the license is accepted with someone else's email address](/guides/wifi-setup/#if-the-license-is-accepted-with-someone-elses-email-address).
 
-<!-- source: brain/teaport_brain/static/config.html:916-974#58e17d0c; brain/teaport_brain/license_accept.py:554-582#d03d93c6 -->
+<!-- source: brain/teaport_brain/static/config.html:939-997#58e17d0c; brain/teaport_brain/license_accept.py:554-582#d03d93c6 -->
 
 ## Connect your OpenRouter account
 
@@ -198,11 +198,11 @@ One engine setting takes no other value than the ones it names: `VOX_LICENSE_MOD
 
 The secret files live in `~/.config/teaport/`: `llm_key`, `openclaw_token`, `openclaw-talk-token`, `discord_bot_token`, `persona.md`, and `teaport-sip.conf`. The installer creates the directory with mode 700 and writes each secret with mode 600, and it keeps the secrets out of the units and images.
 
-<!-- source: install.sh:4844,5001#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2810-2812,4083-4084,4128-4130#ff1a95ff -->
+<!-- source: install.sh:4853,5010#999850dd; brain/teaport_brain/config_schema.toml:76,104-105#74b8d898; install.sh:2810-2812,4083-4084,4128-4130#ff1a95ff -->
 
 You edit `persona.md` whenever you like. A repair writes the starter persona only when the file is missing, so your changes to it survive.
 
-<!-- source: install.sh:4854-4867#7403c329 -->
+<!-- source: install.sh:4863-4876#7403c329 -->
 
 For every secret, an environment variable that is set wins over the file: every reader checks the environment first. A secret that is also set in an env file is a trap, because a new value in the file changes nothing while the variable is set. If you edit the file, remove the matching line from the env file too, or empty its value. The configuration page does this for you: saving a secret writes the file and drops the env-file copy of the same name. The units that read the secret at startup then show as pending, because their environment holds the old value until the restart.
 

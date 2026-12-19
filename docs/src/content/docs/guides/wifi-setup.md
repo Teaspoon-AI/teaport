@@ -35,7 +35,7 @@ that start-up's try. The first time the device is online, it stops doing this fo
 that happens during setup mode, for example when you plug in a network cable, it leaves
 setup mode by itself.
 
-<!-- source: brain/teaport_brain/first_boot.py:28-48#253de467; brain/teaport_brain/first_boot.py:461-516#37b2bc67 -->
+<!-- source: brain/teaport_brain/first_boot.py:28-48#253de467; brain/teaport_brain/first_boot.py:492-547#37b2bc67 -->
 
 ### How a new device gets set up
 
@@ -61,9 +61,9 @@ How each one recovers:
   screen, and to unplug it and plug it back in: it tries again at its next start-up, for as
   long as it has never been online.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:196-204#9fc1802f; brain/teaport_brain/first_boot.py:28-48#253de467; brain/teaport_brain/first_boot.py:461-516#37b2bc67 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:196-204#9fc1802f; brain/teaport_brain/first_boot.py:28-48#253de467; brain/teaport_brain/first_boot.py:492-547#37b2bc67 -->
 
-<!-- source: brain/teaport_brain/wifi_voice.py:128-132#3b3a158c; brain/teaport_brain/first_boot.py:242-264#09ec2e2b; brain/teaport_brain/wifi_voice.py:747-755#4eeee6c0 -->
+<!-- source: brain/teaport_brain/wifi_voice.py:128-132#3b3a158c; brain/teaport_brain/first_boot.py:243-265#09ec2e2b; brain/teaport_brain/wifi_voice.py:747-755#4eeee6c0 -->
 
 If the device is already online, the phrase is ordinary speech. The agent hears it and can start the same procedure with its Wi-Fi setup tool; ask the agent to run it. If no model is set up yet, there is no agent to ask, so the phrase starts setup mode online too.
 
@@ -87,7 +87,7 @@ If you start setup by voice, the screen shows its words in the language that the
 
 The setup network uses WPA2. Its password is the one printed on the paper insert, stored on the device as `WIFI_SETUP_PASSWORD` in `/etc/teaport/wifi-setup.env`. Without that stored password, the device makes a fresh random one for each run: twelve characters in three groups of four, for example `k7mq-x4tn-p9wr`, lowercase letters and digits without look-alikes or sound-alikes (no 0 or o, no 1, l or i, no q). The hyphens are part of the password; type it as the screen shows it. The screen shows it, and the device reads it out, character by character with "dash" between the groups, when it has no screen or you say "repeat". A password for the paper insert should use the same grouped form: `teaport setup-card --new-password` makes one, stores it, and prints what goes on the insert (see [teaport setup-card](/reference/cli/#teaport-setup-card)).
 
-<!-- source: brain/teaport_brain/wifi_setup.py:7-12,153-160#e06919a7; brain/teaport_brain/config_schema.toml:98-101#61c30a35; install.sh:5429-5433#0fa4dad8 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:7-12,153-160#e06919a7; brain/teaport_brain/config_schema.toml:98-101#61c30a35; install.sh:5438-5442#0fa4dad8 -->
 
 ## Accept the license
 

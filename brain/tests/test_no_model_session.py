@@ -188,6 +188,8 @@ def test_a_room_conversation_without_a_model_is_neither_kept_nor_continued():
     session = build_agent_session(TalkTransport(), front_end="room", wake_gate=gate,
                                   client_features=frozenset({"local"}))
     assert gate.remembers is False
+    # A wake word's greeting asks the session whether a first-boot setup has the room (#559).
+    assert gate.may_greet == session.may_greet
 
     async def run():
         async def push(_frame):
@@ -748,6 +750,56 @@ async def test_end_to_end_with_a_front_door_the_line_says_open_my_settings():
         await until(lambda: les.NO_MODEL_SETTINGS_TEXT in " ".join(rig.engine.tts_texts), 20)
         assert rig.engine.llm_requests == []
         await talk.close()
+
+
+async def test_a_first_boot_setup_cuts_the_no_model_line_on_its_way():
+    """#559 review 1, the real pipeline from the Wi-Fi setup down: an offline new box
+    with no key greets, the no-model line on its way (its online check is slow), and the
+    first-boot setup takes the room: only the welcome is heard, never the line after it."""
+    _no_model()
+    unit = _Unit(online=False)
+    session, wifi = _room_with_wifi(unit)
+
+    async def slow_online():
+        await asyncio.sleep(0.6)
+        return False
+    wifi._online = slow_online
+    async with Rig(session, WifiSetupVoice) as rig:
+        session.task = rig.task
+        session.stt._stt_available = True
+        await session.greet()
+        async with session.claim_first_words("first-boot setup"):
+            n = len(rig.played)
+            await wifi.begin_first_boot()
+        await _says(rig, wifi.t._(wifi_voice.WELCOME_TEXT))
+        # Long enough for the whole line to have come (its check is 0.6 s, its speech ~4 s).
+        await asyncio.sleep(6.0)
+        after = _words(" ".join(rig.played[n:]))
+        assert after == _words(wifi.t._(wifi_voice.WELCOME_TEXT)), after
+        await wifi._stop_following()
+
+
+async def test_a_cut_no_model_line_leaves_the_next_request_its_answer():
+    """The line cut on its way (an interruption) puts its clock back: the next request
+    within the window is answered, not taken for a repeat."""
+    from pipecat.frames.frames import InterruptionFrame
+
+    class Wifi:
+        async def box_online(self):
+            await asyncio.sleep(0.3)
+            return False
+
+        def note_said(self, text):
+            pass
+    speaker = _Speaker(gate=_Gate(), wifi=Wifi(), lang_fn=lambda: "en-us")
+    said_before = speaker._said
+    await _ask(speaker)
+    await speaker.process_frame(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+    await asyncio.sleep(0.5)
+    assert speaker.said == [] and speaker._said == said_before, speaker.said
+    await _ask(speaker)
+    await until(lambda: speaker.said, 2.0)
+    assert speaker.said == [les.NO_MODEL_WIFI_TEXT], speaker.said
 
 
 def main():

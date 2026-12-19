@@ -2096,7 +2096,8 @@ class Owed:
         asked = question or request           # what they asked, the round's words with it
         rec = Record.make(ids[0], asked, outcome, ids=ids, question=asked,
                           heard_quote=prefix, heard=[prefix] if prefix else [])
-        self._owe(rec, f"a sync answer to {asked[-60:]!r} cut at {(heard or '')[:60]!r}")
+        self._owe(rec, f"a sync answer to {quoted(asked[-60:])} cut at "
+                       f"{quoted((heard or '')[:60])}")
         self._arm([rec])
         return rec
 

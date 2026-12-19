@@ -353,6 +353,9 @@ def test_the_caddyfile_names_the_ca_and_serves_one_certificate_or_the_other():
     # leaves stopped the iPhone app with "Gateway certificate changed" every 8 hours.
     assert LOCAL_TLS in local and "tls internal" not in local
     assert "            intermediate_lifetime 1095d" in local
+    # The box never trusts its own CA (#561): installing it takes root, which User=caddy
+    # lacks -- a refused sudo and an error at every boot.
+    assert "    skip_install_trust" in local
     # The owner's Settings (#279) on an origin of its own: its own site on its own port,
     # and only a redirect to it from the gateway's site and from plain http.
     settings_site = local[local.index("teaport.local:8443 {"):]
@@ -362,6 +365,7 @@ def test_the_caddyfile_names_the_ca_and_serves_one_certificate_or_the_other():
     if adapted is not None:
         assert '"name":"Teaport 9e35 Local Authority"' in adapted
         assert '"intermediate_lifetime":' in adapted and '"lifetime":' in adapted
+        assert '"install_trust":false' in adapted
     own = _caddyfile(t, {"TEAPORT_TLS_CERT": "/etc/teaport/tls/fullchain.pem",
                          "TEAPORT_TLS_KEY": "/etc/teaport/tls/key.pem"})
     assert '    tls "/etc/teaport/tls/fullchain.pem" "/etc/teaport/tls/key.pem"' in own

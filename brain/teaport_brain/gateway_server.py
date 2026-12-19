@@ -52,7 +52,7 @@ from pipecat.frames.frames import (
 from pipecat.workers.runner import WorkerRunner
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 
-from teaport_brain.agent_session import build_agent_session
+from teaport_brain.agent_session import HoldKeepAliveFrame, build_agent_session
 from teaport_brain.call_prompt import CallPrompt
 from teaport_brain.client_notes import ClientNotes
 from teaport_brain import agent_backend, audio_dump, barge_pause, config_ui, display, reply_hold, sdnotify, wake_gate, xvf_led
@@ -77,6 +77,7 @@ from teaport_brain.memory_hygiene import freeze_startup_objects, turn_reclaim
 from teaport_brain.services import (answers_status, make_tts, prime_model_dns,
                                     warm_first_use_imports)
 from teaport_brain.settings import setting
+from teaport_brain.stt import engine_seen as stt_engine_seen
 
 LISTEN_PORT = setting("GATEWAY_PORT")
 # Shared secret for /talk. A client must present it as ?token=<value> on the WebSocket
@@ -470,6 +471,12 @@ async def run_relay_bot(websocket: WebSocket):
     # A box just started on its trial credit: its first read decides whether this
     # session gets a model (credit.py, #280; at most a few seconds, once).
     await credit.MONITOR.settled()
+    # The room without wake words waits for the box to be ready to talk, as the wake
+    # words do (agent_ready.RoomHold, #559): until then its STT drops what the room says,
+    # and it is greeted once the latch opens (on_client_connected). A first-boot setup
+    # opens it too (first_boot.run).
+    room_hold = (agent_ready.RoomHold() if room and gate is None
+                 and not agent_ready.READY.is_ready() else None)
     session = build_agent_session(
         transport, voice=qp.get("voice"), language=qp.get("language"),
         caption_every_final=sends_every_final(qp.get("captions")),
@@ -485,6 +492,7 @@ async def run_relay_bot(websocket: WebSocket):
         # A flag row (config_schema.toml); setting() is typed by its row at run time.
         reply_hold_enabled=cast(bool, reply_hold.TALK_ENABLED),
         wake_gate=gate,
+        room_hold=room_hold,
         # A wake session asleep for hours is not idle: the bridge ends it (keep-alive).
         cancel_on_idle_timeout=False if gate is not None else None,
         # Talk's own turn-taking (TALK_* over the shared knobs; endpointing.turn_settings),
@@ -540,6 +548,61 @@ async def run_relay_bot(websocket: WebSocket):
                 [OutputTransportMessageUrgentFrame(message={"type": "ready"})])
             _first_boot(session)
             return
+        if room:
+            # Its own task, cancelled with the session (on_client_disconnected, and the
+            # end below): pipecat runs this handler as a task nobody cancels, and the
+            # transport's cleanup waits for it, so a boot wait in here would outlive the
+            # session and hold up its end (#559).
+            start = session_holder["start"] = asyncio.ensure_future(_room_start())
+            start.add_done_callback(_said_if_failed)
+            return
+        await _greet_and_tell()
+
+    def _said_if_failed(task) -> None:
+        """The room's start is a task nobody awaits: what went wrong in it is logged, as
+        pipecat logs a handler's error."""
+        if not task.cancelled() and (e := task.exception()) is not None:
+            logger.opt(exception=e).error(f"room: the session's start failed ({e!r})")
+
+    def _ended() -> bool:
+        """The session is over: its pipeline finished, or its client is gone."""
+        return (bool(getattr(session.task, "has_finished", lambda: False)())
+                or WebSocketState.DISCONNECTED in (getattr(websocket, "client_state", None),
+                                                   getattr(websocket, "application_state", None)))
+
+    async def _room_start():
+        """The room's start: the engine and OpenClaw waited for after a boot (both
+        bounded by it), then the greeting. Kept alive meanwhile: pipecat's idle timeout
+        counts only speech, and the room may be quiet throughout."""
+        alive = asyncio.ensure_future(_keep_alive(session, _ended))
+        try:
+            await _room_engine_wait(session, ended=_ended)
+            told = False
+            if (room_hold is not None and room_hold.asleep
+                    and session.stt.stt_available is True and not _ended()):
+                # Past its STT check, the session is first boot's to take while it
+                # waits (first_boot.run opens the hold then: its welcome is the
+                # greeting). One whose STT cannot hear goes on to greet(), which says so.
+                await session.task.queue_frames(
+                    [OutputTransportMessageUrgentFrame(message={"type": "ready"})])
+                _first_boot(session)
+                told = True
+                logger.info("room mic connected — waiting for OpenClaw before greeting")
+                if not await room_hold.until_ready(ended=_ended):
+                    # A first-boot setup took the session; its welcome was the
+                    # greeting. Once OpenClaw is up it still gets the voice context.
+                    if await room_hold.until_box_ready(ended=_ended):
+                        await room_hold.refresh_context()
+                    return
+                if not await room_hold.reopen("the box is ready to talk"):
+                    return  # the setup took it while the context was asked for
+            if _ended():
+                return
+        finally:
+            alive.cancel()
+        await _greet_and_tell(told)
+
+    async def _greet_and_tell(told: bool = False):
         logger.info("OpenClaw relay client connected — greeting")
         greeted = session_holder["greeting"] = await _greet_as_response(websocket, session)
         if session.should_end:
@@ -556,8 +619,10 @@ async def run_relay_bot(websocket: WebSocket):
             return
         # The plugin sends notes only after this: the pipeline is running and the STT
         # works, so a note is answered at once and lands in a session that will last.
-        await session.task.queue_frames([OutputTransportMessageUrgentFrame(message={"type": "ready"})])
-        _first_boot(session)
+        if not told:
+            await session.task.queue_frames(
+                [OutputTransportMessageUrgentFrame(message={"type": "ready"})])
+            _first_boot(session)
 
     def _first_boot(session):
         """The room's session: a new box offline at boot goes into setup mode by itself,
@@ -571,6 +636,8 @@ async def run_relay_bot(websocket: WebSocket):
         logger.info("OpenClaw relay client disconnected — stopping")
         if (pending := session_holder.get("first_boot")) is not None:
             pending.cancel()        # not tried: this boot's try is marked only when due
+        if (start := session_holder.get("start")) is not None:
+            start.cancel()          # the room's boot wait, or its greeting
         if (greeting := session_holder.get("greeting")) is not None:
             greeting.cancel()       # nobody to tell the greeting is over; frees the session
         await session.task.cancel()
@@ -589,13 +656,58 @@ async def run_relay_bot(websocket: WebSocket):
     try:
         await WorkerRunner(handle_sigint=False).run(session.task)
     finally:
-        # Ended by the brain (on_client_disconnected never fires): first boot's wait too.
-        if (pending := session_holder.get("first_boot")) is not None:
-            pending.cancel()
+        # Ended by the brain (on_client_disconnected never fires): first boot's wait too,
+        # and the room's start.
+        for name in ("first_boot", "start"):
+            if (pending := session_holder.get(name)) is not None:
+                pending.cancel()
         arb.ARBITER.release(claim)
         credit.MONITOR.poke()  # after each conversation: read the trial credit again
         if gate is not None:
             gate.ended()  # the mic conversation, kept for the next wake (wake_gate.py)
+
+
+# How often a room session retries an engine that is not up yet at the brain's start.
+ENGINE_RETRY_S = 5.0
+
+
+async def _keep_alive(session, ended, sleep=asyncio.sleep) -> None:
+    """Tell the session's pipeline it is in use, at once and every
+    agent_ready.KEEP_ALIVE_S, until cancelled or `ended()`."""
+    while not ended():
+        await session.task.queue_frames([HoldKeepAliveFrame()])
+        await sleep(agent_ready.KEEP_ALIVE_S)
+
+
+async def _room_engine_wait(session, sleep=asyncio.sleep, ended=lambda: False) -> None:
+    """A room session whose STT could not reach the engine, while the engine has never
+    been up since the brain started and the box booted less than the boot bound ago
+    (agent_ready.in_boot_window): the engine is still loading after a boot, which is no
+    news to the room. Retried quietly, every ENGINE_RETRY_S, instead of greet()'s spoken
+    "my speech recognition isn't available" and an end -- after which a room without wake
+    words would wait for a voice before it dialled again. An engine that was up and went
+    away is said so as before, and so is a held slot (another session has it)."""
+    stt = getattr(session, "stt", None)
+    if stt is None:
+        return
+    await session._stt_resolved()
+    tries = 0
+    while (stt.stt_available is False and stt.slot_busy is not True and not ended()
+           and not stt_engine_seen() and agent_ready.READY.in_boot_window()):
+        if not tries:
+            logger.info("room mic connected before the speech engine is up (the box is "
+                        f"starting) — retrying every {ENGINE_RETRY_S:g}s, not warning")
+        await sleep(ENGINE_RETRY_S)
+        if ended():
+            return
+        tries += 1
+        await stt.reconnect("the box is starting", quiet=True)
+        await session._stt_resolved()
+    if tries:
+        logger.info(f"speech engine {'up' if stt.stt_available is True else 'still not up'} "
+                    f"after {tries} quiet retries"
+                    + ("" if stt.stt_available is True or ended()
+                       else " — the room is told it cannot be heard"))
 
 
 def in_setup(session) -> bool:
@@ -723,7 +835,8 @@ async def _lifespan(_app):
     # session blocks on the question: a few seconds' asks until the engine is up.
     voices = asyncio.create_task(prefetch_served_voices())
     # The start's wait for OpenClaw (agent_ready.py): until it answers, the room's wake
-    # words are not heard and /ready says 503, which keeps the face's boot logo up.
+    # words are not heard, a room without them is not greeted or answered, and /ready
+    # says 503, which keeps the face's boot logo up.
     waiter = asyncio.create_task(agent_ready.READY.run())
     # OpenClaw's key file kept in step with the brain's key, and its reload or restart when
     # one is owed (agent_key.py, #281): a CLI only while nothing is live -- a call asking
@@ -804,13 +917,14 @@ async def health(request: Request):
 @app.get("/ready")
 async def ready(request: Request):
     """200 once the box is ready to talk -- the brain up and OpenClaw answering since the
-    start, or given up on after agent_ready.BOOT_WAIT_S -- else 503 (agent_ready.py). The
-    OLED face holds its boot logo until this answers 200. Says nothing else, and only to
+    start, or given up on after agent_ready.BOOT_WAIT_S -- or once it speaks before that
+    (a first-boot setup: "face" in the body), else 503 (agent_ready.py). The OLED face
+    holds its boot logo until this answers 200. Says nothing else, and only to
     the box itself, as /health."""
     if not settings_access.on_box(request):
         return JSONResponse({"detail": "/ready answers the box itself only"}, status_code=403)
     body = agent_ready.READY.status()
-    return JSONResponse(body, status_code=200 if body["ready"] else 503)
+    return JSONResponse(body, status_code=200 if agent_ready.READY.face_due() else 503)
 
 
 @app.get("/settings/health")

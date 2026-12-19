@@ -5,6 +5,7 @@ again while still new -- plus what keeps it from nagging or from guessing (one t
 boot, no connectivity check, the setting off), the watcher that writes the marker, and
 the room conversation kept awake while setup runs (the bridge's "working")."""
 import asyncio
+import contextlib
 import os
 import sys
 import time
@@ -197,6 +198,93 @@ def test_new_and_offline_goes_into_setup_mode_with_the_welcome_and_no_wake_word(
         assert kept[0]["secs"] == wv.KEEP_AWAKE_SECS
         assert first_boot.is_new(), "the marker before the box was ever online"
         await v._stop_following()
+    asyncio.run(run())
+
+
+def test_the_setup_shows_the_face_and_opens_a_room_held_for_openclaw(box, monkeypatch):
+    """#559: the first-boot setup speaks before OpenClaw may be up. A room without wake
+    words held for it (agent_ready.RoomHold) hears the owner's answers, and /ready lets
+    the face leave the boot logo -- but the latch stays shut for everything else."""
+    from teaport_brain import agent_ready
+    ready = agent_ready.AgentReady(has_agent=True)
+    monkeypatch.setattr(agent_ready, "READY", ready)
+
+    async def run():
+        session, _ = _room()
+        session.wake_gate = None
+        session.room_hold = agent_ready.RoomHold(ready)
+        assert not ready.face_due()
+        assert await _run(session, "none")
+        assert not session.room_hold.asleep
+        assert session.room_hold.opened_for == "first-boot setup"
+        assert ready.face_due() and not ready.is_ready()
+        assert ready.status() == {"ready": False, "gave_up": False, "face": "first-boot setup"}
+        assert session.wifi.said[0] == EN._(wv.WELCOME_TEXT)
+        await session.wifi._stop_following()
+    asyncio.run(run())
+
+
+def test_the_setup_takes_the_room_s_first_words_before_its_welcome(box):
+    """#559: a first-boot setup outranks the greeting. It claims the room's first words
+    (AgentSession.claim_first_words: what is in flight is cut, and a greeting after it
+    dropped) before its welcome is said, on any room session."""
+    async def run():
+        for asleep in (True, False):
+            session, _ = _room(asleep=asleep)
+            order = []
+
+            @contextlib.asynccontextmanager
+            async def claim(why, session=session, still=lambda: True):
+                order.append(("claim", why, len(session.wifi.said)))
+                yield still()
+                order.append(("released", len(session.wifi.said)))
+            session.claim_first_words = claim
+            assert await _run(session, "none")
+            # Claimed before the welcome, held until it is in (review 7).
+            assert order == [("claim", "first-boot setup", 0), ("released", 1)], order
+            assert session.wifi.said[0] == EN._(wv.WELCOME_TEXT)
+            await session.wifi._stop_following()
+            box.reboot()
+    asyncio.run(run())
+
+
+def test_the_owner_s_own_setup_under_way_is_neither_claimed_nor_cut(box):
+    """#559 review 2: the owner said "set up Wi-Fi" and its question is playing when the
+    hand-over comes: first boot leaves it to them (BUSY) and claims nothing, so nothing
+    of theirs is cut."""
+    async def run():
+        session, _ = _room(asleep=False)
+        claimed = []
+
+        @contextlib.asynccontextmanager
+        async def claim(why, still=lambda: True):
+            claimed.append(why)
+            yield still()
+        session.claim_first_words = claim
+        session.wifi.state = "confirm"
+        assert not await _run(session, "none")
+        assert claimed == [] and session.wifi.state == "confirm"
+    asyncio.run(run())
+
+
+def test_the_owner_s_setup_begun_during_the_claim_s_wait_is_left_to_them(box):
+    """#559 review 7: the owner said "set up Wi-Fi" while the claim waited for a line
+    being put in: the claim asks again before it cuts, cuts nothing, and the hand-over
+    is BUSY -- no welcome."""
+    async def run():
+        session, _ = _room(asleep=False)
+
+        asked = []
+
+        @contextlib.asynccontextmanager
+        async def claim(why, still=None):
+            session.wifi.state = "confirm"       # the owner's setup, begun meanwhile
+            asked.append(still is not None)
+            yield still() if still is not None else True
+        session.claim_first_words = claim
+        assert not await _run(session, "none")
+        assert asked == [True], "the claim was not asked whether it is still wanted"
+        assert session.wifi.said == [] and session.wifi.state == "confirm"
     asyncio.run(run())
 
 

@@ -104,11 +104,9 @@ def empty_problem(r: dict) -> str | None:
     if r.get("default") == "" or any(
             "" in table.values() for table in r.get("default_by", {}).values()):
         return "empty with a default of \"\": unset already reads as \"\""
-    # The config page has no control for "" as a value on a text row (clearing the field
-    # is unset), so such a row is the installer's: TEAPORT_SIP_SOCKET, whose "off" is
-    # `teaport sip`'s to set, not a field's.
-    if r.get("tier") != "installer":
-        return "empty on a row the config page edits: it has no control for \"\""
+    # The config page edits it with a box for "" beside the field (its words: `empty`),
+    # clearing the field being unset (LOCAL_AUDIO_WAKE_WORDS); an installer row is shown
+    # with them (TEAPORT_SIP_SOCKET, whose "off" is `teaport sip`'s to set).
     return None
 
 
@@ -425,10 +423,11 @@ def main() -> int:
 
     ok = {"type": "path", "empty": "off", "tier": "installer"}
     for bad in ({**ok, "type": "int"}, {**ok, "empty": ""}, {**ok, "default": ""},
-                {**ok, "default_by": {"MODE": {"a": "/x", "": ""}}}, {**ok, "tier": "setup"}):
+                {**ok, "default_by": {"MODE": {"a": "/x", "": ""}}}):
         if empty_problem(bad) is None:
             problems.append(f"self-test: empty accepted on {bad}")
-    for good in ({**ok, "required": True}, {**ok, "default_by": {"MODE": {"a": "/x", "": "/y"}}}):
+    for good in ({**ok, "required": True}, {**ok, "default_by": {"MODE": {"a": "/x", "": "/y"}}},
+                 {**ok, "tier": "setup"}):
         if empty_problem(good) is not None:
             problems.append(f"self-test: empty refused on {good}")
 
