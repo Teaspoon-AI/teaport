@@ -41,6 +41,7 @@
 # installer and the units need nothing new.
 #
 import asyncio
+import contextlib
 import os
 import time
 from typing import cast
@@ -247,9 +248,12 @@ async def _look(connectivity=None, sleep=asyncio.sleep, still=lambda: True) -> s
 
 async def run(session) -> bool:
     """For a room session past its STT check (its WifiSetupVoice: session.wifi): it is
-    where first boot's setup can go (_room), until drive() hands it over -- then wake it
-    if it sleeps (WakeGate.wake, as a wake word would, without the greeting: the welcome
-    is it) and go into setup mode with the welcome. True when it started. Runs as a task
+    where first boot's setup can go (_room), until drive() hands it over -- then take the
+    room's first words from any greeting (AgentSession.claim_first_words: what is in flight
+    is cut, and none comes after), show the face (agent_ready.show_face: the setup speaks before OpenClaw may be up), open a room
+    held for OpenClaw (agent_ready.RoomHold), wake it if it sleeps (WakeGate.wake, as a
+    wake word would, without the greeting: the welcome is it) and go into setup mode
+    with the welcome. True when it started. Runs as a task
     nobody awaits, cancelled with the session, so whatever goes wrong is logged here;
     drive() hears how it went (_Room.answer) whatever happens."""
     wifi = getattr(session, "wifi", None)
@@ -262,15 +266,42 @@ async def run(session) -> bool:
         await room.turn
         if _finished(session):
             return False
-        gate = getattr(session, "wake_gate", None)
-        if gate is not None and gate.asleep:
-            async def push(frame):
-                await session.task.queue_frames([frame])
-            await gate.wake(push, None, why="first-boot setup", greet=False)
-        # False: the owner's own setup is asking or running here: drive() leaves it to
-        # them (BUSY), the boot's try spent as by any setup they start.
-        began = True
-        started = await wifi.begin_first_boot()
+        if wifi.state != "idle":
+            # The owner's own setup is asking or running here (begin_first_boot would
+            # refuse it): drive() leaves it to them, the boot's try spent as by any setup
+            # they start -- and nothing of theirs is cut (#559).
+            logger.info("first boot: the room's own Wi-Fi setup is under way — leaving "
+                        "it to the owner")
+            room.answered(BUSY)
+            return False
+        # The setup outranks the greeting (#559): a greeting or reply in flight is cut,
+        # none comes after, and the brain's cut is held until the welcome is in, so the
+        # welcome is the room's only first words.
+        claim = getattr(session, "claim_first_words", None)
+        async with (claim("first-boot setup", still=lambda: wifi.state == "idle")
+                    if claim is not None else contextlib.nullcontext(True)) as claimed:
+            if not claimed:
+                # The owner's own setup began while the claim waited for a line being
+                # put in: theirs, as above, and nothing cut.
+                logger.info("first boot: the room's own Wi-Fi setup began meanwhile — "
+                            "leaving it to the owner")
+                room.answered(BUSY)
+                return False
+            # It speaks before OpenClaw may be up (it needs none): the face leaves the
+            # boot logo now, and a room held for OpenClaw hears the owner's answers.
+            from teaport_brain import agent_ready
+            agent_ready.READY.show_face("first-boot setup")
+            hold = getattr(session, "room_hold", None)
+            if hold is not None:
+                hold.open("first-boot setup")
+            gate = getattr(session, "wake_gate", None)
+            if gate is not None and gate.asleep:
+                async def push(frame):
+                    await session.task.queue_frames([frame])
+                await gate.wake(push, None, why="first-boot setup", greet=False)
+            # False: the owner's own setup began meanwhile: drive() leaves it to them.
+            began = True
+            started = await wifi.begin_first_boot()
         room.answered(STARTED if started else BUSY)
         return started
     except asyncio.CancelledError:

@@ -177,7 +177,8 @@ WAKE_WINDOW_SECS = 0.4
 PREROLL_SECS = 1.0
 # Wake words: a comma-separated list of phrases, any language ("hey teaport, tea port").
 # Any value at all means wake mode; the brain matches them (wake_words.py).
-WAKE_WORDS = cast(str, setting("LOCAL_AUDIO_WAKE_WORDS", default=""))  # a string row
+# Unset: the row's default ("wake up"); set empty: none (#559).
+WAKE_WORDS = cast(str, setting("LOCAL_AUDIO_WAKE_WORDS"))  # a string row
 # Awake, the session ends once nobody (user or bot) has spoken for KEEPALIVE_SECS. There
 # is no cap on a conversation that goes on: one that slept five minutes after its wake
 # word cut the user off mid-chat (2026-10-11). A TV the bot keeps answering is sent to
@@ -2358,7 +2359,7 @@ async def run_bridge() -> None:
                     f"conversation kept {CONVERSATION_SECS:g} s)")
         if not phrases:
             logger.warning(f"LOCAL_AUDIO_WAKE_WORDS={WAKE_WORDS!r} holds no word to listen "
-                           "for: the box will never wake (clear it to listen without one)")
+                           "for: the box will never wake (set it empty to listen without one)")
         await rest_face(face)
     seen_at = None  # when the card was last seen plugged in; None: not this run (#563)
     try:
