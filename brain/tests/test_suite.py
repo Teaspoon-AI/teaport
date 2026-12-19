@@ -48,6 +48,8 @@ TIMEOUTS: dict[str, int] = {
     "test_post_tool_under_speech.py": 240,
     # Three calls through the real SIP brain with sliced turn text, at real time (~50 s).
     "test_turn_text_call.py": 240,
+    # About a hundred setup runs on threads, two of them past a real watchdog (~100 s).
+    "test_wifi_setup.py": 240,
 }
 
 # Scripts whose core assertions need real hardware/network (they call

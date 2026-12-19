@@ -802,6 +802,51 @@ ACCOUNT_TEXT = {
 }
 
 
+# The box's time zone, in the reader's language (GET /api/timezone, #558).
+TIMEZONE_TEXT = {
+    "title": N_("Time zone"),
+    "intro": N_("Teaport tells the time in this time zone."),
+    "phone": N_("Use this phone's time zone"),
+    "save": N_("Save"),
+    "saved": N_("Saved. Teaport tells the time in this time zone now."),
+    "unknown": N_("That isn't a time zone Teaport knows."),
+}
+
+
+@router.get("/api/timezone")
+async def timezone_state(request: Request):
+    """The box's time zone and the zones it knows, with the card's words in the reader's
+    language (box_timezone.py)."""
+    from teaport_brain import box_timezone
+    _authorize(request)
+    t = _reader(request)
+    # On threads: either may wait on timedatectl.
+    return {"zone": await asyncio.to_thread(box_timezone.current),
+            "zones": await asyncio.to_thread(box_timezone.zones),
+            "text": {k: t._(v) for k, v in TIMEZONE_TEXT.items()}}
+
+
+@router.put("/api/timezone")
+async def timezone_set(request: Request):
+    """{zone}: the box's time zone, set through config_apply as root (its `timezone` verb).
+    {ok, zone, message}; a zone the box does not know is a 200 with ok false, said in the
+    card."""
+    from teaport_brain import box_timezone
+    _authorize(request)
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="the request is not JSON") from None
+    zone = body.get("zone") if isinstance(body, dict) else None
+    t = _reader(request)
+    if not await asyncio.to_thread(box_timezone.valid, zone):
+        return {"ok": False, "zone": await asyncio.to_thread(box_timezone.current),
+                "message": t._(TIMEZONE_TEXT["unknown"])}
+    await _privileged("timezone", cast(str, zone))
+    logger.info(f"config: the box's time zone is {zone} now")
+    return {"ok": True, "zone": zone, "message": t._(TIMEZONE_TEXT["saved"])}
+
+
 async def brain_env() -> dict[str, str]:
     """brain.env's values as the file has them now ({} when it cannot be read)."""
     return parse_env(await asyncio.to_thread(_read_text, _store_path("brain_env")) or "")

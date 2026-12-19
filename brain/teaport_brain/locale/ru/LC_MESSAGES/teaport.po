@@ -226,6 +226,26 @@ msgctxt "screen"
 msgid "Could not join"
 msgstr "Нет подключения к"
 
+#. Translators: under Setup mode while the setup network is being made ready; at most 18 columns.
+msgctxt "screen"
+msgid "Getting ready"
+msgstr "Подготовка"
+
+#. Translators: under Setup mode: setup ended because nobody joined in time; at most 18 columns.
+msgctxt "screen"
+msgid "Timed out"
+msgstr "Время вышло"
+
+#. Translators: the first half of how to try setup again: unplug the box (the next line: and plug it back in); at most 18 columns.
+msgctxt "screen"
+msgid "Unplug Teaport,"
+msgstr "Отключите Teaport"
+
+#. Translators: the second half (after Unplug Teaport,): and plug it back in; at most 18 columns.
+msgctxt "screen"
+msgid "plug it back in"
+msgstr "и включите снова"
+
 msgctxt "digit"
 msgid "0"
 msgstr "ноль"
@@ -996,3 +1016,42 @@ msgstr "Привязка лицензии этого Teaport потеряна: �
 
 msgid "This Teaport's license link failed. Contact Teaspoon AI support."
 msgstr "Не удалось привязать лицензию этого Teaport. Обратитесь в поддержку Teaspoon AI."
+
+msgid "Saving your login and license…"
+msgstr "Сохраняем ваш вход и лицензию…"
+
+msgid "Saving your login…"
+msgstr "Сохраняем ваш вход…"
+
+msgid "Saving your license…"
+msgstr "Сохраняем лицензию…"
+
+msgid "Show a code on Teaport's screen"
+msgstr "Показать код на экране Teaport"
+
+msgid "Teaport's screen shows a code now. Point your phone's camera at it, or type the code here."
+msgstr "Сейчас на экране Teaport показан код. Наведите на него камеру телефона или введите код здесь."
+
+msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
+msgstr "Чтобы позже открыть настройки Teaport, перейдите на телефоне по адресу {link}, когда он снова подключится к вашему Wi-Fi."
+
+msgid "Time zone"
+msgstr "Часовой пояс"
+
+msgid "Teaport tells the time in this time zone."
+msgstr "Teaport называет время в этом часовом поясе."
+
+msgid "Use this phone's time zone"
+msgstr "Использовать часовой пояс этого телефона"
+
+msgid "Save"
+msgstr "Сохранить"
+
+msgid "Saved. Teaport tells the time in this time zone now."
+msgstr "Сохранено. Теперь Teaport называет время в этом часовом поясе."
+
+msgid "That isn't a time zone Teaport knows."
+msgstr "Teaport не знает такого часового пояса."
+
+msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
+msgstr "За последние несколько минут Teaport уже показал несколько кодов. Попробуйте снова через несколько минут."

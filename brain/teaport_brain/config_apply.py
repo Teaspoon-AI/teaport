@@ -21,6 +21,7 @@ directory first on sys.path.
     python3 config_apply.py write brain.env   < new-content
     python3 config_apply.py restart teaport-brain
     python3 config_apply.py stop teaport-wifi-setup
+    python3 config_apply.py timezone Europe/Rome
 
 The brain (wifi_voice.py) uses restart to START teaport-wifi-setup, which is a
 stopped on-demand unit (restart starts a stopped unit), and stop to cancel it:
@@ -41,6 +42,11 @@ does (teaport-wifi-setup's root side is its own unit, teaport-wifi-setup-net, wi
 no environment file; tests/test_wifi_root_env.py checks every unit). Whatever a
 value says is the run user's choice: install.sh, which reads a few back as root
 (the front door's name), checks each before it uses it.
+
+timezone: `timedatectl set-timezone <zone>`, the box's time zone (box_timezone.py: the
+setup page sends the phone's, Settings changes it, #558), for a zone name of the shape
+ZONE_NAME that `timedatectl list-timezones` lists, and nothing else. The same sudoers
+line: one more verb of this helper, not another helper.
 
 restart: `systemd-run --on-active=2 systemctl restart <unit>`. Deferred and
 detached because the brain restarting ITSELF from a request handler would be
@@ -67,6 +73,10 @@ UNITS = ("teaport-engine", "teaport-brain", "teaport-sip",
 # Units the brain may also stop: Wi-Fi setup, which the user can cancel by voice.
 STOPPABLE = ("teaport-wifi-setup",)
 MAX_BYTES = 64 * 1024
+# A time zone's name (timezone): what box_timezone.ZONE_NAME takes (tests hold them equal).
+# Its two timedatectl calls' limits (timezone); box_timezone.APPLY_SECS outlasts both.
+LIST_SECS, SET_SECS = 10, 20
+ZONE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+-]{0,40}(?:/[A-Za-z0-9_+-]{1,40}){0,2}")
 BACKUPS = 5
 # The engine's license files (teaport#474 F1): nothing here writes, renames or removes them,
 # whatever a path above comes to name. The same tuple in every root helper the run user
@@ -181,6 +191,17 @@ def stop(unit: str) -> None:
     subprocess.run(["systemctl", "stop", "--no-block", "--", _restart_timer(unit), unit], check=True)
 
 
+def timezone(zone: str) -> None:
+    """The box's time zone: a name timedatectl lists, set with timedatectl."""
+    if not ZONE_NAME.fullmatch(zone):
+        raise SystemExit(f"refusing the time zone {zone[:60]!r}: not a zone name")
+    listed = subprocess.run(["timedatectl", "list-timezones"], capture_output=True,
+                            text=True, timeout=LIST_SECS, check=True).stdout.splitlines()
+    if zone not in listed:
+        raise SystemExit(f"refusing the time zone {zone!r}: timedatectl does not list it")
+    subprocess.run(["timedatectl", "set-timezone", "--", zone], check=True, timeout=SET_SECS)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "write":
         print(write(argv[1], sys.stdin.read()))
@@ -191,8 +212,11 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "stop":
         stop(argv[1])
         return 0
+    if len(argv) == 2 and argv[0] == "timezone":
+        timezone(argv[1])
+        return 0
     print((__doc__ or "").split("\n\n")[0], file=sys.stderr)
-    print("usage: write <engine.env|brain.env|bridge.env|local-audio.env> < content | restart <unit> | stop <unit>", file=sys.stderr)
+    print("usage: write <engine.env|brain.env|bridge.env|local-audio.env> < content | restart <unit> | stop <unit> | timezone <zone>", file=sys.stderr)
     return 2
 
 

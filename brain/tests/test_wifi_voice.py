@@ -134,7 +134,7 @@ async def _running(v, path):
 # ------------------------------------------------------------------ the unit's fate
 
 def test_a_unit_that_dies_mid_setup_is_said_and_let_go(fast):
-    """Killed with no last word (memory, RuntimeMaxSec, a stop from elsewhere): its file
+    """Killed with no last word (memory, the watchdog, a stop from elsewhere): its file
     still says ap_up. The voice must not wait on it forever, keeping every word from the
     model and reminding the user of a network that is gone."""
     path = _path()
@@ -308,7 +308,7 @@ def test_its_last_words_win_over_its_absence(fast):
 
 
 def test_no_setup_outlives_the_units_hard_stop(fast, monkeypatch):
-    """systemctl cannot say (None): the deadline past RuntimeMaxSec still ends it."""
+    """systemctl cannot say (None): the deadline past the unit's ten minutes still ends it."""
     monkeypatch.setattr(wv, "DEADLINE_SECS", 0.2)
     path = _path()
 
@@ -317,6 +317,32 @@ def test_no_setup_outlives_the_units_hard_stop(fast, monkeypatch):
         await _running(v, path)
         await asyncio.sleep(0.3)
         assert v.state == "idle" and "went wrong" in v.said[-1] and v.calls == ["restart", "stop"]
+    asyncio.run(run())
+
+
+def test_a_first_time_setup_waits_past_the_deadline_with_few_reminders(fast, monkeypatch):
+    """A setup network with no time limit (time_limit false: a box never online, nothing
+    to put back, #558) is followed for as long as it waits -- and the room is reminded
+    REMINDERS times, not every two minutes for hours."""
+    monkeypatch.setattr(wv, "DEADLINE_SECS", 0.2)
+    monkeypatch.setattr(wv, "REMIND_SECS", 0.02)
+    path = _path()
+
+    async def run():
+        v = Voice(path, alive=None)
+        assert await v._heard("set up wifi") and await v._heard("yes")
+        _write(path, phase="ap_up", time_limit=False, **DETAILS)
+        await asyncio.sleep(0.5)
+        assert v.state == "running" and v.calls == ["restart"], v.said
+        reminders = [s for s in v.said if s.startswith("I'm still in setup mode")]
+        assert len(reminders) == wv.REMINDERS, v.said
+        # A failed join and the setup network back: still no deadline.
+        _write(path, phase="joining", target="home")
+        await asyncio.sleep(0.05)
+        _write(path, phase="ap_up", time_limit=False, **{**DETAILS, "error": "x"})
+        await asyncio.sleep(0.3)
+        assert v.state == "running" and v.calls == ["restart"]
+        await v._stop_following()
     asyncio.run(run())
 
 

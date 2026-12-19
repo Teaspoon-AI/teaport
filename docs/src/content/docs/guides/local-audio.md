@@ -35,7 +35,7 @@ The brain runs one conversation at a time. A dashboard Talk session can take the
 
 Right after the device starts, it waits for the agent before it greets you, which takes about 40 seconds on the device. Anything said before then goes unanswered. A conversation started earlier wouldn't have the agent's instructions or its memory. If the agent hasn't come up after five minutes, the device greets you without it. If the speech engine is still starting when the bridge connects, the device waits for it quietly instead of saying that it can't hear you. It says so only when the engine stops answering after it has been up.
 
-<!-- source: brain/teaport_brain/agent_ready.py:13-16#4a15cc77; brain/teaport_brain/agent_ready.py:66#28b8b117; brain/teaport_brain/gateway_server.py:681-687#a7c5230e -->
+<!-- source: brain/teaport_brain/agent_ready.py:13-16#4a15cc77; brain/teaport_brain/agent_ready.py:66#28b8b117; brain/teaport_brain/gateway_server.py:683-689#a7c5230e -->
 
 ## Wake words
 

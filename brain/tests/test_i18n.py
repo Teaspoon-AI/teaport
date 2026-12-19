@@ -54,6 +54,7 @@ DYNAMIC = {
         "t._(v)",                            # ACCOUNT_TEXT's values: N_() there (#279)
         "_reader(request)._(check.note)",    # ai_account.NO_ACCOUNT_CREDIT: N_() there (#282)
         "t._(ai_account.RAN_OUT_OF_CREDIT)",  # N_() there
+        "t._(TIMEZONE_TEXT['unknown'])", "t._(TIMEZONE_TEXT['saved'])",  # N_() there (#558)
     },
     "goodbye.py": {
         "voice.t._(SLEEP_TEXT)",             # N_() there: the sleep phrase's line
@@ -63,6 +64,8 @@ DYNAMIC = {
         "t._(OFFLINE_TEXT)", "t._(UNAVAILABLE_TEXT)",
         "t._(CONNECT_SHOWN_TEXT if connect else SHOWN_TEXT)",    # and its offer (#282)
         "t._(CONNECT_SPOKEN_TEXT if connect else SPOKEN_TEXT)",
+        "t._(SHOW_BUTTON)", "t._(SHOWN_PAGE_TEXT)",              # without a voice (#558)
+        "t._(SHOW_LIMIT_TEXT)",
     },
     "llm_error_speaker.py": {
         "t._(text)",                         # its notices: N_() there
@@ -89,6 +92,8 @@ DYNAMIC = {
         "t._(SIGN_IN_LATER)",                # N_() there (#282)
         "t._(reason)",                       # Setup.failure's reason: N_() in wifi.py / here
         "t._(error)",                        # parse_form's messages: N_() here
+        "t._(msgid)",                        # SAVING's values: N_() here (#558)
+        "t._(SETTINGS_LATER)",               # N_() there (#558)
     },
     "wifi_voice.py": {
         "t.p('pattern', english)",           # PATTERNS

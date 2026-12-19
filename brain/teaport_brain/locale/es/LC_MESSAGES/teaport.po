@@ -218,6 +218,26 @@ msgctxt "screen"
 msgid "Could not join"
 msgstr "Error al conectar"
 
+#. Translators: under Setup mode while the setup network is being made ready; at most 18 columns.
+msgctxt "screen"
+msgid "Getting ready"
+msgstr "Preparando"
+
+#. Translators: under Setup mode: setup ended because nobody joined in time; at most 18 columns.
+msgctxt "screen"
+msgid "Timed out"
+msgstr "Tiempo agotado"
+
+#. Translators: the first half of how to try setup again: unplug the box (the next line: and plug it back in); at most 18 columns.
+msgctxt "screen"
+msgid "Unplug Teaport,"
+msgstr "Desconecta Teaport"
+
+#. Translators: the second half (after Unplug Teaport,): and plug it back in; at most 18 columns.
+msgctxt "screen"
+msgid "plug it back in"
+msgstr "y reconéctalo"
+
 msgctxt "digit"
 msgid "0"
 msgstr "cero"
@@ -990,3 +1010,42 @@ msgstr "Se perdió el vínculo de licencia de este Teaport: su clave de licencia
 
 msgid "This Teaport's license link failed. Contact Teaspoon AI support."
 msgstr "Falló el vínculo de licencia de este Teaport. Contacta con el soporte de Teaspoon AI."
+
+msgid "Saving your login and license…"
+msgstr "Guardando tu inicio de sesión y la licencia…"
+
+msgid "Saving your login…"
+msgstr "Guardando tu inicio de sesión…"
+
+msgid "Saving your license…"
+msgstr "Guardando la licencia…"
+
+msgid "Show a code on Teaport's screen"
+msgstr "Mostrar un código en la pantalla de Teaport"
+
+msgid "Teaport's screen shows a code now. Point your phone's camera at it, or type the code here."
+msgstr "La pantalla de Teaport muestra ahora un código. Apunta la cámara de tu teléfono hacia él, o escribe el código aquí."
+
+msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
+msgstr "Para abrir más tarde los ajustes de Teaport, ve a {link} en tu teléfono cuando vuelva a estar en tu wifi."
+
+msgid "Time zone"
+msgstr "Zona horaria"
+
+msgid "Teaport tells the time in this time zone."
+msgstr "Teaport dice la hora en esta zona horaria."
+
+msgid "Use this phone's time zone"
+msgstr "Usar la zona horaria de este teléfono"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Saved. Teaport tells the time in this time zone now."
+msgstr "Guardado. Teaport ya dice la hora en esta zona horaria."
+
+msgid "That isn't a time zone Teaport knows."
+msgstr "Teaport no conoce esa zona horaria."
+
+msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
+msgstr "Teaport ha mostrado varios códigos en los últimos minutos. Inténtalo de nuevo dentro de unos minutos."

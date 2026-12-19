@@ -218,6 +218,26 @@ msgctxt "screen"
 msgid "Could not join"
 msgstr "接続に失敗"
 
+#. Translators: under Setup mode while the setup network is being made ready; at most 18 columns.
+msgctxt "screen"
+msgid "Getting ready"
+msgstr "準備中"
+
+#. Translators: under Setup mode: setup ended because nobody joined in time; at most 18 columns.
+msgctxt "screen"
+msgid "Timed out"
+msgstr "時間切れ"
+
+#. Translators: the first half of how to try setup again: unplug the box (the next line: and plug it back in); at most 18 columns.
+msgctxt "screen"
+msgid "Unplug Teaport,"
+msgstr "Teaportの電源を"
+
+#. Translators: the second half (after Unplug Teaport,): and plug it back in; at most 18 columns.
+msgctxt "screen"
+msgid "plug it back in"
+msgstr "抜いて挿し直す"
+
 msgctxt "digit"
 msgid "0"
 msgstr "ゼロ"
@@ -1093,3 +1113,42 @@ msgstr "この Teaport のライセンスのリンクが失われました。Tea
 
 msgid "This Teaport's license link failed. Contact Teaspoon AI support."
 msgstr "この Teaport のライセンスのリンクに失敗しました。Teaspoon AI のサポートにお問い合わせください。"
+
+msgid "Saving your login and license…"
+msgstr "ログインとライセンスを保存しています…"
+
+msgid "Saving your login…"
+msgstr "ログインを保存しています…"
+
+msgid "Saving your license…"
+msgstr "ライセンスを保存しています…"
+
+msgid "Show a code on Teaport's screen"
+msgstr "Teaportの画面にコードを表示"
+
+msgid "Teaport's screen shows a code now. Point your phone's camera at it, or type the code here."
+msgstr "Teaportの画面にコードが表示されています。スマートフォンのカメラを向けるか、ここにコードを入力してください。"
+
+msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
+msgstr "あとでTeaportの設定を開くには、スマートフォンがWi-Fiに戻ってから {link} を開いてください。"
+
+msgid "Time zone"
+msgstr "タイムゾーン"
+
+msgid "Teaport tells the time in this time zone."
+msgstr "Teaportはこのタイムゾーンで時刻を伝えます。"
+
+msgid "Use this phone's time zone"
+msgstr "このスマートフォンのタイムゾーンを使う"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Saved. Teaport tells the time in this time zone now."
+msgstr "保存しました。Teaportはこのタイムゾーンで時刻を伝えます。"
+
+msgid "That isn't a time zone Teaport knows."
+msgstr "Teaportが知らないタイムゾーンです。"
+
+msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
+msgstr "Teaportはこの数分間に何度かコードを表示しました。数分後にもう一度お試しください。"
