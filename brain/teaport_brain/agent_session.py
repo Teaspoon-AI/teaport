@@ -1547,7 +1547,12 @@ def build_agent_session(transport, *, voice: str | None = None,
                                      settings=settings_access.usable([settings_phrase]), owner=owner,
                                      why=model_missing, gate=followup_gate,
                                      model_back=lambda: model_missing() is None,
-                                     restarts="restart" in client_features)
+                                     restarts="restart" in client_features,
+                                     greetings=(AgentSession._GREETING,
+                                                AgentSession._RESUME_GREETING),
+                                     # The room's start greeting, no wake words: it may
+                                     # play to an empty room (llm_error_speaker.py).
+                                     greeting_unheard=front_end == "room" and wake_gate is None)
                      if llm_error_speaker.ENABLED or llm is None else None)
 
     input_mute = InputMute()

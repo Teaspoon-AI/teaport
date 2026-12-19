@@ -345,5 +345,25 @@ def test_rendering_the_new_pair_removes_the_stopgap_and_takes_over_a_running_set
     assert bru.index("SUDO systemctl daemon-reload") < bru.index("wifi_setup_split_done"), bru
 
 
+def test_the_setup_units_hard_stop_is_a_watchdog_not_a_running_time():
+    """A first-time setup waits for a phone with no time limit (#558): the rendered unit
+    has no RuntimeMaxSec=, and a watchdog the code pings (WatchdogSec=, NotifyAccess=main),
+    whose SIGTERM puts the old connection back."""
+    d = _directives((UNITS / "teaport-wifi-setup.service.in").read_text())
+    service = {k: v for sec, k, v in d if sec == "Service"}
+    assert "RuntimeMaxSec" not in service, service
+    assert service.get("WatchdogSec") == "600"
+    assert service.get("NotifyAccess") == "main"
+    assert service.get("WatchdogSignal") == "SIGTERM"
+    # The longest stretch without a ping is the Wi-Fi helper's join, killed at its own
+    # timeout: half the watchdog's at most.
+    from teaport_brain import wifi
+    assert 2 * wifi.HELPER_SECS <= int(service["WatchdogSec"])
+    # NotifyAccess=main: the pings are the main PID's, so ExecStart is the interpreter
+    # itself (no shell, no wrapper that would be the main PID instead).
+    assert service["ExecStart"] == "@PREFIX@/brain/bin/python -u -m teaport_brain.wifi_setup"
+    assert service.get("Type", "simple") == "simple"
+
+
 if __name__ == "__main__":
     appliance.run_tests([fn for name, fn in list(globals().items()) if name.startswith("test_")])

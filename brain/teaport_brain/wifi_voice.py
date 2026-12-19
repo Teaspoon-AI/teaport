@@ -84,15 +84,21 @@ SYSTEM_PYTHON = "/usr/bin/python3"
 STATUS_PATH = "/run/teaport-wifi-setup/status.json"
 POLL_SECS = 0.5
 REMIND_SECS = 120.0
+# Reminders a setup network that waits gets at most: the ten minutes' worth. A first-time
+# setup waits for a phone with no time limit (wifi_setup.first_time, #558), and a room
+# told every two minutes for hours would only be nagged.
+REMINDERS = 4
 # No status this long after starting the unit: it did not start.
 START_TIMEOUT_SECS = 60.0
 # How often a running setup checks that its unit is still there. A unit that dies
-# without a last word (killed for memory, by RuntimeMaxSec, by a stop from elsewhere)
+# without a last word (killed for memory, by its watchdog, by a stop from elsewhere)
 # leaves its status file at whatever phase it had reached; without this the voice would
 # wait on a dead setup forever, keeping every word from the LLM.
 LIVENESS_SECS = 5.0
-# Past the unit's own hard stop (RuntimeMaxSec=900 in teaport-wifi-setup.service), with
-# room: no setup is still running by now, whatever systemctl says (or cannot say).
+# Past the unit's own ten minutes (wifi_setup.MINUTES), with room: no setup is still
+# running by now, whatever systemctl says (or cannot say) -- unless it said it has no
+# time limit (its "ap_up" status: time_limit false, a first-time setup, #558), which waits
+# for a phone for as long as it takes; LIVENESS_SECS still catches a unit that died.
 DEADLINE_SECS = 16 * 60.0
 # An unanswered "do you want to set up Wi-Fi?" lapses: the next words, this long after
 # the question, are ordinary conversation again, not a yes or a no to it.
@@ -831,12 +837,7 @@ class WifiSetupVoice(PhraseVoice):
 
     # -- following the unit
     def _read_file(self) -> dict | None:
-        try:
-            with open(self._status_path) as f:
-                status = json.load(f)
-        except (OSError, ValueError):
-            return None
-        return status if isinstance(status, dict) and "phase" in status else None
+        return read_status(self._status_path)
 
     def _read(self) -> dict | None:
         """This run's status, or None: no file yet, or still the one from before."""
@@ -853,6 +854,8 @@ class WifiSetupVoice(PhraseVoice):
 
     async def _following(self) -> None:
         started = reminded = checked = self._clock()
+        reminders = 0
+        unlimited = False  # this run said it has no time limit (its ap_up's time_limit)
         seen = False  # a status of this run has been read: the unit is up
         while self.state == "running":
             await asyncio.sleep(POLL_SECS)
@@ -869,12 +872,15 @@ class WifiSetupVoice(PhraseVoice):
                 return
             if status is not None:
                 seen = True
+                if status["phase"] == "ap_up":
+                    unlimited = status.get("time_limit") is False
                 if self._news(status):
-                    reminded = now
+                    reminded, reminders = now, 0
                     await self._announce(status)
                     continue
-                if status["phase"] == "ap_up" and now - reminded >= REMIND_SECS:
-                    reminded = now
+                if (status["phase"] == "ap_up" and now - reminded >= REMIND_SECS
+                        and reminders < REMINDERS):
+                    reminded, reminders = now, reminders + 1
                     t = self.t
                     await self.say(t._("I'm still in setup mode, waiting for you.") + " "
                                    + instructions(status, t))
@@ -889,7 +895,7 @@ class WifiSetupVoice(PhraseVoice):
                     self.t._("I couldn't go into setup mode. Please try again in a moment."),
                     retry=False)  # it says how already
                 return
-            if now - started > DEADLINE_SECS:
+            if now - started > DEADLINE_SECS and not unlimited:
                 logger.warning("wifi setup: still running past the unit's own hard stop")
                 await self._stop_unit()
                 await self._lost()
@@ -1103,6 +1109,16 @@ class WifiSetupVoice(PhraseVoice):
         else:
             await self.say(t._("One moment, I'm getting setup mode ready. Say cancel to stop."))
         return True
+
+
+def read_status(path: str = STATUS_PATH) -> dict | None:
+    """The setup unit's status.json (wifi_setup.Status), or None: no file, or not one."""
+    try:
+        with open(path) as f:
+            status = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return status if isinstance(status, dict) and "phase" in status else None
 
 
 async def _run_helper(action: str, unit: str) -> tuple[int, str]:

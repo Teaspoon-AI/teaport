@@ -218,6 +218,26 @@ msgctxt "screen"
 msgid "Could not join"
 msgstr "कनेक्ट नहीं हो सका"
 
+#. Translators: under Setup mode while the setup network is being made ready; at most 18 columns.
+msgctxt "screen"
+msgid "Getting ready"
+msgstr "तैयारी हो रही है"
+
+#. Translators: under Setup mode: setup ended because nobody joined in time; at most 18 columns.
+msgctxt "screen"
+msgid "Timed out"
+msgstr "समय समाप्त"
+
+#. Translators: the first half of how to try setup again: unplug the box (the next line: and plug it back in); at most 18 columns.
+msgctxt "screen"
+msgid "Unplug Teaport,"
+msgstr "Teaport अनप्लग करें"
+
+#. Translators: the second half (after Unplug Teaport,): and plug it back in; at most 18 columns.
+msgctxt "screen"
+msgid "plug it back in"
+msgstr "फिर प्लग करें"
+
 msgctxt "digit"
 msgid "0"
 msgstr "ज़ीरो"
@@ -1093,3 +1113,42 @@ msgstr "इस Teaport का लाइसेंस लिंक खो गय�
 
 msgid "This Teaport's license link failed. Contact Teaspoon AI support."
 msgstr "इस Teaport का लाइसेंस लिंक विफल रहा। Teaspoon AI सपोर्ट से संपर्क करें।"
+
+msgid "Saving your login and license…"
+msgstr "आपका लॉगिन और लाइसेंस सहेजा जा रहा है…"
+
+msgid "Saving your login…"
+msgstr "आपका लॉगिन सहेजा जा रहा है…"
+
+msgid "Saving your license…"
+msgstr "लाइसेंस सहेजा जा रहा है…"
+
+msgid "Show a code on Teaport's screen"
+msgstr "Teaport की स्क्रीन पर कोड दिखाएँ"
+
+msgid "Teaport's screen shows a code now. Point your phone's camera at it, or type the code here."
+msgstr "Teaport की स्क्रीन पर अब एक कोड दिख रहा है। अपने फ़ोन का कैमरा उस पर रखें, या कोड यहाँ लिखें।"
+
+msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
+msgstr "बाद में Teaport की सेटिंग खोलने के लिए, जब आपका फ़ोन वापस आपके Wi-Fi पर हो, तो उस पर {link} पर जाएँ।"
+
+msgid "Time zone"
+msgstr "समय क्षेत्र"
+
+msgid "Teaport tells the time in this time zone."
+msgstr "Teaport इसी समय क्षेत्र में समय बताता है।"
+
+msgid "Use this phone's time zone"
+msgstr "इस फ़ोन का समय क्षेत्र इस्तेमाल करें"
+
+msgid "Save"
+msgstr "सहेजें"
+
+msgid "Saved. Teaport tells the time in this time zone now."
+msgstr "सहेज लिया गया। Teaport अब इसी समय क्षेत्र में समय बताता है।"
+
+msgid "That isn't a time zone Teaport knows."
+msgstr "Teaport इस समय क्षेत्र को नहीं जानता।"
+
+msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
+msgstr "Teaport ने पिछले कुछ मिनटों में कई कोड दिखाए हैं। कुछ मिनट बाद फिर कोशिश करें।"

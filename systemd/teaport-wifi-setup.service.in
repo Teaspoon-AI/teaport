@@ -2,8 +2,9 @@
 # temporary WPA2 setup network (teaport-ab12) with a page where a phone
 # picks the box's Wi-Fi and types its password. Never enabled: the brain starts it when
 # the user says "set up Wi-Fi" (wifi_voice.py, through config_apply's sudoers line) and
-# it exits by itself — connected, cancelled, or after ten minutes. Rendered by
-# install.sh (@USER@/@PREFIX@/@ETC@).
+# it exits by itself — connected, cancelled, or after ten minutes (a first-time setup,
+# on a box never online with no connection to put back, waits until a phone joins:
+# wifi_setup.first_time, #558). Rendered by install.sh (@USER@/@PREFIX@/@ETC@).
 #
 # The network's name and password are also shown on the OLED avatar if the box has one
 # (teaport_brain/display.py, its socket /run/oled-avatar/face.sock).
@@ -81,6 +82,12 @@ TimeoutStopSec=60
 # (the code takes the network down itself): teaport-wifi-setup-net's ExecStopPost, once
 # this unit has stopped, however it ended. Each is checked before it goes, so a normal end
 # logs nothing; a setup network left up (a kill -9) is named in one line.
-# The code gives up after ten minutes; this is the hard stop above it.
-RuntimeMaxSec=900
+# The code gives up after ten minutes, or (a first-time setup) waits for a phone for as
+# long as it takes; the hard stop above it is a watchdog, not a running time: the code's
+# main loop pings it (wifi_setup.Setup._alive, every second while it waits, around a join
+# that takes up to the Wi-Fi helper's 300 s), and a run that stops turning for ten minutes
+# gets SIGTERM, which takes the setup network down and puts the old connection back.
+WatchdogSec=600
+WatchdogSignal=SIGTERM
+NotifyAccess=main
 Restart=no

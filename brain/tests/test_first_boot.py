@@ -57,6 +57,25 @@ def box(monkeypatch):
     monkeypatch.setattr(first_boot, "_box_busy", lambda: False)
     monkeypatch.setattr(first_boot, "_taken_by_another", lambda: False)
     monkeypatch.setattr(first_boot, "_settling", lambda: False)
+    # A room mic listens (the bridge polls /talk/status) unless a test says not (#558);
+    # the brain's screens go to a fake display, recorded in box.screens.
+    async def listens(_sleep):
+        return True
+    monkeypatch.setattr(first_boot, "_room_mic_listens", listens)
+    # The hardware cannot say (as with a device string naming no single card) unless a
+    # test says what it has: the bridge heuristics decide.
+    monkeypatch.setattr(first_boot, "_no_room_mic", lambda: None)
+    screens = []
+
+    def new_screen(screen_id):
+        screen = _Screen(screen_id)
+        screens.append(screen)
+        return screen
+    monkeypatch.setattr(first_boot, "_new_screen", new_screen)
+    monkeypatch.setattr(first_boot, "_headless_run", None)
+    monkeypatch.setattr(first_boot, "_bridge_polls", 0)
+    monkeypatch.setattr(first_boot, "_room_dialled_at", float("-inf"))
+    monkeypatch.setattr(first_boot, "FOLLOW_START_SECS", 0.0)
 
     boots = iter(range(1, 1000))
 
@@ -68,7 +87,24 @@ def box(monkeypatch):
             f.write(f"{uptime} 0.0\n")
         first_boot._tried_here = first_boot._driven = False
     reboot()
-    return SimpleNamespace(reboot=reboot, root=root)
+    return SimpleNamespace(reboot=reboot, root=root, screens=screens)
+
+
+class _Screen:
+    """display.Screen as the brain uses it, recorded: what was shown, and how it ended."""
+
+    def __init__(self, screen_id):
+        self.id, self.shown, self.closed = screen_id, [], None
+
+    def draws(self, feature):
+        return False
+
+    def show(self, title, lines, secs=None, qr=None):
+        self.shown.append((title, list(lines)))
+        return True
+
+    def close(self, take_down=True):
+        self.closed = "taken down" if take_down else "left"
 
 
 class _Task:
@@ -1199,6 +1235,544 @@ def test_no_voiceless_start_once_online_while_the_slot_settled(box, monkeypatch)
         finally:
             wv.connectivity = _real_connectivity
     asyncio.run(run())
+
+
+# ---- #558: no room mic at all, the screen while setup gets ready, and after it ----------
+
+def test_no_room_mic_at_all_goes_without_a_voice_at_once(box, monkeypatch):
+    """The bridge is not heard from (no card, no bridge): no engine wait, no three asks of
+    45 s -- the setup network starts at once, and the screen said setup is getting ready
+    from the decision until the unit's own screen took its place."""
+    asks = _asks(monkeypatch)
+    engine, started = [], []
+
+    async def engine_up():
+        engine.append(True)
+        return True
+
+    async def headless():
+        started.append(True)
+        return True
+
+    async def no_mic(_sleep):
+        return False
+
+    async def run():
+        wv.connectivity = _online("none")
+        try:
+            assert await first_boot.drive(sleep=_quick, engine_up=engine_up,
+                                          headless=headless, mic=no_mic)
+        finally:
+            wv.connectivity = _real_connectivity
+    asyncio.run(run())
+    assert started == [True] and asks == [] and engine == []
+    [ready] = box.screens
+    assert ready.id == first_boot.wifi_setup.SCREEN_ID
+    assert ready.shown == [("Setup mode", ["Getting ready"])]
+    assert ready.closed == "left", "the unit's screen takes its place: not taken down"
+
+
+def test_the_getting_ready_screen_goes_when_setup_mode_does_not_start(box, monkeypatch):
+    async def no_mic(_sleep):
+        return False
+
+    async def run():
+        wv.connectivity = _online("none")
+        try:
+            assert not await first_boot.drive(sleep=_quick, engine_up=_engine_up,
+                                              headless=_no_headless, mic=no_mic,
+                                              busy=lambda: True)
+        finally:
+            wv.connectivity = _real_connectivity
+    asyncio.run(run())
+    [ready] = box.screens
+    assert ready.shown and ready.closed == "taken down"
+
+
+def test_no_screen_before_the_look_decides(box):
+    async def run():
+        session, _ = _room(asleep=True)
+        assert not await _run(session, "full")
+    asyncio.run(run())
+    assert box.screens == []
+
+
+def test_a_room_mic_listens_while_the_bridge_asks_for_news(box, monkeypatch):
+    """The bridge polls /talk/status while its card is open and it waits for a voice
+    (gateway_server notes each poll: first_boot.bridge_asked). Heard lately: it listens.
+    Not heard: given BRIDGE_WAIT_SECS more -- a poll meanwhile counts."""
+    monkeypatch.setattr(first_boot, "_room_mic_listens", _real_listens)
+    from teaport_brain import session_arbiter as arb
+    monkeypatch.setattr(arb.ARBITER, "status", lambda: {"active": False})
+    now = [1000.0]
+    monkeypatch.setattr(first_boot, "_clock", lambda: now[0])
+    slept = []
+
+    async def sleep(secs):
+        slept.append(secs)
+        now[0] += secs
+
+    async def run():
+        first_boot.bridge_asked()
+        assert await first_boot._room_mic_listens(sleep) and slept == []
+        now[0] += first_boot.BRIDGE_SEEN_SECS + 1
+        assert not await first_boot._room_mic_listens(sleep)
+        assert sum(slept) == first_boot.BRIDGE_WAIT_SECS
+        slept.clear()
+
+        async def polled_meanwhile(secs):
+            await sleep(secs)
+            if len(slept) == 3:
+                first_boot.bridge_asked()
+        now[0] += first_boot.BRIDGE_SEEN_SECS + 1
+        assert await first_boot._room_mic_listens(polled_meanwhile) and len(slept) == 3
+    monkeypatch.setattr(first_boot, "_bridge_asked", float("-inf"))
+    asyncio.run(run())
+
+
+def _mic_clock(monkeypatch):
+    monkeypatch.setattr(first_boot, "_room_mic_listens", _real_listens)
+    from teaport_brain import session_arbiter as arb
+    monkeypatch.setattr(arb.ARBITER, "status", lambda: {"active": False})
+    now = [1000.0]
+    monkeypatch.setattr(first_boot, "_clock", lambda: now[0])
+    for name, value in (("_bridge_asked", float("-inf")), ("_bridge_polls", 0),
+                        ("_room_dialled_at", float("-inf"))):
+        monkeypatch.setattr(first_boot, name, value)
+
+    async def sleep(secs):
+        sleep.slept.append(secs)
+        now[0] += secs
+    sleep.slept = []
+    return now, sleep
+
+
+def test_a_wake_word_bridge_in_its_retry_wait_is_a_room_mic(box, monkeypatch):
+    """Wake words, the engine still loading: the bridge's asleep session ends at once
+    (no STT) and it waits 3, 6, ... 60 s before it dials again, touching /talk/status once
+    a cycle (#558 review). Its dials say a room mic is there, however long ago."""
+    now, sleep = _mic_clock(monkeypatch)
+    first_boot.room_dialled()
+    first_boot.bridge_asked()
+    now[0] += 50.0                      # mid-wait: neither a dial nor a poll lately
+    assert asyncio.run(first_boot._room_mic_listens(sleep)) and sleep.slept == []
+
+
+def test_a_bridge_that_dials_during_the_wait_is_a_room_mic(box, monkeypatch):
+    """A brain restarted under a bridge whose redial waits up to RETRY_MAX_SECS: its dial
+    may come well past BRIDGE_SEEN_SECS, and the wait covers it."""
+    now, sleep = _mic_clock(monkeypatch)
+
+    async def dial_at_40(secs):
+        await sleep(secs)
+        if sum(sleep.slept) >= 40.0 and first_boot._room_dialled_at == float("-inf"):
+            first_boot.room_dialled()
+    assert first_boot.BRIDGE_WAIT_SECS > 60.0
+    assert asyncio.run(first_boot._room_mic_listens(dial_at_40))
+
+
+def test_one_poll_at_the_bridges_start_and_no_dial_is_no_room_mic(box, monkeypatch):
+    """No card: the bridge asks the brain once as it starts, then waits for the card,
+    dialling nothing. That box goes without a voice after the wait."""
+    now, sleep = _mic_clock(monkeypatch)
+    first_boot.bridge_asked()
+    now[0] += 60.0
+    assert not asyncio.run(first_boot._room_mic_listens(sleep))
+    assert sum(sleep.slept) == first_boot.BRIDGE_WAIT_SECS
+
+
+def test_the_room_dial_is_noted_for_first_boot():
+    from teaport_brain import gateway_server
+    import inspect
+    assert "first_boot.room_dialled()" in inspect.getsource(gateway_server.run_relay_bot)
+
+
+def _hardware(monkeypatch, enabled=True, device="hw:CARD=Array,DEV=0", present=None):
+    """What the box has: the bridge's unit enabled or not, its device string, and (when
+    given) whether alsa_card finds that card; the real _no_room_mic decides."""
+    from teaport_brain import alsa_card
+    monkeypatch.setattr(first_boot, "_no_room_mic", _real_no_room_mic)
+    monkeypatch.setattr(first_boot, "_local_audio_enabled", lambda: enabled)
+    monkeypatch.setattr(first_boot, "_local_audio_device", lambda: device)
+    if present is not None:
+        monkeypatch.setattr(alsa_card, "card_present", lambda dev, pcm_dir=None: present)
+
+
+def _drive_without_a_mic(monkeypatch):
+    """drive() through the real mic check: (started, asks, engine waits, sleeps, seconds)."""
+    monkeypatch.setattr(first_boot, "_room_mic_listens", _real_listens)
+    asks, engine, slept = _asks(monkeypatch), [], []
+
+    async def engine_up():
+        engine.append(True)
+        return True
+
+    async def headless():
+        return True
+
+    async def sleep(secs):
+        slept.append(secs)
+        await asyncio.sleep(0)
+
+    async def run():
+        wv.connectivity = _online("none")
+        try:
+            return await first_boot.drive(sleep=sleep, engine_up=engine_up, headless=headless)
+        finally:
+            wv.connectivity = _real_connectivity
+    t0 = time.monotonic()
+    started = asyncio.run(run())
+    return started, asks, engine, slept, time.monotonic() - t0
+
+
+def test_no_sound_card_goes_without_a_voice_with_no_wait(box, monkeypatch):
+    """The card LOCAL_AUDIO_DEVICE names is not in /proc/asound (#558 review): headless at
+    once -- no bridge wait, no engine wait, no asks -- with the getting-ready screen first."""
+    _hardware(monkeypatch, device="hw:CARD=NoSuchCardHere,DEV=0")   # the real /proc check
+    started, asks, engine, slept, secs = _drive_without_a_mic(monkeypatch)
+    assert started and asks == [] and engine == []
+    assert first_boot.BRIDGE_POLL_SECS not in slept, slept
+    assert secs < 2.0, secs
+    assert box.screens[0].shown == [("Setup mode", ["Getting ready"])]
+
+
+def test_no_local_audio_unit_goes_without_a_voice_with_no_wait(box, monkeypatch):
+    _hardware(monkeypatch, enabled=False, present=True)
+    started, asks, engine, slept, secs = _drive_without_a_mic(monkeypatch)
+    assert started and asks == [] and engine == [] and first_boot.BRIDGE_POLL_SECS not in slept
+
+
+def test_a_card_present_and_a_bridge_mid_retry_is_not_headless(box, monkeypatch):
+    now, sleep = _mic_clock(monkeypatch)
+    _hardware(monkeypatch, present=True)
+    first_boot.room_dialled()
+    now[0] += 50.0
+    assert asyncio.run(first_boot._room_mic_listens(sleep)) and sleep.slept == []
+
+
+def test_a_device_that_names_no_card_takes_the_bridge_heuristics(box, monkeypatch):
+    """device=default (or plughw:, a pipewire alias): alsa_card cannot tell, so the
+    bridge's dials and polls decide, with the wait."""
+    now, sleep = _mic_clock(monkeypatch)
+    _hardware(monkeypatch, device="default")
+    assert first_boot._no_room_mic() is None
+    assert not asyncio.run(first_boot._room_mic_listens(sleep))
+    assert sum(sleep.slept) == first_boot.BRIDGE_WAIT_SECS
+
+
+def test_is_enabled_is_read_as_systemctl_says_it(monkeypatch):
+    import subprocess
+    for out, err, want in (("enabled\n", "", True), ("static\n", "", True),
+                           ("enabled-runtime\n", "", True),
+                           ("disabled\n", "", False), ("masked\n", "", False),
+                           ("not-found\n", "", False),
+                           ("", "Failed to get unit file state for teaport-local-audio.service: "
+                                "No such file or directory\n", False),
+                           ("", "Failed to connect to bus\n", None)):
+        monkeypatch.setattr(subprocess, "run", lambda argv, out=out, err=err, **kw:
+                            SimpleNamespace(returncode=0 if want else 1, stdout=out, stderr=err))
+        assert first_boot._local_audio_enabled() is want, (out, err)
+
+    def hangs(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+    monkeypatch.setattr(subprocess, "run", hangs)
+    assert first_boot._local_audio_enabled() is None   # systemctl not answering: unknown
+
+
+def test_the_device_is_what_the_bridge_sees(monkeypatch):
+    """The bridge's unit loads brain.env, then local-audio.env: LOCAL_AUDIO_DEVICE from
+    the later where both set it, from brain.env where only it does, else the row's
+    default (#558 review)."""
+    from teaport_brain import config_ui
+    etc = tempdir("firstboot-etc-")
+    monkeypatch.setattr(config_ui, "ETC_DIR", etc)
+    assert first_boot._local_audio_device() == "hw:CARD=Array,DEV=0"
+    with open(os.path.join(etc, "brain.env"), "w") as f:
+        f.write("# synthetic\nLOCAL_AUDIO_DEVICE=hw:CARD=FromBrain,DEV=0\n")
+    assert first_boot._local_audio_device() == "hw:CARD=FromBrain,DEV=0"
+    with open(os.path.join(etc, "local-audio.env"), "w") as f:
+        f.write("# synthetic\nLOCAL_AUDIO_DEVICE=hw:CARD=Other,DEV=0\n")
+    assert first_boot._local_audio_device() == "hw:CARD=Other,DEV=0"
+
+
+def test_a_settings_file_that_cannot_be_read_is_unknown_not_the_default(box, monkeypatch):
+    """Not the default device's card looked for (which would be a guess): nobody can tell,
+    and the bridge's activity decides."""
+    from teaport_brain import config_ui
+    monkeypatch.setattr(config_ui, "_read_text",
+                        lambda path, newline=None: None if path.endswith("local-audio.env") else "")
+    assert first_boot._local_audio_device() is None
+    monkeypatch.setattr(first_boot, "_local_audio_enabled", lambda: True)
+    assert _real_no_room_mic() is None
+
+
+def test_a_bridge_that_dialled_outranks_a_card_the_hardware_cannot_see(box, monkeypatch):
+    """A room session has dialled (a bridge started by hand with its unit disabled, a
+    card a moment off USB): the bridge's word wins, and the hardware is not asked."""
+    now, sleep = _mic_clock(monkeypatch)
+    asked = []
+    monkeypatch.setattr(first_boot, "_no_room_mic", lambda: asked.append(True) or True)
+    first_boot.room_dialled()
+    assert asyncio.run(first_boot._room_mic_listens(sleep)) and asked == []
+
+
+def test_a_card_a_moment_away_is_looked_at_again(box, monkeypatch):
+    """No card at the first look, there CARD_RECHECK_SECS later (the XVF3800
+    re-enumerating): not headless at once -- the bridge's logic decides, with its wait."""
+    now, sleep = _mic_clock(monkeypatch)
+    looks = iter([True, None])
+    monkeypatch.setattr(first_boot, "_no_room_mic", lambda: next(looks))
+    assert not asyncio.run(first_boot._room_mic_listens(sleep))
+    assert sleep.slept[0] == first_boot.CARD_RECHECK_SECS
+    assert sum(sleep.slept) == first_boot.CARD_RECHECK_SECS + first_boot.BRIDGE_WAIT_SECS
+
+
+def test_no_card_twice_is_no_mic_with_only_the_recheck(box, monkeypatch):
+    now, sleep = _mic_clock(monkeypatch)
+    monkeypatch.setattr(first_boot, "_no_room_mic", lambda: True)
+    assert not asyncio.run(first_boot._room_mic_listens(sleep))
+    assert sleep.slept == [first_boot.CARD_RECHECK_SECS]
+
+
+def test_a_dial_during_the_recheck_wins(box, monkeypatch):
+    now, sleep = _mic_clock(monkeypatch)
+    monkeypatch.setattr(first_boot, "_no_room_mic", lambda: True)
+
+    async def dial_meanwhile(secs):
+        await sleep(secs)
+        first_boot.room_dialled()
+    assert asyncio.run(first_boot._room_mic_listens(dial_meanwhile))
+
+
+def test_the_hardware_is_asked_on_a_thread(box, monkeypatch):
+    """_no_room_mic runs systemctl: never on the event loop."""
+    now, sleep = _mic_clock(monkeypatch)
+    on_thread = []
+    real = asyncio.to_thread
+
+    async def to_thread(fn, *a, **kw):
+        on_thread.append(fn)
+        return await real(fn, *a, **kw)
+    monkeypatch.setattr(first_boot.asyncio, "to_thread", to_thread)
+    monkeypatch.setattr(first_boot, "_no_room_mic", lambda: None)
+    asyncio.run(first_boot._room_mic_listens(sleep))
+    assert first_boot._no_room_mic in on_thread
+
+
+def test_the_log_says_what_decided(box, monkeypatch, capsys):
+    """No card: the line names the card, not the bridge's silence."""
+    from loguru import logger
+    lines = []
+    sink = logger.add(lambda m: lines.append(str(m)), level="INFO")
+    try:
+        _hardware(monkeypatch, device="hw:CARD=NoSuchCardHere,DEV=0")
+        monkeypatch.setattr(first_boot, "CARD_RECHECK_SECS", 0.0)
+        _drive_without_a_mic(monkeypatch)
+    finally:
+        logger.remove(sink)
+    said = [l for l in lines if "no room mic is listening" in l]
+    assert said and "NoSuchCardHere" in said[0] and "has not asked" not in said[0], said
+
+
+def test_a_dial_during_the_second_look_wins(box, monkeypatch):
+    """The bridge dials while the hardware is looked at the second time: a room mic."""
+    now, sleep = _mic_clock(monkeypatch)
+    looks = []
+
+    def look():
+        looks.append(True)
+        if len(looks) == 2:
+            first_boot.room_dialled()
+        return True
+    monkeypatch.setattr(first_boot, "_no_room_mic", look)
+    assert asyncio.run(first_boot._room_mic_listens(sleep)) and len(looks) == 2
+
+
+def test_the_recheck_outlasts_the_bridges_flap_bound(box):
+    """A card that blinks off the bus for less than local_audio's flap bound counts as
+    there for the bridge: the second look comes after it, and one of its looks."""
+    from teaport_brain import alsa_card, local_audio
+    assert first_boot.CARD_RECHECK_SECS >= alsa_card.CARD_ABSENT_MIN_SECS + alsa_card.CARD_POLL_SECS
+    assert local_audio.CARD_ABSENT_MIN_SECS == alsa_card.CARD_ABSENT_MIN_SECS
+    assert local_audio.CARD_POLL_SECS == alsa_card.CARD_POLL_SECS
+
+
+def test_both_looks_are_made_on_a_thread(box, monkeypatch):
+    now, sleep = _mic_clock(monkeypatch)
+    on_thread, called = [], []
+    real = asyncio.to_thread
+
+    async def to_thread(fn, *a, **kw):
+        on_thread.append(fn)
+        return await real(fn, *a, **kw)
+    monkeypatch.setattr(first_boot.asyncio, "to_thread", to_thread)
+
+    def look():
+        called.append(True)
+        return True
+    monkeypatch.setattr(first_boot, "_no_room_mic", look)
+    asyncio.run(first_boot._room_mic_listens(sleep))
+    assert len(called) == 2 and on_thread.count(look) == 2
+
+
+def test_a_reason_from_a_first_look_the_second_took_back_is_not_kept(box, monkeypatch):
+    """No card, then the card there (unknown, a device the second time): the bridge's
+    wait decides, and the log's reason is not the first look's stale one."""
+    now, sleep = _mic_clock(monkeypatch)
+    looks = iter([True, None])
+
+    def look():
+        result = next(looks)
+        if result:
+            first_boot._no_mic_why = "synthetic stale reason"
+        return result
+    monkeypatch.setattr(first_boot, "_no_room_mic", look)
+    assert not asyncio.run(first_boot._room_mic_listens(sleep))
+    assert first_boot._no_mic_why == ""
+
+
+def test_the_device_is_read_as_systemd_reads_the_files(monkeypatch):
+    """systemd ignores an `export K=v` line, and keeps the quoted part of a quoted value
+    with a comment after it (settings.parse_env does neither; left so for its callers)."""
+    from teaport_brain import config_ui
+    etc = tempdir("firstboot-etc-")
+    monkeypatch.setattr(config_ui, "ETC_DIR", etc)
+    with open(os.path.join(etc, "local-audio.env"), "w") as f:
+        f.write("export LOCAL_AUDIO_DEVICE=hw:CARD=Exported,DEV=0\n")
+    assert first_boot._local_audio_device() == "hw:CARD=Array,DEV=0"
+    with open(os.path.join(etc, "local-audio.env"), "w") as f:
+        f.write('LOCAL_AUDIO_DEVICE="hw:CARD=Quoted,DEV=0" # the mic\n')
+    assert first_boot._local_audio_device() == "hw:CARD=Quoted,DEV=0"
+
+
+_real_no_room_mic = first_boot._no_room_mic
+
+
+def test_a_session_holding_the_engine_counts_as_a_room_mic(box, monkeypatch):
+    monkeypatch.setattr(first_boot, "_room_mic_listens", _real_listens)
+    monkeypatch.setattr(first_boot, "_bridge_asked", float("-inf"))
+    from teaport_brain import session_arbiter as arb
+    monkeypatch.setattr(arb.ARBITER, "status", lambda: {"active": True})
+    assert asyncio.run(first_boot._room_mic_listens(_quick))
+
+
+def test_the_status_poll_is_noted_for_first_boot(monkeypatch):
+    from teaport_brain import gateway_server
+    import inspect
+    assert "first_boot.bridge_asked()" in inspect.getsource(gateway_server.talk_status)
+
+
+def _statuses(monkeypatch, *phases):
+    """The setup unit's status file, read in turn: each of `phases` (the last repeats)."""
+    seq = [None if p is None else {"run_id": "r2", "time": float(i), "phase": p}
+           for i, p in enumerate(phases)]
+    reads = []
+
+    def read_status(path=None):
+        reads.append(True)
+        return seq[min(len(reads), len(seq)) - 1]
+    monkeypatch.setattr(wv, "read_status", read_status)
+
+
+def test_a_voiceless_setup_that_times_out_says_how_to_try_again(box, monkeypatch):
+    """It had a network to put back, so it had its ten minutes: the screen says to unplug
+    the box and plug it back in (the next boot tries again while it is new), until the box
+    is online after all."""
+    _statuses(monkeypatch, "scanning", "ap_up", "timeout")
+    shows = []
+
+    async def sleep(secs):
+        await asyncio.sleep(0)
+        if box.screens and box.screens[-1].id == first_boot.AGAIN_SCREEN_ID:
+            shows.append(len(box.screens[-1].shown))
+            if len(shows) == 2:
+                first_boot.reached_online("Ethernet")
+
+    async def alive():
+        return True
+
+    async def run():
+        return await first_boot._follow_headless(None, sleep, alive)
+    assert asyncio.run(run()) == "timeout"
+    again = box.screens[-1]
+    assert again.shown[0] == ("Setup mode", ["Timed out", "Unplug Teaport,", "plug it back in"])
+    assert again.closed == "taken down" and not first_boot.is_new()
+
+
+def test_a_voiceless_setup_that_connects_puts_a_settings_code_on_the_screen(box, monkeypatch):
+    """No voice to say "open my settings": once "Connected to" has had its seconds, the
+    screen shows the phrase's Settings code (#558) -- where the box has the site."""
+    from teaport_brain import settings_access
+    _statuses(monkeypatch, "ap_up", "joining", "connected")
+    shown, slept = [], []
+    monkeypatch.setattr(settings_access, "available", lambda: True)
+    monkeypatch.setattr(settings_access, "screen_shows_codes", lambda: True)
+    # again=True: a code the owner is typing already (asked for in the seconds before) is
+    # shown again, never replaced (#558 review).
+    monkeypatch.setattr(settings_access, "show_code",
+                        lambda **kw: shown.append(kw.get("again")) or (None, True))
+
+    async def sleep(secs):
+        slept.append(secs)
+
+    async def alive():
+        return True
+    assert asyncio.run(first_boot._follow_headless(None, sleep, alive)) == "connected"
+    assert shown == [True], "the live code would be replaced"
+    assert slept[-1] == first_boot.wifi_setup.CONNECTED_SCREEN_SECS
+    assert box.screens == []
+    # No Settings site: nothing shown.
+    shown.clear()
+    _statuses(monkeypatch, "connected")
+    monkeypatch.setattr(settings_access, "available", lambda: False)
+    assert asyncio.run(first_boot._follow_headless(None, sleep, alive)) == "connected"
+    assert shown == []
+
+
+def test_the_follower_takes_only_this_runs_news(box, monkeypatch):
+    """The file from before the start (a timeout of an earlier boot) is not this run's."""
+    monkeypatch.setattr(first_boot, "FOLLOW_START_SECS", 60.0)
+    old = {"run_id": "r1", "time": 5.0, "phase": "timeout"}
+    reads = iter([old, old, {"run_id": "r2", "time": 6.0, "phase": "connected"}])
+    monkeypatch.setattr(wv, "read_status", lambda path=None: next(reads))
+
+    async def alive():
+        return True
+    assert asyncio.run(first_boot._follow_headless(("r1", 5.0), _quick, alive)) == "connected"
+    assert box.screens == []
+
+
+def test_a_real_voiceless_start_is_followed(box, monkeypatch):
+    """drive() follows the voiceless setup it started, once the driver is done."""
+    followed = []
+
+    async def follow(before, sleep):
+        assert not first_boot.listening()
+        followed.append(before)
+    monkeypatch.setattr(first_boot, "_follow_headless", follow)
+    monkeypatch.setattr(wv, "read_status", lambda path=None: {"run_id": "r0", "time": 1.0,
+                                                               "phase": "timeout"})
+
+    async def helper(action, unit):
+        return 0, ""
+    monkeypatch.setattr(wv, "_run_helper", helper)
+    from teaport_brain import wifi_setup
+    monkeypatch.setattr(wifi_setup, "hand_language", lambda lang: None)
+
+    async def no_mic(_sleep):
+        return False
+
+    async def run():
+        wv.connectivity = _online("none")
+        try:
+            assert await first_boot.drive(sleep=_quick, engine_up=_engine_up, mic=no_mic)
+        finally:
+            wv.connectivity = _real_connectivity
+    asyncio.run(run())
+    assert followed == [("r0", 1.0)]
+
+
+_real_listens = first_boot._room_mic_listens
 
 
 if __name__ == "__main__":

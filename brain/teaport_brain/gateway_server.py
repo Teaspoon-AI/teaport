@@ -362,6 +362,8 @@ async def run_relay_bot(websocket: WebSocket):
     # its LOCAL_AUDIO_KEEPALIVE_SECS) -- the bridge greets an empty room at start, and
     # that must not hold the box against a Talk client for the idle timeout.
     room = "local" in features
+    if room:
+        first_boot.room_dialled()  # a room mic is there, whatever comes of this dial
     client = (qp.get("client") or "").strip()[:128] or None
     keepalive = _qp_float(qp.get("keepalive"), ROOM_KEEPALIVE_SECS)
     # The plugin (and only it) announces run control; only its notes may be OpenClaw's.
@@ -844,6 +846,8 @@ async def talk_status(request: Request):
     config page, whose check this is): who is talking is nobody else's business. The
     bridge sends it as a bearer header, out of the access log."""
     config_ui._authorize(request)
+    # The bridge is listening for asks (first boot goes without a voice at once if not).
+    first_boot.bridge_asked()
     status = arb.ARBITER.status()
     # The ask only while nothing holds the engine: the arbiter refuses a room dial against
     # a live Talk session or a call, and without wake words it speaks the refusal -- the

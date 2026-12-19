@@ -106,6 +106,7 @@ def _setup(host=HOST, port=PORT):
     settings_access._live = None
     settings_access._codes = pairing.CodeBook()
     settings_access._screen = None
+    settings_access._show_issued.clear()
     settings_access._clock = lambda: 1000.0
     settings_access._wall = lambda: 1_800_000_000.0
     os.environ["GATEWAY_TOKEN"] = TOKEN
@@ -1114,6 +1115,173 @@ def test_the_voice_says_how_the_key_went():
             assert said[0].startswith("I'm connected to Home"), said
             assert (en._(line) in said[0]) if line else said[0].endswith("online again."), said
     asyncio.run(run())
+
+
+# ------------------------------------------------------------------ without a voice (#558)
+
+def test_the_page_puts_a_code_on_the_screen_without_a_voice():
+    """A box with no microphone, past setup: /settings has a button that puts the
+    phrase's code on the box's screen -- never on the page -- and the code from the
+    screen opens Settings as the phrase's does."""
+    async def run():
+        _setup()
+        screen = Screen()
+        settings_access._screen = screen
+        async with _client() as c:
+            page = await c.get("/settings")
+            assert page.status_code == 200 and "Show a code on Teaport&#x27;s screen" in page.text
+            r = await c.post("/settings/show")
+            assert r.status_code == 200, r.text
+            code = _code_of(screen)
+            assert code not in r.text, "the code is the screen's alone"
+            assert "Teaport&#x27;s screen shows a code now" in r.text
+            assert "Show a code on" not in r.text   # shown: no second press offered
+            title, lines, secs, _ = screen.shown[-1]
+            assert title == "Settings" and f"Code {code}" in lines and secs == pairing.OFFER_SECS
+            # Pressed again while the code can be used: the same code, shown again.
+            await c.post("/settings/show")
+            assert _code_of(screen) == code and len(screen.shown) == 2
+            session = await _signed_in(c, code)
+        assert settings_access.session_ok(session)
+        # Used: the next press makes a new one.
+        async with _client() as c:
+            await c.post("/settings/show")
+        assert _code_of(screen) != code
+    asyncio.run(run())
+
+
+def test_the_page_issues_few_codes_however_many_are_guessed_away():
+    """Without the cap, a host on the LAN could lock a code with MAX_WRONG wrong guesses,
+    press the button for a fresh one, and guess on without end (#558 review). New codes
+    from the button: SHOW_CODES in any SHOW_WINDOW_SECS, whoever asks; then a plain
+    message and no code until the window has moved on. A live code shown again is free."""
+    async def run():
+        _setup()
+        screen = Screen()
+        settings_access._screen = screen
+        now = [1000.0]
+        settings_access._clock = lambda: now[0]
+        settings_access._show_issued.clear()
+        codes = []
+        async with _client() as c:
+            for _ in range(settings_access.SHOW_CODES):
+                await c.post("/settings/show")
+                code = _code_of(screen)
+                assert code not in codes
+                codes.append(code)
+                await c.post("/settings/show")            # the live one again: not counted
+                assert _code_of(screen) == code
+                for _ in range(pairing.MAX_WRONG):         # guessed away: locked
+                    await c.post("/settings", data={"code": "ZZZZZZ"})
+                assert settings_access._find(code) != "live"
+            shown = len(screen.shown)
+            r = await c.post("/settings/show")
+            assert r.status_code == 429, r.status_code
+            assert i18n.get("en")._(settings_access.SHOW_LIMIT_TEXT).replace("'", "&#x27;") in r.text
+            assert len(screen.shown) == shown, "a code past the cap"
+            now[0] += settings_access.SHOW_WINDOW_SECS + 1
+            assert (await c.post("/settings/show")).status_code == 200
+            assert _code_of(screen) not in codes
+    asyncio.run(run())
+
+
+
+def test_the_cap_is_the_buttons_alone_and_a_code_never_made_costs_nothing():
+    """The cap stops a LAN host spending codes; it must not lock out the owner who is at
+    the box: "open my settings" and the screen's QR after a voiceless setup prove
+    presence, and are not counted (#558 review). A press that made no code (no front
+    door name: PairingUnavailable) gives its slot back."""
+    async def run():
+        _setup()
+        screen = Screen()
+        settings_access._screen = screen
+        real_start = settings_access.start
+
+        def unavailable():
+            raise pairing.PairingUnavailable("synthetic: no front door host")
+        settings_access.start = unavailable
+        try:
+            async with _client() as c:
+                await c.post("/settings/show")
+        finally:
+            settings_access.start = real_start
+        assert settings_access._show_issued == [], "a code never made took a slot"
+        settings_access._show_issued[:] = [1000.0] * settings_access.SHOW_CODES
+        async with _client() as c:
+            assert (await c.post("/settings/show")).status_code == 429
+        v = Voice(screen)
+        assert await v._heard("Open my settings.")
+        spoken = _code_of(screen)
+        assert v.said == [i18n.get("en")._(settings_access.SHOWN_TEXT)]
+        settings_access._live.code_dead = True        # used: the screen QR makes a new one
+        _, shown = settings_access.show_code(again=True)
+        assert shown and _code_of(screen) != spoken
+    asyncio.run(run())
+
+
+def test_another_site_cannot_make_the_screen_show_codes():
+    async def run():
+        _setup()
+        screen = Screen()
+        settings_access._screen = screen
+        async with _client(origin="https://evil.example") as c:
+            assert (await c.post("/settings/show")).status_code == 404
+        async with _client(origin=None) as c:
+            assert (await c.post("/settings/show")).status_code == 404
+        # Off the Settings site (the brain's own port), nothing at all.
+        async with _client(proto=None, port=7861, host="127.0.0.1") as c:
+            assert (await c.post("/settings/show")).status_code == 404
+        assert screen.shown == []
+    asyncio.run(run())
+
+
+def test_no_screen_that_draws_codes_no_button():
+    async def run():
+        _setup()
+        screen = Screen()
+        screen.draws = lambda feature: False
+        settings_access._screen = screen
+        async with _client() as c:
+            assert "Show a code on" not in (await c.get("/settings")).text
+            r = await c.post("/settings/show")
+            assert r.status_code == 200 and "Show a code on" not in r.text
+        assert screen.shown == []
+    asyncio.run(run())
+
+
+def test_the_joining_page_links_to_settings_where_the_box_has_the_site():
+    """The setup page's last word: the Settings page's address, which needs no voice --
+    the same origin settings_access serves."""
+    _setup()
+    os.environ["TEAPORT_FRONTDOOR_HOST"], os.environ["TEAPORT_SETTINGS_PORT"] = HOST, str(PORT)
+    try:
+        link = wifi_setup.settings_link()
+        assert link == settings_access.origin() + "/settings"
+        page = wifi_setup.render_joining("Home", i18n.get("en"), settings=link)
+        assert f'<a href="{link}" dir="ltr">{link}</a>' in page
+        assert "To open Teaport&#x27;s settings later" in page
+        os.environ.pop("TEAPORT_SETTINGS_PORT")
+        assert wifi_setup.settings_link() is None
+    finally:
+        os.environ.pop("TEAPORT_FRONTDOOR_HOST", None)
+        os.environ.pop("TEAPORT_SETTINGS_PORT", None)
+    assert "settings later" not in wifi_setup.render_joining("Home", i18n.get("en"))
+
+
+def test_the_setup_pages_settings_address_is_settings_origin_for_every_host_and_port():
+    """wifi_setup.settings_link restates settings_access.origin() (the setup unit cannot
+    afford its import): held equal for the same settings, the 443 rule included."""
+    try:
+        for host in ("teaport-9e35.local", "teaport.local", "box.example.lan"):
+            for port in (443, 8443, 9443):
+                _setup(host=host, port=port)
+                os.environ["TEAPORT_FRONTDOOR_HOST"], os.environ["TEAPORT_SETTINGS_PORT"] = host, str(port)
+                assert wifi_setup.settings_link() == settings_access.origin() + "/settings", (host, port)
+                assert (":443" in wifi_setup.settings_link()) is False
+    finally:
+        os.environ.pop("TEAPORT_FRONTDOOR_HOST", None)
+        os.environ.pop("TEAPORT_SETTINGS_PORT", None)
+        _setup()
 
 
 if __name__ == "__main__":
