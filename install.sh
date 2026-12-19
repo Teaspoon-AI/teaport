@@ -4626,6 +4626,11 @@ reissue_short_intermediate() {
 # so a year-long leaf changes about every 8 months. A year also stays inside what Apple
 # accepts from a root a user installed (825 days).
 #
+# skip_install_trust: Caddy's default for an internal issuer is to install its root into
+# the box's own trust store at startup, with sudo, which User=caddy may not run -- a refused
+# sudo line and an error in the journal at every boot (#561). Nothing on the box needs to
+# trust its own CA: the phones trust it through /teaport-ca.crt.
+#
 # Written through write_root: root's and 0644, not whatever sudo's umask makes it (#199).
 # The package's caddy.service runs Caddy as User=caddy, and a 0600 Caddyfile stops it from
 # starting or reloading. Nothing in it needs hiding: the operator's certificate and key go
@@ -4643,6 +4648,10 @@ write_caddyfile() {
     "#   sudo systemctl reload caddy.service" \
     "" \
     "{" \
+    "    # The phones trust the CA through /teaport-ca.crt; the box itself never needs it in" \
+    "    # its system trust store, and installing it there takes root Caddy does not have." \
+    "    skip_install_trust" \
+    "" \
     "    # The box's own certificate authority, named for this box. Caddy names a root only" \
     "    # when it creates one: an existing root keeps its name." \
     "    pki {" \
