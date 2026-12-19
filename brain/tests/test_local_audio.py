@@ -1562,6 +1562,127 @@ def test_a_blink_right_after_a_session_still_keeps_its_backoff(monkeypatch, tmp_
     assert not early and took >= 0.59 and seen is not None
 
 
+class _StopBridge(Exception):
+    pass
+
+
+def _bridge_card_waits(monkeypatch, opens, at_wait, waits, plugged_at_start=True):
+    """run_bridge over a scripted card (#563): `opens[i](plugged)` is the i-th
+    Card.open (it may sleep, change plugged["now"], and raise CardError);
+    `at_wait[i](plugged)` runs as the i-th backoff wait starts. The real wait_for_card
+    runs; returns what each of the first `waits` waits ended with (early or not)."""
+    plugged = {"now": plugged_at_start}
+    ended = []
+    monkeypatch.setattr(la, "card_present", lambda dev: plugged["now"])
+    monkeypatch.setattr(la, "CARD_POLL_SECS", 0.02)
+    monkeypatch.setattr(la, "CARD_ABSENT_MIN_SECS", 0.3)
+    monkeypatch.setattr(la, "RETRY_SECS", 0.4)
+    monkeypatch.setattr(la, "RETRY_MAX_SECS", 0.4)
+    monkeypatch.setattr(la, "BACKOFF_SECS", 0)
+    monkeypatch.setattr(la, "wake_mode", lambda: False)
+    monkeypatch.setattr(la, "echo_control", lambda: None)
+
+    async def no_pin(card):
+        return None
+    monkeypatch.setattr(la, "ensure_hardware_pcm_max", no_pin)
+
+    class Face:
+        def state(self, *a, **k): pass
+        def ended(self): pass
+    monkeypatch.setattr(la, "FaceTap", Face)
+    monkeypatch.setattr(la, "Volume", type("V", (), {"percent": 50}))
+
+    class Card:
+        n = 0
+
+        def __init__(self, face, volume=None, echo=None):
+            self.device = "hw:CARD=Array,DEV=0"
+
+        async def open(self):
+            i, Card.n = Card.n, Card.n + 1
+            await opens[min(i, len(opens) - 1)](plugged)
+
+        async def close(self):
+            pass
+    monkeypatch.setattr(la, "Card", Card)
+    real = la.wait_for_card
+
+    async def wait(device, secs, *a):
+        i = len(ended)
+        if i == waits:
+            raise _StopBridge
+        if i < len(at_wait) and at_wait[i] is not None:
+            at_wait[i](plugged)
+        t0 = time.monotonic()
+        got = await real(device, secs, *a)
+        ended.append((got[0], time.monotonic() - t0))
+        return got
+    monkeypatch.setattr(la, "wait_for_card", wait)
+
+    async def run():
+        try:
+            await la.run_bridge()
+        except _StopBridge:
+            pass
+    asyncio.run(run())
+    return ended
+
+
+def _later(secs, fn):
+    def start(plugged):
+        async def go():
+            await asyncio.sleep(secs)
+            fn(plugged)
+        asyncio.get_running_loop().create_task(go())
+    return start
+
+
+def _plug(plugged):
+    plugged["now"] = True
+
+
+def _unplug(plugged):
+    plugged["now"] = False
+
+
+async def _fails(plugged):
+    raise la.CardError("no capture")
+
+
+def test_the_bridge_takes_a_card_missing_since_boot_the_moment_it_is_plugged_in(monkeypatch):
+    """#563 through run_bridge: absent from the start, through a whole wait, plugged in
+    0.05 s into the next: that wait ends early."""
+    ended = _bridge_card_waits(monkeypatch, [_fails], [None, _later(0.05, _plug)],
+                               waits=2, plugged_at_start=False)
+    assert [e for e, _ in ended] == [False, True], ended
+    assert ended[1][1] < 0.3, ended
+
+
+def test_the_bridge_keeps_the_backoff_of_a_failing_card_that_blinks_late_in_a_wait(monkeypatch):
+    """Review of #563, 1: a card there but failing sits out its wait, blinks off at its
+    very end and is back just after the next wait starts: a flap, the backoff kept --
+    it was seen until the blink, not only when the wait began."""
+    ended = _bridge_card_waits(monkeypatch, [_fails],
+                               [_later(0.35, _unplug), _later(0.05, _plug)], waits=2)
+    assert [e for e, _ in ended] == [False, False], ended
+    assert ended[1][1] >= 0.39, ended
+
+
+def test_the_bridge_keeps_the_backoff_of_a_card_that_blinks_while_it_opens(monkeypatch):
+    """Review of #563, 2: there at the top of the loop, gone 0.05 s into a 0.4 s open
+    that then fails, back 0.05 s into the wait: a flap -- it was seen until the open
+    failed, not only before it began."""
+    async def blinks_while_opening(plugged):
+        await asyncio.sleep(0.05)
+        plugged["now"] = False
+        await asyncio.sleep(0.35)
+        raise la.CardError("capture never started")
+    ended = _bridge_card_waits(monkeypatch, [blinks_while_opening, _fails],
+                               [_later(0.05, _plug)], waits=1)
+    assert [e for e, _ in ended] == [False], ended
+    assert ended[0][1] >= 0.39, ended
+
+
 def test_card_present_from_real_device_strings(tmp_path, monkeypatch):
     """The /proc path from device strings as written, not a stub."""
     (tmp_path / "card0").mkdir()
