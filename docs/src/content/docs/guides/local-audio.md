@@ -35,11 +35,11 @@ The brain runs one conversation at a time. A dashboard Talk session can take the
 
 Right after the device starts, it waits for the agent before it greets you, which takes about 40 seconds on the device. Anything said before then goes unanswered. A conversation started earlier wouldn't have the agent's instructions or its memory. If the agent hasn't come up after five minutes, the device greets you without it. If the speech engine is still starting when the bridge connects, the device waits for it quietly instead of saying that it can't hear you. It says so only when the engine stops answering after it has been up.
 
-<!-- source: brain/teaport_brain/agent_ready.py:13-16#4a15cc77; brain/teaport_brain/agent_ready.py:66#28b8b117; brain/teaport_brain/gateway_server.py:632-638#edca614e -->
+<!-- source: brain/teaport_brain/agent_ready.py:13-16#4a15cc77; brain/teaport_brain/agent_ready.py:66#28b8b117; brain/teaport_brain/gateway_server.py:674-680#edca614e -->
 
 ## Wake words
 
-`LOCAL_AUDIO_WAKE_WORDS` is `wake up` unless you change it. Set it to your own phrases, separated by commas, or tick **none** on the configuration page to listen without a wake word. With one or more phrases set, the bridge holds its session asleep: the brain's speech-to-text keeps transcribing the room, in any language the engine hears, but nothing it hears goes anywhere, not the model's context, not the agent, not a caption, not a log, until a transcript contains one of the phrases.
+`LOCAL_AUDIO_WAKE_WORDS` is `wake up` unless you change it: a `/etc/teaport/local-audio.env` with no `LOCAL_AUDIO_WAKE_WORDS` line listens for "wake up", and so does one whose line you remove. Set it to your own phrases, separated by commas, or tick **none** on the configuration page to listen without a wake word. With one or more phrases set, the bridge holds its session asleep: the brain's speech-to-text keeps transcribing the room, in any language the engine hears, but nothing it hears goes anywhere, not the model's context, not the agent, not a caption, not a log, until a transcript contains one of the phrases.
 
 Matching is exact, on whole words: "teapot" does not wake a device listening for "teaport" unless you list it too.
 

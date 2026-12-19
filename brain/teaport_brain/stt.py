@@ -1252,6 +1252,8 @@ class TeaportSTTService(WebsocketSTTService):
         # False = unavailable (e.g. the single-session engine returned 503). The
         # brain reads stt_available to warn the user it cannot hear.
         self._stt_available = None
+        # A connect retried quietly (reconnect's `quiet`): its failure is not an error.
+        self._quiet_connect = False
         # WHY the last connect failed, when it did: True = the engine REJECTED us (its
         # one session is taken), False = we could not reach it at all. None until a
         # failure resolves it. The brain speaks a different line for each — telling a
@@ -1319,14 +1321,25 @@ class TeaportSTTService(WebsocketSTTService):
         and resolves as at the start, so the session can say whether it hears again."""
         await self.reconnect("back from hold")
 
-    async def reconnect(self, why: str):
+    async def reconnect(self, why: str, quiet: bool = False):
         """Connect to the engine again (resume; or a connect that failed at the start,
         retried: gateway_server._room_engine_wait). stt_available goes back to None and
-        resolves as at the start."""
+        resolves as at the start. Never for a session that is ending: an engine session
+        opened then would hold the engine's one slot with nobody to close it -- and one
+        that opened while the session ended is closed again. `quiet`: the caller counts
+        the tries and says so; a failure is a debug line, not an error."""
+        if self._ending:
+            return
         self._stt_available = None
         self._slot_busy = None
-        logger.info(f"{self}: {why} — reconnecting to the engine")
-        await self._connect()
+        (logger.debug if quiet else logger.info)(f"{self}: {why} — reconnecting to the engine")
+        self._quiet_connect = quiet
+        try:
+            await self._connect()
+        finally:
+            self._quiet_connect = False
+        if self._ending:
+            await self._disconnect()
 
     # ---- audio in ----------------------------------------------------------
 
@@ -3225,7 +3238,7 @@ class TeaportSTTService(WebsocketSTTService):
                     continue
                 self._stt_available = False
                 self._slot_busy = _is_slot_busy(e)
-                logger.error(
+                (logger.debug if self._quiet_connect else logger.error)(
                     f"{self}: STT engine unavailable ({type(e).__name__}: {e}) — the "
                     f"agent cannot hear; the brain will warn the user "
                     f"({'engine slot held' if self._slot_busy else 'engine unreachable'})."

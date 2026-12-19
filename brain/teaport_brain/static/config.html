@@ -577,7 +577,14 @@
       const input = h('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', value: off ? '' : (val ?? ''), placeholder: 'default' in row ? String(row.default) : '', disabled: off,
         oninput: (e) => setEdit(name, e.target.value.trim() === '' ? null : e.target.value) });
       const tick = h('input', { type: 'checkbox', checked: off,
-        onchange: (e) => { input.disabled = e.target.checked; input.value = ''; setEdit(name, e.target.checked ? '' : null); } });
+        onchange: (e) => {
+          // Unticked: the value in the file back (unset where the file says none), so a
+          // save keeps the owner's own words.
+          const back = original(name) === '' ? null : original(name);
+          input.disabled = e.target.checked;
+          input.value = e.target.checked ? '' : (back ?? '');
+          setEdit(name, e.target.checked ? '' : back);
+        } });
       return [input, h('label', { class: 'empty-choice' }, tick, ' ' + row.empty)];
     }
     // Any other text row: clearing this field means unset.

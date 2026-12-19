@@ -264,33 +264,46 @@ class RoomHold:
                     + (f" — {self.dropped} thing(s) said before it not answered"
                        if self.dropped else ""))
 
-    async def reopen(self, why: str) -> None:
-        """The box is ready: the voice context asked for again (bounded by its own short
-        timeout; a failure keeps the persona), then open -- before the greeting."""
+    async def refresh_context(self) -> None:
+        """Ask for OpenClaw's voice context again, once (a session built without it:
+        build_agent_session's refresh_host), bounded by its own short timeout; a failure
+        keeps the persona."""
         refresh, self.refresh = self.refresh, None
         if refresh is not None:
             try:
                 await refresh()
-            except Exception as e:  # noqa: BLE001 — the greeting must go on
+            except Exception as e:  # noqa: BLE001 — the session must go on
                 logger.warning(f"room: the voice context could not be asked again ({e!r})")
+
+    async def reopen(self, why: str) -> bool:
+        """The box is ready: the voice context asked for again, then open -- before the
+        greeting. False when something else opened it meanwhile (a first-boot setup took
+        the session while the context was asked for: its welcome is the greeting)."""
+        await self.refresh_context()
+        if not self.asleep:
+            return False
         self.open(why)
+        return True
 
-    async def until_ready(self, keep_alive=None) -> bool:
-        """Until the box is ready (True) or something else opened the hold meanwhile
-        (False: a first-boot setup took the session). `keep_alive`, awaited now and then,
-        keeps the session from idling out while it waits."""
-        waited = 0.0
-        while self.asleep and not self.ready().is_ready():
+    async def until_ready(self, ended=lambda: False) -> bool:
+        """Until the box is ready (True) or not, because something else opened the hold
+        meanwhile (a first-boot setup took the session) or the session `ended()`
+        (False)."""
+        while self.asleep and not ended() and not self.ready().is_ready():
             await self._sleep(self._poll_s)
-            waited += self._poll_s
-            if keep_alive is not None and waited >= KEEP_ALIVE_S:
-                waited = 0.0
-                await keep_alive()
-        return self.asleep
+        return self.asleep and not ended()
+
+    async def until_box_ready(self, ended=lambda: False) -> bool:
+        """Until the box is ready (True), whatever opened the hold, or the session
+        `ended()` (False)."""
+        while not ended() and not self.ready().is_ready():
+            await self._sleep(self._poll_s)
+        return not ended()
 
 
-# How often a held room session tells its pipeline it is still in use (RoomHold.until_ready):
-# well inside pipecat's idle timeout (300 s), which counts only speech.
+# How often a room session waiting out the boot tells its pipeline it is still in use
+# (gateway_server._keep_alive): well inside pipecat's idle timeout (300 s), which counts
+# only speech.
 KEEP_ALIVE_S = 30.0
 
 

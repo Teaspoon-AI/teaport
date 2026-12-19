@@ -241,6 +241,77 @@ async def test_both_warnings_are_said_in_the_voices_language():
         assert "Sorry" not in said, said
 
 
+async def test_a_session_that_is_ending_never_reconnects():
+    """#559 review: a room's boot wait retrying after its session ended must not open an
+    engine session nobody will close (it would hold the engine's one STT slot)."""
+    svc = _service()
+    calls = []
+
+    async def connect():
+        calls.append("connect")
+        svc._websocket = _FakeSocket()
+
+    async def disconnect():
+        calls.append("disconnect")
+        svc._websocket = None
+    svc._connect, svc._disconnect = connect, disconnect
+    svc._ending = True
+    await svc.reconnect("the box is starting")
+    assert calls == [], calls
+    # One that began before the end and finished after it lets the engine go again.
+    svc._ending = False
+
+    async def connect_then_end():
+        calls.append("connect")
+        svc._websocket = _FakeSocket()
+        svc._ending = True                  # the session's cancel landed meanwhile
+    svc._connect = connect_then_end
+    await svc.reconnect("the box is starting")
+    assert calls == ["connect", "disconnect"], calls
+
+
+async def test_a_quiet_retry_is_not_logged_as_an_error():
+    """#559 review: the room's quiet boot wait (gateway_server._room_engine_wait) logs one
+    line and a count, not "the brain will warn the user" every retry."""
+    from loguru import logger
+    from types import SimpleNamespace
+    from teaport_brain import agent_ready, gateway_server as gs
+    svc = _service()
+    svc._stt_available, svc._slot_busy = False, False
+
+    class Clock:
+        t = 0.0
+
+        def __call__(self):
+            return self.t
+    clock = Clock()
+
+    async def sleep(s):
+        clock.t += s
+
+    async def refused(url, *a, **kw):
+        raise ConnectionRefusedError(111, "Connection refused")
+
+    async def resolved():
+        pass
+    lines = []
+    sink = logger.add(lambda m: lines.append((m.record["level"].name, m.record["message"])),
+                      level="DEBUG")
+    saved = (agent_ready.READY, gs.stt_engine_seen, websockets.connect, stt_mod.websockets)
+    agent_ready.READY = agent_ready.AgentReady(has_agent=True, wait_s=20.0, clock=clock)
+    gs.stt_engine_seen = lambda: False
+    websockets.connect, stt_mod.websockets = refused, websockets
+    try:
+        await gs._room_engine_wait(SimpleNamespace(stt=svc, _stt_resolved=resolved),
+                                   sleep=sleep)
+    finally:
+        logger.remove(sink)
+        agent_ready.READY, gs.stt_engine_seen, websockets.connect, stt_mod.websockets = saved
+    assert svc.stt_available is False
+    assert not [m for lvl, m in lines if lvl == "ERROR"], lines
+    assert any("4 quiet retries" in m for lvl, m in lines if lvl == "INFO"), lines
+
+
 def main():
     sync = [v for k, v in sorted(globals().items())
             if k.startswith("test_") and not asyncio.iscoroutinefunction(v)]

@@ -929,6 +929,47 @@ def _node(script: str):
     return json.loads(r.stdout)
 
 
+def test_the_none_box_writes_empty_and_unticking_puts_the_value_back():
+    """A text row whose `empty` makes "" a value (LOCAL_AUDIO_WAKE_WORDS): its "none" box,
+    as the page runs it under node with a stand-in DOM. Ticked, the edit is "" and the
+    field greyed; unticked, the value in the file comes back, so a save keeps the owner's
+    own wake words instead of falling back to the default (#559 review 6)."""
+    with open(os.path.join(config_ui.STATIC_DIR, "config.html"), encoding="utf-8") as f:
+        page = f.read()
+    script = (
+        "const h = (tag, attrs = {}, ...kids) => ({ tag, ...attrs, kids,\n"
+        "  disabled: !!attrs.disabled, checked: !!attrs.checked, value: attrs.value });\n"
+        "const edits = {};\n"
+        "const file = { LOCAL_AUDIO_WAKE_WORDS: 'hey tea, tea port' };\n"
+        "const original = (name) => name in file ? file[name] : null;\n"
+        "const current = (name) => name in edits ? edits[name] : original(name);\n"
+        "const setEdit = (name, value) => { if (value === original(name)) delete edits[name]; else edits[name] = value; };\n"
+        "const data = { secrets: {} };\n"
+        + _page_js(page, "const control = (row, writable) => {") + "\n"
+        "const row = { name: 'LOCAL_AUDIO_WAKE_WORDS', type: 'string', tier: 'setup', default: 'wake up',\n"
+        "  empty: 'none: listen without a wake word (the voice wake)' };\n"
+        "const [input, label] = control(row, true);\n"
+        "const tick = label.kids[0];\n"
+        "const out = [{ value: input.value, disabled: input.disabled, checked: tick.checked }];\n"
+        "tick.onchange({ target: { checked: true } });\n"
+        "out.push({ edit: edits.LOCAL_AUDIO_WAKE_WORDS, has: 'LOCAL_AUDIO_WAKE_WORDS' in edits, value: input.value, disabled: input.disabled });\n"
+        "tick.onchange({ target: { checked: false } });\n"
+        "out.push({ has: 'LOCAL_AUDIO_WAKE_WORDS' in edits, value: input.value, disabled: input.disabled });\n"
+        "file.LOCAL_AUDIO_WAKE_WORDS = ''; delete edits.LOCAL_AUDIO_WAKE_WORDS;\n"
+        "const [input2, label2] = control(row, true);\n"
+        "out.push({ value: input2.value, disabled: input2.disabled, checked: label2.kids[0].checked });\n"
+        "label2.kids[0].onchange({ target: { checked: false } });\n"
+        "out.push({ edit: edits.LOCAL_AUDIO_WAKE_WORDS, has: 'LOCAL_AUDIO_WAKE_WORDS' in edits, value: input2.value });\n"
+        "console.log(JSON.stringify(out));\n")
+    got = _node(script)
+    assert got[0] == {"value": "hey tea, tea port", "disabled": False, "checked": False}, got
+    assert got[1] == {"edit": "", "has": True, "value": "", "disabled": True}, got
+    assert got[2] == {"has": False, "value": "hey tea, tea port", "disabled": False}, got
+    # Set to none in the file: ticked; unticked, the field is unset (the default).
+    assert got[3] == {"value": "", "disabled": True, "checked": True}, got
+    assert got[4] == {"edit": None, "has": True, "value": ""}, got
+
+
 def test_the_page_shows_only_cards_with_something_on_show():
     """The filter, as the page runs it: a row shows if it is a setup row, the tuning switch
     is on, it is being edited, or a search finds it (then whatever its tier); a card is

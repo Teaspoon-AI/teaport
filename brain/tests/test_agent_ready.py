@@ -419,26 +419,26 @@ async def test_a_held_room_drops_and_counts_what_it_hears_and_never_logs_the_wor
 
 async def test_a_held_room_waits_for_the_latch_or_a_setup_that_opens_it():
     ready, _ = _waiter([False] * 3)
-    slept, kept = [], []
+    slept = []
 
     async def sleep(s):
         slept.append(s)
         if len(slept) == 4:
             await ready.run()   # OpenClaw comes up while the room waits
-
-    async def keep_alive():
-        kept.append(1)
     hold = agent_ready.RoomHold(ready, poll_s=10.0, sleep=sleep)
-    assert await hold.until_ready(keep_alive) is True
+    assert await hold.until_ready() is True
     assert hold.asleep, "the caller opens it, after the voice context is asked again"
-    assert len(kept) == 1, "kept alive every KEEP_ALIVE_S of waiting"
     asked = []
 
     async def refresh():
         asked.append(1)
     hold.refresh = refresh
-    await hold.reopen("the box is ready to talk")
+    assert await hold.reopen("the box is ready to talk") is True
     assert asked == [1] and not hold.asleep
+    assert await hold.reopen("again") is False
+    # A session that ended stops the wait.
+    hold = agent_ready.RoomHold(_waiter([False])[0], poll_s=0.01)
+    assert await asyncio.wait_for(hold.until_ready(ended=lambda: True), 2) is False
 
     other, _ = _waiter([False])
     hold = agent_ready.RoomHold(other, poll_s=0.01)
@@ -488,7 +488,7 @@ class _Stt:
         self.reconnects = 0
         self.wake_gate = None
 
-    async def reconnect(self, why):
+    async def reconnect(self, why, quiet=False):
         self.reconnects += 1
         self.stt_available = self.answers.pop(0) if self.answers else True
 
@@ -533,13 +533,19 @@ async def test_a_room_before_the_engine_is_up_retries_quietly_within_the_boot_bo
         agent_ready.READY, gs.stt_engine_seen = saved
 
 
-async def _dial_room(ready, query, *, stt=None, setup=False):
-    """One room /talk connection through run_relay_bot, the pipeline stubbed: the bridge
-    connects, and the test opens the latch (or a first-boot setup takes the session).
-    Returns (the hold passed to the build, what was queued, the greetings)."""
+async def _dial_room(ready, query, *, stt=None, setup=False, leave=False, refresh=None,
+                     open_latch=True):
+    """One room /talk connection through run_relay_bot, the pipeline stubbed as pipecat
+    runs it: on_client_connected is a task of its own, and the transport's cleanup waits
+    for it before the pipeline's run returns. The bridge connects; then the latch opens
+    (`open_latch`), a first-boot setup takes the session (`setup`), or the bridge leaves
+    (`leave`). `refresh`: the hold's voice-context ask. Returns a namespace: the hold, what
+    was queued, the greetings before the latch opened and in all, the refreshes, and
+    whether the handler had finished when cleanup waited for it."""
     from teaport_brain import first_boot, gateway_server as gs, session_arbiter as arb
-    handlers, built, greeted, queued = {}, [], [], []
-    connected = asyncio.Event()
+    handlers, built, greeted, queued, refreshed = {}, [], [], [], []
+    connected, ended = asyncio.Event(), asyncio.Event()
+    out = SimpleNamespace(handler_done=None)
 
     class Transport:
         def __init__(self, **kw):
@@ -552,30 +558,54 @@ async def _dial_room(ready, query, *, stt=None, setup=False):
             return register
 
     class Task:
+        def __init__(self):
+            self.finished = False
+
         async def queue_frames(self, frames):
             queued.extend(frames)
 
         async def cancel(self):
-            pass
+            self.finished = True
+
+        def has_finished(self):
+            return self.finished
 
     class Runner:
         def __init__(self, **kw):
             pass
 
         async def run(self, task):
+            handler = asyncio.ensure_future(handlers["on_client_connected"](None, None))
             connected.set()
-            await handlers["on_client_connected"](None, None)
+            await ended.wait()
+            if leave:
+                await handlers["on_client_disconnected"](None, None)
+            task.finished = True
+            # The transport's cleanup: it waits for its running event handlers.
+            try:
+                await asyncio.wait_for(asyncio.shield(handler), 2)
+                out.handler_done = True
+            except asyncio.TimeoutError:
+                out.handler_done = False
+                handler.cancel()
 
     async def resolved():
         pass
 
     def build(transport, **kw):
         built.append(kw)
+        hold = kw.get("room_hold")
+        if hold is not None:
+            async def ask():
+                refreshed.append(1)
+                if refresh is not None:
+                    await refresh(hold)
+            hold.refresh = ask
         return SimpleNamespace(task=Task(), tts=SimpleNamespace(espeak_language="en-us"),
                                followup_gate=SimpleNamespace(user_heard=False),
                                client_notes=SimpleNamespace(limits=lambda: {}),
                                should_end=False, stt=stt or _Stt([True]),
-                               _stt_resolved=resolved, room_hold=kw.get("room_hold"))
+                               _stt_resolved=resolved, room_hold=hold)
 
     async def greet_as_response(ws, session):
         greeted.append(session.room_hold.asleep if session.room_hold else None)
@@ -609,48 +639,117 @@ async def _dial_room(ready, query, *, stt=None, setup=False):
     try:
         dial = asyncio.ensure_future(gs.run_relay_bot(WS()))
         await asyncio.wait_for(connected.wait(), 5)
-        for _ in range(20):
-            await asyncio.sleep(0.01)
-        before = list(greeted)
-        if not setup:
-            await ready.run()
-        await asyncio.wait_for(dial, 5)
+        await asyncio.sleep(0.2)
+        out.before = list(greeted)
+        if leave:
+            ended.set()
+            await asyncio.wait_for(dial, 5)
+            await ready.run()               # OpenClaw comes up after the bridge left
+            await asyncio.sleep(0.6)
+        else:
+            if open_latch:
+                await ready.run()
+            await asyncio.sleep(0.6)
+            ended.set()
+            await asyncio.wait_for(dial, 5)
     finally:
         (gs.TalkWebsocketTransport, gs.build_agent_session, gs.WorkerRunner,
          gs._greet_as_response, agent_ready.READY, first_boot.run, first_boot.listening,
          host_context.fetch, arb.ARBITER) = saved
-    return built[0].get("room_hold"), queued, before, greeted
+    out.hold, out.queued, out.greeted, out.refreshed = (built[0].get("room_hold"), queued,
+                                                        greeted, refreshed)
+    return out
 
 
 async def test_a_room_without_wake_words_is_greeted_only_once_openclaw_is_up():
     ready = agent_ready.AgentReady(has_agent=True, probe=_true, poll_s=0.0)
-    hold, queued, before, greeted = await _dial_room(
-        ready, {"features": "volume,restart,local", "client": "local-audio"})
-    assert isinstance(hold, agent_ready.RoomHold)
-    assert before == [], "greeted before OpenClaw was up"
-    assert greeted == [False], "greeted once, the hold open by then"
-    assert hold.opened_for == "the box is ready to talk"
+    r = await _dial_room(ready, {"features": "volume,restart,local", "client": "local-audio"})
+    assert isinstance(r.hold, agent_ready.RoomHold)
+    assert r.before == [], "greeted before OpenClaw was up"
+    assert r.greeted == [False], "greeted once, the hold open by then"
+    assert r.hold.opened_for == "the box is ready to talk" and r.refreshed == [1]
     # The bridge is told the session is ready while it waits (first boot may take it).
-    assert sum(1 for f in queued if getattr(f, "message", None) == {"type": "ready"}) == 1
+    assert sum(1 for f in r.queued if getattr(f, "message", None) == {"type": "ready"}) == 1
+    assert r.handler_done
 
 
 async def test_a_first_boot_setup_that_takes_the_held_room_is_its_greeting():
     ready = agent_ready.AgentReady(has_agent=True, probe=_true)
-    hold, _, before, greeted = await _dial_room(
-        ready, {"features": "volume,restart,local", "client": "local-audio"}, setup=True)
-    assert hold.opened_for == "first-boot setup"
-    assert greeted == [] and not ready.is_ready()
+    r = await _dial_room(ready, {"features": "volume,restart,local", "client": "local-audio"},
+                         setup=True, open_latch=False)
+    assert r.hold.opened_for == "first-boot setup"
+    assert r.greeted == [] and not ready.is_ready()
+
+
+async def test_a_setup_room_gets_the_voice_context_once_openclaw_is_up():
+    """#559 review 5: the setup opened the hold before OpenClaw was up; the session asks
+    for the voice context once it is, so it stops answering from the persona file."""
+    ready = agent_ready.AgentReady(has_agent=True, probe=_true)
+    r = await _dial_room(ready, {"features": "volume,restart,local", "client": "local-audio"},
+                         setup=True)
+    assert r.hold.opened_for == "first-boot setup"
+    assert r.greeted == [] and r.refreshed == [1]
+
+
+async def test_a_setup_that_opens_the_hold_while_the_context_is_asked_is_not_greeted_over():
+    """#559 review 2: the latch opened, and while the voice context was being asked for
+    the first-boot setup took the session (its welcome is the greeting): no greeting."""
+    async def setup_meanwhile(hold):
+        hold.open("first-boot setup")
+    ready = agent_ready.AgentReady(has_agent=True, probe=_true)
+    r = await _dial_room(ready, {"features": "volume,restart,local", "client": "local-audio"},
+                         refresh=setup_meanwhile)
+    assert r.hold.opened_for == "first-boot setup"
+    assert r.greeted == [], r.greeted
+
+
+async def test_a_room_that_leaves_during_the_boot_wait_lets_its_session_go():
+    """#559 review 1: the bridge left while the room waited for OpenClaw. The wait ends
+    with the session: the transport's cleanup is not held, and OpenClaw coming up later
+    greets nobody."""
+    ready = agent_ready.AgentReady(has_agent=True, probe=_true)
+    r = await _dial_room(ready, {"features": "volume,restart,local", "client": "local-audio"},
+                         leave=True)
+    assert r.handler_done, "the pipeline's cleanup waited on the boot wait"
+    assert r.greeted == [] and r.refreshed == []
+
+
+async def test_a_room_whose_engine_never_comes_stops_retrying_when_it_leaves():
+    """#559 review 1: an engine retried quietly at boot is not retried for a session
+    that has ended."""
+    ready = agent_ready.AgentReady(has_agent=True, probe=_true)
+    stt = _Stt([False] * 10_000)
+    from teaport_brain import gateway_server as gs
+    saved = (gs.stt_engine_seen, gs.ENGINE_RETRY_S)
+    gs.stt_engine_seen, gs.ENGINE_RETRY_S = (lambda: False), 0.01
+    try:
+        r = await _dial_room(ready, {"features": "volume,restart,local",
+                                     "client": "local-audio"}, stt=stt, leave=True)
+        n = stt.reconnects
+        await asyncio.sleep(0.2)
+    finally:
+        gs.stt_engine_seen, gs.ENGINE_RETRY_S = saved
+    assert r.handler_done and n > 0 and stt.reconnects == n, (n, stt.reconnects)
+
+
+async def test_a_held_room_is_kept_alive_from_its_start():
+    """#559 review 3: pipecat's idle timeout counts only speech, so a quiet room waiting
+    for the engine and OpenClaw is told it is in use from the start, not after 30 s."""
+    from teaport_brain.agent_session import HoldKeepAliveFrame
+    ready = agent_ready.AgentReady(has_agent=True, probe=_true)
+    r = await _dial_room(ready, {"features": "volume,restart,local", "client": "local-audio"},
+                         open_latch=False)
+    assert any(isinstance(f, HoldKeepAliveFrame) for f in r.queued), r.queued
 
 
 async def test_a_room_that_connects_once_the_box_is_ready_is_not_held():
     ready = agent_ready.AgentReady(has_agent=False)
-    hold, _, _, greeted = await _dial_room(
-        ready, {"features": "volume,restart,local", "client": "local-audio"})
-    assert hold is None and greeted == [None]
+    r = await _dial_room(ready, {"features": "volume,restart,local", "client": "local-audio"})
+    assert r.hold is None and r.greeted == [None]
     # Nor is a Talk session, ever.
     ready = agent_ready.AgentReady(has_agent=True, probe=_true)
-    hold, _, _, greeted = await _dial_room(ready, {"client": "web"})
-    assert hold is None and greeted == [None]
+    r = await _dial_room(ready, {"client": "web"})
+    assert r.hold is None and r.greeted == [None]
 
 
 async def _true():
