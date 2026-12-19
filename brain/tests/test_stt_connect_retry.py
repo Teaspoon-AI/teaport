@@ -460,29 +460,54 @@ def _receivers(svc):
     return started
 
 
-async def test_a_connect_that_lands_during_a_hold_is_heard_after_the_resume():
-    """#559 review 2: the start's connect was still out when the session went on hold,
-    and landed meanwhile; resume() finds it open and says the service hears, instead of
-    leaving stt_available None (the session would say it cannot hear, and end)."""
-    svc = _service()
-    _receivers(svc)
-    gate = asyncio.Event()
+async def test_a_connect_that_lands_during_a_hold_lets_the_slot_go_and_resume_reconnects():
+    """#559: the start's connect was still out when the session went on hold (a phone
+    call), and landed meanwhile. It is closed at once -- the call the hold made room for
+    must not meet "slot busy" -- and resume() connects afresh: one live socket, one
+    receiver, and the service hears."""
+    for when in ("connect", "handshake"):
+        svc = _service()
+        receivers = _receivers(svc)
+        gate = asyncio.Event()
+        socks = []
 
-    async def fake_connect(url, *a, **kw):
-        await gate.wait()
-        return _FakeSocket()
-    real, websockets.connect = websockets.connect, fake_connect
-    real_mod, stt_mod.websockets = stt_mod.websockets, websockets
-    try:
-        start = asyncio.ensure_future(svc._connect())
-        await asyncio.sleep(0.01)
-        await svc.hold()
-        gate.set()
-        await start
-        await svc.resume()
-    finally:
-        websockets.connect, stt_mod.websockets = real, real_mod
-    assert svc._websocket is not None and svc.stt_available is True, svc.stt_available
+        class Sock(_FakeSocket):
+            state = None    # websockets' State: not CLOSED
+
+            def __init__(self):
+                super().__init__()
+                self.closed = False
+                socks.append(self)
+
+            async def send(self, payload):
+                if when == "handshake" and len(socks) == 1:
+                    await gate.wait()
+                self.sent.append(payload)
+
+            async def close(self):
+                self.closed = True
+
+        async def fake_connect(url, *a, **kw):
+            if when == "connect" and not socks:
+                await gate.wait()
+            return Sock()
+        real, websockets.connect = websockets.connect, fake_connect
+        real_mod, stt_mod.websockets = stt_mod.websockets, websockets
+        try:
+            start = asyncio.ensure_future(svc._connect())
+            await asyncio.sleep(0.01)
+            await svc.hold()
+            gate.set()
+            await start
+            # During the hold: no socket holds the engine's slot.
+            assert svc._websocket is None, when
+            assert all(s.closed for s in socks) and receivers == [], (when, receivers)
+            await svc.resume()
+        finally:
+            websockets.connect, stt_mod.websockets = real, real_mod
+        live = [s for s in socks if not s.closed]
+        assert svc.stt_available is True and live == [svc._websocket], (when, live)
+        assert receivers == [1], (when, receivers)
 
 
 async def test_a_resume_that_overlaps_the_hold_s_close_connects_after_it():

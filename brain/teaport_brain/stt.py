@@ -3188,6 +3188,15 @@ class TeaportSTTService(WebsocketSTTService):
                     with contextlib.suppress(Exception):
                         await conn.close()
                     return False
+                if self._let_go():
+                    # Landed after the service let the engine go (a hold for a phone call,
+                    # or its end): the slot is the call's -- the phone outranks the room --
+                    # so it is closed at once; a resume connects afresh.
+                    logger.info(f"{self}: a connect landed while on hold — closing it, the "
+                                "engine's session is not this one's now")
+                    with contextlib.suppress(Exception):
+                        await conn.close()
+                    return False
                 self._websocket = conn
                 # The engine counts the audio of this session from here; so does its
                 # transcription report (SPEECH_DECODED). No await in between: run_stt
@@ -3222,6 +3231,11 @@ class TeaportSTTService(WebsocketSTTService):
                     update["preview"] = True
                     update["continuous"] = True
                 await conn.send(json.dumps(update))
+                if self._let_go():
+                    # The hold came while the handshake was out (and closed this socket,
+                    # the service's by then): nothing to keep.
+                    await self._drop_attempt(conn)
+                    return False
                 self._stt_available = True
                 global _engine_seen
                 _engine_seen = True
@@ -3280,6 +3294,12 @@ class TeaportSTTService(WebsocketSTTService):
                 # pre-computed warning instead of silently 'talking but not hearing'.
                 return False
         return False
+
+    def _let_go(self) -> bool:
+        """The service has let the engine go since this connect began: on hold
+        (hold(): the base class's disconnecting flag, cleared by the next _connect) or
+        ending."""
+        return self._disconnecting or self._ending
 
     async def _drop_attempt(self, conn) -> None:
         """A connect attempt that failed or was cancelled: close its own socket, and let
