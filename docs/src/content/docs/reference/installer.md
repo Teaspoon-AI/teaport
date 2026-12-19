@@ -90,7 +90,7 @@ The parser exits with status 2 on an unknown argument, a missing value, `--only`
 | `--license-file` | A license key file | Installs the engine license key that Teaspoon AI sent you, after the engine checks it on this device, in place of asking the license server for one. It goes with a full run, `--only engine`, or `--only license`. See [The engine license key](#the-engine-license-key). |
 | `-h`, `--help` | None | Prints the usage text from the header comment and exits. |
 
-<!-- source: install.sh:9-73,195-206,242-249,796#a98c49bf; install.sh:5856-5866#f16ef6c7 -->
+<!-- source: install.sh:9-73,195-206,242-249,796#a0976006; install.sh:5856-5866#f16ef6c7 -->
 
 A full install writes every unit and env file and restarts the engine and the brain in one step. It has no automatic rollback, but `--rollback brain` and `--rollback engine` still work after it.
 
