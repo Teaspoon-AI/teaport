@@ -645,10 +645,10 @@ async def test_a_first_boot_setup_cuts_the_no_model_line_on_its_way():
             n = len(rig.played)
             await wifi.begin_first_boot()
         await _says(rig, wifi.t._(wifi_voice.WELCOME_TEXT))
-        await asyncio.sleep(2.0)
+        # Long enough for the whole line to have come (its check is 0.6 s, its speech ~4 s).
+        await asyncio.sleep(6.0)
         after = _words(" ".join(rig.played[n:]))
-        assert _words(les.NO_MODEL_WIFI_TEXT) not in after, after
-        assert after.startswith(_words(wifi.t._(wifi_voice.WELCOME_TEXT))), after
+        assert after == _words(wifi.t._(wifi_voice.WELCOME_TEXT)), after
         await wifi._stop_following()
 
 

@@ -278,8 +278,15 @@ async def run(session) -> bool:
         # none comes after, and the brain's cut is held until the welcome is in, so the
         # welcome is the room's only first words.
         claim = getattr(session, "claim_first_words", None)
-        async with (claim("first-boot setup") if claim is not None
-                    else contextlib.nullcontext()):
+        async with (claim("first-boot setup", still=lambda: wifi.state == "idle")
+                    if claim is not None else contextlib.nullcontext(True)) as claimed:
+            if not claimed:
+                # The owner's own setup began while the claim waited for a line being
+                # put in: theirs, as above, and nothing cut.
+                logger.info("first boot: the room's own Wi-Fi setup began meanwhile — "
+                            "leaving it to the owner")
+                room.answered(BUSY)
+                return False
             # It speaks before OpenClaw may be up (it needs none): the face leaves the
             # boot logo now, and a room held for OpenClaw hears the owner's answers.
             from teaport_brain import agent_ready

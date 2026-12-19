@@ -1254,6 +1254,8 @@ class TeaportSTTService(WebsocketSTTService):
         self._stt_available = None
         # A connect retried quietly (reconnect's `quiet`): its failure is not an error.
         self._quiet_connect = False
+        # hold() and reconnect(), one at a time.
+        self._hold_lock = asyncio.Lock()
         # WHY the last connect failed, when it did: True = the engine REJECTED us (its
         # one session is taken), False = we could not reach it at all. None until a
         # failure resolves it. The brain speaks a different line for each — telling a
@@ -1314,7 +1316,10 @@ class TeaportSTTService(WebsocketSTTService):
         conversation put on hold for a phone call (AgentSession.hold). Nothing reconnects
         it (the disconnect flag stops the base class's reconnect) until resume()."""
         logger.info(f"{self}: on hold — closing the engine session")
-        await self._disconnect()
+        # One at a time with reconnect(): a resume while the close is still out would
+        # find the closing socket, take it for a session, and be left with none.
+        async with self._hold_lock:
+            await self._disconnect()
 
     async def resume(self):
         """Take an engine session again after hold(). stt_available goes back to None
@@ -1330,18 +1335,20 @@ class TeaportSTTService(WebsocketSTTService):
         the tries and says so; a failure is a debug line, not an error."""
         if self._ending:
             return
-        self._stt_available = None
-        self._slot_busy = None
-        (logger.debug if quiet else logger.info)(f"{self}: {why} — reconnecting to the engine")
-        self._quiet_connect = quiet
-        try:
-            await self._connect()
-        finally:
-            self._quiet_connect = False
-            # However the connect ended -- cancelled too -- an engine session open for a
-            # session that is ending is let go.
-            if self._ending and self._websocket is not None:
-                await self._disconnect()
+        async with self._hold_lock:   # after a hold's close, never inside it
+            self._stt_available = None
+            self._slot_busy = None
+            (logger.debug if quiet else logger.info)(
+                f"{self}: {why} — reconnecting to the engine")
+            self._quiet_connect = quiet
+            try:
+                await self._connect()
+            finally:
+                self._quiet_connect = False
+                # However the connect ended -- cancelled too -- an engine session open
+                # for a session that is ending is let go.
+                if self._ending and self._websocket is not None:
+                    await self._disconnect()
 
     # ---- audio in ----------------------------------------------------------
 
@@ -3158,6 +3165,9 @@ class TeaportSTTService(WebsocketSTTService):
         holds the service's session already -- then this one stops quietly: its failure
         is not the service's, which can hear."""
         if self._websocket:
+            # Open already (a connect that landed while this was asked for again, e.g.
+            # during a hold): it hears, and its receiver runs.
+            self._stt_available = True
             return False
         # A reconnect is a new session, so generation has to be started again on the
         # next audio chunk — otherwise the stream is silently dead for the rest of the

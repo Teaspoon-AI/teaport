@@ -445,6 +445,139 @@ async def test_a_loser_that_connects_too_closes_its_own_and_starts_no_receiver()
     assert receivers == [1], receivers
 
 
+
+def _receivers(svc):
+    started = []
+
+    def create_task(coro, *a, **kw):
+        coro.close()
+        started.append(1)
+        return asyncio.get_running_loop().create_future()
+
+    async def cancel_task(task, *a, **kw):
+        task.cancel()
+    svc.create_task, svc.cancel_task = create_task, cancel_task
+    return started
+
+
+async def test_a_connect_that_lands_during_a_hold_is_heard_after_the_resume():
+    """#559 review 2: the start's connect was still out when the session went on hold,
+    and landed meanwhile; resume() finds it open and says the service hears, instead of
+    leaving stt_available None (the session would say it cannot hear, and end)."""
+    svc = _service()
+    _receivers(svc)
+    gate = asyncio.Event()
+
+    async def fake_connect(url, *a, **kw):
+        await gate.wait()
+        return _FakeSocket()
+    real, websockets.connect = websockets.connect, fake_connect
+    real_mod, stt_mod.websockets = stt_mod.websockets, websockets
+    try:
+        start = asyncio.ensure_future(svc._connect())
+        await asyncio.sleep(0.01)
+        await svc.hold()
+        gate.set()
+        await start
+        await svc.resume()
+    finally:
+        websockets.connect, stt_mod.websockets = real, real_mod
+    assert svc._websocket is not None and svc.stt_available is True, svc.stt_available
+
+
+async def test_a_resume_that_overlaps_the_hold_s_close_connects_after_it():
+    """#559 review 3: resume() while hold() still waits on its close does not take the
+    closing socket for a session: it connects once the close is through."""
+    svc = _service()
+    _receivers(svc)
+    release = asyncio.Event()
+
+    class Slow(_FakeSocket):
+        state = None
+
+        async def close(self):
+            await release.wait()
+    made = []
+
+    async def fake_connect(url, *a, **kw):
+        made.append(1)
+        return _FakeSocket()
+    svc._websocket, svc._stt_available = Slow(), True
+    real, websockets.connect = websockets.connect, fake_connect
+    real_mod, stt_mod.websockets = stt_mod.websockets, websockets
+    try:
+        hold = asyncio.ensure_future(svc.hold())
+        await asyncio.sleep(0.01)
+        resume = asyncio.ensure_future(svc.resume())
+        await asyncio.sleep(0.01)
+        release.set()
+        await asyncio.gather(hold, resume)
+    finally:
+        websockets.connect, stt_mod.websockets = real, real_mod
+    assert made == [1] and svc._websocket is not None and svc.stt_available is True, (
+        made, svc._websocket, svc.stt_available)
+
+
+async def test_a_loser_that_fails_otherwise_after_the_winner_leaves_the_service_hearing():
+    """#559 review 4: refused (not a 503) after the winner connected: still hearing."""
+    svc, closed, _ = await _overlap(lambda: OSError("refused"))
+    assert svc.stt_available is True and svc.slot_busy is not True
+    assert svc._websocket.name == "winner" and "winner" not in closed
+
+
+async def test_a_loser_turned_away_on_its_last_attempt_leaves_the_service_hearing():
+    """#559 review 4: the loser's 503s come before the winner, its LAST attempt after:
+    that failure is not the service's."""
+    svc = _service()
+    _receivers(svc)
+    gate, calls = asyncio.Event(), []
+
+    async def fake_connect(url, *a, **kw):
+        calls.append(url)
+        if len(calls) < _CONNECT_ATTEMPTS:
+            raise rejection(503)                 # the loser's early attempts
+        if len(calls) == _CONNECT_ATTEMPTS:
+            await gate.wait()                    # its last, out while the winner connects
+            raise rejection(503)
+        return _FakeSocket()                     # the winner
+    real, websockets.connect = websockets.connect, fake_connect
+    real_mod, stt_mod.websockets = stt_mod.websockets, websockets
+    try:
+        loser = asyncio.ensure_future(svc._connect_websocket())
+        while len(calls) < _CONNECT_ATTEMPTS:
+            await asyncio.sleep(0.05)
+        await svc._connect_websocket()
+        gate.set()
+        await loser
+    finally:
+        websockets.connect, stt_mod.websockets = real, real_mod
+    assert svc.stt_available is True and svc.slot_busy is not True, (svc.stt_available,
+                                                                     svc.slot_busy)
+
+
+async def test_a_loser_does_not_try_again_once_a_winner_holds_the_session():
+    """#559 review 4: turned away, the loser waits to retry; the winner connects meanwhile:
+    the loser makes no further attempt (it would only take a 503 from the winner's slot)."""
+    svc = _service()
+    calls = []
+
+    async def fake_connect(url, *a, **kw):
+        calls.append(url)
+        if len(calls) == 1:
+            raise rejection(503)
+        return _FakeSocket()
+    real, websockets.connect = websockets.connect, fake_connect
+    real_mod, stt_mod.websockets = stt_mod.websockets, websockets
+    try:
+        loser = asyncio.ensure_future(svc._connect_websocket())
+        await asyncio.sleep(0.05)                # turned away; now sleeping to retry
+        await svc._connect_websocket()           # the winner (calls[1])
+        await loser
+    finally:
+        websockets.connect, stt_mod.websockets = real, real_mod
+    assert len(calls) == 2 and svc.stt_available is True, (len(calls), svc.stt_available)
+
+
 def main():
     sync = [v for k, v in sorted(globals().items())
             if k.startswith("test_") and not asyncio.iscoroutinefunction(v)]

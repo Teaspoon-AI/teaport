@@ -1422,6 +1422,71 @@ async def test_a_wake_s_notice_that_setup_cut_is_followed_by_no_greeting():
     assert not any(isinstance(f, LLMRunFrame) for f in session.task.queued)
 
 
+
+async def test_a_greeting_that_called_a_tool_keeps_its_cue_and_its_call():
+    """#559 review 4: the greeting's request called a tool (its result in, or not yet):
+    the cue, the call and the result are one exchange, and stay."""
+    call = {"role": "assistant", "content": None,
+            "tool_calls": [{"id": "c1", "type": "function",
+                            "function": {"name": "get_current_time", "arguments": "{}"}}]}
+    for tail in ([call], [call, {"role": "tool", "tool_call_id": "c1", "content": "noon"}]):
+        session = _greeter()
+        await session.greet()
+        for m in tail:
+            session.context.add_message(dict(m))
+        before = list(session.context.get_messages())
+        async with session.claim_first_words("first-boot setup"):
+            pass
+        assert session.context.get_messages() == before, tail
+
+
+async def test_the_claim_does_not_wait_for_an_own_line_to_play():
+    """#559 review 4: the claim waits for a line being put in only until it is queued,
+    not until it has played (then cuts it)."""
+    session = _session(_WS({}), play_secs=3.0)
+    session.stt = SimpleNamespace(stt_available=True, slot_busy=None)
+    line = asyncio.ensure_future(session.say_last_line("synthetic long line", 5.0))
+    await asyncio.sleep(0.01)
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()
+    async with session.claim_first_words("first-boot setup"):
+        pass
+    assert loop.time() - t0 < 1.5, loop.time() - t0
+    await asyncio.wait_for(line, 6)
+
+
+async def test_the_claim_holds_the_cut_past_the_own_line_it_cut():
+    """#559 review 5: the claim cuts an own line it waited for; that line's end does not
+    let the brain's cut go while the claim's block still puts the welcome in."""
+    session = _greeter()
+    session.llm = SimpleNamespace(owed=SimpleNamespace(own_cut=False))
+    line = asyncio.ensure_future(session.say_last_line("synthetic notice line", 5.0))
+    await asyncio.sleep(0.01)
+    async with session.claim_first_words("first-boot setup"):
+        await asyncio.wait_for(line, 6)          # the cut line's block is over
+        assert session.llm.owed.own_cut is True
+    assert session.llm.owed.own_cut is False
+
+
+async def test_a_claim_no_longer_wanted_once_the_line_is_in_cuts_nothing():
+    """#559 review 7: the owner's own setup began while the claim waited for a line being
+    put in: nothing is cut, greetings are allowed again, and the block hears so."""
+    session = _greeter()
+    line = asyncio.ensure_future(session.say_last_line("synthetic notice line", 5.0))
+    await asyncio.sleep(0.01)
+    n = None
+
+    def still():
+        nonlocal n
+        n = len(session.task.queued)
+        return False
+    async with session.claim_first_words("first-boot setup", still=still) as claimed:
+        assert claimed is False
+    assert not any(isinstance(f, InterruptionWorkerFrame) for f in session.task.queued[n:])
+    assert session.first_words is None and session.may_greet()
+    await asyncio.wait_for(line, 6)
+
+
 def main():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

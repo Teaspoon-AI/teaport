@@ -198,9 +198,9 @@ def test_the_setup_takes_the_room_s_first_words_before_its_welcome(box):
             order = []
 
             @contextlib.asynccontextmanager
-            async def claim(why, session=session):
+            async def claim(why, session=session, still=lambda: True):
                 order.append(("claim", why, len(session.wifi.said)))
-                yield
+                yield still()
                 order.append(("released", len(session.wifi.said)))
             session.claim_first_words = claim
             assert await _run(session, "none")
@@ -221,13 +221,34 @@ def test_the_owner_s_own_setup_under_way_is_neither_claimed_nor_cut(box):
         claimed = []
 
         @contextlib.asynccontextmanager
-        async def claim(why):
+        async def claim(why, still=lambda: True):
             claimed.append(why)
-            yield
+            yield still()
         session.claim_first_words = claim
         session.wifi.state = "confirm"
         assert not await _run(session, "none")
         assert claimed == [] and session.wifi.state == "confirm"
+    asyncio.run(run())
+
+
+def test_the_owner_s_setup_begun_during_the_claim_s_wait_is_left_to_them(box):
+    """#559 review 7: the owner said "set up Wi-Fi" while the claim waited for a line
+    being put in: the claim asks again before it cuts, cuts nothing, and the hand-over
+    is BUSY -- no welcome."""
+    async def run():
+        session, _ = _room(asleep=False)
+
+        asked = []
+
+        @contextlib.asynccontextmanager
+        async def claim(why, still=None):
+            session.wifi.state = "confirm"       # the owner's setup, begun meanwhile
+            asked.append(still is not None)
+            yield still() if still is not None else True
+        session.claim_first_words = claim
+        assert not await _run(session, "none")
+        assert asked == [True], "the claim was not asked whether it is still wanted"
+        assert session.wifi.said == [] and session.wifi.state == "confirm"
     asyncio.run(run())
 
 

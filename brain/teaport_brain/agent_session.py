@@ -377,6 +377,8 @@ class AgentSession:
         self._lines: set = set()
         # own_line's lines not queued yet (claim_first_words waits for them).
         self._placing: set = set()
+        # The brain's own cuts open now (_own_cut): owed.own_cut holds while any is.
+        self._own_cuts = 0
 
     # Set by build_agent_session, not here: the session's thinking-sound bed (the
     # typing keys that echo like speech), or None where the front-end has none.
@@ -672,27 +674,38 @@ class AgentSession:
         return False
 
     @contextlib.asynccontextmanager
-    async def claim_first_words(self, why: str):
+    async def claim_first_words(self, why: str, still=lambda: True):
         """A first-boot setup takes the room (#559): it outranks the greeting. Whatever is
         in flight -- the greeting asked of the model and not back yet, its speech, a reply,
-        a line of the brain's own being put in (own_line: after it is queued, so it is cut
+        a line of the brain's own being put in (own_line: once it is queued, so it is cut
         too) -- is cut, the brain's own cut, held while the block puts the welcome in, as
         own_line holds it for its line. Every greeting after this is dropped (may_greet),
-        and an unanswered greeting cue left in the context goes with it, so the first real
-        turn is not answered as a greeting."""
+        and the greeting cue goes from the context (_drop_greeting_cue), so the first real
+        turn is not answered as a greeting. Yields True. `still()`, asked once the lines
+        being put in are in: False when the claim is no longer wanted (the owner's own
+        setup began meanwhile) -- then nothing is cut, greetings are allowed again, and the
+        block gets False."""
         self.first_words = why
-        logger.info(f"{why} takes the room's first words — cutting whatever is in flight")
         placing = [f for f in self._placing if not f.done()]
         if placing:
             await asyncio.wait(placing, timeout=self._OWN_LINE_SETTLE_S
                                + self._OWN_LINE_SETTLE_MAX_S + 1.0)
+        if not still():
+            self.first_words = None
+            logger.info(f"{why} no longer takes the room — nothing cut")
+            yield False
+            return
+        logger.info(f"{why} takes the room's first words — cutting whatever is in flight")
         async with self._own_cut():
             self._drop_greeting_cue()
-            yield
+            yield True
 
     def _drop_greeting_cue(self) -> None:
-        """The greeting cue at the context's end -- and the part of a greeting said after
-        it, cut -- taken out: no greeting is owed any more (claim_first_words)."""
+        """The greeting cue at the context's end taken out, with every assistant message
+        after it -- a greeting cut part-way, or one played in full: either way no greeting
+        is owed any more, and the setup's words are the conversation's start
+        (claim_first_words). A greeting that called a tool keeps its cue, its call and the
+        call's result: they are one exchange, and the model is owed the pairing."""
         messages = list(self.context.get_messages())
         cues = (self._GREETING, self._RESUME_GREETING)
         for i in range(len(messages) - 1, -1, -1):
@@ -712,7 +725,10 @@ class AgentSession:
         cut, and hold it while the block puts its own words in (own_line,
         claim_first_words): the owed book counts the cut as the brain's until the block
         ends."""
+        # Counted, not a flag: a claim that cuts an own line it waited for holds the cut
+        # past that line's end, until its own block is over.
         owed = getattr(self.llm, "owed", None)
+        self._own_cuts += 1
         if owed is not None:
             owed.own_cut = True
         pauser = self.barge_pauser
@@ -752,8 +768,9 @@ class AgentSession:
                 pauser.own_cut(False)
             yield
         finally:
+            self._own_cuts -= 1
             if owed is not None:
-                owed.own_cut = False
+                owed.own_cut = self._own_cuts > 0
             if cutting and pauser is not None:
                 pauser.own_cut(False)
             if pauser is not None and unpausable:
