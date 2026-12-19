@@ -39,7 +39,7 @@ Right after the device starts, it waits for the agent before it greets you, whic
 
 ## Wake words
 
-`LOCAL_AUDIO_WAKE_WORDS` is `wake up` unless you change it: a `/etc/teaport/local-audio.env` with no `LOCAL_AUDIO_WAKE_WORDS` line listens for "wake up", and so does one whose line you remove. Set it to your own phrases, separated by commas, or tick **none** on the configuration page to listen without a wake word. With one or more phrases set, the bridge holds its session asleep: the brain's speech-to-text keeps transcribing the room, in any language the engine hears, but nothing it hears goes anywhere, not the model's context, not the agent, not a caption, not a log, until a transcript contains one of the phrases.
+`LOCAL_AUDIO_WAKE_WORDS` is `wake up` unless you change it. Set it to your own phrases, separated by commas, or tick **none** on the configuration page to listen without a wake word. With one or more phrases set, the bridge holds its session asleep: the brain's speech-to-text keeps transcribing the room, in any language the engine hears, but nothing it hears goes anywhere, not the model's context, not the agent, not a caption, not a log, until a transcript contains one of the phrases.
 
 Matching is exact, on whole words: "teapot" does not wake a device listening for "teaport" unless you list it too.
 
