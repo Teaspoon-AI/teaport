@@ -89,6 +89,7 @@ DYNAMIC = {
         "t._(SIGN_IN_LATER)",                # N_() there (#282)
         "t._(reason)",                       # Setup.failure's reason: N_() in wifi.py / here
         "t._(error)",                        # parse_form's messages: N_() here
+        "t._(msgid)",                        # SAVING's values: N_() here (#558)
     },
     "wifi_voice.py": {
         "t.p('pattern', english)",           # PATTERNS

@@ -57,6 +57,20 @@ def box(monkeypatch):
     monkeypatch.setattr(first_boot, "_box_busy", lambda: False)
     monkeypatch.setattr(first_boot, "_taken_by_another", lambda: False)
     monkeypatch.setattr(first_boot, "_settling", lambda: False)
+    # A room mic listens (the bridge polls /talk/status) unless a test says not (#558);
+    # the brain's screens go to a fake display, recorded in box.screens.
+    async def listens(_sleep):
+        return True
+    monkeypatch.setattr(first_boot, "_room_mic_listens", listens)
+    screens = []
+
+    def new_screen(screen_id):
+        screen = _Screen(screen_id)
+        screens.append(screen)
+        return screen
+    monkeypatch.setattr(first_boot, "_new_screen", new_screen)
+    monkeypatch.setattr(first_boot, "_headless_run", None)
+    monkeypatch.setattr(first_boot, "FOLLOW_START_SECS", 0.0)
 
     boots = iter(range(1, 1000))
 
@@ -68,7 +82,24 @@ def box(monkeypatch):
             f.write(f"{uptime} 0.0\n")
         first_boot._tried_here = first_boot._driven = False
     reboot()
-    return SimpleNamespace(reboot=reboot, root=root)
+    return SimpleNamespace(reboot=reboot, root=root, screens=screens)
+
+
+class _Screen:
+    """display.Screen as the brain uses it, recorded: what was shown, and how it ended."""
+
+    def __init__(self, screen_id):
+        self.id, self.shown, self.closed = screen_id, [], None
+
+    def draws(self, feature):
+        return False
+
+    def show(self, title, lines, secs=None, qr=None):
+        self.shown.append((title, list(lines)))
+        return True
+
+    def close(self, take_down=True):
+        self.closed = "taken down" if take_down else "left"
 
 
 class _Task:
@@ -1199,6 +1230,205 @@ def test_no_voiceless_start_once_online_while_the_slot_settled(box, monkeypatch)
         finally:
             wv.connectivity = _real_connectivity
     asyncio.run(run())
+
+
+# ---- #558: no room mic at all, the screen while setup gets ready, and after it ----------
+
+def test_no_room_mic_at_all_goes_without_a_voice_at_once(box, monkeypatch):
+    """The bridge is not heard from (no card, no bridge): no engine wait, no three asks of
+    45 s -- the setup network starts at once, and the screen said setup is getting ready
+    from the decision until the unit's own screen took its place."""
+    asks = _asks(monkeypatch)
+    engine, started = [], []
+
+    async def engine_up():
+        engine.append(True)
+        return True
+
+    async def headless():
+        started.append(True)
+        return True
+
+    async def no_mic(_sleep):
+        return False
+
+    async def run():
+        wv.connectivity = _online("none")
+        try:
+            assert await first_boot.drive(sleep=_quick, engine_up=engine_up,
+                                          headless=headless, mic=no_mic)
+        finally:
+            wv.connectivity = _real_connectivity
+    asyncio.run(run())
+    assert started == [True] and asks == [] and engine == []
+    [ready] = box.screens
+    assert ready.id == first_boot.wifi_setup.SCREEN_ID
+    assert ready.shown == [("Setup mode", ["Getting ready"])]
+    assert ready.closed == "left", "the unit's screen takes its place: not taken down"
+
+
+def test_the_getting_ready_screen_goes_when_setup_mode_does_not_start(box, monkeypatch):
+    async def no_mic(_sleep):
+        return False
+
+    async def run():
+        wv.connectivity = _online("none")
+        try:
+            assert not await first_boot.drive(sleep=_quick, engine_up=_engine_up,
+                                              headless=_no_headless, mic=no_mic,
+                                              busy=lambda: True)
+        finally:
+            wv.connectivity = _real_connectivity
+    asyncio.run(run())
+    [ready] = box.screens
+    assert ready.shown and ready.closed == "taken down"
+
+
+def test_no_screen_before_the_look_decides(box):
+    async def run():
+        session, _ = _room(asleep=True)
+        assert not await _run(session, "full")
+    asyncio.run(run())
+    assert box.screens == []
+
+
+def test_a_room_mic_listens_while_the_bridge_asks_for_news(box, monkeypatch):
+    """The bridge polls /talk/status while its card is open and it waits for a voice
+    (gateway_server notes each poll: first_boot.bridge_asked). Heard lately: it listens.
+    Not heard: given BRIDGE_WAIT_SECS more -- a poll meanwhile counts."""
+    monkeypatch.setattr(first_boot, "_room_mic_listens", _real_listens)
+    from teaport_brain import session_arbiter as arb
+    monkeypatch.setattr(arb.ARBITER, "status", lambda: {"active": False})
+    now = [1000.0]
+    monkeypatch.setattr(first_boot, "_clock", lambda: now[0])
+    slept = []
+
+    async def sleep(secs):
+        slept.append(secs)
+        now[0] += secs
+
+    async def run():
+        first_boot.bridge_asked()
+        assert await first_boot._room_mic_listens(sleep) and slept == []
+        now[0] += first_boot.BRIDGE_SEEN_SECS + 1
+        assert not await first_boot._room_mic_listens(sleep)
+        assert sum(slept) == first_boot.BRIDGE_WAIT_SECS
+        slept.clear()
+
+        async def polled_meanwhile(secs):
+            await sleep(secs)
+            if len(slept) == 3:
+                first_boot.bridge_asked()
+        now[0] += first_boot.BRIDGE_SEEN_SECS + 1
+        assert await first_boot._room_mic_listens(polled_meanwhile) and len(slept) == 3
+    monkeypatch.setattr(first_boot, "_bridge_asked", float("-inf"))
+    asyncio.run(run())
+
+
+def test_a_session_holding_the_engine_counts_as_a_room_mic(box, monkeypatch):
+    monkeypatch.setattr(first_boot, "_room_mic_listens", _real_listens)
+    monkeypatch.setattr(first_boot, "_bridge_asked", float("-inf"))
+    from teaport_brain import session_arbiter as arb
+    monkeypatch.setattr(arb.ARBITER, "status", lambda: {"active": True})
+    assert asyncio.run(first_boot._room_mic_listens(_quick))
+
+
+def test_the_status_poll_is_noted_for_first_boot(monkeypatch):
+    from teaport_brain import gateway_server
+    import inspect
+    assert "first_boot.bridge_asked()" in inspect.getsource(gateway_server.talk_status)
+
+
+def _statuses(monkeypatch, *phases):
+    """The setup unit's status file, read in turn: each of `phases` (the last repeats)."""
+    seq = [None if p is None else {"run_id": "r2", "time": float(i), "phase": p}
+           for i, p in enumerate(phases)]
+    reads = []
+
+    def read_status(path=None):
+        reads.append(True)
+        return seq[min(len(reads), len(seq)) - 1]
+    monkeypatch.setattr(wv, "read_status", read_status)
+
+
+def test_a_voiceless_setup_that_times_out_says_how_to_try_again(box, monkeypatch):
+    """It had a network to put back, so it had its ten minutes: the screen says to unplug
+    the box and plug it back in (the next boot tries again while it is new), until the box
+    is online after all."""
+    _statuses(monkeypatch, "scanning", "ap_up", "timeout")
+    shows = []
+
+    async def sleep(secs):
+        await asyncio.sleep(0)
+        if box.screens and box.screens[-1].id == first_boot.AGAIN_SCREEN_ID:
+            shows.append(len(box.screens[-1].shown))
+            if len(shows) == 2:
+                first_boot.reached_online("Ethernet")
+
+    async def alive():
+        return True
+
+    async def run():
+        return await first_boot._follow_headless(None, sleep, alive)
+    assert asyncio.run(run()) == "timeout"
+    again = box.screens[-1]
+    assert again.shown[0] == ("Setup mode", ["Timed out", "Unplug Teaport,", "plug it back in"])
+    assert again.closed == "taken down" and not first_boot.is_new()
+
+
+def test_a_voiceless_setup_that_connects_leaves_the_screen_alone(box, monkeypatch):
+    _statuses(monkeypatch, "ap_up", "joining", "connected")
+
+    async def alive():
+        return True
+    assert asyncio.run(first_boot._follow_headless(None, _quick, alive)) == "connected"
+    assert box.screens == []
+
+
+def test_the_follower_takes_only_this_runs_news(box, monkeypatch):
+    """The file from before the start (a timeout of an earlier boot) is not this run's."""
+    monkeypatch.setattr(first_boot, "FOLLOW_START_SECS", 60.0)
+    old = {"run_id": "r1", "time": 5.0, "phase": "timeout"}
+    reads = iter([old, old, {"run_id": "r2", "time": 6.0, "phase": "connected"}])
+    monkeypatch.setattr(wv, "read_status", lambda path=None: next(reads))
+
+    async def alive():
+        return True
+    assert asyncio.run(first_boot._follow_headless(("r1", 5.0), _quick, alive)) == "connected"
+    assert box.screens == []
+
+
+def test_a_real_voiceless_start_is_followed(box, monkeypatch):
+    """drive() follows the voiceless setup it started, once the driver is done."""
+    followed = []
+
+    async def follow(before, sleep):
+        assert not first_boot.listening()
+        followed.append(before)
+    monkeypatch.setattr(first_boot, "_follow_headless", follow)
+    monkeypatch.setattr(wv, "read_status", lambda path=None: {"run_id": "r0", "time": 1.0,
+                                                               "phase": "timeout"})
+
+    async def helper(action, unit):
+        return 0, ""
+    monkeypatch.setattr(wv, "_run_helper", helper)
+    from teaport_brain import wifi_setup
+    monkeypatch.setattr(wifi_setup, "hand_language", lambda lang: None)
+
+    async def no_mic(_sleep):
+        return False
+
+    async def run():
+        wv.connectivity = _online("none")
+        try:
+            assert await first_boot.drive(sleep=_quick, engine_up=_engine_up, mic=no_mic)
+        finally:
+            wv.connectivity = _real_connectivity
+    asyncio.run(run())
+    assert followed == [("r0", 1.0)]
+
+
+_real_listens = first_boot._room_mic_listens
 
 
 if __name__ == "__main__":

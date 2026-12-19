@@ -844,6 +844,8 @@ async def talk_status(request: Request):
     config page, whose check this is): who is talking is nobody else's business. The
     bridge sends it as a bearer header, out of the access log."""
     config_ui._authorize(request)
+    # The bridge is listening for asks (first boot goes without a voice at once if not).
+    first_boot.bridge_asked()
     status = arb.ARBITER.status()
     # The ask only while nothing holds the engine: the arbiter refuses a room dial against
     # a live Talk session or a call, and without wake words it speaks the refusal -- the

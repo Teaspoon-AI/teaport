@@ -218,6 +218,26 @@ msgctxt "screen"
 msgid "Could not join"
 msgstr "कनेक्ट नहीं हो सका"
 
+#. Translators: under Setup mode while the setup network is being made ready; at most 18 columns.
+msgctxt "screen"
+msgid "Getting ready"
+msgstr "तैयारी हो रही है"
+
+#. Translators: under Setup mode: setup ended because nobody joined in time; at most 18 columns.
+msgctxt "screen"
+msgid "Timed out"
+msgstr "समय समाप्त"
+
+#. Translators: the first half of how to try setup again: unplug the box (the next line: and plug it back in); at most 18 columns.
+msgctxt "screen"
+msgid "Unplug Teaport,"
+msgstr "Teaport अनप्लग करें"
+
+#. Translators: the second half (after Unplug Teaport,): and plug it back in; at most 18 columns.
+msgctxt "screen"
+msgid "plug it back in"
+msgstr "फिर प्लग करें"
+
 msgctxt "digit"
 msgid "0"
 msgstr "ज़ीरो"
@@ -1093,3 +1113,12 @@ msgstr "इस Teaport का लाइसेंस लिंक खो गय�
 
 msgid "This Teaport's license link failed. Contact Teaspoon AI support."
 msgstr "इस Teaport का लाइसेंस लिंक विफल रहा। Teaspoon AI सपोर्ट से संपर्क करें।"
+
+msgid "Saving your login and license…"
+msgstr "आपका लॉगिन और लाइसेंस सहेजा जा रहा है…"
+
+msgid "Saving your login…"
+msgstr "आपका लॉगिन सहेजा जा रहा है…"
+
+msgid "Saving your license…"
+msgstr "लाइसेंस सहेजा जा रहा है…"

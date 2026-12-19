@@ -28,8 +28,20 @@
 # No nagging. Each boot tries at most once: the boot's id goes in setup-tried as any
 # setup starts (the owner's own, by voice, counts), held in the process too, so a brain
 # restart or the next room session does not start it again; a cancel or a timeout leaves
-# the box offline, says how to start it again ('say "set up Wi-Fi"'), and waits for the
-# next boot -- while the box is still new.
+# the box offline, says how to start it again ('say "set up Wi-Fi"'; with no voice, the
+# screen says to unplug the box and plug it back in: _follow_headless), and waits for the
+# next boot -- while the box is still new. A box that has never been online and has no
+# connection to go back to keeps its setup network up until a phone joins: no timeout
+# there (wifi_setup.first_time, #558), so a timeout happens only where the box had a
+# network (a LAN without internet) to put back.
+#
+# WHAT THE SCREEN SAYS (#558). From the moment the look decides on setup mode the box's
+# screen says setup is getting ready (_GettingReady), over the face, until the setup
+# network's own screen takes its place (the unit shows the same words while it scans).
+# A box with no room mic at all goes without a voice at once: the local audio bridge asks
+# the brain for news (/talk/status) every few seconds while its card is open and it
+# waits for a voice, and only then can it answer an ask for the room, so a bridge not
+# heard from (no card, no bridge) means three asks would go unanswered (_room_mic_listens).
 #
 # WHERE IT LIVES. In the brain: drive(), its own task from start-up (gateway_server),
 # decides, then hands the setup to the room's session -- one more way into its Wi-Fi
@@ -41,13 +53,14 @@
 # installer and the units need nothing new.
 #
 import asyncio
+import math
 import os
 import time
 from typing import cast
 
 from loguru import logger
 
-from teaport_brain import wifi_apply, wifi_voice
+from teaport_brain import display, wifi_apply, wifi_setup, wifi_voice
 from teaport_brain import settings
 from teaport_brain.settings import setting
 
@@ -80,8 +93,9 @@ def _path(name: str) -> str:
 
 
 def is_new() -> bool:
-    """Never seen online (no setup-done marker)."""
-    return not os.path.exists(_path("setup-done"))
+    """Never seen online (no setup-done marker; the setup unit reads the same one:
+    wifi_setup.first_time)."""
+    return not os.path.exists(_path(wifi_setup.DONE_MARKER))
 
 
 def _write(name: str, text: str) -> None:
@@ -98,11 +112,11 @@ def reached_online(why: str) -> None:
     if not ENABLED or not is_new():
         return
     try:
-        _write("setup-done", time.strftime("%Y-%m-%dT%H:%M:%S%z") + f" {why}\n")
+        _write(wifi_setup.DONE_MARKER, time.strftime("%Y-%m-%dT%H:%M:%S%z") + f" {why}\n")
         logger.info(f"first boot: online ({why}) — this box is set up; it will not go "
                     "into setup mode by itself again")
     except OSError as e:
-        logger.warning(f"first boot: could not write {_path('setup-done')}: {e}")
+        logger.warning(f"first boot: could not write {_path(wifi_setup.DONE_MARKER)}: {e}")
 
 
 def _read(path: str) -> str:
@@ -352,6 +366,38 @@ def room_wanted() -> dict | None:
     return dict(_wanted) if _wanted else None
 
 
+# When the local audio bridge last asked the brain for news (/talk/status, which only it
+# polls): gateway_server.talk_status notes each ask. -inf: never, in this process.
+_bridge_asked = -math.inf
+
+
+def bridge_asked() -> None:
+    """The room's bridge asked /talk/status now (gateway_server.talk_status)."""
+    global _bridge_asked
+    _bridge_asked = _clock()
+
+
+def _bridge_heard() -> bool:
+    return _clock() - _bridge_asked <= BRIDGE_SEEN_SECS
+
+
+async def _room_mic_listens(sleep) -> bool:
+    """Could a room session answer an ask for the room? The bridge has asked the brain for
+    news lately (BRIDGE_SEEN_SECS: it polls while its card is open and it waits for a
+    voice), or a session holds the engine (one starting up, between its dial and its STT
+    check, or the room's own); else it is given BRIDGE_WAIT_SECS more. False: no card, no
+    bridge -- nobody to take an ask, and three would only keep the box waiting (#558)."""
+    from teaport_brain import session_arbiter as arb
+    waited = 0.0
+    while True:
+        if _bridge_heard() or arb.ARBITER.status()["active"]:
+            return True
+        if waited >= BRIDGE_WAIT_SECS:
+            return False
+        await sleep(BRIDGE_POLL_SECS)
+        waited += BRIDGE_POLL_SECS
+
+
 # Who starts first boot (#457). drive() -- a task of the brain's own from start-up
 # (gateway_server's lifespan) -- is the only one that decides (due()). Once it is due, it
 # waits for the engine (a room session needs its STT: the bridge's first session at boot
@@ -379,6 +425,15 @@ ENGINE_WAIT_SECS = 300.0
 ENGINE_POLL_SECS = 5.0
 ROOM_WAIT_SECS = 45.0
 ROOM_ASKS = 3
+# The local audio bridge asks the brain for news (/talk/status) every
+# local_audio.WANTED_POLL_SECS (3 s) while its card is open and it waits for a voice --
+# the only time it can take an ask for the room. Heard from within BRIDGE_SEEN_SECS: a
+# room mic could answer. Not heard from: waited for at most BRIDGE_WAIT_SECS more (a
+# bridge between two sessions, or one just started), then the box has no room mic that
+# answers (no card, no bridge), and the setup network starts at once (_room_mic_listens).
+BRIDGE_SEEN_SECS = 15.0
+BRIDGE_WAIT_SECS = 15.0
+BRIDGE_POLL_SECS = 1.0
 # How long a room session may take to say the welcome and start the unit
 # (begin_first_boot) before drive() stops waiting -- and stops: it may have started.
 HANDOVER_SECS = 120.0
@@ -439,7 +494,20 @@ def listening() -> bool:
 
 
 async def drive(connectivity=None, sleep=asyncio.sleep, engine_up=None,
-                headless=None, busy=None, taken=None) -> bool:
+                headless=None, busy=None, taken=None, mic=None) -> bool:
+    """drive_once(), then -- a voiceless setup started -- its end followed (_follow_headless:
+    the screen's "try again" after a timeout), in this task, so the brain's stop cancels
+    it with the driver. The driver is done (listening() says so) while it follows."""
+    started = await drive_once(connectivity, sleep, engine_up, headless, busy, taken, mic)
+    global _headless_run
+    run, _headless_run = _headless_run, None
+    if started and run is not None:
+        await _follow_headless(run["before"], sleep)
+    return started
+
+
+async def drive_once(connectivity=None, sleep=asyncio.sleep, engine_up=None,
+                     headless=None, busy=None, taken=None, mic=None) -> bool:
     """First boot, from the brain's start-up: when due, hand the setup to a room session,
     or start it with no voice (above) -- never under a conversation or a call: the setup
     network would take the box off the network they are on. The voiceless start needs
@@ -449,7 +517,8 @@ async def drive(connectivity=None, sleep=asyncio.sleep, engine_up=None,
     looks once, after the slot has stopped changing hands (_settled), and a busy box
     means not before the brain starts again. A look that could not tell yet is taken
     again (RETRY_SECS, _attempt). True when this started setup mode, either way. Runs as a task nobody awaits, so whatever
-    goes wrong is logged here."""
+    goes wrong is logged here. `mic`: an async callable of `sleep`, whether a room mic
+    could answer an ask (_room_mic_listens)."""
     global _driving, _room_came, _driven
     if not could_be_due():
         return False
@@ -457,7 +526,7 @@ async def drive(connectivity=None, sleep=asyncio.sleep, engine_up=None,
     try:
         start, tries = _clock(), 0
         while True:
-            outcome = await _attempt(connectivity, sleep, engine_up, headless, busy, taken)
+            outcome = await _attempt(connectivity, sleep, engine_up, headless, busy, taken, mic)
             if outcome is not None:
                 return outcome
             if not could_be_due():
@@ -481,10 +550,12 @@ async def drive(connectivity=None, sleep=asyncio.sleep, engine_up=None,
         room_answered()
 
 
-async def _attempt(connectivity, sleep, engine_up, headless, busy, taken) -> bool | None:
+async def _attempt(connectivity, sleep, engine_up, headless, busy, taken, mic=None) -> bool | None:
     """One look, and what follows it when due: True when setup mode started, False when
     this boot is decided without it, None when it could not tell yet (drive looks again).
-    The rules for a call, a hold or a changing slot are #467's: any of them decides."""
+    The rules for a call, a hold or a changing slot are #467's: any of them decides. Due,
+    the screen says setup is getting ready until the setup network's own screen takes
+    over, or is cleared when setup mode does not start after all (_GettingReady)."""
     gone = wifi_voice.missing()
     if gone:
         logger.info(f"first boot: no Wi-Fi setup unit yet ({', '.join(gone)} missing)")
@@ -492,6 +563,23 @@ async def _attempt(connectivity, sleep, engine_up, headless, busy, taken) -> boo
     look = await _look(connectivity, sleep)
     if look != DUE:
         return None if look == UNDECIDED else False
+    ready = _GettingReady()
+    started = False
+    try:
+        started = await _set_up(sleep, engine_up, headless, busy, taken, mic)
+        return started
+    finally:
+        ready.done(started)
+
+
+async def _set_up(sleep, engine_up, headless, busy, taken, mic) -> bool:
+    """Due: the room session's setup, or the voiceless one (_attempt)."""
+    if _room is None and not await (mic or _room_mic_listens)(sleep):
+        # Nobody to ask: no engine to wait for either (the setup network needs none).
+        logger.info(f"first boot: no room mic is listening (the local audio bridge has not "
+                    f"asked the brain for news in {BRIDGE_SEEN_SECS + BRIDGE_WAIT_SECS:g} s: "
+                    "no sound card, or no bridge) — not asking it for a session")
+        return await _headless_now(sleep, busy, headless)
     await _engine(engine_up or _engine_answers, sleep)
     for _ in range(ROOM_ASKS):
         if not is_new():
@@ -510,6 +598,12 @@ async def _attempt(connectivity, sleep, engine_up, headless, busy, taken) -> boo
         how = await _hand_over(room)
         if how != GONE:
             return how == STARTED
+    return await _headless_now(sleep, busy, headless)
+
+
+async def _headless_now(sleep, busy, headless) -> bool:
+    """No room session takes the setup: the setup network with no voice -- unless the
+    box is in a conversation or a call, or online meanwhile."""
     room_answered()  # no more asks: a late dial would open a session nobody waits for
     if not await _settled(sleep) or not is_new():
         return False
@@ -623,7 +717,9 @@ def _box_language() -> str:
 
 async def _start_headless() -> bool:
     """The setup network with no voice to go with it: its screen shows the way
-    (wifi_setup.py), and its own time limit puts things back. True when it started."""
+    (wifi_setup.py). True when it started; drive() then follows it to its end
+    (_follow_headless)."""
+    global _headless_run
     logger.info("first boot: no room session took the setup — starting the setup "
                 "network without a voice; the screen shows the way")
     from teaport_brain.wifi_setup import hand_language
@@ -631,8 +727,118 @@ async def _start_headless() -> bool:
         await asyncio.to_thread(hand_language, _box_language())
     except OSError as e:
         logger.warning(f"first boot: could not hand the screens their language: {e}")
+    before = _status_mark()
     rc, err = await wifi_voice._run_helper("restart", wifi_voice.UNIT)
     if rc != 0:
         logger.warning(f"first boot: could not start {wifi_voice.UNIT}: {err}")
         return False
+    _headless_run = {"before": before}
     return True
+
+
+# ---- the screen while setup gets ready, and after a voiceless one ends (#558) -----------
+
+def _new_screen(screen_id: str) -> display.Screen:
+    return display.Screen(screen_id)
+
+
+def _screen_text(screen: display.Screen) -> display.ScreenText:
+    """display's rule for a screen of the brain's own, in the box's voice's language."""
+    from teaport_brain import i18n
+    return display.ScreenText(screen.draws("unicode"), i18n.get(_box_language()))
+
+
+class _GettingReady:
+    """ "Setup mode / Getting ready", from the decision on (_attempt), held over the face
+    under the setup unit's own screen id (wifi_setup.SCREEN_ID) until done(): left to the
+    unit when setup mode started (it shows the same words while it scans, then the
+    network's details, in this screen's place), else taken down. A screen that cannot be
+    shown changes nothing else."""
+
+    def __init__(self):
+        self.screen: display.Screen | None = None
+        try:
+            screen = _new_screen(wifi_setup.SCREEN_ID)
+            s = _screen_text(screen)
+            screen.show(s.p("screen", "Setup mode"), [s.p("screen", "Getting ready")])
+            self.screen = screen
+        except Exception as e:  # noqa: BLE001 — the screen is a courtesy, setup goes on
+            logger.warning(f"first boot: could not show that setup is getting ready: {e!r}")
+
+    def done(self, started: bool) -> None:
+        if self.screen is not None:
+            self.screen.close(take_down=not started)
+            self.screen = None
+
+
+# A voiceless setup started by _start_headless: {"before": the status file's (run id,
+# time) before it, None for no file}, which drive() takes to follow the run
+# (_follow_headless). None: none to follow.
+_headless_run: dict | None = None
+# How often the follower reads the status file, how long it waits for the run's first
+# word, and how often it asks whether the unit is still there.
+FOLLOW_POLL_SECS = 2.0
+FOLLOW_START_SECS = 120.0
+FOLLOW_ALIVE_SECS = 30.0
+# The screen after a voiceless setup timed out on a box still new: the next boot starts
+# setup again (one try a boot), and with no voice, unplugging it is the way (#558).
+AGAIN_SCREEN_ID = "first-boot"
+
+
+def _status_mark() -> tuple | None:
+    """What the setup unit's status file says before a run: its (run id, time), so the
+    follower takes only this run's news (wifi_voice reads it the same way)."""
+    old = wifi_voice.read_status()
+    return (old.get("run_id"), old.get("time")) if old else None
+
+
+async def _follow_headless(before, sleep=asyncio.sleep, alive=None) -> str | None:
+    """Follow a voiceless setup to its end: its last phase (connected, timeout, stopped,
+    error), or None when the unit never said or went without a word. A timeout on a box
+    still new puts the "try again" screen up (_again)."""
+    alive = alive or wifi_voice._unit_active
+    started = checked = _clock()
+    seen = False
+    while True:
+        await sleep(FOLLOW_POLL_SECS)
+        status = wifi_voice.read_status()
+        if status is not None and (status.get("run_id"), status.get("time")) != before:
+            seen = True
+            phase = status.get("phase")
+            if phase in ("connected", "timeout", "stopped", "error"):
+                logger.info(f"first boot: the voiceless setup ended: {phase}")
+                if phase == "timeout" and is_new():
+                    await _again(sleep)
+                return phase
+        now = _clock()
+        if not seen and now - started > FOLLOW_START_SECS:
+            logger.warning(f"first boot: the voiceless setup said nothing in "
+                           f"{FOLLOW_START_SECS:g} s — not following it")
+            return None
+        if seen and now - checked >= FOLLOW_ALIVE_SECS:
+            checked = now
+            if await alive() is False:
+                status = wifi_voice.read_status()
+                if (status is None or status.get("phase") not in
+                        ("connected", "timeout", "stopped", "error")):
+                    logger.warning("first boot: the voiceless setup's unit is gone without "
+                                   "a word")
+                    return None
+
+
+async def _again(sleep) -> None:
+    """The voiceless setup timed out (it had a network to put back, so it had a time
+    limit): the screen says how to try again -- the next boot does, while the box is new
+    -- until the box is online after all (the watcher writes the marker)."""
+    logger.info("first boot: setup timed out with no voice — the screen says to unplug "
+                "the box and plug it back in to try again")
+    screen = _new_screen(AGAIN_SCREEN_ID)
+    try:
+        while is_new():
+            s = _screen_text(screen)
+            screen.show(s.p("screen", "Setup mode"),
+                        [s.p("screen", "Timed out"), s.p("screen", "Unplug Teaport,"),
+                         s.p("screen", "plug it back in")])
+            await sleep(WATCH_SECS)
+    finally:
+        screen.close()

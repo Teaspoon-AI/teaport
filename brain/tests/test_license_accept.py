@@ -720,6 +720,66 @@ def test_one_refused_for_good_is_dropped_and_the_step_offered_again(tmp_path, an
     assert _accept(box)["state"] == la.RECORDED
 
 
+def _no_internet(box, state="none"):
+    """NetworkManager says the box has no internet (the setup network: none or limited)."""
+    box._connectivity, box._offline = (lambda: state), None
+
+
+@pytest.mark.parametrize("state", ["none", "limited", "portal"])
+def test_offline_it_queues_at_once_and_waits_on_no_network(tmp_path, state):
+    """On the setup network (#558): no manifest fetched, no POST tried -- each would wait
+    out NET_SECS, twice, while the page looks frozen. The copy the page showed is queued."""
+    box, server = _box(tmp_path)
+    la.handle(box, "text", {})                 # the copy the factory install kept
+    server.calls.clear()
+    _no_internet(box, state)
+    assert la.handle(box, "text", {})["sha256"] == SHA
+    _no_internet(box, state)
+    assert _accept(box) == {"ok": True, "state": la.QUEUED}
+    assert server.calls == [], "offline, it reached for the network"
+    assert json.loads(pathlib.Path(box.queue).read_text())["sha256"] == SHA
+    # Online again, the timer's flush sends it.
+    _no_internet(box, "full")
+    assert la.handle(box, "flush", {})["state"] == la.RECORDED
+
+
+def test_offline_the_license_shown_is_found_by_its_sha_among_the_copies_kept(tmp_path):
+    """The page showed a newer license than the installed manifest names (fetched while
+    the box was online, and kept): offline, that copy is the one queued, by its SHA-256."""
+    old_text = "Teaport Engine License 1.0\nOld terms.\n"
+    old = hashlib.sha256(old_text.encode()).hexdigest()
+    box, server = _box(tmp_path, installed=manifest(version="1.0", sha=old))
+    assert la.handle(box, "text", {})["sha256"] == SHA       # online: the channel's, kept
+    _no_internet(box)
+    assert _accept(box) == {"ok": True, "state": la.QUEUED}   # the installed names 1.0
+    q = json.loads(pathlib.Path(box.queue).read_text())
+    assert (q["version"], q["sha256"]) == ("2.0", SHA)
+    # A SHA-256 no copy on the box has: nothing to accept offline (the installed
+    # manifest's 1.0 is not kept here either).
+    os.unlink(box.queue)
+    _no_internet(box)
+    with pytest.raises(la.Refused) as e:
+        _accept(box, sha="f" * 64)
+    assert e.value.why == la.UNAVAILABLE
+
+
+def test_offline_after_setup_an_administrator_hears_at_once_it_needs_the_internet(tmp_path):
+    box, server = _box(tmp_path, gate=False, caller=ADMIN_UID)
+    la.handle(box, "text", {})
+    server.calls.clear()
+    _no_internet(box)
+    with pytest.raises(la.Refused) as e:
+        _accept(box)
+    assert e.value.why == la.UNAVAILABLE and server.posts() == []
+    assert not os.path.exists(box.queue)
+
+
+def test_connectivity_that_cannot_be_told_tries_the_network():
+    assert not la.Box(connectivity=lambda: "unknown").offline()
+    assert not la.Box(connectivity=lambda: "full").offline()
+    assert la.Box(connectivity=lambda: "limited").offline()
+
+
 def test_a_queue_without_the_marker_is_not_sent(tmp_path):
     box, server = _box(tmp_path)
     _offline(box, server)

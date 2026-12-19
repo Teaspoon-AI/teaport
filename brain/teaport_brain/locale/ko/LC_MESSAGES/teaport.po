@@ -221,6 +221,26 @@ msgctxt "screen"
 msgid "Could not join"
 msgstr "연결 실패"
 
+#. Translators: under Setup mode while the setup network is being made ready; at most 18 columns.
+msgctxt "screen"
+msgid "Getting ready"
+msgstr "준비 중"
+
+#. Translators: under Setup mode: setup ended because nobody joined in time; at most 18 columns.
+msgctxt "screen"
+msgid "Timed out"
+msgstr "시간 초과"
+
+#. Translators: the first half of how to try setup again: unplug the box (the next line: and plug it back in); at most 18 columns.
+msgctxt "screen"
+msgid "Unplug Teaport,"
+msgstr "Teaport 전원을"
+
+#. Translators: the second half (after Unplug Teaport,): and plug it back in; at most 18 columns.
+msgctxt "screen"
+msgid "plug it back in"
+msgstr "뽑았다 다시 꽂기"
+
 msgctxt "digit"
 msgid "0"
 msgstr "공"
@@ -1097,3 +1117,12 @@ msgstr "이 Teaport의 라이선스 연결이 끊겼어요. Teaport 비밀 정�
 
 msgid "This Teaport's license link failed. Contact Teaspoon AI support."
 msgstr "이 Teaport의 라이선스 연결에 실패했어요. Teaspoon AI 지원팀에 문의해 주세요."
+
+msgid "Saving your login and license…"
+msgstr "로그인과 라이선스를 저장하는 중…"
+
+msgid "Saving your login…"
+msgstr "로그인을 저장하는 중…"
+
+msgid "Saving your license…"
+msgstr "라이선스를 저장하는 중…"

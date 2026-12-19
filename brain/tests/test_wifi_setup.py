@@ -583,6 +583,15 @@ def test_a_stop_during_the_clean_up_finishes_it_and_the_result_stands():
     assert nm.events[-2:] == [("ap_delete",), ("ap_delete",)]
 
 
+_READY = {display.fold_ascii(i18n.get(lang).p("screen", "Getting ready"))
+          for lang in (*i18n.catalogs(), i18n.SOURCE_LANG)} | {
+    i18n.get(lang).p("screen", "Getting ready") for lang in i18n.catalogs()}
+
+
+def _getting_ready(screen: dict) -> bool:
+    return len(screen.get("lines") or ()) == 1 and screen["lines"][0] in _READY
+
+
 def _screen(avatar=True, events=None, qr=True, qr_max=53, unicode=False):
     """A Screen recording what it sends (into `events` too, as ("screen", ...), when
     given); `avatar`: whether a daemon that draws screens is there; `qr`: and QR codes,
@@ -590,10 +599,17 @@ def _screen(avatar=True, events=None, qr=True, qr_max=53, unicode=False):
     sent = []
 
     def send(ev, path):
+        if _getting_ready(ev["screen"]):
+            # The screen while the unit scans (#558): left out here, so each test reads
+            # what follows it; test_the_screen_says_setup_is_getting_ready_while_it_scans
+            # reads it.
+            send.ready.append(ev["screen"])
+            return True
         sent.append(ev["screen"])
         if events is not None:
             events.append(("screen", ev["screen"]))
         return True
+    send.ready = []
 
     feats = {"screen": 1, **({"qr": 1, "qr_max_bytes": qr_max} if qr else {}),
              **({"unicode": 1} if unicode else {})} if avatar else {}
@@ -1193,6 +1209,84 @@ def test_a_unit_that_will_not_start_is_said_not_hidden():
 
     state, last = asyncio.run(run())
     assert state == "idle" and "couldn't go into setup mode" in last
+
+
+# ------------------------------------------------------------------ first-time setup (#558)
+
+def test_the_screen_says_setup_is_getting_ready_while_it_scans():
+    """Before the network's details: the words the brain's own screen said on a first
+    boot (first_boot._GettingReady), under the same id, so the face never comes back
+    between the two."""
+    screen, sent = _screen()
+    rc, _ = _run_setup(FakeNM([(True, "", "home")]), screen=screen,
+                       post=[{"ssid": "home", "password": "homepass1"}])
+    assert rc == 0
+    ready = screen._send.ready
+    assert ready and ready[0]["title"] == "Setup mode" and ready[0]["lines"] == ["Getting ready"]
+    assert screen.id == ws.SCREEN_ID
+
+
+def _first_time(monkeypatch, done=False):
+    """A box the brain has never seen online (no marker; first boot on)."""
+    home = tempdir()
+    monkeypatch.setenv("HOME", home)
+    monkeypatch.setattr(ws, "FIRST_BOOT", True)
+    if done:
+        os.makedirs(ws.state_dir(), exist_ok=True)
+        open(os.path.join(ws.state_dir(), ws.DONE_MARKER), "w").close()
+
+
+def test_first_time_is_new_with_nothing_to_put_back(monkeypatch):
+    _first_time(monkeypatch)
+    assert ws.first_time(None)
+    assert not ws.first_time({"name": "home", "uuid": "u-home"})   # a network to put back
+    assert not ws.first_time(None, enabled=False)                  # first boot off: no marker
+    _first_time(monkeypatch, done=True)
+    assert not ws.first_time(None)                                 # online once already
+
+
+def test_a_first_time_setup_waits_for_a_phone_however_long(monkeypatch):
+    """Never online and no connection to put back: no ten minutes (#558). Here a window
+    far shorter than the page's post still ends connected, and the status says so."""
+    _first_time(monkeypatch)
+    nm = FakeNM([(True, "", "home")], previous=None)
+    rc, seen = _run_setup(nm, minutes=0.0001, post=[{"ssid": "home", "password": "homepass1"}])
+    assert rc == 0, [s["phase"] for s in seen]
+    assert [s["phase"] for s in seen] == ["scanning", "ap_up", "joining", "connected"]
+    assert seen[1]["time_limit"] is False
+
+
+def test_a_setup_with_a_network_to_put_back_keeps_its_window(monkeypatch):
+    _first_time(monkeypatch)
+    nm = FakeNM([], previous="lan-without-internet")
+    rc, seen = _run_setup(nm, minutes=0.01)
+    assert rc == 2 and seen[-1]["phase"] == "timeout"
+    assert seen[1]["time_limit"] is True
+    assert ("up", "u-lan-without-internet", 45) in nm.events
+
+
+def test_the_wait_tells_the_units_watchdog(monkeypatch):
+    """The unit's hard stop is its watchdog (WatchdogSec=), not a running time: the wait
+    pings it, so a first-time setup that waits for hours is not stopped, one that hangs is."""
+    pings = []
+    monkeypatch.setattr(ws.sdnotify, "notify", lambda state: pings.append(state) or True)
+    rc, _ = _run_setup(FakeNM([]), minutes=0.04)
+    assert rc == 2 and "WATCHDOG=1" in pings
+
+
+def test_connect_says_what_it_is_saving_until_the_joining_page_comes():
+    """After Connect the login is made and the license acceptance recorded before the join
+    (#558): the page says so meanwhile, hidden until the tap, in the page's language."""
+    doc = {"version": "2.0", "sha256": "a" * 64, "text": "Synthetic license text."}
+    page = ws.render_page([], t=i18n.get("en"), login=True, eula=doc)
+    assert '<p class="hint" id="saving" role="status" hidden>Saving your login and license…</p>' in page
+    assert "getElementById('saving')" in page and "p.hidden=false" in page
+    assert "Saving your login…" in ws.render_page([], login=True)
+    assert "Saving your license…" in ws.render_page([], eula=doc)
+    assert 'id="saving"' not in ws.render_page([])                # nothing to save first
+    assert 'id="saving"' not in ws.render_page([], eula=None)     # the license comes later
+    es = ws.render_page([], t=i18n.get("es"), login=True, eula=doc)
+    assert i18n.get("es")._("Saving your login and license…") in es
 
 
 if __name__ == "__main__":

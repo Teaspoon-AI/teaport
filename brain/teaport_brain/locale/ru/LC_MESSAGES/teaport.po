@@ -226,6 +226,26 @@ msgctxt "screen"
 msgid "Could not join"
 msgstr "Нет подключения к"
 
+#. Translators: under Setup mode while the setup network is being made ready; at most 18 columns.
+msgctxt "screen"
+msgid "Getting ready"
+msgstr "Подготовка"
+
+#. Translators: under Setup mode: setup ended because nobody joined in time; at most 18 columns.
+msgctxt "screen"
+msgid "Timed out"
+msgstr "Время вышло"
+
+#. Translators: the first half of how to try setup again: unplug the box (the next line: and plug it back in); at most 18 columns.
+msgctxt "screen"
+msgid "Unplug Teaport,"
+msgstr "Отключите Teaport"
+
+#. Translators: the second half (after Unplug Teaport,): and plug it back in; at most 18 columns.
+msgctxt "screen"
+msgid "plug it back in"
+msgstr "и включите снова"
+
 msgctxt "digit"
 msgid "0"
 msgstr "ноль"
@@ -996,3 +1016,12 @@ msgstr "Привязка лицензии этого Teaport потеряна: �
 
 msgid "This Teaport's license link failed. Contact Teaspoon AI support."
 msgstr "Не удалось привязать лицензию этого Teaport. Обратитесь в поддержку Teaspoon AI."
+
+msgid "Saving your login and license…"
+msgstr "Сохраняем ваш вход и лицензию…"
+
+msgid "Saving your login…"
+msgstr "Сохраняем ваш вход…"
+
+msgid "Saving your license…"
+msgstr "Сохраняем лицензию…"
