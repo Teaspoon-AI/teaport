@@ -262,7 +262,7 @@ and some corporate networks block it.
 
    Caddy must listen on port 443, and the gateway on `127.0.0.1:18789`.
 
-<!-- source: install.sh:4138#2ca3ef5a; install.sh:4594-4663#d970b544 -->
+<!-- source: install.sh:4138#2ca3ef5a; install.sh:4594-4672#a844cada -->
 
 ## The page opens but nothing happens
 
@@ -447,7 +447,7 @@ cause.
 Each code carries a token. The token stops after 10 minutes. Every `openclaw qr`
 makes a new code. Do not scan a photograph of an old code.
 
-<!-- source: install.sh:4594-4663#d970b544; install.sh:4460-4511#01140e93; install.sh:4442-4445,4460-4515#4ad6d148 -->
+<!-- source: install.sh:4594-4672#a844cada; install.sh:4460-4511#01140e93; install.sh:4442-4445,4460-4515#4ad6d148 -->
 
 ### The phone pairs, but it has no permissions
 
