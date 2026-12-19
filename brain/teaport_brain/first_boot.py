@@ -402,13 +402,20 @@ _ENABLED = ("enabled", "enabled-runtime", "static", "linked", "linked-runtime", 
             "indirect", "generated", "transient")
 
 
-def _local_audio_device() -> str:
-    """The room mic's device, as its bridge reads it: LOCAL_AUDIO_DEVICE in its own store
-    (local-audio.env, which the brain's unit does not load), else the row's default."""
+def _local_audio_device() -> str | None:
+    """The room mic's device as its bridge sees it: its unit loads brain.env, then
+    local-audio.env (the later wins), and the row's default where neither sets it -- the
+    brain's own unit loads only the first, so both are read here. None when either file
+    is there but cannot be read: then nobody can tell, and the bridge's activity decides."""
     from teaport_brain import config_ui
     from teaport_brain.settings import parse_env
-    text = config_ui._read_text(config_ui._store_path("local_audio_env")) or ""
-    return cast("str", setting("LOCAL_AUDIO_DEVICE", env=parse_env(text)))
+    env: dict[str, str] = {}
+    for store in ("brain_env", "local_audio_env"):
+        text = config_ui._read_text(config_ui._store_path(store))
+        if text is None:
+            return None
+        env.update(parse_env(text))
+    return cast("str", setting("LOCAL_AUDIO_DEVICE", env=env))
 
 
 def _local_audio_enabled() -> bool | None:
@@ -430,37 +437,60 @@ def _local_audio_enabled() -> bool | None:
 
 
 def _no_room_mic() -> bool | None:
-    """The hardware's own word, before any wait (#558 review): True when the box has no
-    room mic at all -- its bridge's unit not enabled (no kit installed), or the card its
-    LOCAL_AUDIO_DEVICE names not plugged in (alsa_card.card_present) -- False when both
-    are there, None when it cannot be told (a device string that names no single card:
-    plughw:, default, a pipewire alias; systemctl not answering)."""
+    """The hardware's own word (#558 review): True when the box has no room mic at all --
+    its bridge's unit not enabled (no kit installed), or the card its LOCAL_AUDIO_DEVICE
+    names not plugged in (alsa_card.card_present) -- False when both are there, None when
+    it cannot be told (a device string that names no single card: plughw:, default, a
+    pipewire alias; a settings file that cannot be read; systemctl not answering). Why
+    it said True is kept for the log (_no_mic_why)."""
+    global _no_mic_why
     from teaport_brain import alsa_card
     enabled = _local_audio_enabled()
     if enabled is False:
-        logger.info(f"first boot: {LOCAL_AUDIO_UNIT} is not enabled — no room mic")
+        _no_mic_why = f"{LOCAL_AUDIO_UNIT} is not enabled"
         return True
     device = _local_audio_device()
-    present = alsa_card.card_present(device)
+    present = None if device is None else alsa_card.card_present(device)
     if present is False:
-        logger.info(f"first boot: the room mic's sound card ({device}) is not plugged in")
+        _no_mic_why = f"the room mic's sound card ({device}) is not plugged in"
         return True
     return None if enabled is None or present is None else False
 
 
+# Why the last look said there is no room mic, for the log line that says so.
+_no_mic_why = ""
+# The hardware said no room mic: looked at once more this much later before it counts
+# (a card a moment off USB, the XVF3800 re-enumerating), the bridge's word first again.
+CARD_RECHECK_SECS = 2.5
+
+
 async def _room_mic_listens(sleep) -> bool:
-    """Could a room session answer an ask for the room? Not at all when the hardware says
-    there is no room mic (_no_room_mic: the bridge's unit not enabled, its card not
-    plugged in) -- no wait. Otherwise: a room session has dialled, or the bridge has
-    asked for news more than once or lately (the constants' note), or a session holds
-    the engine; else it is given BRIDGE_WAIT_SECS more. False: no card, no
-    bridge -- nobody to take an ask, and three would only keep the box waiting (#558)."""
+    """Could a room session answer an ask for the room? The bridge's word first: a room
+    session has dialled, or the bridge has asked for news more than once or lately (the
+    constants' note), or a session holds the engine -- whatever the hardware says (a
+    bridge started by hand, a card that was a moment away). Then the hardware's
+    (_no_room_mic, on a thread: it runs systemctl): no room mic, said twice
+    CARD_RECHECK_SECS apart, is False with no more wait. Otherwise the bridge is given
+    BRIDGE_WAIT_SECS more. False: nobody to take an ask, and three would only keep the
+    box waiting (#558)."""
+    global _no_mic_why
     from teaport_brain import session_arbiter as arb
+
+    def bridge() -> bool:
+        return _bridge_heard() or arb.ARBITER.status()["active"]
+    _no_mic_why = ""
+    if bridge():
+        return True
     if await asyncio.to_thread(_no_room_mic):
-        return False  # no card, no bridge: nothing to wait for
+        await sleep(CARD_RECHECK_SECS)
+        if bridge():
+            return True
+        if await asyncio.to_thread(_no_room_mic):
+            return False  # no card, no bridge, said twice: nothing to wait for
+    _no_mic_why = ""
     waited = 0.0
     while True:
-        if _bridge_heard() or arb.ARBITER.status()["active"]:
+        if bridge():
             return True
         if waited >= BRIDGE_WAIT_SECS:
             return False
@@ -648,9 +678,10 @@ async def _set_up(sleep, engine_up, headless, busy, taken, mic) -> bool:
     """Due: the room session's setup, or the voiceless one (_attempt)."""
     if _room is None and not await (mic or _room_mic_listens)(sleep):
         # Nobody to ask: no engine to wait for either (the setup network needs none).
-        logger.info("first boot: no room mic is listening (no room session has dialled the "
-                    "brain, and the local audio bridge has not asked it for news but once: "
-                    "no sound card, or no bridge) — not asking it for a session")
+        logger.info("first boot: no room mic is listening ("
+                    + (_no_mic_why or "no room session has dialled the brain, and the local "
+                       "audio bridge has not asked it for news but once: no sound card, or "
+                       "no bridge") + ") — not asking it for a session")
         return await _headless_now(sleep, busy, headless)
     await _engine(engine_up or _engine_answers, sleep)
     for _ in range(ROOM_ASKS):

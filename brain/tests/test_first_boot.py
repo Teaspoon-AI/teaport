@@ -1463,7 +1463,9 @@ def test_a_device_that_names_no_card_takes_the_bridge_heuristics(box, monkeypatc
 def test_is_enabled_is_read_as_systemctl_says_it(monkeypatch):
     import subprocess
     for out, err, want in (("enabled\n", "", True), ("static\n", "", True),
+                           ("enabled-runtime\n", "", True),
                            ("disabled\n", "", False), ("masked\n", "", False),
+                           ("not-found\n", "", False),
                            ("", "Failed to get unit file state for teaport-local-audio.service: "
                                 "No such file or directory\n", False),
                            ("", "Failed to connect to bus\n", None)):
@@ -1471,17 +1473,105 @@ def test_is_enabled_is_read_as_systemctl_says_it(monkeypatch):
                             SimpleNamespace(returncode=0 if want else 1, stdout=out, stderr=err))
         assert first_boot._local_audio_enabled() is want, (out, err)
 
+    def hangs(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
+    monkeypatch.setattr(subprocess, "run", hangs)
+    assert first_boot._local_audio_enabled() is None   # systemctl not answering: unknown
 
-def test_the_device_is_the_bridges_own_store(monkeypatch):
-    """LOCAL_AUDIO_DEVICE lives in local-audio.env, which the brain's unit does not load:
-    read from there, through its schema row, else the row's default."""
+
+def test_the_device_is_what_the_bridge_sees(monkeypatch):
+    """The bridge's unit loads brain.env, then local-audio.env: LOCAL_AUDIO_DEVICE from
+    the later where both set it, from brain.env where only it does, else the row's
+    default (#558 review)."""
     from teaport_brain import config_ui
     etc = tempdir("firstboot-etc-")
     monkeypatch.setattr(config_ui, "ETC_DIR", etc)
     assert first_boot._local_audio_device() == "hw:CARD=Array,DEV=0"
+    with open(os.path.join(etc, "brain.env"), "w") as f:
+        f.write("# synthetic\nLOCAL_AUDIO_DEVICE=hw:CARD=FromBrain,DEV=0\n")
+    assert first_boot._local_audio_device() == "hw:CARD=FromBrain,DEV=0"
     with open(os.path.join(etc, "local-audio.env"), "w") as f:
         f.write("# synthetic\nLOCAL_AUDIO_DEVICE=hw:CARD=Other,DEV=0\n")
     assert first_boot._local_audio_device() == "hw:CARD=Other,DEV=0"
+
+
+def test_a_settings_file_that_cannot_be_read_is_unknown_not_the_default(box, monkeypatch):
+    """Not the default device's card looked for (which would be a guess): nobody can tell,
+    and the bridge's activity decides."""
+    from teaport_brain import config_ui
+    monkeypatch.setattr(config_ui, "_read_text",
+                        lambda path, newline=None: None if path.endswith("local-audio.env") else "")
+    assert first_boot._local_audio_device() is None
+    monkeypatch.setattr(first_boot, "_local_audio_enabled", lambda: True)
+    assert _real_no_room_mic() is None
+
+
+def test_a_bridge_that_dialled_outranks_a_card_the_hardware_cannot_see(box, monkeypatch):
+    """A room session has dialled (a bridge started by hand with its unit disabled, a
+    card a moment off USB): the bridge's word wins, and the hardware is not asked."""
+    now, sleep = _mic_clock(monkeypatch)
+    asked = []
+    monkeypatch.setattr(first_boot, "_no_room_mic", lambda: asked.append(True) or True)
+    first_boot.room_dialled()
+    assert asyncio.run(first_boot._room_mic_listens(sleep)) and asked == []
+
+
+def test_a_card_a_moment_away_is_looked_at_again(box, monkeypatch):
+    """No card at the first look, there CARD_RECHECK_SECS later (the XVF3800
+    re-enumerating): not headless at once -- the bridge's logic decides, with its wait."""
+    now, sleep = _mic_clock(monkeypatch)
+    looks = iter([True, None])
+    monkeypatch.setattr(first_boot, "_no_room_mic", lambda: next(looks))
+    assert not asyncio.run(first_boot._room_mic_listens(sleep))
+    assert sleep.slept[0] == first_boot.CARD_RECHECK_SECS
+    assert sum(sleep.slept) == first_boot.CARD_RECHECK_SECS + first_boot.BRIDGE_WAIT_SECS
+
+
+def test_no_card_twice_is_no_mic_with_only_the_recheck(box, monkeypatch):
+    now, sleep = _mic_clock(monkeypatch)
+    monkeypatch.setattr(first_boot, "_no_room_mic", lambda: True)
+    assert not asyncio.run(first_boot._room_mic_listens(sleep))
+    assert sleep.slept == [first_boot.CARD_RECHECK_SECS]
+
+
+def test_a_dial_during_the_recheck_wins(box, monkeypatch):
+    now, sleep = _mic_clock(monkeypatch)
+    monkeypatch.setattr(first_boot, "_no_room_mic", lambda: True)
+
+    async def dial_meanwhile(secs):
+        await sleep(secs)
+        first_boot.room_dialled()
+    assert asyncio.run(first_boot._room_mic_listens(dial_meanwhile))
+
+
+def test_the_hardware_is_asked_on_a_thread(box, monkeypatch):
+    """_no_room_mic runs systemctl: never on the event loop."""
+    now, sleep = _mic_clock(monkeypatch)
+    on_thread = []
+    real = asyncio.to_thread
+
+    async def to_thread(fn, *a, **kw):
+        on_thread.append(fn)
+        return await real(fn, *a, **kw)
+    monkeypatch.setattr(first_boot.asyncio, "to_thread", to_thread)
+    monkeypatch.setattr(first_boot, "_no_room_mic", lambda: None)
+    asyncio.run(first_boot._room_mic_listens(sleep))
+    assert first_boot._no_room_mic in on_thread
+
+
+def test_the_log_says_what_decided(box, monkeypatch, capsys):
+    """No card: the line names the card, not the bridge's silence."""
+    from loguru import logger
+    lines = []
+    sink = logger.add(lambda m: lines.append(str(m)), level="INFO")
+    try:
+        _hardware(monkeypatch, device="hw:CARD=NoSuchCardHere,DEV=0")
+        monkeypatch.setattr(first_boot, "CARD_RECHECK_SECS", 0.0)
+        _drive_without_a_mic(monkeypatch)
+    finally:
+        logger.remove(sink)
+    said = [l for l in lines if "no room mic is listening" in l]
+    assert said and "NoSuchCardHere" in said[0] and "has not asked" not in said[0], said
 
 
 _real_no_room_mic = first_boot._no_room_mic

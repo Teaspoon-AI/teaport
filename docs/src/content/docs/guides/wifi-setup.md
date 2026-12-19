@@ -35,7 +35,7 @@ that start-up's try. The first time the device is online, it stops doing this fo
 that happens during setup mode, for example when you plug in a network cable, it leaves
 setup mode by itself.
 
-<!-- source: brain/teaport_brain/first_boot.py:28-48#253de467; brain/teaport_brain/first_boot.py:432-452#ffccfdc3 -->
+<!-- source: brain/teaport_brain/first_boot.py:28-48#253de467; brain/teaport_brain/first_boot.py:439-489#ecd4b4b0 -->
 
 ### How a new device gets set up
 
@@ -61,7 +61,7 @@ How each one recovers:
   screen, and to unplug it and plug it back in: it tries again at its next start-up, for as
   long as it has never been online.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:196-204#9fc1802f; brain/teaport_brain/first_boot.py:28-48#253de467; brain/teaport_brain/first_boot.py:432-452#ffccfdc3 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:196-204#9fc1802f; brain/teaport_brain/first_boot.py:28-48#253de467; brain/teaport_brain/first_boot.py:439-489#ecd4b4b0 -->
 
 <!-- source: brain/teaport_brain/wifi_voice.py:128-132#3b3a158c; brain/teaport_brain/first_boot.py:241-263#09ec2e2b; brain/teaport_brain/wifi_voice.py:747-755#4eeee6c0 -->
 
