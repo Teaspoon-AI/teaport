@@ -1268,5 +1268,21 @@ def test_the_joining_page_links_to_settings_where_the_box_has_the_site():
     assert "settings later" not in wifi_setup.render_joining("Home", i18n.get("en"))
 
 
+def test_the_setup_pages_settings_address_is_settings_origin_for_every_host_and_port():
+    """wifi_setup.settings_link restates settings_access.origin() (the setup unit cannot
+    afford its import): held equal for the same settings, the 443 rule included."""
+    try:
+        for host in ("teaport-9e35.local", "teaport.local", "box.example.lan"):
+            for port in (443, 8443, 9443):
+                _setup(host=host, port=port)
+                os.environ["TEAPORT_FRONTDOOR_HOST"], os.environ["TEAPORT_SETTINGS_PORT"] = host, str(port)
+                assert wifi_setup.settings_link() == settings_access.origin() + "/settings", (host, port)
+                assert (":443" in wifi_setup.settings_link()) is False
+    finally:
+        os.environ.pop("TEAPORT_FRONTDOOR_HOST", None)
+        os.environ.pop("TEAPORT_SETTINGS_PORT", None)
+        _setup()
+
+
 if __name__ == "__main__":
     appliance.run_tests([fn for name, fn in list(globals().items()) if name.startswith("test_")])
