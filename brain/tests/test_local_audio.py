@@ -14,6 +14,20 @@ from teaport_brain import local_audio as la
 from tempdirs import tempdir
 
 
+@pytest.fixture(autouse=True)
+def _no_wake_words(monkeypatch):
+    """The bridge without wake words unless a test sets them: the box ships with "wake
+    up" (test_the_shipped_wake_phrase_is_wake_up_and_empty_is_none)."""
+    monkeypatch.setattr(la, "WAKE_WORDS", "")
+
+
+def test_the_shipped_wake_phrase_is_wake_up_and_empty_is_none():
+    from teaport_brain.settings import setting
+    assert setting("LOCAL_AUDIO_WAKE_WORDS", env={}) == "wake up"
+    assert setting("LOCAL_AUDIO_WAKE_WORDS", env={"LOCAL_AUDIO_WAKE_WORDS": ""}) == ""
+    assert setting("LOCAL_AUDIO_WAKE_WORDS", env={"LOCAL_AUDIO_WAKE_WORDS": " hey tea "}) == "hey tea"
+
+
 def _tone(rate, secs, hz=440, amp=8000):
     t = np.arange(int(rate * secs)) / rate
     return (amp * np.sin(2 * np.pi * hz * t)).astype("<i2")
