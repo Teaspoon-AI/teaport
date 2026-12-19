@@ -107,7 +107,7 @@
 #   TEAPORT_BRAIN_DEB      install the brain from this teaport-brain .deb (default: the manifest's)
 #   TEAPORT_PLUGIN_SRC     install the plugin from this local dir instead of npm
 #   TEAPORT_ACCEPT_EULA=<version>  accept the engine license non-interactively: as
-#                          --accept-eula=<version>, the version its title names
+#                          --accept-eula=<version>, the version the license names
 #   TEAPORT_EMAIL / TEAPORT_LICENSE_ID  who accepts it (--email, --license-id); asked on
 #                          a terminal when not given
 #   TEAPORT_LICENSE_FILE   as --license-file
@@ -192,7 +192,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     --install-agent) INSTALL_AGENT=openclaw ;;
-    --accept-eula) usage_err "--accept-eula needs the license's version: --accept-eula=<version>, the version its title names" ;;
+    --accept-eula) usage_err "--accept-eula needs the license's version: --accept-eula=<version>, the version the license names" ;;
     --accept-eula=*) ACCEPT_EULA="${1#*=}"; [ -n "$ACCEPT_EULA" ] || usage_err "--accept-eula needs the license's version: --accept-eula=<version>" ;;
     --email|--license-id|--license-file)
       [ $# -ge 2 ] && [ -n "$2" ] || usage_err "$1 needs a value"
@@ -790,16 +790,16 @@ eula_gate() {
   local method="tty"
   if [ -n "$ACCEPT_EULA" ]; then
     # The version, not a yes: whoever accepts this way names the license they read. A
-    # mismatch does not say the current version, which is in the text's title.
+    # mismatch does not say the current version, which the license text names.
     [ "$ACCEPT_EULA" = "$ver" ] \
-      || die "--accept-eula=$ACCEPT_EULA does not name the current engine license: read $url, then pass the version its title names"
+      || die "--accept-eula=$ACCEPT_EULA does not name the current engine license: read $url, then pass the version the license names"
     log "engine license v$ver accepted non-interactively (--accept-eula=$ver — you confirm you have read it: $url)"
     method="flag"
   else
     [ -t 0 ] || die "the engine license needs acceptance — re-run on a TTY, or read $url and pass --accept-eula=<its version>"
     printf '\n  Teaport Engine License v%s — summary (the full text below governs):\n' "$ver"
     printf '    - personal use by individuals: free\n'
-    printf '    - any organizational or commercial use: requires a written license (stefano@teaspoon.tech)\n\n'
+    printf '    - any organizational or commercial use: requires a commercial license (stefano@teaspoon.tech)\n\n'
     read -r -p '  Press Enter to read the license... ' _ || true
     if have less; then less "$txt"; elif have more; then more "$txt"; else cat "$txt"; fi
     printf '\n'

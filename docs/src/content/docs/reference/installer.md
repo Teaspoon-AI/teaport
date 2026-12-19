@@ -72,7 +72,7 @@ You do not need to be root. As a regular user, the installer runs each privilege
 
 The parser exits with status 2 on an unknown argument, a missing value, `--only` together with `--rollback`, `--install-agent` together with either, a `TEAPORT_LICENSE_MODE` other than `off`, `warn` or `on`, and a `--license-file` that isn't there or that comes with `--only brain` or a rollback. The two component flags also take an equals form, for example `--only=brain`. The component of `--only` must be `brain`, `engine` or `license`, and the component of `--rollback` must be `brain` or `engine`.
 
-<!-- source: install.sh:191-233#fa163132 -->
+<!-- source: install.sh:191-233#e1fc8112 -->
 
 | Flag | Argument | What it does |
 | --- | --- | --- |
@@ -84,13 +84,13 @@ The parser exits with status 2 on an unknown argument, a missing value, `--only`
 | `--rollback` | `engine` | Puts the newest kept engine back, with the unit it ran under, and keeps the engine it replaces. |
 | `--install-agent` | None | On a device with no agent, installs Node.js 24 from NodeSource and the OpenClaw release the manifest names, and sets up OpenClaw with its own unattended setup before the rest of a full install. A device that already has an agent keeps it. Not with `--only` or `--rollback`. See [Install an agent](/getting-started/installation/#install-an-agent). |
 | `--dry-run` | None | Prints every action, privileged ones included, instead of running it. |
-| `--accept-eula` | The license version | Accepts the engine license without the prompt. The version must be the one the license's title names; a bare `--accept-eula` or another version stops the installer. See [The engine's license](/reference/licenses/#the-engines-license). |
+| `--accept-eula` | The license version | Accepts the engine license without the prompt. The version must be the one the license names; a bare `--accept-eula` or another version stops the installer. See [The engine's license](/reference/licenses/#the-engines-license). |
 | `--email` | Your email address | Who accepts the engine license. Without a terminal, `--accept-eula` needs it; on a terminal, the installer asks for it if you leave it out. `--name` is still accepted from older scripts and ignored. |
 | `--license-id` | A license ID | Accepts the engine license for use under that Teaspoon AI license. Without it, the acceptance is for personal use. |
 | `--license-file` | A license key file | Installs the engine license key that Teaspoon AI sent you, after the engine checks it on this device, in place of asking the license server for one. It goes with a full run, `--only engine`, or `--only license`. See [The engine license key](#the-engine-license-key). |
 | `-h`, `--help` | None | Prints the usage text from the header comment and exits. |
 
-<!-- source: install.sh:9-73,195-206,242-249,796#6f2e2c95; install.sh:5856-5866#f16ef6c7 -->
+<!-- source: install.sh:9-73,195-206,242-249,796#a98c49bf; install.sh:5856-5866#f16ef6c7 -->
 
 A full install writes every unit and env file and restarts the engine and the brain in one step. It has no automatic rollback, but `--rollback brain` and `--rollback engine` still work after it.
 
@@ -100,7 +100,7 @@ A full install writes every unit and env file and restarts the engine and the br
 
 The installer honors the overrides in this table; the default applies when the variable is unset. `TEAPORT_CHANNEL`, `TEAPORT_REPO`, and `TEAPORT_REF` belong to the one-line form alone.
 
-<!-- source: install.sh:100-147,161-182,930,4139,5013,5020,5516,5524,5539#1f81fc0f -->
+<!-- source: install.sh:100-147,161-182,930,4139,5013,5020,5516,5524,5539#24e61a50 -->
 
 | Variable | Default | Controls |
 | --- | --- | --- |
