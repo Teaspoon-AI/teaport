@@ -235,6 +235,41 @@ def test_the_box_takes_the_phones_zone_as_the_join_begins():
     assert _join_with_zone(unset=True) == ["Europe/Rome"]
 
 
+def test_a_zone_that_hangs_does_not_hold_the_join_back():
+    """timedatectl hanging (the helper's own limit is box_timezone.APPLY_SECS, 45 s): the
+    join goes on at once; the run, ending, waits for the zone ZONE_WAIT_SECS at most."""
+    joined, release = [], threading.Event()
+
+    class NM(_NM):
+        def join(self, dev, ssid, pw, hidden):
+            joined.append(time.monotonic())
+            return True, "", "home"
+    status = ws.Status(tempdir(), "test")
+    setup = ws.Setup(NM(), status, port=0, minutes=1.0, bind="127.0.0.1")
+    setup.publish = lambda name: None
+    setup.unpublish = lambda: None
+    setup.zone_unset = lambda: True
+
+    def hangs(zone):
+        release.wait(30)
+        return True, ""
+    setup.set_zone = hangs
+    t0 = []
+    result = {}
+    t = threading.Thread(target=lambda: result.setdefault("rc", setup.run("teaport-9e35", "47190352")))
+    t.start()
+    deadline = time.time() + 10
+    while status.data.get("phase") != "ap_up" and time.time() < deadline:
+        time.sleep(0.02)
+    body = urllib.parse.urlencode({"ssid": "home", "password": "homepass1", "tz": "Asia/Tokyo"}).encode()
+    t0.append(time.monotonic())
+    urllib.request.urlopen(f"http://127.0.0.1:{setup.port}/connect", body).read()
+    t.join(ws.ZONE_WAIT_SECS + 10)
+    release.set()
+    assert result.get("rc") == 0 and joined
+    assert joined[0] - t0[0] < 4.0, joined[0] - t0[0]   # the 1.5 s pause, not the zone
+
+
 def test_a_zone_the_owner_chose_is_not_undone_by_a_later_setup():
     assert _join_with_zone(unset=False) == []
 

@@ -132,6 +132,8 @@ REQUEST_TIMEOUT_SECS = 10
 # it says the login is still being created.
 POST_WAIT_SECS = 30
 MAX_CLIENTS = 32
+# How long a run, as it ends, waits for the time zone it is setting (Setup._take_zone).
+ZONE_WAIT_SECS = 5.0
 # How long the setup network's address may take to show on the device once NM says the
 # network is up (only a warning when it does not: the page is bound to it regardless).
 ADDRESS_WAIT_SECS = 5.0
@@ -762,6 +764,7 @@ class Setup:
         self.account = account
         self.key = ""  # the key posted with the last Wi-Fi choice (never logged)
         self.tz = ""   # the phone's time zone, posted with it (box_timezone, #558)
+        self.zone_thread: threading.Thread | None = None  # setting it (_take_zone)
         # How the zone is set (box_timezone.apply), and whether the box has one yet; tests'.
         self.set_zone, self.zone_unset = box_timezone.apply, box_timezone.unset
         # The owner's login (#421): asked once, as the run begins (_run), whether one is
@@ -1106,6 +1109,8 @@ class Setup:
             return 3
 
     def _close(self) -> None:
+        if self.zone_thread is not None:
+            self.zone_thread.join(ZONE_WAIT_SECS)  # a zone being set, a few seconds more
         if self.screen:
             self.screen.close()  # a "connected" screen stays its few seconds
         self.unpublish()
@@ -1155,11 +1160,18 @@ class Setup:
     def _take_zone(self) -> None:
         """The phone's time zone, posted with the join, for the box -- while the box's own
         is still the one it shipped with (box_timezone.unset): a later setup from a phone
-        elsewhere does not undo a zone the owner chose. Best effort: a zone that cannot be
-        set is logged, and the join goes on."""
+        elsewhere does not undo a zone the owner chose. On a thread of its own: the helper
+        may take up to box_timezone.APPLY_SECS, and the join does not wait on it (#558
+        review); the run waits for it at most ZONE_WAIT_SECS as it closes."""
         tz, self.tz = self.tz, ""
         if not tz:
             return
+        self.zone_thread = threading.Thread(target=self._set_zone_now, args=(tz,),
+                                            daemon=True, name="time-zone")
+        self.zone_thread.start()
+
+    def _set_zone_now(self, tz: str) -> None:
+        """Best effort: a zone that cannot be set is logged, and nothing else changes."""
         try:
             if not self.zone_unset():
                 log("time zone: the box has one already — the phone's left alone")
