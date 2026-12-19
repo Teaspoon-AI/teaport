@@ -496,7 +496,8 @@ class LLMErrorSpeaker(FrameProcessor):
         """What the request is: GREETING (its last message the session's greeting cue),
         TURN (a user's words), OTHER (no one's turn: its last message not a user's, or a
         user message that is the brain's own notice, SYSTEM_NOTICE_TAG first -- how
-        client_notes and owed put notices in)."""
+        client_notes puts its notes and notices into the context; owed's notes never
+        reach it, being built into the request by owed.render, not the context)."""
         from teaport_brain.followup_gate import SYSTEM_NOTICE_TAG
         messages = [m for m in frame.context.get_messages() if isinstance(m, dict)]
         last = messages[-1] if messages else {}
