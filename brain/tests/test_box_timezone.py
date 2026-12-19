@@ -52,11 +52,42 @@ def _localtime(zone: str) -> str:
 
 # ------------------------------------------------------------------ what the box has
 
-def test_the_zone_is_what_etc_localtime_links_to():
+def test_the_zone_is_what_etc_localtime_links_to(monkeypatch):
+    def missing(argv, **kw):
+        raise FileNotFoundError(argv[0])
+    monkeypatch.setattr(box_timezone.subprocess, "run", missing)  # not this machine's
     assert box_timezone.current(_localtime("Europe/Rome")) == "Europe/Rome"
     assert box_timezone.current(_localtime("America/Argentina/Buenos_Aires")) == \
         "America/Argentina/Buenos_Aires"
     assert box_timezone.current(os.path.join(tempdir(), "none")) == ""
+
+
+def test_the_zone_is_the_name_set_not_where_tzdata_links_it():
+    """tzdata links old names to new (Asia/Calcutta -> Kolkata, Europe/Kiev -> Kyiv): the
+    zone is the name /etc/localtime names, one link deep, as timedatectl set it (#558
+    review), relative or not."""
+    root = tempdir("tz-")
+    zi = os.path.join(root, "usr", "share", "zoneinfo")
+    os.makedirs(os.path.join(zi, "Asia"))
+    open(os.path.join(zi, "Asia", "Kolkata"), "wb").close()
+    os.symlink("Kolkata", os.path.join(zi, "Asia", "Calcutta"))
+    link = os.path.join(root, "etc", "localtime")
+    os.makedirs(os.path.dirname(link))
+    os.symlink("../usr/share/zoneinfo/Asia/Calcutta", link)
+    assert box_timezone.current(link) == "Asia/Calcutta"
+
+
+def test_a_plain_file_asks_timedatectl(monkeypatch):
+    path = os.path.join(tempdir(), "localtime")
+    open(path, "wb").close()
+    monkeypatch.setattr(box_timezone.subprocess, "run", lambda argv, **kw: SimpleNamespace(
+        returncode=0, stdout="Europe/Rome\n"))
+    assert box_timezone.current(path) == "Europe/Rome"
+
+    def missing(argv, **kw):
+        raise FileNotFoundError(argv[0])
+    monkeypatch.setattr(box_timezone.subprocess, "run", missing)
+    assert box_timezone.current(path) == ""
 
 
 def test_a_box_on_the_zone_it_shipped_with_has_none_chosen():

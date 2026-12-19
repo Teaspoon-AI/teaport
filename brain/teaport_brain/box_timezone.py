@@ -39,11 +39,24 @@ _zones: list[str] | None = None
 
 
 def current(localtime: str = LOCALTIME) -> str:
-    """The box's zone, as /etc/localtime names it (a link into the zone database), or ""
-    when it cannot be told."""
-    target = os.path.realpath(localtime)
-    marker = os.sep + "zoneinfo" + os.sep
-    return target.split(marker, 1)[1] if marker in target else ""
+    """The box's zone: the name /etc/localtime links to, one link deep -- the name
+    timedatectl set, not the one tzdata's own links lead to (Asia/Calcutta stays
+    Calcutta, not Kolkata). A plain file names nothing: timedatectl's word then, "" when
+    it cannot be told."""
+    try:
+        target = os.readlink(localtime)
+    except OSError:
+        target = ""
+    marker = "zoneinfo" + os.sep
+    if marker in target:
+        return target.split(marker, 1)[1]
+    try:
+        p = subprocess.run(["timedatectl", "show", "-p", "Timezone", "--value"],
+                           capture_output=True, text=True, timeout=10)
+        name = p.stdout.strip() if p.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        name = ""
+    return name if ZONE_NAME.fullmatch(name) else ""
 
 
 def unset(localtime: str = LOCALTIME) -> bool:
