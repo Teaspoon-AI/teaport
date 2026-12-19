@@ -31,6 +31,7 @@ import shutil
 import sys
 import time
 import urllib.request
+from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -300,11 +301,11 @@ async def test_ordinary_speech_gets_the_line_once_per_window():
 
 
 async def test_the_first_turn_hears_the_line_even_right_after_the_greeting():
-    """The greeting said the line -- maybe to nobody: the room's bridge greets an empty
-    room as it starts. The owner's first words still hear why there is no answer (#558);
+    """The room's start greeting (no wake words) said the line -- maybe to nobody: the
+    bridge greets an empty room as it starts. The owner's first words still hear why there is no answer (#558);
     after that, once per window again."""
     _no_model()
-    session = build_agent_session(TalkTransport(), front_end="talk")
+    session = build_agent_session(TalkTransport(), front_end="room")
     async with Rig(session, LLMUserAggregator) as rig:
         session.context.add_message({"role": "user", "content": AgentSession._GREETING})
         await rig.task.queue_frames([LLMRunFrame()])
@@ -315,6 +316,50 @@ async def test_the_first_turn_hears_the_line_even_right_after_the_greeting():
         await rig.say("hello again")
         await asyncio.sleep(1.0)
         assert len(rig.played) == n, f"said again inside the window: {rig.played[n:]}"
+
+
+def _speaker(unheard: bool) -> LLMErrorSpeaker:
+    return LLMErrorSpeaker(no_model=True, model_back=lambda: False, why=lambda: None,
+                           greeting_unheard=unheard)
+
+
+def _lines(speaker, *kinds):
+    async def run():
+        return [await speaker._no_model_line(kind) for kind in kinds]
+    return asyncio.run(run())
+
+
+def test_a_room_start_greeting_then_a_turn_hears_it_again():
+    """The room's start greeting may play to an empty room: the first turn hears it."""
+    got = _lines(_speaker(unheard=True), les.GREETING, les.TURN, les.TURN)
+    assert got[0] and got[1] and got[2] is None, got
+
+
+def test_a_heard_greeting_then_a_turn_is_not_said_twice():
+    """A wake word's greeting, Talk's, a phone's: someone is there and heard it -- the
+    turn right after keeps the window (#558 review)."""
+    got = _lines(_speaker(unheard=False), les.GREETING, les.TURN)
+    assert got[0] and got[1] is None, got
+
+
+def test_a_request_that_is_no_turn_does_not_use_up_the_first_turn():
+    """A run whose last message is no user turn (a notice) is no one speaking: the user's
+    first turn still hears the line."""
+    got = _lines(_speaker(unheard=False), les.OTHER, les.TURN, les.TURN)
+    assert got[0] and got[1] and got[2] is None, got
+
+
+def test_what_a_request_is_is_read_from_its_last_message():
+    sp = _speaker(unheard=True)
+    sp._greetings = frozenset({AgentSession._GREETING})
+
+    def frame(*messages):
+        return SimpleNamespace(context=SimpleNamespace(get_messages=lambda: list(messages)))
+    assert sp._kind(frame({"role": "user", "content": AgentSession._GREETING})) == les.GREETING
+    assert sp._kind(frame({"role": "user", "content": "hello"})) == les.TURN
+    assert sp._kind(frame({"role": "user", "content": "hello"},
+                          {"role": "system", "content": "a notice"})) == les.OTHER
+    assert sp._kind(frame({"role": "user", "content": [{"type": "text", "text": "hi"}]})) == les.TURN
 
 
 async def test_the_line_is_said_in_the_voices_language():

@@ -770,11 +770,11 @@ doesn't serve that name, give the model too, at the prompt or in `TEAPORT_LLM_MO
 **Cause** No model is configured: `LLM_BASE_URL` is not set, or there is no key in
 `LLM_API_KEY` or `~/.config/teaport/llm_key`. teaport still listens, and spoken
 Wi-Fi setup still works. Anything else you say gets one fixed line, at most once in
-`TEAPORT_LLM_ERROR_SPEECH_DEBOUNCE` seconds. The greeting says it too, and the first
-thing you say in a conversation always hears it, even right after the greeting, because
-the greeting can play to an empty room. Which line it says depends on where you talk to it:
+`TEAPORT_LLM_ERROR_SPEECH_DEBOUNCE` seconds. The greeting says it too. On the room microphone
+without wake words, the device greets the room when it starts, maybe to nobody, so the
+first thing you say there hears the line again, even right after that greeting. Which line it says depends on where you talk to it:
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:81-89#b284a98d -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:81-91#0a81755c -->
 
 
 - On the room microphone, while teaport is offline and spoken Wi-Fi setup is on:
@@ -788,7 +788,7 @@ the greeting can play to an empty room. Which line it says depends on where you 
 - A phone caller hears a short line that teaport can't take calls now, and then the
   call ends. A caller never hears setup instructions.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:177-190#aeaad70d -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:179-192#aeaad70d -->
 
 **Fix**
 
@@ -821,7 +821,7 @@ its configuration page. For other failures, such as a provider that is busy or s
 teaport says "Sorry, I couldn't get an answer just then" instead, and those
 failures usually pass.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:135-155#6767a7cb -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:137-157#6767a7cb -->
 
 **Fix**
 
@@ -855,7 +855,7 @@ and teaport tells you that the AI account has run out of credit.
 On the device's included trial credit, teaport says instead that its trial credit has
 run out, and asks you to connect your own account.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:159-175#83953e0c; brain/teaport_brain/llm_error_speaker.py:445-450#6694ea6f; brain/teaport_brain/owed.py:446-452#d2fd4910 -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:161-177#83953e0c; brain/teaport_brain/llm_error_speaker.py:455-460#6694ea6f; brain/teaport_brain/owed.py:446-452#d2fd4910 -->
 
 **Fix**
 
