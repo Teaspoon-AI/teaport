@@ -1277,6 +1277,7 @@ class Setup:
                 if self.created:     # kept: it is the box's network now, and not deletable
                     self.nm.keep(self.created)
                 self.created = None
+                self._alive()  # the key's check, online: its own deadline, inside the watchdog's
                 account = self._adopt_key()
                 self.status.set("connected", target=target,
                                 **({"account": account} if account else {}))

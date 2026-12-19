@@ -355,9 +355,14 @@ def test_the_setup_units_hard_stop_is_a_watchdog_not_a_running_time():
     assert service.get("WatchdogSec") == "600"
     assert service.get("NotifyAccess") == "main"
     assert service.get("WatchdogSignal") == "SIGTERM"
-    # Inside it: the Wi-Fi helper's longest call, which the main loop waits on.
+    # The longest stretch without a ping is the Wi-Fi helper's join, killed at its own
+    # timeout: half the watchdog's at most.
     from teaport_brain import wifi
-    assert int(service["WatchdogSec"]) > wifi.HELPER_SECS
+    assert 2 * wifi.HELPER_SECS <= int(service["WatchdogSec"])
+    # NotifyAccess=main: the pings are the main PID's, so ExecStart is the interpreter
+    # itself (no shell, no wrapper that would be the main PID instead).
+    assert service["ExecStart"] == "@PREFIX@/brain/bin/python -u -m teaport_brain.wifi_setup"
+    assert service.get("Type", "simple") == "simple"
 
 
 if __name__ == "__main__":

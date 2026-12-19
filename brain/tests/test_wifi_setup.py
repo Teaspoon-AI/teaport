@@ -12,6 +12,8 @@ import time
 import urllib.parse
 import urllib.request
 
+import sys
+
 import pytest
 
 from teaport_brain import display, i18n, wifi
@@ -1272,6 +1274,108 @@ def test_the_wait_tells_the_units_watchdog(monkeypatch):
     monkeypatch.setattr(ws.sdnotify, "notify", lambda state: pings.append(state) or True)
     rc, _ = _run_setup(FakeNM([]), minutes=0.04)
     assert rc == 2 and "WATCHDOG=1" in pings
+
+
+# A setup that waits longer than the unit's watchdog, first-time (no time limit): the
+# script below runs it in the main thread of its own process, as the unit's ExecStart does
+# (python -m teaport_brain.wifi_setup, no shell), posts the join after WAIT seconds, and
+# exits with Setup.run's code -- 3 if the watchdog's SIGTERM stopped it.
+_WATCHDOG_RUN = r"""
+import signal, sys, tempfile, threading, time, urllib.parse, urllib.request
+sys.path.insert(0, sys.argv[1])
+import test_wifi_setup as t
+from teaport_brain import wifi_setup as ws
+WAIT = float(sys.argv[2])
+ws.first_time = lambda previous: True
+status = ws.Status(tempfile.mkdtemp(), "watchdog")
+setup = ws.Setup(t.FakeNM([(True, "", "home")], previous=None), status, port=0,
+                 minutes=0.0001, bind="127.0.0.1")
+t._no_avahi(setup)
+signal.signal(signal.SIGTERM, ws._on_sigterm)
+
+def post():
+    while status.data.get("phase") != "ap_up":
+        time.sleep(0.05)
+    time.sleep(WAIT)
+    body = urllib.parse.urlencode({"ssid": "home", "password": "homepass1"}).encode()
+    urllib.request.urlopen(f"http://127.0.0.1:{setup.port}/connect", body).read()
+
+threading.Thread(target=post, daemon=True).start()
+rc = setup.run("teaport-9e35", "47190352")
+print("phase", status.data.get("phase"), flush=True)
+sys.exit(rc)
+"""
+
+
+def _watchdog_script() -> str:
+    path = os.path.join(tempdir(), "watchdog_run.py")
+    with open(path, "w") as f:
+        f.write(_WATCHDOG_RUN)
+    return path
+
+
+def test_the_pings_come_from_the_main_process_through_every_wait(monkeypatch):
+    """NotifyAccess=main takes WATCHDOG=1 only from the unit's main PID: sdnotify sends it
+    over $NOTIFY_SOCKET itself (a datagram, no systemd-notify child), from the process that
+    runs Setup. Checked by the sender's credentials, as systemd checks them (SO_PASSCRED),
+    and the gaps: well under WatchdogSec all through a first-time wait."""
+    import socket
+    import struct
+    sock_path = os.path.join(tempdir(), "notify")
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    srv.bind(sock_path)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+    srv.settimeout(0.2)
+    got, stop = [], threading.Event()
+
+    def listen():
+        while not stop.is_set():
+            try:
+                data, anc, _, _ = srv.recvmsg(256, socket.CMSG_SPACE(12))
+            except OSError:
+                continue
+            pid = next((struct.unpack("3i", d)[0] for lvl, typ, d in anc
+                        if lvl == socket.SOL_SOCKET and typ == socket.SCM_CREDENTIALS), None)
+            got.append((time.monotonic(), pid, data))
+    threading.Thread(target=listen, daemon=True).start()
+    monkeypatch.setenv("NOTIFY_SOCKET", sock_path)
+    p = subprocess.run([sys.executable, _watchdog_script(), os.path.dirname(__file__), "4"],
+                       capture_output=True, text=True, timeout=60,
+                       env={**os.environ, "PYTHONPATH": os.path.dirname(os.path.dirname(
+                           os.path.abspath(ws.__file__)))})
+    stop.set()
+    assert p.returncode == 0 and "phase connected" in p.stdout, (p.returncode, p.stdout, p.stderr)
+    pings = [(at, pid) for at, pid, data in got if data == b"WATCHDOG=1"]
+    assert len(pings) >= 4, got
+    pids = {pid for _, pid in pings}
+    assert len(pids) == 1 and pids != {os.getpid()}, pids   # the setup's own process
+    gaps = [b[0] - a[0] for a, b in zip(pings, pings[1:])]
+    assert max(gaps) < 3.0, gaps      # the wait loop: about a second apart
+
+
+def _user_systemd() -> bool:
+    import shutil
+    if not shutil.which("systemd-run"):
+        return False
+    p = subprocess.run(["systemd-run", "--user", "--quiet", "--wait", "--collect", "true"],
+                       capture_output=True, timeout=30)
+    return p.returncode == 0
+
+
+def test_a_setup_outlives_a_real_watchdog_shorter_than_its_wait():
+    """The real thing, where this machine has a user systemd: a unit with WatchdogSec=2
+    and NotifyAccess=main, as the setup unit has them, running a first-time setup for 8 s.
+    Without the pings systemd would stop it at 2 s (Setup.run's 3); it ends connected."""
+    if not _user_systemd():
+        pytest.skip("no user systemd here (systemd-run --user)")
+    brain = os.path.dirname(os.path.dirname(os.path.abspath(ws.__file__)))
+    p = subprocess.run(["systemd-run", "--user", "--quiet", "--wait", "--collect", "--pipe",
+                        "-p", "WatchdogSec=2", "-p", "WatchdogSignal=SIGTERM",
+                        "-p", "NotifyAccess=main", "-E", f"PYTHONPATH={brain}",
+                        "-E", f"HOME={tempdir()}", sys.executable, _watchdog_script(),
+                        os.path.dirname(os.path.abspath(__file__)), "8"],
+                       capture_output=True, text=True, timeout=90)
+    assert p.returncode == 0 and "phase connected" in p.stdout, (p.returncode, p.stdout, p.stderr)
 
 
 def test_connect_says_what_it_is_saving_until_the_joining_page_comes():
