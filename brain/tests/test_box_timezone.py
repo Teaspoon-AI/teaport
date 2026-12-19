@@ -351,11 +351,16 @@ def test_the_slow_zone_reads_stay_off_the_event_loop(zones, monkeypatch):
         pass
     assert _ticks_while(lambda: tools._get_current_time(SimpleNamespace(result_callback=result))) > 5
 
-    async def card():
+    # Each read on its own: either one back on the loop fails here (#558 review).
+    async def get():
         async with _client() as c:
             await c.get("/api/timezone")
+
+    async def put():
+        async with _client() as c:
             await c.put("/api/timezone", json={"zone": "Europe/Atlantis"})
-    assert _ticks_while(card) > 10
+    assert _ticks_while(get) > 5
+    assert _ticks_while(put) > 5
 
 
 if __name__ == "__main__":
