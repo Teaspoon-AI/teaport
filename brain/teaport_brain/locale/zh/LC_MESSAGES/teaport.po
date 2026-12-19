@@ -1026,3 +1026,21 @@ msgstr "Teaport 的屏幕上现在显示了一个代码。用手机相机对准�
 
 msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
 msgstr "以后要打开 Teaport 的设置，请在手机重新连上你的 Wi-Fi 后访问 {link}。"
+
+msgid "Time zone"
+msgstr "时区"
+
+msgid "Teaport tells the time in this time zone."
+msgstr "Teaport 按这个时区报时。"
+
+msgid "Use this phone's time zone"
+msgstr "使用这部手机的时区"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Saved. Teaport tells the time in this time zone now."
+msgstr "已保存。Teaport 现在按这个时区报时。"
+
+msgid "That isn't a time zone Teaport knows."
+msgstr "Teaport 不认识这个时区。"

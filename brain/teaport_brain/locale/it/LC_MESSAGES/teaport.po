@@ -1036,3 +1036,21 @@ msgstr "Lo schermo di Teaport ora mostra un codice. Inquadralo con la fotocamera
 
 msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
 msgstr "Per aprire più tardi le impostazioni di Teaport, vai su {link} dal telefono quando è di nuovo sul tuo Wi-Fi."
+
+msgid "Time zone"
+msgstr "Fuso orario"
+
+msgid "Teaport tells the time in this time zone."
+msgstr "Teaport dice l'ora in questo fuso orario."
+
+msgid "Use this phone's time zone"
+msgstr "Usa il fuso orario di questo telefono"
+
+msgid "Save"
+msgstr "Salva"
+
+msgid "Saved. Teaport tells the time in this time zone now."
+msgstr "Salvato. Ora Teaport dice l'ora in questo fuso orario."
+
+msgid "That isn't a time zone Teaport knows."
+msgstr "Teaport non conosce questo fuso orario."

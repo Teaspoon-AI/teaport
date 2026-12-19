@@ -61,6 +61,10 @@
 #      Settings, online, and joins without it: the join is how the box gets online to
 #      fetch it, and setup stays unfinished until then (license_link.py). Only setup
 #      waits: the engine runs all the while.
+#      The page also sends the phone's time zone (Intl's, by its script: a hidden field,
+#      tz), and the box takes it as the join begins while its own zone is still the one
+#      it shipped with (box_timezone.py, #558): no internet needed, and "what time is it?"
+#      answers in the owner's time from then on.
 #   5. ten minutes without success, or the unit stopped (a spoken "cancel", SIGTERM):
 #      the access point goes down, a half-done join is undone, and the connection the
 #      box had before is brought back up. A first-time setup (first_time: a box never
@@ -110,7 +114,8 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 
-from teaport_brain import ai_account, conversation_log, display, i18n, owner_license, owner_login
+from teaport_brain import ai_account, box_timezone, conversation_log, display, i18n
+from teaport_brain import owner_license, owner_login
 from teaport_brain import license_accept, sdnotify
 from teaport_brain.i18n import N_
 from teaport_brain.settings import setting, state_dir
@@ -324,7 +329,8 @@ PAGE = """<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="ut
 <h1>{heading}</h1>
 <p>{intro}</p>
 {error}
-<form method="post" action="/connect?lang={lang_q}" onsubmit="this.querySelector('button[type=submit]').disabled=true;var p=document.getElementById('saving');if(p)p.hidden=false">
+<form method="post" action="/connect?lang={lang_q}" onsubmit="this.querySelector('button[type=submit]').disabled=true;var p=document.getElementById('saving');if(p)p.hidden=false;try{{this.tz.value=Intl.DateTimeFormat().resolvedOptions().timeZone||''}}catch(e){{}}">
+<input type="hidden" name="tz" value="">
 {networks}
 <label class="net"><input type="radio" name="ssid" value="" {other_checked}>
 <span>{other}</span></label>
@@ -590,6 +596,14 @@ def render_joining(ssid: str, t: i18n.T, login: bool = False, settings: str | No
                              "you can try again.")).format(network=strong))
 
 
+def parse_tz(body: bytes) -> str:
+    """The phone's time zone from the posted form (its script fills it in), "" for none or
+    one that is not a zone's name."""
+    form = urllib.parse.parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+    tz = (form.get("tz") or [""])[0].strip()
+    return tz if box_timezone.ZONE_NAME.fullmatch(tz) else ""
+
+
 def parse_key(body: bytes) -> str:
     """The AI account key from the posted form, stripped; "" for none."""
     form = urllib.parse.parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
@@ -747,6 +761,9 @@ class Setup:
         # offered (an OpenRouter endpoint: main); None, and the page has no such step.
         self.account = account
         self.key = ""  # the key posted with the last Wi-Fi choice (never logged)
+        self.tz = ""   # the phone's time zone, posted with it (box_timezone, #558)
+        # How the zone is set (box_timezone.apply), and whether the box has one yet; tests'.
+        self.set_zone, self.zone_unset = box_timezone.apply, box_timezone.unset
         # The owner's login (#421): asked once, as the run begins (_run), whether one is
         # pending here; the page offers the step while it is. Only a create from this
         # page changes that (and a login made elsewhere meanwhile is the helper's
@@ -899,6 +916,7 @@ class Setup:
                     setup.outcome, join = self._answer(body, ssid, error)
                     if join:   # asked for before the answer goes out; begun (wake) after it
                         setup.key = parse_key(body) if setup.account is not None else ""
+                        setup.tz = parse_tz(body)
                         setup.lang = t  # the screens from here on (_text)
                         setup.request = (ssid, password, hidden)
                     try:
@@ -1134,6 +1152,23 @@ class Setup:
                 "reason": check.reason, "ours": check.ours,
                 "no_credit": check.note == ai_account.NO_ACCOUNT_CREDIT}
 
+    def _take_zone(self) -> None:
+        """The phone's time zone, posted with the join, for the box -- while the box's own
+        is still the one it shipped with (box_timezone.unset): a later setup from a phone
+        elsewhere does not undo a zone the owner chose. Best effort: a zone that cannot be
+        set is logged, and the join goes on."""
+        tz, self.tz = self.tz, ""
+        if not tz:
+            return
+        try:
+            if not self.zone_unset():
+                log("time zone: the box has one already — the phone's left alone")
+                return
+            ok, why = self.set_zone(tz)
+        except Exception as e:  # noqa: BLE001 — never in the join's way
+            ok, why = False, type(e).__name__
+        log(f"time zone: {tz}" if ok else f"time zone {tz!r} not set: {why}")
+
     def _put_back(self, quick: bool = False) -> None:
         """The way out without a new network (the timeout, a stop, an error): the setup
         network down, a half-done join undone, and the old connection back up. `quick`
@@ -1228,6 +1263,7 @@ class Setup:
             # The wake is set only once the request is (do_POST): the tuple is there.
             target, pw, hidden = cast("tuple[str, str, bool]", self.request)
             time.sleep(1.5)  # let the "joining" page reach the phone first
+            self._take_zone()
             self.status.set("joining", target=target)
             s = self._text()  # in the language of the page that asked (self.lang)
             self._show(s.p("screen", "Setup mode"),

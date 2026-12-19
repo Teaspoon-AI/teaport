@@ -1135,3 +1135,21 @@ msgstr "이제 Teaport 화면에 코드가 표시됩니다. 휴대폰 카메라�
 
 msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
 msgstr "나중에 Teaport 설정을 열려면 휴대폰이 다시 Wi-Fi에 연결된 후 {link}(으)로 이동하세요."
+
+msgid "Time zone"
+msgstr "시간대"
+
+msgid "Teaport tells the time in this time zone."
+msgstr "Teaport는 이 시간대로 시간을 알려 줍니다."
+
+msgid "Use this phone's time zone"
+msgstr "이 휴대폰의 시간대 사용"
+
+msgid "Save"
+msgstr "저장"
+
+msgid "Saved. Teaport tells the time in this time zone now."
+msgstr "저장했습니다. 이제 Teaport는 이 시간대로 시간을 알려 줍니다."
+
+msgid "That isn't a time zone Teaport knows."
+msgstr "Teaport가 모르는 시간대입니다."

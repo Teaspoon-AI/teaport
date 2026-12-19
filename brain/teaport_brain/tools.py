@@ -495,7 +495,9 @@ async def _get_host_status(params: FunctionCallParams):
 
 
 async def _get_current_time(params: FunctionCallParams):
-    await params.result_callback({"local_time": time.strftime("%A %B %d, %Y %I:%M %p")})
+    # In the box's zone, read again now: one set since the brain started counts (#558).
+    from teaport_brain import box_timezone
+    await params.result_callback(box_timezone.current_time())
 
 
 async def _web_search(params: FunctionCallParams):

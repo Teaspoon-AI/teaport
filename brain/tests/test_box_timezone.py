@@ -1,0 +1,274 @@
+#
+# The box's time zone (#558, box_timezone.py): the setup page sends the phone's, the setup
+# unit applies it before the join while the box still has the zone it shipped with, and
+# Settings changes it later -- each through config_apply's `timezone` verb, as root, which
+# takes only a zone name timedatectl lists. get_current_time then answers in that zone.
+#
+# Nothing here changes this machine's zone: timedatectl and sudo are faked, and the zone
+# get_current_time reads is set through TZ for the test alone. All zones are real names;
+# nothing else is anyone's data.
+#
+# Run: python test_box_timezone.py   (or via pytest test_suite.py)
+#
+import asyncio
+import os
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from tempdirs import tempdir  # noqa: E402
+
+from teaport_brain import box_timezone, config_apply, config_ui, i18n  # noqa: E402
+from teaport_brain import wifi_setup as ws  # noqa: E402
+
+ZONES = ["America/Argentina/Buenos_Aires", "Asia/Tokyo", "Etc/GMT+5", "Etc/UTC",
+         "Europe/Rome", "UTC"]
+
+
+@pytest.fixture
+def zones(monkeypatch):
+    monkeypatch.setattr(box_timezone, "_zones", list(ZONES))
+
+
+def _localtime(zone: str) -> str:
+    """An /etc/localtime of a box: a link into a zone database (a temporary one)."""
+    root = tempdir("tz-")
+    target = os.path.join(root, "usr", "share", "zoneinfo", *zone.split("/"))
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    open(target, "wb").close()
+    link = os.path.join(root, "localtime")
+    os.symlink(target, link)
+    return link
+
+
+# ------------------------------------------------------------------ what the box has
+
+def test_the_zone_is_what_etc_localtime_links_to():
+    assert box_timezone.current(_localtime("Europe/Rome")) == "Europe/Rome"
+    assert box_timezone.current(_localtime("America/Argentina/Buenos_Aires")) == \
+        "America/Argentina/Buenos_Aires"
+    assert box_timezone.current(os.path.join(tempdir(), "none")) == ""
+
+
+def test_a_box_on_the_zone_it_shipped_with_has_none_chosen():
+    assert box_timezone.unset(_localtime("Etc/UTC"))
+    assert box_timezone.unset(_localtime("UTC"))
+    assert not box_timezone.unset(_localtime("Europe/Rome"))
+
+
+def test_only_a_zone_the_box_lists_is_valid(zones):
+    assert box_timezone.valid("Europe/Rome") and box_timezone.valid("Etc/GMT+5")
+    for name in ("Europe/Atlantis", "../../etc/passwd", "Europe/Rome\n", "-Europe", "", None,
+                 "a" * 200, "Europe/Rome; reboot"):
+        assert not box_timezone.valid(name), name
+
+
+def test_the_two_checks_of_a_name_are_the_same():
+    """The brain's (box_timezone, which the page asks) and the root helper's own."""
+    assert box_timezone.ZONE_NAME.pattern == config_apply.ZONE_NAME.pattern
+
+
+def test_the_zone_list_is_timedatectls(monkeypatch):
+    monkeypatch.setattr(box_timezone, "_zones", None)
+    monkeypatch.setattr(box_timezone.subprocess, "run", lambda argv, **kw: SimpleNamespace(
+        returncode=0, stdout="Asia/Tokyo\nEurope/Rome\nnot a zone!\n"))
+    assert box_timezone.zones() == ["Asia/Tokyo", "Europe/Rome"]
+
+
+def test_without_timedatectl_the_zone_database_lists_them(monkeypatch):
+    def missing(argv, **kw):
+        raise FileNotFoundError(argv[0])
+    monkeypatch.setattr(box_timezone, "_zones", None)
+    monkeypatch.setattr(box_timezone.subprocess, "run", missing)
+    assert "Europe/Rome" in box_timezone.zones()
+
+
+# ------------------------------------------------------------------ setting it, as root
+
+def test_apply_asks_the_root_helper_its_sudoers_line_names(zones):
+    ran = []
+
+    def run(argv, **kw):
+        ran.append(argv)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    assert box_timezone.apply("Asia/Tokyo", run=run) == (True, "")
+    assert ran == [["sudo", "-n", "/usr/bin/python3", "/usr/lib/teaport/config_apply.py",
+                    "timezone", "Asia/Tokyo"]]
+    assert config_ui.APPLY_HELPER == box_timezone.APPLY_HELPER
+    assert box_timezone.apply("Europe/Atlantis", run=run)[0] is False and len(ran) == 1
+
+    def refused(argv, **kw):
+        return SimpleNamespace(returncode=1, stdout="", stderr="sudo: a password is required\n")
+    assert box_timezone.apply("Asia/Tokyo", run=refused) == (False, "sudo: a password is required")
+
+
+def test_the_helper_sets_only_a_zone_timedatectl_lists(monkeypatch):
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0, stdout="Asia/Tokyo\nEurope/Rome\n")
+    monkeypatch.setattr(config_apply.subprocess, "run", run)
+    assert config_apply.main(["timezone", "Europe/Rome"]) == 0
+    assert calls[-1] == ["timedatectl", "set-timezone", "--", "Europe/Rome"]
+    for name in ("Europe/Atlantis", "../../etc/shadow", "-h", "Europe/Rome x"):
+        n = len(calls)
+        with pytest.raises(SystemExit):
+            config_apply.main(["timezone", name])
+        assert all(c[:2] != ["timedatectl", "set-timezone"] for c in calls[n:]), name
+
+
+def test_no_new_root_helper_and_no_new_sudoers_line():
+    """The zone goes through config_apply, whose sudoers line already takes any argument:
+    the package's list of root helpers and their lines is unchanged (#558)."""
+    sync = open(os.path.join(os.path.dirname(__file__), "..", "..", "packaging", "deb",
+                             "sudoers-sync"), encoding="utf-8").read()
+    assert "/usr/bin/python3 $helper *" in sync
+    assert "timedatectl" not in sync
+
+
+# ------------------------------------------------------------------ the setup page
+
+def test_the_page_sends_the_phones_zone():
+    page = ws.render_page([])
+    assert '<input type="hidden" name="tz" value="">' in page
+    assert "Intl.DateTimeFormat().resolvedOptions().timeZone" in page
+    assert ws.parse_tz(b"ssid=home&tz=Europe%2FRome") == "Europe/Rome"
+    assert ws.parse_tz(b"ssid=home&tz=..%2F..%2Fetc") == ""
+    assert ws.parse_tz(b"ssid=home") == ""
+
+
+class _NM:
+    def wifi_device(self): return "wlan0"
+    def scan(self, dev): return [{"ssid": "home", "signal": 80, "open": False, "security": "WPA2"}]
+    def active(self, dev): return {"name": "old", "uuid": "u-old"}
+    def addresses(self, dev): return [ws.AP_ADDRESS]
+    def ap_up(self, dev, ssid, pw): return True, ""
+    def ap_down(self): pass
+    def ap_delete(self): pass
+    def up(self, profile, wait=45): return True
+    def keep(self, profile): pass
+    def delete(self, profile): pass
+    def undo(self): pass
+    def online(self, dev): return True
+    def join(self, dev, ssid, pw, hidden): return True, "", "home"
+
+
+def _join_with_zone(unset: bool, tz: str = "Europe/Rome") -> list:
+    """A setup run whose page posts the Wi-Fi choice with `tz`: the zones it set."""
+    set_to = []
+    status = ws.Status(tempdir(), "test")
+    setup = ws.Setup(_NM(), status, port=0, minutes=1.0, bind="127.0.0.1")
+    setup.publish = lambda name: None
+    setup.unpublish = lambda: None
+    setup.set_zone = lambda zone: set_to.append(zone) or (True, "")
+    setup.zone_unset = lambda: unset
+    result = {}
+    t = threading.Thread(target=lambda: result.setdefault("rc", setup.run("teaport-9e35", "47190352")))
+    t.start()
+    deadline = time.time() + 10
+    while status.data.get("phase") != "ap_up" and time.time() < deadline:
+        time.sleep(0.02)
+    body = urllib.parse.urlencode({"ssid": "home", "password": "homepass1", "tz": tz}).encode()
+    urllib.request.urlopen(f"http://127.0.0.1:{setup.port}/connect", body).read()
+    t.join(10)
+    assert result.get("rc") == 0
+    return set_to
+
+
+def test_the_box_takes_the_phones_zone_as_the_join_begins():
+    assert _join_with_zone(unset=True) == ["Europe/Rome"]
+
+
+def test_a_zone_the_owner_chose_is_not_undone_by_a_later_setup():
+    assert _join_with_zone(unset=False) == []
+
+
+# ------------------------------------------------------------------ Settings
+
+def _client():
+    app = FastAPI()
+    app.include_router(config_ui.router)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 40000)),
+                             base_url="http://127.0.0.1:7861",
+                             headers={"authorization": "Bearer t0k3n", "Accept-Language": "es"})
+
+
+def test_settings_shows_the_zone_and_changes_it(zones, monkeypatch):
+    monkeypatch.setenv("GATEWAY_TOKEN", "t0k3n")
+    monkeypatch.setattr(box_timezone, "current", lambda localtime=None: "Etc/UTC")
+    done = []
+
+    async def privileged(action, target, stdin=None):
+        done.append((action, target))
+    monkeypatch.setattr(config_ui, "_privileged", privileged)
+    es = i18n.get("es")
+
+    async def run():
+        async with _client() as c:
+            got = (await c.get("/api/timezone")).json()
+            assert got["zone"] == "Etc/UTC" and got["zones"] == ZONES
+            assert got["text"]["title"] == es._("Time zone")
+            put = (await c.put("/api/timezone", json={"zone": "Asia/Tokyo"})).json()
+            assert put["ok"] and put["message"] == es._(config_ui.TIMEZONE_TEXT["saved"])
+            assert done == [("timezone", "Asia/Tokyo")]
+            bad = (await c.put("/api/timezone", json={"zone": "Europe/Atlantis"})).json()
+            assert bad["ok"] is False and done == [("timezone", "Asia/Tokyo")]
+            assert (await c.put("/api/timezone", content=b"not json")).status_code == 400
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(
+                app=c._transport.app, client=("127.0.0.1", 40000)),
+                base_url="http://127.0.0.1:7861") as anon:
+            assert (await anon.put("/api/timezone", json={"zone": "Asia/Tokyo"})).status_code == 401
+        assert done == [("timezone", "Asia/Tokyo")]
+    asyncio.run(run())
+
+
+def test_the_settings_page_has_the_card():
+    page = open(os.path.join(os.path.dirname(config_ui.__file__), "static", "config.html"),
+                encoding="utf-8").read()
+    assert 'id="timezone"' in page and "renderTimezone()" in page and "/api/timezone" in page
+
+
+# ------------------------------------------------------------------ the time it tells
+
+def test_get_current_time_answers_in_the_boxs_zone_read_again_now(monkeypatch):
+    monkeypatch.setattr(box_timezone, "current", lambda localtime=None: "Asia/Tokyo")
+    old = os.environ.get("TZ")
+    try:
+        os.environ["TZ"] = "Asia/Tokyo"
+        got = box_timezone.current_time()
+        assert got["time_zone"] == "Asia/Tokyo"
+        assert got["local_time"] == time.strftime("%A %B %d, %Y %I:%M %p",
+                                                  time.gmtime(time.time() + 9 * 3600))
+    finally:
+        if old is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = old
+        time.tzset()
+
+
+def test_the_tool_answers_with_it(monkeypatch):
+    from teaport_brain import tools
+    monkeypatch.setattr(box_timezone, "current_time",
+                        lambda: {"local_time": "Friday December 18, 2026 11:00 PM",
+                                 "time_zone": "Europe/Rome"})
+    got = []
+
+    async def result(value):
+        got.append(value)
+    asyncio.run(tools._get_current_time(SimpleNamespace(result_callback=result)))
+    assert got == [{"local_time": "Friday December 18, 2026 11:00 PM", "time_zone": "Europe/Rome"}]
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

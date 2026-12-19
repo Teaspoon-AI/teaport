@@ -1034,3 +1034,21 @@ msgstr "Сейчас на экране Teaport показан код. Навед
 
 msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
 msgstr "Чтобы позже открыть настройки Teaport, перейдите на телефоне по адресу {link}, когда он снова подключится к вашему Wi-Fi."
+
+msgid "Time zone"
+msgstr "Часовой пояс"
+
+msgid "Teaport tells the time in this time zone."
+msgstr "Teaport называет время в этом часовом поясе."
+
+msgid "Use this phone's time zone"
+msgstr "Использовать часовой пояс этого телефона"
+
+msgid "Save"
+msgstr "Сохранить"
+
+msgid "Saved. Teaport tells the time in this time zone now."
+msgstr "Сохранено. Теперь Teaport называет время в этом часовом поясе."
+
+msgid "That isn't a time zone Teaport knows."
+msgstr "Teaport не знает такого часового пояса."

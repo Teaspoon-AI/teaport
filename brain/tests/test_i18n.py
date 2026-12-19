@@ -54,6 +54,7 @@ DYNAMIC = {
         "t._(v)",                            # ACCOUNT_TEXT's values: N_() there (#279)
         "_reader(request)._(check.note)",    # ai_account.NO_ACCOUNT_CREDIT: N_() there (#282)
         "t._(ai_account.RAN_OUT_OF_CREDIT)",  # N_() there
+        "t._(TIMEZONE_TEXT['unknown'])", "t._(TIMEZONE_TEXT['saved'])",  # N_() there (#558)
     },
     "goodbye.py": {
         "voice.t._(SLEEP_TEXT)",             # N_() there: the sleep phrase's line

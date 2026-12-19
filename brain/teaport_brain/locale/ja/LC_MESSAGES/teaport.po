@@ -1131,3 +1131,21 @@ msgstr "Teaportの画面にコードが表示されています。スマート�
 
 msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
 msgstr "あとでTeaportの設定を開くには、スマートフォンがWi-Fiに戻ってから {link} を開いてください。"
+
+msgid "Time zone"
+msgstr "タイムゾーン"
+
+msgid "Teaport tells the time in this time zone."
+msgstr "Teaportはこのタイムゾーンで時刻を伝えます。"
+
+msgid "Use this phone's time zone"
+msgstr "このスマートフォンのタイムゾーンを使う"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Saved. Teaport tells the time in this time zone now."
+msgstr "保存しました。Teaportはこのタイムゾーンで時刻を伝えます。"
+
+msgid "That isn't a time zone Teaport knows."
+msgstr "Teaportが知らないタイムゾーンです。"

@@ -1026,3 +1026,21 @@ msgstr "Het scherm van Teaport toont nu een code. Richt de camera van je telefoo
 
 msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
 msgstr "Om de instellingen van Teaport later te openen, ga je op je telefoon naar {link} zodra die weer op je wifi zit."
+
+msgid "Time zone"
+msgstr "Tijdzone"
+
+msgid "Teaport tells the time in this time zone."
+msgstr "Teaport geeft de tijd in deze tijdzone."
+
+msgid "Use this phone's time zone"
+msgstr "Gebruik de tijdzone van deze telefoon"
+
+msgid "Save"
+msgstr "Opslaan"
+
+msgid "Saved. Teaport tells the time in this time zone now."
+msgstr "Opgeslagen. Teaport geeft de tijd nu in deze tijdzone."
+
+msgid "That isn't a time zone Teaport knows."
+msgstr "Die tijdzone kent Teaport niet."

@@ -21,7 +21,7 @@ environment. The `teaport-brain` package installs the helpers, and
 
 | Helper | What the run user can ask it to do |
 | --- | --- |
-| `config_apply.py` | Write one of the settings files in `/etc/teaport/`, and restart or stop a teaport service. |
+| `config_apply.py` | Write one of the settings files in `/etc/teaport/`, restart or stop a teaport service, and set the device's time zone to a name that `timedatectl` lists. |
 | `wifi_apply.py` | Change the Wi-Fi: the setup network, joining a Wi-Fi network, and putting the old one back. It takes Wi-Fi requests only. |
 | `login_apply.py` | Create the owner's login, one time only, on a device that ships ready to set up. |
 | `license_accept.py` | Record the owner's acceptance of the engine license, from the email address they typed, while setup is unfinished: one time, or again in place of the first until it is linked. |
@@ -35,7 +35,7 @@ it on standard input, never on a command line, where any user could read it.
 The settings in `/etc/teaport/` are written on the run user's behalf, so no command
 that runs as root takes its environment from them.
 
-<!-- source: systemd/teaport-wifi-setup-net.service.in:9-13#e760f30b; brain/teaport_brain/config_apply.py:37-41#cd855526 -->
+<!-- source: systemd/teaport-wifi-setup-net.service.in:9-13#e760f30b; brain/teaport_brain/config_apply.py:38-42#cd855526 -->
 
 The run user's only other rights come through polkit: it can scan for Wi-Fi networks,
 and it can start `teaport-update.service`, the root unit that `teaport update` starts.
@@ -140,7 +140,7 @@ origin is accepted. One whose origin is `null`, which some captive browsers send
 does a sandboxed frame on any site, is accepted only when the browser also says the post
 comes from the page itself.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:852-867#362b2378; brain/teaport_brain/wifi_setup.py:944-952#b08542fe -->
+<!-- source: brain/teaport_brain/wifi_setup.py:869-884#362b2378; brain/teaport_brain/wifi_setup.py:962-970#b08542fe -->
 
 The setup page answers only devices on the setup network itself, whose addresses are in
 its subnet (`10.42.0.0/24`). Listening on the setup address alone isn't enough: a device
@@ -150,7 +150,7 @@ mode. The page drops any connection from outside the subnet before it reads anyt
 The rule that sends port 80 to the page doesn't name the setup network's interface,
 because the code picks the Wi-Fi device when setup runs.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:689-708#30298a1c -->
+<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:703-722#30298a1c -->
 
 Teaspoon AI's provisioning, which runs outside this repository when it prepares a
 Teaspoon AI device for shipping, writes the marker, refuses a device that already has a
@@ -245,7 +245,7 @@ Anyone who can reach the setup page or the settings can create the login first, 
 - The setup page is plain HTTP over the setup network's WPA2 password. Someone who knows
   that password and recorded the phone joining the network can read what the phone
   sends, including the login password.
-<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:852-867#362b2378 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:869-884#362b2378 -->
 
 The setup page makes the step required, so on a device set up through that page the
 window ends at setup. The exception is a create that fails because of the device, not

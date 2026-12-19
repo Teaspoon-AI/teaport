@@ -868,7 +868,7 @@ run out, and asks you to connect your own account.
 3. Ask teaport something. The `answers (brain)` line reads `working`, and the
    note on the configuration page goes away, after the provider accepts a request.
 
-<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:832-838#b2285852 -->
+<!-- source: cli/teaport:104-107#5e2e8c16; brain/teaport_brain/config_ui.py:874-880#b2285852 -->
 
 ## teaport says it can't search the web right now
 
@@ -881,7 +881,7 @@ can't search at the moment, not that nothing was found. It does not try again by
 - The account behind the key is out of credit.
 - The provider blocks the device's network. DuckDuckGo, which needs no key, does this on some networks.
 
-<!-- source: brain/teaport_brain/tools.py:505-514#b330f880 -->
+<!-- source: brain/teaport_brain/tools.py:507-516#b330f880 -->
 
 **Fix**
 
@@ -995,7 +995,7 @@ Teaspoon AI device, the service account, the user the brain runs as, has no pass
 and no SSH key, so nobody can sign in before then. A device that you installed yourself
 has the login of the user you installed it as, and never offers this step.
 
-<!-- source: brain/teaport_brain/login_apply.py:361-370#5640328f; brain/teaport_brain/static/config.html:883#4105a4f1 -->
+<!-- source: brain/teaport_brain/login_apply.py:361-370#5640328f; brain/teaport_brain/static/config.html:886#4105a4f1 -->
 
 **Fix**
 

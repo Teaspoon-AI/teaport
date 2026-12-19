@@ -1037,3 +1037,21 @@ msgstr "تعرض شاشة Teaport رمزًا الآن. وجّه كاميرا ه�
 
 msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
 msgstr "لفتح إعدادات Teaport لاحقًا، انتقل إلى {link} على هاتفك بعد عودته إلى شبكة Wi-Fi الخاصة بك."
+
+msgid "Time zone"
+msgstr "المنطقة الزمنية"
+
+msgid "Teaport tells the time in this time zone."
+msgstr "يخبرك Teaport بالوقت حسب هذه المنطقة الزمنية."
+
+msgid "Use this phone's time zone"
+msgstr "استخدم المنطقة الزمنية لهذا الهاتف"
+
+msgid "Save"
+msgstr "حفظ"
+
+msgid "Saved. Teaport tells the time in this time zone now."
+msgstr "تم الحفظ. يخبرك Teaport الآن بالوقت حسب هذه المنطقة الزمنية."
+
+msgid "That isn't a time zone Teaport knows."
+msgstr "هذه ليست منطقة زمنية يعرفها Teaport."

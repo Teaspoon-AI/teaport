@@ -1131,3 +1131,21 @@ msgstr "Teaport की स्क्रीन पर अब एक कोड द�
 
 msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
 msgstr "बाद में Teaport की सेटिंग खोलने के लिए, जब आपका फ़ोन वापस आपके Wi-Fi पर हो, तो उस पर {link} पर जाएँ।"
+
+msgid "Time zone"
+msgstr "समय क्षेत्र"
+
+msgid "Teaport tells the time in this time zone."
+msgstr "Teaport इसी समय क्षेत्र में समय बताता है।"
+
+msgid "Use this phone's time zone"
+msgstr "इस फ़ोन का समय क्षेत्र इस्तेमाल करें"
+
+msgid "Save"
+msgstr "सहेजें"
+
+msgid "Saved. Teaport tells the time in this time zone now."
+msgstr "सहेज लिया गया। Teaport अब इसी समय क्षेत्र में समय बताता है।"
+
+msgid "That isn't a time zone Teaport knows."
+msgstr "Teaport इस समय क्षेत्र को नहीं जानता।"
