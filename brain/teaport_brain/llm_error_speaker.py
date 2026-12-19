@@ -99,6 +99,7 @@
 # whatever TEAPORT_LLM_ERROR_SPEECH says: it is not a failure notice, and without it the
 # box would say nothing at all.
 #
+import asyncio
 import math
 import time
 
@@ -109,6 +110,7 @@ from loguru import logger
 from pipecat.frames.frames import (
     ErrorFrame,
     Frame,
+    InterruptionFrame,
     LLMContextFrame,
     OutputTransportMessageUrgentFrame,
     TTSSpeakFrame,
@@ -403,6 +405,9 @@ class LLMErrorSpeaker(FrameProcessor):
         # The last line was the trial credit running out on a refusal (#280): the
         # session ends after it, so the next is built without a model.
         self._end_after = False
+        # The no-model answers still on their way (_answer_without_model: the online
+        # check takes seconds): an interruption cuts them as it cuts a model's reply.
+        self._answering: set = set()
 
     def _notice(self, frame: ErrorFrame, now: float) -> str | None:
         """The line for this failure, or None for none; moves the clocks."""
@@ -467,7 +472,15 @@ class LLMErrorSpeaker(FrameProcessor):
         return NO_MODEL_SETTINGS_TEXT if self._settings else NO_MODEL_TEXT
 
     async def _answer_without_model(self) -> None:
-        text = await self._no_model_line()
+        # Cut before it speaks (an interruption: the user's next turn, or the brain's own
+        # cut -- a first-boot setup taking the room, #559): no line, and its clocks put
+        # back, so the next request is answered.
+        said, ready_said = self._said, self._ready_said
+        try:
+            text = await self._no_model_line()
+        except asyncio.CancelledError:
+            self._said, self._ready_said = said, ready_said
+            raise
         if text is None:
             logger.debug("no model: the line was said moments ago -- not again yet")
             return
@@ -514,8 +527,15 @@ class LLMErrorSpeaker(FrameProcessor):
                 self._gate.request_rendered()
                 self._gate.release_claim()
             # A task: the online check may take a few seconds, and nothing waits on it.
-            self._spawn(self._answer_without_model())
+            task = self._spawn(self._answer_without_model())
+            self._answering.add(task)
+            task.add_done_callback(self._answering.discard)
             return
+        if isinstance(frame, InterruptionFrame) and self._answering:
+            for task in list(self._answering):
+                task.cancel()
+            self._answering.clear()
+            logger.info("no model: the line on its way was cut (an interruption)")
         if isinstance(frame, ErrorFrame) and isinstance(frame.processor, LLMService):
             text = self._notice(frame, time.monotonic())
             if text is not None:

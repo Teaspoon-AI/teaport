@@ -3129,10 +3129,10 @@ class TeaportSTTService(WebsocketSTTService):
 
     async def _connect(self):
         await super()._connect()  # base resets the _disconnecting flag
-        await self._connect_websocket()
-        # Only run the receiver if the websocket actually connected (a 503/refused
-        # connect leaves _websocket None — see _connect_websocket).
-        if self._websocket:
+        # Only run the receiver for a session this connect opened (a 503/refused connect
+        # leaves _websocket None; an overlapping connect that won has its own receiver
+        # -- see _connect_websocket).
+        if await self._connect_websocket():
             # Base class wraps _receive_messages with error reporting + reconnect.
             self._receive_task = self.create_task(
                 self._receive_task_handler(self._report_error)
@@ -3152,9 +3152,13 @@ class TeaportSTTService(WebsocketSTTService):
             # reaching it, so the close must run even if task-cancel raises.
             await self._disconnect_websocket()
 
-    async def _connect_websocket(self):
+    async def _connect_websocket(self) -> bool:
+        """Open the engine session: True when this call opened it. False when it could
+        not (stt_available then says so), or when another connect, overlapping this one,
+        holds the service's session already -- then this one stops quietly: its failure
+        is not the service's, which can hear."""
         if self._websocket:
-            return
+            return False
         # A reconnect is a new session, so generation has to be started again on the
         # next audio chunk — otherwise the stream is silently dead for the rest of the
         # call and every segment finalises as empty.
@@ -3165,13 +3169,15 @@ class TeaportSTTService(WebsocketSTTService):
             # connect may overlap it (a reconnect while the start's is still out); its
             # socket is never this one's to close.
             conn = None
+            if self._websocket is not None:
+                return False  # an overlapping connect won while this one waited to retry
             try:
                 conn = await websockets.connect(self._url)
                 if self._websocket is not None:
                     # An overlapping connect won meanwhile: its session is the one.
                     with contextlib.suppress(Exception):
                         await conn.close()
-                    return
+                    return False
                 self._websocket = conn
                 # The engine counts the audio of this session from here; so does its
                 # transcription report (SPEECH_DECODED). No await in between: run_stt
@@ -3212,7 +3218,7 @@ class TeaportSTTService(WebsocketSTTService):
                 if attempt:
                     logger.info(f"{self}: STT slot acquired on attempt {attempt + 1} "
                                 "(the previous session's close was still settling)")
-                return
+                return True
             except asyncio.CancelledError:
                 # Cancelled mid-handshake: this attempt's socket would be left open, its
                 # engine slot held, with nothing to close it. Closed before the cancel goes on.
@@ -3224,6 +3230,12 @@ class TeaportSTTService(WebsocketSTTService):
                 # leaks the slot until TCP notices ("talks but can't hear" for every
                 # later session). Close it before dropping it -- this attempt's own.
                 await self._drop_attempt(conn)
+                if self._websocket is not None:
+                    # An overlapping connect won (its session may be why this one got a
+                    # 503: the engine's one slot): the service hears; nothing to say.
+                    logger.debug(f"{self}: a connect overlapping the one that holds the "
+                                 f"engine session failed ({type(e).__name__}) — ignored")
+                    return False
                 # A 503 means the engine is up and its single slot is taken — which,
                 # right after an eviction, usually means "taken by the close we are
                 # still waiting on". Both front-ends hand that over to a bare
@@ -3256,7 +3268,8 @@ class TeaportSTTService(WebsocketSTTService):
                 )
                 # Do NOT re-raise: let the pipeline start so the brain can speak a
                 # pre-computed warning instead of silently 'talking but not hearing'.
-                return
+                return False
+        return False
 
     async def _drop_attempt(self, conn) -> None:
         """A connect attempt that failed or was cancelled: close its own socket, and let

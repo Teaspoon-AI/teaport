@@ -375,6 +375,8 @@ class AgentSession:
         self.barge_pauser: barge_pause.BargeInPauser | None = None
         # Fixed phrases' lines said in place of a reply (say_in_place), still playing.
         self._lines: set = set()
+        # own_line's lines not queued yet (claim_first_words waits for them).
+        self._placing: set = set()
 
     # Set by build_agent_session, not here: the session's thinking-sound bed (the
     # typing keys that echo like speech), or None where the front-end has none.
@@ -642,12 +644,23 @@ class AgentSession:
         The cut is the brain's, not the caller's: the owed book counts no cut telling and
         reads no words for it (owed.Owed.own_cut, #231) -- for as long as the block runs,
         not a timer the ledger's charting of the cut could lose to."""
-        async with self._own_cut(unpausable=unpausable):
-            gate = self.followup_gate
-            delivery = gate.watch_delivery()
-            await self.task.queue_frames([TTSSpeakFrame(line,
-                                                        append_to_context=append_to_context)])
-            yield delivery
+        # Until the line is queued: a first-boot claim waits for it, then cuts it too
+        # (claim_first_words), rather than cut before it and let it play after.
+        placed = asyncio.get_running_loop().create_future()
+        self._placing.add(placed)
+        try:
+            async with self._own_cut(unpausable=unpausable):
+                gate = self.followup_gate
+                delivery = gate.watch_delivery()
+                await self.task.queue_frames([TTSSpeakFrame(line,
+                                                            append_to_context=append_to_context)])
+                if not placed.done():
+                    placed.set_result(None)
+                yield delivery
+        finally:
+            if not placed.done():
+                placed.set_result(None)
+            self._placing.discard(placed)
 
     def may_greet(self) -> bool:
         """Whether a greeting may still be said: not once a first-boot setup took the
@@ -658,21 +671,47 @@ class AgentSession:
         logger.info(f"greeting dropped: {self.first_words} has the room")
         return False
 
-    async def claim_first_words(self, why: str) -> None:
+    @contextlib.asynccontextmanager
+    async def claim_first_words(self, why: str):
         """A first-boot setup takes the room (#559): it outranks the greeting. Whatever is
-        in flight -- the greeting asked of the model and not back yet, its speech, a reply
-        -- is cut now, the brain's own cut (own_line's), and every greeting after this is
-        dropped (may_greet), so the welcome that follows is the room's only first words."""
+        in flight -- the greeting asked of the model and not back yet, its speech, a reply,
+        a line of the brain's own being put in (own_line: after it is queued, so it is cut
+        too) -- is cut, the brain's own cut, held while the block puts the welcome in, as
+        own_line holds it for its line. Every greeting after this is dropped (may_greet),
+        and an unanswered greeting cue left in the context goes with it, so the first real
+        turn is not answered as a greeting."""
         self.first_words = why
         logger.info(f"{why} takes the room's first words — cutting whatever is in flight")
+        placing = [f for f in self._placing if not f.done()]
+        if placing:
+            await asyncio.wait(placing, timeout=self._OWN_LINE_SETTLE_S
+                               + self._OWN_LINE_SETTLE_MAX_S + 1.0)
         async with self._own_cut():
-            pass
+            self._drop_greeting_cue()
+            yield
+
+    def _drop_greeting_cue(self) -> None:
+        """The greeting cue at the context's end -- and the part of a greeting said after
+        it, cut -- taken out: no greeting is owed any more (claim_first_words)."""
+        messages = list(self.context.get_messages())
+        cues = (self._GREETING, self._RESUME_GREETING)
+        for i in range(len(messages) - 1, -1, -1):
+            m = messages[i]
+            if m.get("role") == "user":
+                if m.get("content") in cues and all(
+                        n.get("role") == "assistant" and not n.get("tool_calls")
+                        for n in messages[i + 1:]):
+                    self.context.set_messages(messages[:i])
+                    logger.info("the greeting cue (and any greeting said) taken out of the "
+                                "context")
+                return
 
     @contextlib.asynccontextmanager
     async def _own_cut(self, *, unpausable: bool = False):
         """Stop whatever is being said or on its way (an interruption), the brain's own
         cut, and hold it while the block puts its own words in (own_line,
-        claim_first_words)."""
+        claim_first_words): the owed book counts the cut as the brain's until the block
+        ends."""
         owed = getattr(self.llm, "owed", None)
         if owed is not None:
             owed.own_cut = True

@@ -783,7 +783,7 @@ Wi-Fi setup still works. Anything else you say gets one fixed line, at most once
 - A phone caller hears a short line that teaport can't take calls now, and then the
   call ends. A caller never hears setup instructions.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:173-186#aeaad70d -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:175-188#aeaad70d -->
 
 **Fix**
 
@@ -816,7 +816,7 @@ its configuration page. For other failures, such as a provider that is busy or s
 teaport says "Sorry, I couldn't get an answer just then" instead, and those
 failures usually pass.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:131-151#6767a7cb -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:133-153#6767a7cb -->
 
 **Fix**
 
@@ -850,7 +850,7 @@ and teaport tells you that the AI account has run out of credit.
 On the device's included trial credit, teaport says instead that its trial credit has
 run out, and asks you to connect your own account.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:155-171#83953e0c; brain/teaport_brain/llm_error_speaker.py:435-440#6694ea6f; brain/teaport_brain/owed.py:446-452#d2fd4910 -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:157-173#83953e0c; brain/teaport_brain/llm_error_speaker.py:440-445#6694ea6f; brain/teaport_brain/owed.py:446-452#d2fd4910 -->
 
 **Fix**
 

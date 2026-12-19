@@ -329,13 +329,15 @@ async def test_a_handshake_cancelled_half_way_does_not_keep_its_socket():
         return Sock()
     real, websockets.connect = websockets.connect, fake_connect
     real_mod, stt_mod.websockets = stt_mod.websockets, websockets
+    raised = False
     try:
         try:
             await svc._connect_websocket()
         except asyncio.CancelledError:
-            pass
+            raised = True
     finally:
         websockets.connect, stt_mod.websockets = real, real_mod
+    assert raised, "the cancel was swallowed: whoever cancelled it never hears"
     assert svc._websocket is None and closed == [1], (svc._websocket, closed)
 
 
@@ -379,6 +381,68 @@ async def test_overlapping_connects_never_close_the_winner_s_socket():
             websockets.connect, stt_mod.websockets = real, real_mod
         assert closed == [], (how, closed)
         assert svc._websocket is not None and svc._websocket.name == "winner", how
+
+
+
+async def _overlap(loser):
+    """A connect still out when another one wins; then the first ends as `loser` says
+    (an exception to raise, or None: it connects too). The service, the sockets closed,
+    and the receive tasks started (by _connect)."""
+    svc = _service()
+    gate = asyncio.Event()
+    calls, closed, receivers = [], [], []
+
+    class Sock(_FakeSocket):
+        def __init__(self, name):
+            super().__init__()
+            self.name = name
+
+        async def close(self):
+            closed.append(self.name)
+
+    async def fake_connect(url, *a, **kw):
+        calls.append(url)
+        if len(calls) == 2:
+            return Sock("winner")
+        if len(calls) == 1:
+            await gate.wait()
+        if loser is None:
+            return Sock("loser")
+        raise loser()
+
+    def create_task(coro, *a, **kw):
+        coro.close()
+        receivers.append(1)
+        return asyncio.get_running_loop().create_future()
+    svc.create_task = create_task
+    real, websockets.connect = websockets.connect, fake_connect
+    real_mod, stt_mod.websockets = stt_mod.websockets, websockets
+    try:
+        first = asyncio.ensure_future(svc._connect())
+        await asyncio.sleep(0.01)
+        await svc._connect()
+        gate.set()
+        await asyncio.gather(first, return_exceptions=True)
+    finally:
+        websockets.connect, stt_mod.websockets = real, real_mod
+    return svc, closed, receivers
+
+
+async def test_a_loser_turned_away_by_the_winner_s_slot_leaves_the_service_hearing():
+    """#559 review 3: the overlapping connect gets the engine's 503 (the winner holds its
+    one slot): the service still hears -- no "busy", no "cannot hear"."""
+    svc, closed, _ = await _overlap(lambda: rejection(503))
+    assert svc.stt_available is True and svc.slot_busy is not True, (svc.stt_available,
+                                                                     svc.slot_busy)
+    assert svc._websocket.name == "winner" and "winner" not in closed
+
+
+async def test_a_loser_that_connects_too_closes_its_own_and_starts_no_receiver():
+    """#559 review 4 and 8: a connect that finishes after the winner closes its own socket,
+    leaves the winner's, and _connect starts one receive task, the winner's."""
+    svc, closed, receivers = await _overlap(None)
+    assert svc._websocket.name == "winner" and closed == ["loser"], closed
+    assert receivers == [1], receivers
 
 
 def main():

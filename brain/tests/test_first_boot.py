@@ -5,6 +5,7 @@ again while still new -- plus what keeps it from nagging or from guessing (one t
 boot, no connectivity check, the setting off), the watcher that writes the marker, and
 the room conversation kept awake while setup runs (the bridge's "working")."""
 import asyncio
+import contextlib
 import os
 import sys
 import time
@@ -196,14 +197,37 @@ def test_the_setup_takes_the_room_s_first_words_before_its_welcome(box):
             session, _ = _room(asleep=asleep)
             order = []
 
+            @contextlib.asynccontextmanager
             async def claim(why, session=session):
                 order.append(("claim", why, len(session.wifi.said)))
+                yield
+                order.append(("released", len(session.wifi.said)))
             session.claim_first_words = claim
             assert await _run(session, "none")
-            assert order == [("claim", "first-boot setup", 0)], order
+            # Claimed before the welcome, held until it is in (review 7).
+            assert order == [("claim", "first-boot setup", 0), ("released", 1)], order
             assert session.wifi.said[0] == EN._(wv.WELCOME_TEXT)
             await session.wifi._stop_following()
             box.reboot()
+    asyncio.run(run())
+
+
+def test_the_owner_s_own_setup_under_way_is_neither_claimed_nor_cut(box):
+    """#559 review 2: the owner said "set up Wi-Fi" and its question is playing when the
+    hand-over comes: first boot leaves it to them (BUSY) and claims nothing, so nothing
+    of theirs is cut."""
+    async def run():
+        session, _ = _room(asleep=False)
+        claimed = []
+
+        @contextlib.asynccontextmanager
+        async def claim(why):
+            claimed.append(why)
+            yield
+        session.claim_first_words = claim
+        session.wifi.state = "confirm"
+        assert not await _run(session, "none")
+        assert claimed == [] and session.wifi.state == "confirm"
     asyncio.run(run())
 
 

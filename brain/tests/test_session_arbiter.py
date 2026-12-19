@@ -1282,7 +1282,8 @@ async def test_setup_cuts_a_greeting_slow_to_start_and_says_the_welcome_promptly
     n = len(session.task.queued)
     loop = asyncio.get_running_loop()
     t0 = loop.time()
-    await session.claim_first_words("first-boot setup")
+    async with session.claim_first_words("first-boot setup"):
+        pass
     assert loop.time() - t0 < 2.0
     after = session.task.queued[n:]
     assert any(isinstance(f, InterruptionWorkerFrame) for f in after), after
@@ -1294,7 +1295,8 @@ async def test_a_greeting_that_comes_after_setup_took_the_room_is_dropped():
     wake-gate room's connect awake both go through greet(): neither speaks once setup
     has the room."""
     session = _greeter()
-    await session.claim_first_words("first-boot setup")
+    async with session.claim_first_words("first-boot setup"):
+        pass
     n = len(session.task.queued)
     await session.greet()                                # the no-wake room / the hold
     await session.greet(speak=False, hello=True)         # the wake-gate room, awake
@@ -1315,7 +1317,8 @@ async def test_a_wake_word_greeting_is_cut_by_setup_and_none_comes_after():
     assert await gate.final("wake up", push) is None
     assert _greeting_frames(session.task.queued), "the wake word greets"
     n = len(session.task.queued)
-    await session.claim_first_words("first-boot setup")
+    async with session.claim_first_words("first-boot setup"):
+        pass
     assert any(isinstance(f, InterruptionWorkerFrame) for f in session.task.queued[n:])
     # A second session's wake (asleep again) after setup has the room: no greeting.
     gate2 = WakeGate(parse_phrases("wake up"), greeting="(greet me)", store=MicConversation())
@@ -1326,6 +1329,97 @@ async def test_a_wake_word_greeting_is_cut_by_setup_and_none_comes_after():
     assert _greeting_frames(session.task.queued[m:]) == []
     woke = [f.message for f in session.task.queued[m:] if hasattr(f, "message")]
     assert woke and woke[0]["greeted"] is False, woke
+
+
+
+async def test_the_claim_takes_the_unanswered_greeting_cue_out_of_the_context():
+    """#559 review 6: cut, the greeting is owed no more; left in, the cue would have the
+    first real turn answered as a greeting."""
+    session = _greeter()
+    session.context.add_message({"role": "user", "content": "synthetic earlier words"})
+    session.context.add_message({"role": "assistant", "content": "synthetic answer"})
+    await session.greet()
+    session.context.add_message({"role": "assistant", "content": "Hello the"})  # cut part
+    async with session.claim_first_words("first-boot setup"):
+        pass
+    assert session.context.get_messages() == [
+        {"role": "user", "content": "synthetic earlier words"},
+        {"role": "assistant", "content": "synthetic answer"}], session.context.get_messages()
+
+
+async def test_the_brain_s_cut_is_held_until_the_welcome_is_in():
+    """#559 review 7: as own_line holds it for its line, the claim holds the owed book's
+    own_cut while its block puts the welcome in."""
+    session = _greeter()
+    session.llm = SimpleNamespace(owed=SimpleNamespace(own_cut=False))
+    async with session.claim_first_words("first-boot setup"):
+        assert session.llm.owed.own_cut is True
+        await asyncio.sleep(0.3)
+        assert session.llm.owed.own_cut is True
+    assert session.llm.owed.own_cut is False
+
+
+async def test_a_line_being_put_in_as_setup_claims_the_room_is_cut_too():
+    """#559 review 5: an own line (a wake's conversation-start notice, say) inside its
+    settle when the claim comes: the claim's cut comes after the line is queued, so the
+    line does not play in full ahead of the welcome."""
+    session = _greeter()
+    line = asyncio.ensure_future(session.say_last_line("synthetic notice line", 5.0))
+    await asyncio.sleep(0.01)              # inside own_line's settle, the line not queued
+    async with session.claim_first_words("first-boot setup"):
+        pass
+    queued = session.task.queued
+    said = next(i for i, f in enumerate(queued)
+                if isinstance(f, TTSSpeakFrame) and f.text == "synthetic notice line")
+    cuts = [i for i, f in enumerate(queued) if isinstance(f, InterruptionWorkerFrame)]
+    assert cuts and cuts[-1] > said, (cuts, said)
+    await asyncio.wait_for(line, 6)
+
+
+class _Notice:
+    """A conversation-start notice due: the claim lands while it plays."""
+
+    def __init__(self, session):
+        self.session = session
+        self.claimed = None
+
+    def line(self):
+        return "synthetic start notice"
+
+    def told(self):
+        pass
+
+
+async def _claim_while_the_notice_plays(session):
+    async def claim():
+        await asyncio.sleep(0.05)
+        async with session.claim_first_words("first-boot setup"):
+            pass
+    return asyncio.ensure_future(claim())
+
+
+async def test_a_greeting_whose_notice_setup_cut_is_not_said_after_it():
+    """#559 review 8: greet()'s second look, after the notice played: setup took the room
+    meanwhile, so no greeting follows."""
+    session = _greeter()
+    session.start_notice = _Notice(session)
+    claim = await _claim_while_the_notice_plays(session)
+    await session.greet()
+    await claim
+    assert _greeting_frames([f for f in session.task.queued
+                             if not (isinstance(f, TTSSpeakFrame)
+                                     and f.text == "synthetic start notice")]) == []
+
+
+async def test_a_wake_s_notice_that_setup_cut_is_followed_by_no_greeting():
+    """#559 review 8: start_with_notice's second look, after the notice."""
+    from pipecat.frames.frames import LLMRunFrame
+    session = _greeter()
+    session.start_notice = _Notice(session)
+    claim = await _claim_while_the_notice_plays(session)
+    await session.start_with_notice()
+    await claim
+    assert not any(isinstance(f, LLMRunFrame) for f in session.task.queued)
 
 
 def main():
