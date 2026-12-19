@@ -1025,3 +1025,12 @@ msgstr "Сохраняем ваш вход…"
 
 msgid "Saving your license…"
 msgstr "Сохраняем лицензию…"
+
+msgid "Show a code on Teaport's screen"
+msgstr "Показать код на экране Teaport"
+
+msgid "Teaport's screen shows a code now. Point your phone's camera at it, or type the code here."
+msgstr "Сейчас на экране Teaport показан код. Наведите на него камеру телефона или введите код здесь."
+
+msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
+msgstr "Чтобы позже открыть настройки Teaport, перейдите на телефоне по адресу {link}, когда он снова подключится к вашему Wi-Fi."

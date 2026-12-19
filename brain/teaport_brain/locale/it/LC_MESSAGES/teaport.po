@@ -1027,3 +1027,12 @@ msgstr "Salvataggio dell'accesso…"
 
 msgid "Saving your license…"
 msgstr "Salvataggio della licenza…"
+
+msgid "Show a code on Teaport's screen"
+msgstr "Mostra un codice sullo schermo di Teaport"
+
+msgid "Teaport's screen shows a code now. Point your phone's camera at it, or type the code here."
+msgstr "Lo schermo di Teaport ora mostra un codice. Inquadralo con la fotocamera del telefono, oppure scrivi il codice qui."
+
+msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
+msgstr "Per aprire più tardi le impostazioni di Teaport, vai su {link} dal telefono quando è di nuovo sul tuo Wi-Fi."

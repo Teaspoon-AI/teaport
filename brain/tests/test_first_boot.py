@@ -1376,13 +1376,30 @@ def test_a_voiceless_setup_that_times_out_says_how_to_try_again(box, monkeypatch
     assert again.closed == "taken down" and not first_boot.is_new()
 
 
-def test_a_voiceless_setup_that_connects_leaves_the_screen_alone(box, monkeypatch):
+def test_a_voiceless_setup_that_connects_puts_a_settings_code_on_the_screen(box, monkeypatch):
+    """No voice to say "open my settings": once "Connected to" has had its seconds, the
+    screen shows the phrase's Settings code (#558) -- where the box has the site."""
+    from teaport_brain import settings_access
     _statuses(monkeypatch, "ap_up", "joining", "connected")
+    shown, slept = [], []
+    monkeypatch.setattr(settings_access, "available", lambda: True)
+    monkeypatch.setattr(settings_access, "screen_shows_codes", lambda: True)
+    monkeypatch.setattr(settings_access, "show_code", lambda: shown.append(True) or (None, True))
+
+    async def sleep(secs):
+        slept.append(secs)
 
     async def alive():
         return True
-    assert asyncio.run(first_boot._follow_headless(None, _quick, alive)) == "connected"
+    assert asyncio.run(first_boot._follow_headless(None, sleep, alive)) == "connected"
+    assert shown == [True] and slept[-1] == first_boot.wifi_setup.CONNECTED_SCREEN_SECS
     assert box.screens == []
+    # No Settings site: nothing shown.
+    shown.clear()
+    _statuses(monkeypatch, "connected")
+    monkeypatch.setattr(settings_access, "available", lambda: False)
+    assert asyncio.run(first_boot._follow_headless(None, sleep, alive)) == "connected"
+    assert shown == []
 
 
 def test_the_follower_takes_only_this_runs_news(box, monkeypatch):

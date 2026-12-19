@@ -391,6 +391,18 @@ def sign_in_later() -> bool:
     return ai_account.sign_in_after_setup(cast("str | None", setting("LLM_BASE_URL")), None, site)
 
 
+def settings_link() -> str | None:
+    """Where the owner opens the box's settings from their phone once it is on their
+    Wi-Fi: https://<front door>:<TEAPORT_SETTINGS_PORT>/settings, the page that takes a
+    code and, where the screen can show one, puts it there (settings_access.origin, read
+    here without its import, which this unit cannot afford). None without a Settings site."""
+    host = (cast("str | None", setting("TEAPORT_FRONTDOOR_HOST")) or "").strip()
+    port = setting("TEAPORT_SETTINGS_PORT")
+    if not host or not port:
+        return None
+    return f"https://{host}{'' if port == 443 else f':{port}'}/settings"
+
+
 def render_account(t: i18n.T) -> str:
     """The AI account step: the owner's own key, optional, closed until tapped. OpenRouter's
     sign-in is for later, in Settings (SIGN_IN_LATER)."""
@@ -552,11 +564,22 @@ def _isolate(text: str, names: list[str]) -> str:
     return "".join(out) + html.escape(text[pos:])
 
 
-def render_joining(ssid: str, t: i18n.T, login: bool = False) -> str:
-    """`login`: the owner's login was just created with this form; the page says so."""
+# The joining page's last line, where the box has a Settings site (#558): the way back
+# into Settings that needs no voice.
+SETTINGS_LATER = N_("To open Teaport's settings later, go to {link} on your phone once it's "
+                    "back on your Wi-Fi.")
+
+
+def render_joining(ssid: str, t: i18n.T, login: bool = False, settings: str | None = None) -> str:
+    """`login`: the owner's login was just created with this form; the page says so.
+    `settings`: the Settings page's address (settings_link), said last, as a link."""
     strong = f"<strong><bdi>{html.escape(ssid)}</bdi></strong>"
     ready = (f'<p>{html.escape(owner_login.say(t, owner_login.TEXT["created"]))}</p>'
              if login else "")
+    if settings:
+        a = (f'<a href="{html.escape(settings, quote=True)}" dir="ltr">'
+             f'{html.escape(settings)}</a>')
+        ready += f'<p>{html.escape(t._(SETTINGS_LATER)).format(link=a)}</p>'
     return JOINING.format(
         lang=_lang_attr(t), dir=t.dir, css=PAGE_CSS, logo=logo_html(), login=ready,
         title=html.escape(t._("Teaport is joining")),
@@ -870,7 +893,9 @@ class Setup:
                     return self._send(200, outcome(t) if outcome else setup.page("", t), extra=remember)
                 try:
                     if setup.request is not None:   # the join is already asked for
-                        return self._send(200, render_joining(setup.request[0], t), extra=remember)
+                        return self._send(200, render_joining(setup.request[0], t,
+                                                              settings=settings_link()),
+                                          extra=remember)
                     setup.outcome, join = self._answer(body, ssid, error)
                     if join:   # asked for before the answer goes out; begun (wake) after it
                         setup.key = parse_key(body) if setup.account is not None else ""
@@ -911,7 +936,8 @@ class Setup:
                                 else owner_login.WHY[why])
                         return page(lambda t: owner_login.say(t, said))
                     made = True
-                return (lambda t: render_joining(ssid, t, login=made)), True
+                settings = settings_link()
+                return (lambda t: render_joining(ssid, t, login=made, settings=settings)), True
 
         return Handler
 

@@ -28,6 +28,15 @@
 #      (a POST) spends the code and answers with a session cookie and a redirect to the
 #      page, /settings/config. The cookie (COOKIE) is HttpOnly, Secure, SameSite=Strict,
 #      Path=/settings, and lasts SESSION_SECS.
+#   2b. Without a voice (#558: a box with no microphone, past setup): /settings, the page
+#      where a code is typed, has a button that puts a code on the box's screen
+#      (POST /settings/show: show_code). It is the phrase's code, by another way in: only
+#      the screen shows it, so it proves what the phrase proves -- someone can see the
+#      box. Unauthenticated, as the phrase is: anyone on the LAN can make the screen show a
+#      code, and learns nothing by it; a code that is live is shown again, never replaced,
+#      so pressing it cannot take the owner's code away from them. The setup page's
+#      joining page links to /settings (wifi_setup.render_joining), and a box set up with
+#      no voice shows a code on its screen once it is online (first_boot._follow_headless).
 #   4. config_ui's routes take the session in place of the token (authorized()), under
 #      the /settings prefix gateway_server mounts them at. The operator's token works
 #      there too, as a bearer header (operator_token); on the brain's own port, plain
@@ -103,6 +112,10 @@ CONNECT_SPOKEN_TEXT = N_("Now let's connect your OpenRouter account. In your pho
 # No network at all (the phone reaches the box over the home network, not the internet).
 OFFLINE_TEXT = N_("I need to be online for that. Say \"set up Wi-Fi\" to get me online.")
 UNAVAILABLE_TEXT = N_("Sorry, my settings can't be reached from a phone on this box.")
+# The code-entry page's way in without a voice (show_code, #558).
+SHOW_BUTTON = N_("Show a code on Teaport's screen")
+SHOWN_PAGE_TEXT = N_("Teaport's screen shows a code now. Point your phone's camera at it, or "
+                     "type the code here.")
 
 
 # The current code (pairing.LiveCode), kept with pairing's own CodeBook machinery: one
@@ -159,6 +172,38 @@ def start() -> pairing.Offer:
     _live = pairing.LiveCode(offer, clock=lambda: _clock())
     logger.info(f"settings: a code was made, {pairing.OFFER_SECS:.0f} s to use it")
     return offer
+
+
+def _screen_lines(offer: pairing.Offer, connect: bool) -> list[str]:
+    minutes = max(1, math.ceil(max(1.0, offer.expires_at - _clock()) / 60))
+    return (["Connect OpenRouter", "Point your camera", f"Code {offer.code}"] if connect
+            else ["Point your camera", f"Code {offer.code}", f"Open for {minutes} min"])
+
+
+def show_code(new_screen=lambda: display.Screen(SCREEN_ID), connect: bool = False,
+              again: bool = False) -> tuple[pairing.Offer, bool]:
+    """A code on the box's screen, with its QR code: (the offer, whether the screen took
+    it). A new code (start()), or with `again` the live one shown again while it can be
+    used -- a press of the page's button must not replace the code the owner is typing.
+    `connect`: for connecting the owner's OpenRouter account (SettingsPhrase.open). Raises
+    pairing.PairingUnavailable as start() does. A screen that does not take it (none, or
+    one that cannot draw the QR code) shows nothing: the caller reads the code out, or
+    says it cannot."""
+    global _screen
+    live = _live if again and _live is not None and _live.code_usable() else None
+    offer = live.code if live is not None else start()
+    screen = _screen = _screen or new_screen()
+    shown = screen.fits_qr(offer.link) and screen.show(
+        SCREEN_TITLE, _screen_lines(offer, connect),
+        secs=max(1.0, offer.expires_at - _clock()), qr=offer.link)
+    return offer, bool(shown)
+
+
+def screen_shows_codes(new_screen=lambda: display.Screen(SCREEN_ID)) -> bool:
+    """Whether the box's screen can show a code: an avatar that draws screens and QR codes
+    (the page offers its button only then)."""
+    screen = _screen or new_screen()
+    return screen.draws("screen") and screen.draws("qr")
 
 
 def _find(code: str) -> str:
@@ -324,12 +369,18 @@ def _form(t: i18n.T, action: str, typed: bool) -> str:
             f'<button type="submit">{html.escape(t._("Continue"))}</button></form>')
 
 
-def _enter(t: i18n.T, error: str = "") -> Response:
-    """/settings with no session: the code read aloud (or under the QR code) typed in."""
+def _enter(t: i18n.T, error: str = "", shown: bool = False) -> Response:
+    """/settings with no session: the code read aloud (or under the QR code) typed in --
+    and, where the box's screen can show one, a button that puts a code there (#558).
+    `shown`: the button was just pressed, and the screen shows the code."""
+    show = (f'<form method="post" action="/settings/show"><button type="submit">'
+            f'{html.escape(t._(SHOW_BUTTON))}</button></form>'
+            if not shown and screen_shows_codes() else "")
     return _page(t, t._("Settings"), "".join((
         f'<p class="err">{html.escape(error)}</p>' if error else "",
-        pairing.para(t._("Enter the code Teaport gave you. It works once.")),
-        _form(t, "/settings", typed=True), _trust(t))))
+        pairing.para(t._(SHOWN_PAGE_TEXT) if shown
+                     else t._("Enter the code Teaport gave you. It works once.")),
+        _form(t, "/settings", typed=True), show, _trust(t))))
 
 
 def _landing(t: i18n.T, code: str) -> Response:
@@ -440,6 +491,29 @@ async def enter_code(request: Request) -> Response:
         t, t._("That code didn't work. Check it, or ask Teaport for a new one.")))
 
 
+@router.post("/settings/show")
+async def show(request: Request) -> Response:
+    """The page's "Show a code on Teaport's screen" (#558): the code on the box's screen,
+    never on the page; the live one again while it can be used (show_code). From the
+    Settings page itself only: another site's page cannot make the box show codes."""
+    refused, _ = await _gate(request, post=True)
+    if refused is not None:
+        return refused
+    t = _t(request)
+    if not same_origin(request):
+        return _NOT_FOUND
+    if not screen_shows_codes():
+        return _enter(t)
+    try:
+        _, shown = show_code(again=True)
+    except pairing.PairingUnavailable as e:
+        logger.warning(f"settings: no code to show: {e.reason}")
+        shown = False
+    if shown:
+        logger.info("settings: a code was put on the screen from the Settings page")
+    return _enter(t, shown=shown)
+
+
 @router.get("/settings/trust")
 async def trust_steps(request: Request) -> Response:
     """How to trust the box's certificate on each kind of device (pairing's steps), for
@@ -506,7 +580,6 @@ class SettingsPhrase:
         account (the end of Wi-Fi setup, wifi_voice, #282): the screen and the voice say
         so (CONNECT_SHOWN_TEXT, CONNECT_SPOKEN_TEXT); where no code can be made, only
         `lead` is said -- the caller checked usable() first."""
-        global _screen
         from teaport_brain import wifi_voice
         t = voice.t
 
@@ -528,18 +601,12 @@ class SettingsPhrase:
             await say("" if connect else t._(UNAVAILABLE_TEXT))
             return NOT_UNAVAILABLE
         try:
-            offer = start()
+            offer, shown = show_code(self._new_screen, connect=connect)
         except pairing.PairingUnavailable as e:
             logger.warning(f"settings: no code: {e.reason}")
             await say("" if connect else t._(UNAVAILABLE_TEXT))
             return NOT_UNAVAILABLE
-        secs = max(1.0, offer.expires_at - _clock())
-        screen = _screen = _screen or self._new_screen()
-        minutes = max(1, math.ceil(secs / 60))
-        lines = (["Connect OpenRouter", "Point your camera", f"Code {offer.code}"] if connect
-                 else ["Point your camera", f"Code {offer.code}", f"Open for {minutes} min"])
-        if screen.fits_qr(offer.link) and screen.show(SCREEN_TITLE, lines, secs=secs,
-                                                      qr=offer.link):
+        if shown:
             logger.info("settings: code shown" + (" to connect OpenRouter" if connect else ""))
             await say(t._(CONNECT_SHOWN_TEXT if connect else SHOWN_TEXT))
             return OPENED_SHOWN

@@ -1116,5 +1116,87 @@ def test_the_voice_says_how_the_key_went():
     asyncio.run(run())
 
 
+# ------------------------------------------------------------------ without a voice (#558)
+
+def test_the_page_puts_a_code_on_the_screen_without_a_voice():
+    """A box with no microphone, past setup: /settings has a button that puts the
+    phrase's code on the box's screen -- never on the page -- and the code from the
+    screen opens Settings as the phrase's does."""
+    async def run():
+        _setup()
+        screen = Screen()
+        settings_access._screen = screen
+        async with _client() as c:
+            page = await c.get("/settings")
+            assert page.status_code == 200 and "Show a code on Teaport&#x27;s screen" in page.text
+            r = await c.post("/settings/show")
+            assert r.status_code == 200, r.text
+            code = _code_of(screen)
+            assert code not in r.text, "the code is the screen's alone"
+            assert "Teaport&#x27;s screen shows a code now" in r.text
+            assert "Show a code on" not in r.text   # shown: no second press offered
+            title, lines, secs, _ = screen.shown[-1]
+            assert title == "Settings" and f"Code {code}" in lines and secs == pairing.OFFER_SECS
+            # Pressed again while the code can be used: the same code, shown again.
+            await c.post("/settings/show")
+            assert _code_of(screen) == code and len(screen.shown) == 2
+            session = await _signed_in(c, code)
+        assert settings_access.session_ok(session)
+        # Used: the next press makes a new one.
+        async with _client() as c:
+            await c.post("/settings/show")
+        assert _code_of(screen) != code
+    asyncio.run(run())
+
+
+def test_another_site_cannot_make_the_screen_show_codes():
+    async def run():
+        _setup()
+        screen = Screen()
+        settings_access._screen = screen
+        async with _client(origin="https://evil.example") as c:
+            assert (await c.post("/settings/show")).status_code == 404
+        async with _client(origin=None) as c:
+            assert (await c.post("/settings/show")).status_code == 404
+        # Off the Settings site (the brain's own port), nothing at all.
+        async with _client(proto=None, port=7861, host="127.0.0.1") as c:
+            assert (await c.post("/settings/show")).status_code == 404
+        assert screen.shown == []
+    asyncio.run(run())
+
+
+def test_no_screen_that_draws_codes_no_button():
+    async def run():
+        _setup()
+        screen = Screen()
+        screen.draws = lambda feature: False
+        settings_access._screen = screen
+        async with _client() as c:
+            assert "Show a code on" not in (await c.get("/settings")).text
+            r = await c.post("/settings/show")
+            assert r.status_code == 200 and "Show a code on" not in r.text
+        assert screen.shown == []
+    asyncio.run(run())
+
+
+def test_the_joining_page_links_to_settings_where_the_box_has_the_site():
+    """The setup page's last word: the Settings page's address, which needs no voice --
+    the same origin settings_access serves."""
+    _setup()
+    os.environ["TEAPORT_FRONTDOOR_HOST"], os.environ["TEAPORT_SETTINGS_PORT"] = HOST, str(PORT)
+    try:
+        link = wifi_setup.settings_link()
+        assert link == settings_access.origin() + "/settings"
+        page = wifi_setup.render_joining("Home", i18n.get("en"), settings=link)
+        assert f'<a href="{link}" dir="ltr">{link}</a>' in page
+        assert "To open Teaport&#x27;s settings later" in page
+        os.environ.pop("TEAPORT_SETTINGS_PORT")
+        assert wifi_setup.settings_link() is None
+    finally:
+        os.environ.pop("TEAPORT_FRONTDOOR_HOST", None)
+        os.environ.pop("TEAPORT_SETTINGS_PORT", None)
+    assert "settings later" not in wifi_setup.render_joining("Home", i18n.get("en"))
+
+
 if __name__ == "__main__":
     appliance.run_tests([fn for name, fn in list(globals().items()) if name.startswith("test_")])

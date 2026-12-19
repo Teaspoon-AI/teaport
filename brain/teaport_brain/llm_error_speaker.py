@@ -81,7 +81,11 @@
 # (an LLMContextFrame: the user's turn, the greeting, a wake word's greeting) is taken
 # here and answered with one fixed line, on the vague line's clock (once per window,
 # whatever is said in between) -- one processor and one clock for "there is no answer",
-# whatever the reason. Which line (_no_model_line):
+# whatever the reason -- with one exception: the first turn of the user's own in a
+# session always hears it, even inside the window the greeting's line opened. A greeting
+# can play to nobody (the room's bridge greets an empty room as it starts, at boot), and
+# without this the owner's first words, and every word for the window after, met silence
+# (#558). Which line (_no_model_line):
 #   * where spoken Wi-Fi setup is on and the box is offline, how to get it online (its
 #     page takes the AI account's key too, #279);
 #   * where "open my settings" is heard (settings_access.py, #279), that the account is
@@ -377,7 +381,7 @@ class LLMErrorSpeaker(FrameProcessor):
 
     def __init__(self, lang_fn=None, *, no_model: bool = False, wifi=None, gate=None,
                  model_back=None, end=None, restarts: bool = False, phrases=None,
-                 settings: bool = False, why=None, owner: bool = False):
+                 settings: bool = False, why=None, owner: bool = False, greetings=()):
         super().__init__()
         self._lang_fn = lang_fn or (lambda: None)
         self.no_model = no_model
@@ -393,6 +397,12 @@ class LLMErrorSpeaker(FrameProcessor):
         self.model_back = model_back or (lambda: False)
         self.end = end
         self._ready_said = False
+        # The session's greeting cues (AgentSession._GREETING...): a request whose last
+        # user message is one of them is the greeting's, not a turn of the user's.
+        self._greetings = frozenset(greetings)
+        # The user's own first turn has had the no-model line (it is said whatever the
+        # window: the module note).
+        self._turn_told = False
         # -inf, not 0.0: time.monotonic() is time since BOOT on Linux, so 0.0 is not a
         # "never spoken" sentinel — it is boot. On an appliance that starts the brain a
         # few seconds after boot, `now - 0.0` is smaller than the debounce window, and
@@ -444,17 +454,22 @@ class LLMErrorSpeaker(FrameProcessor):
         return credit.EMPTY_TEXT if self._settings else credit.EMPTY_PLAIN_TEXT
 
     # -- no model (#277)
-    async def _no_model_line(self) -> str | None:
+    async def _no_model_line(self, greeting: bool = False) -> str | None:
         """The line for a request with no model to answer it, or None (debounced); moves
-        the clock. Asked as the request comes, so a key written meanwhile is found."""
+        the clock. Asked as the request comes, so a key written meanwhile is found.
+        `greeting`: the request is the session's greeting, not a turn of the user's; the
+        user's first turn is answered whatever the window (the module note)."""
         if self.model_back():
             if self._ready_said:
                 return None
             self._ready_said = True
             return NO_MODEL_READY_TEXT if self._restarts else NO_MODEL_READY_NEW_TEXT
         now = time.monotonic()
-        if now - self._said < _DEBOUNCE_SECS:
+        first_turn = not greeting and not self._turn_told
+        if now - self._said < _DEBOUNCE_SECS and not first_turn:
             return None
+        if not greeting:
+            self._turn_told = True
         self._said = now
         if self._wifi is not None and not await self._wifi.box_online():
             return NO_MODEL_WIFI_TEXT
@@ -466,8 +481,15 @@ class LLMErrorSpeaker(FrameProcessor):
                 return self._spent_text()
         return NO_MODEL_SETTINGS_TEXT if self._settings else NO_MODEL_TEXT
 
-    async def _answer_without_model(self) -> None:
-        text = await self._no_model_line()
+    def _is_greeting(self, frame: LLMContextFrame) -> bool:
+        """The request is the session's greeting: its last user message is a greeting cue."""
+        users = [m for m in frame.context.get_messages()
+                 if isinstance(m, dict) and m.get("role") == "user"]
+        content = users[-1].get("content") if users else None
+        return isinstance(content, str) and content in self._greetings
+
+    async def _answer_without_model(self, greeting: bool = False) -> None:
+        text = await self._no_model_line(greeting)
         if text is None:
             logger.debug("no model: the line was said moments ago -- not again yet")
             return
@@ -514,7 +536,7 @@ class LLMErrorSpeaker(FrameProcessor):
                 self._gate.request_rendered()
                 self._gate.release_claim()
             # A task: the online check may take a few seconds, and nothing waits on it.
-            self._spawn(self._answer_without_model())
+            self._spawn(self._answer_without_model(self._is_greeting(frame)))
             return
         if isinstance(frame, ErrorFrame) and isinstance(frame.processor, LLMService):
             text = self._notice(frame, time.monotonic())

@@ -63,6 +63,7 @@ DYNAMIC = {
         "t._(OFFLINE_TEXT)", "t._(UNAVAILABLE_TEXT)",
         "t._(CONNECT_SHOWN_TEXT if connect else SHOWN_TEXT)",    # and its offer (#282)
         "t._(CONNECT_SPOKEN_TEXT if connect else SPOKEN_TEXT)",
+        "t._(SHOW_BUTTON)", "t._(SHOWN_PAGE_TEXT)",              # without a voice (#558)
     },
     "llm_error_speaker.py": {
         "t._(text)",                         # its notices: N_() there
@@ -90,6 +91,7 @@ DYNAMIC = {
         "t._(reason)",                       # Setup.failure's reason: N_() in wifi.py / here
         "t._(error)",                        # parse_form's messages: N_() here
         "t._(msgid)",                        # SAVING's values: N_() here (#558)
+        "t._(SETTINGS_LATER)",               # N_() there (#558)
     },
     "wifi_voice.py": {
         "t.p('pattern', english)",           # PATTERNS

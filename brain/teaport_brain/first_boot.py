@@ -795,7 +795,8 @@ def _status_mark() -> tuple | None:
 async def _follow_headless(before, sleep=asyncio.sleep, alive=None) -> str | None:
     """Follow a voiceless setup to its end: its last phase (connected, timeout, stopped,
     error), or None when the unit never said or went without a word. A timeout on a box
-    still new puts the "try again" screen up (_again)."""
+    still new puts the "try again" screen up (_again); connected, a Settings code
+    (_settings_on_screen)."""
     alive = alive or wifi_voice._unit_active
     started = checked = _clock()
     seen = False
@@ -809,6 +810,8 @@ async def _follow_headless(before, sleep=asyncio.sleep, alive=None) -> str | Non
                 logger.info(f"first boot: the voiceless setup ended: {phase}")
                 if phase == "timeout" and is_new():
                     await _again(sleep)
+                elif phase == "connected":
+                    await _settings_on_screen(sleep)
                 return phase
         now = _clock()
         if not seen and now - started > FOLLOW_START_SECS:
@@ -824,6 +827,26 @@ async def _follow_headless(before, sleep=asyncio.sleep, alive=None) -> str | Non
                     logger.warning("first boot: the voiceless setup's unit is gone without "
                                    "a word")
                     return None
+
+
+async def _settings_on_screen(sleep) -> None:
+    """A voiceless setup connected: once the unit's "Connected to" has had its seconds,
+    the screen shows a Settings code (settings_access.show_code) -- the QR code the
+    phrase "open my settings" would show, for an owner who has no voice to say it, to add
+    an AI account or pair Talk (#558). Where the box has a Settings site and a screen that
+    draws the code; the code is the phrase's, five minutes, once."""
+    from teaport_brain import pairing, settings_access
+    await sleep(wifi_setup.CONNECTED_SCREEN_SECS)
+    if not settings_access.available() or not settings_access.screen_shows_codes():
+        return
+    try:
+        _, shown = settings_access.show_code()
+    except pairing.PairingUnavailable as e:
+        logger.info(f"first boot: no Settings code after setup: {e.reason}")
+        return
+    if shown:
+        logger.info("first boot: setup connected with no voice — a Settings code is on "
+                    "the screen")
 
 
 async def _again(sleep) -> None:

@@ -1122,3 +1122,12 @@ msgstr "ログインを保存しています…"
 
 msgid "Saving your license…"
 msgstr "ライセンスを保存しています…"
+
+msgid "Show a code on Teaport's screen"
+msgstr "Teaportの画面にコードを表示"
+
+msgid "Teaport's screen shows a code now. Point your phone's camera at it, or type the code here."
+msgstr "Teaportの画面にコードが表示されています。スマートフォンのカメラを向けるか、ここにコードを入力してください。"
+
+msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
+msgstr "あとでTeaportの設定を開くには、スマートフォンがWi-Fiに戻ってから {link} を開いてください。"

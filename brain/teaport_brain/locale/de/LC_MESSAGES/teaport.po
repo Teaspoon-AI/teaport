@@ -1017,3 +1017,12 @@ msgstr "Anmeldung wird gespeichert…"
 
 msgid "Saving your license…"
 msgstr "Lizenz wird gespeichert…"
+
+msgid "Show a code on Teaport's screen"
+msgstr "Code auf dem Bildschirm von Teaport anzeigen"
+
+msgid "Teaport's screen shows a code now. Point your phone's camera at it, or type the code here."
+msgstr "Der Bildschirm von Teaport zeigt jetzt einen Code. Richte die Kamera deines Telefons darauf, oder gib den Code hier ein."
+
+msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
+msgstr "Um die Einstellungen von Teaport später zu öffnen, rufe auf deinem Telefon {link} auf, sobald es wieder in deinem WLAN ist."

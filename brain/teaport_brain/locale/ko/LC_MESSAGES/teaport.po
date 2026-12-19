@@ -1126,3 +1126,12 @@ msgstr "로그인을 저장하는 중…"
 
 msgid "Saving your license…"
 msgstr "라이선스를 저장하는 중…"
+
+msgid "Show a code on Teaport's screen"
+msgstr "Teaport 화면에 코드 표시"
+
+msgid "Teaport's screen shows a code now. Point your phone's camera at it, or type the code here."
+msgstr "이제 Teaport 화면에 코드가 표시됩니다. 휴대폰 카메라를 코드에 대거나 여기에 코드를 입력하세요."
+
+msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
+msgstr "나중에 Teaport 설정을 열려면 휴대폰이 다시 Wi-Fi에 연결된 후 {link}(으)로 이동하세요."

@@ -299,6 +299,24 @@ async def test_ordinary_speech_gets_the_line_once_per_window():
             "the fixed line went into the context")
 
 
+async def test_the_first_turn_hears_the_line_even_right_after_the_greeting():
+    """The greeting said the line -- maybe to nobody: the room's bridge greets an empty
+    room as it starts. The owner's first words still hear why there is no answer (#558);
+    after that, once per window again."""
+    _no_model()
+    session = build_agent_session(TalkTransport(), front_end="talk")
+    async with Rig(session, LLMUserAggregator) as rig:
+        session.context.add_message({"role": "user", "content": AgentSession._GREETING})
+        await rig.task.queue_frames([LLMRunFrame()])
+        await _says(rig, les.NO_MODEL_TEXT)
+        await rig.say("hello is anyone there")
+        await until(lambda: rig.heard().count(_words(les.NO_MODEL_TEXT)) == 2)
+        n = len(rig.played)
+        await rig.say("hello again")
+        await asyncio.sleep(1.0)
+        assert len(rig.played) == n, f"said again inside the window: {rig.played[n:]}"
+
+
 async def test_the_line_is_said_in_the_voices_language():
     _no_model()
     session = build_agent_session(TalkTransport(), front_end="talk", language="es")

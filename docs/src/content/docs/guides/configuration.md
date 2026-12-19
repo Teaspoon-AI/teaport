@@ -21,7 +21,7 @@ You can make the edit in two places: the brain's configuration page, or the conf
 
 The brain serves the page at `https://DEVICE_NAME.local:8443/settings/config`, on the device's settings site (see [Open the settings from your phone](/guides/configuration/#open-the-settings-from-your-phone)). On the device itself it also serves the page at `http://127.0.0.1:7861/config` (port 7861 is the default; if you changed `BRAIN_PORT`, the page moves with it). That plain-HTTP address answers only the device itself, so the token never crosses the network unencrypted; from another computer without the settings site, tunnel to it over SSH, for example `ssh -L 7861:127.0.0.1:7861 DEVICE_IP`, and open `http://127.0.0.1:7861/config`. The page edits the env files and the secret files where the settings live, and shows each value as the running services read it. It never displays a secret: for a secret it shows whether one is set, and it accepts a new value.
 
-<!-- source: brain/teaport_brain/config_ui.py:109-126#bd8be0ba; brain/teaport_brain/settings_access.py:225-237#82127577; brain/teaport_brain/config_ui.py:8-12,43-49#a24a491a; brain/teaport_brain/config_schema.toml:2221-2231#39346419; brain/teaport_brain/static/config.html:443-453#2b63b6f7 -->
+<!-- source: brain/teaport_brain/config_ui.py:109-126#bd8be0ba; brain/teaport_brain/settings_access.py:270-282#82127577; brain/teaport_brain/config_ui.py:8-12,43-49#a24a491a; brain/teaport_brain/config_schema.toml:2221-2231#39346419; brain/teaport_brain/static/config.html:443-453#2b63b6f7 -->
 
 To change a setting there:
 
@@ -50,19 +50,31 @@ When a model is set up, you can also ask in your own words, for example "I need 
 2. Tap **Continue**. You can use the code one time, within five minutes. Asking again replaces it.
 3. The phone shows the **AI account** step at the top, under a **Create your login** card while the device has no login yet (see [Create your login in the settings](#create-your-login-in-the-settings)): tap **Connect your OpenRouter account**, or paste a key from your OpenRouter account and tap **Test and save**. Tap **Show advanced** for every other setting on the page.
 
-<!-- source: brain/teaport_brain/settings_access.py:21-30#aa6588f4; brain/teaport_brain/settings_access.py:91-94#d19881e9; brain/teaport_brain/pairing.py:146-147#a83a8487 -->
+<!-- source: brain/teaport_brain/settings_access.py:21-30#aa6588f4; brain/teaport_brain/settings_access.py:100-103#d19881e9; brain/teaport_brain/pairing.py:146-147#a83a8487 -->
 
 The settings open at `https://DEVICE_NAME.local:8443/settings/config`: a port of their own, set by `TEAPORT_SETTINGS_PORT`, so that no page the gateway serves on the usual HTTPS port shares an origin with them. The plain address that the device reads out redirects there. Phones on your network must be able to reach TCP port 8443 on the device. The full installer sets this site up; an `install.sh --only brain` update does not touch Caddy, so on a device last fully installed before it, the device says that its settings can't be reached from a phone until you run the installer without `--only`. The phone stays signed in for an hour, in a cookie the browser sends only to that address over HTTPS. Without a session or the token nothing on that port opens, and an unset `GATEWAY_TOKEN` opens nothing there.
 
-<!-- source: brain/teaport_brain/settings_access.py:81#2e08b20b; brain/teaport_brain/settings_access.py:350-360#8831dd56; brain/teaport_brain/settings_access.py:273-294#5de4fc69 -->
+<!-- source: brain/teaport_brain/settings_access.py:90#2e08b20b; brain/teaport_brain/settings_access.py:401-411#8831dd56; brain/teaport_brain/settings_access.py:318-339#5de4fc69 -->
 
 Until the phone trusts the device's certificate, the browser warns that the connection is not private. The pages link to the steps that install the device's certificate on each kind of phone and computer.
 
-<!-- source: brain/teaport_brain/settings_access.py:443-452#35429dc2 -->
+<!-- source: brain/teaport_brain/settings_access.py:517-526#35429dc2 -->
+
+### Open the settings without your voice
+
+A device without a microphone can't hear "open my settings". If it has a screen that draws QR codes, open the settings from your phone instead:
+
+1. With your phone on the same network as the device, go to `https://DEVICE_NAME.local:8443/settings` in the phone's browser. The setup page shows this address at its end, after you tap **Connect**.
+2. Tap the button that shows a code on the device's screen. The device's screen shows a QR code under the title "Settings", with the code under it. The page never shows the code.
+3. Point the phone's camera at the QR code and tap the link, or type the code on the page. Then tap **Continue**, as in [Open the settings from your phone](#open-the-settings-from-your-phone).
+
+Only someone who can see the device's screen can use the code, as with the spoken phrase. While a code can still be used, tapping the button again shows the same code, so nobody else on your network can replace the code that you are typing. A device that joined Wi-Fi through the setup page without a voice also shows a settings code on its screen by itself, a few seconds after it connects.
+
+<!-- source: brain/teaport_brain/settings_access.py:31-39#1bf4b562; brain/teaport_brain/first_boot.py:832-837#723b3408 -->
 
 If the device is on no network at all and spoken Wi-Fi setup is on, the device asks you to get it online first: a phone cannot reach it yet. A home network without internet is enough. In setup mode the setup page takes the key too, as [Connect the device to Wi-Fi](/guides/wifi-setup/#connect-your-ai-account) shows.
 
-<!-- source: brain/teaport_brain/settings_access.py:104#fd6140cc -->
+<!-- source: brain/teaport_brain/settings_access.py:113#fd6140cc -->
 
 ## Create your login in the settings
 
@@ -134,7 +146,7 @@ The button shows only on the settings site, at the port `TEAPORT_SETTINGS_PORT` 
 
 Setup mode can't use the sign-in, because neither the phone nor the device has internet there. When Wi-Fi setup ends without a key on the setup page, and the device has no key of your own, the device offers it: it says so out loud and shows the settings QR code on its screen, the same code that "open my settings" shows. A device without a screen that draws it reads out the address and the code instead.
 
-<!-- source: brain/teaport_brain/openrouter_connect.py:233-248#4ad57aee; brain/teaport_brain/settings_access.py:97-102#529ed769 -->
+<!-- source: brain/teaport_brain/openrouter_connect.py:233-248#4ad57aee; brain/teaport_brain/settings_access.py:106-111#529ed769 -->
 
 ## Change a setting in a configuration file
 

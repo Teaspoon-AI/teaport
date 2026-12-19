@@ -1547,7 +1547,9 @@ def build_agent_session(transport, *, voice: str | None = None,
                                      settings=settings_access.usable([settings_phrase]), owner=owner,
                                      why=model_missing, gate=followup_gate,
                                      model_back=lambda: model_missing() is None,
-                                     restarts="restart" in client_features)
+                                     restarts="restart" in client_features,
+                                     greetings=(AgentSession._GREETING,
+                                                AgentSession._RESUME_GREETING))
                      if llm_error_speaker.ENABLED or llm is None else None)
 
     input_mute = InputMute()

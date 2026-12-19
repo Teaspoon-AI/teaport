@@ -1019,3 +1019,12 @@ msgstr "Guardando tu inicio de sesión…"
 
 msgid "Saving your license…"
 msgstr "Guardando la licencia…"
+
+msgid "Show a code on Teaport's screen"
+msgstr "Mostrar un código en la pantalla de Teaport"
+
+msgid "Teaport's screen shows a code now. Point your phone's camera at it, or type the code here."
+msgstr "La pantalla de Teaport muestra ahora un código. Apunta la cámara de tu teléfono hacia él, o escribe el código aquí."
+
+msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
+msgstr "Para abrir más tarde los ajustes de Teaport, ve a {link} en tu teléfono cuando vuelva a estar en tu wifi."

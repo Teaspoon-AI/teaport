@@ -1017,3 +1017,12 @@ msgstr "正在保存你的登录信息…"
 
 msgid "Saving your license…"
 msgstr "正在保存许可…"
+
+msgid "Show a code on Teaport's screen"
+msgstr "在 Teaport 的屏幕上显示代码"
+
+msgid "Teaport's screen shows a code now. Point your phone's camera at it, or type the code here."
+msgstr "Teaport 的屏幕上现在显示了一个代码。用手机相机对准它，或在这里输入代码。"
+
+msgid "To open Teaport's settings later, go to {link} on your phone once it's back on your Wi-Fi."
+msgstr "以后要打开 Teaport 的设置，请在手机重新连上你的 Wi-Fi 后访问 {link}。"
