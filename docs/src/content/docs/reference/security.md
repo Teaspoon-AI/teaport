@@ -273,7 +273,7 @@ network the device is on. So a machine on your network that sends its traffic fo
 guards everything there. `/health`, which takes no token, answers the device itself
 only.
 
-<!-- source: brain/teaport_brain/gateway_server.py:94-97#7fde5257; install.sh:4770-4783#623ec6d0; brain/teaport_brain/gateway_server.py:788-799#bdb551ba -->
+<!-- source: brain/teaport_brain/gateway_server.py:94-97#7fde5257; install.sh:4779-4792#623ec6d0; brain/teaport_brain/gateway_server.py:788-799#bdb551ba -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
@@ -282,7 +282,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1048-1064#ea7c84d6; brain/teaport_brain/settings_access.py:251-264#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:152#2261d6c0; install.sh:5069-5072#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1048-1064#ea7c84d6; brain/teaport_brain/settings_access.py:251-264#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:152#2261d6c0; install.sh:5078-5081#6238ca85 -->
 
 ## OpenClaw's tokens
 
@@ -314,9 +314,9 @@ with its own tools; what the file keeps out is the copy in `openclaw.json` and i
 backups, which go into the agent's context whenever it reads its configuration. Any
 credential that the check finds as text is a warning.
 
-<!-- source: install.sh:3349-3367#8abe2de9; install.sh:5583-5639#610250f0 -->
+<!-- source: install.sh:3349-3367#8abe2de9; install.sh:5592-5648#610250f0 -->
 
-<!-- source: install.sh:2730-2738,2714-2719,2820-2827,5580#748f0346 -->
+<!-- source: install.sh:2730-2738,2714-2719,2820-2827,5589#748f0346 -->
 
 ## Related
 
