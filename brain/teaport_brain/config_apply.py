@@ -74,6 +74,8 @@ UNITS = ("teaport-engine", "teaport-brain", "teaport-sip",
 STOPPABLE = ("teaport-wifi-setup",)
 MAX_BYTES = 64 * 1024
 # A time zone's name (timezone): what box_timezone.ZONE_NAME takes (tests hold them equal).
+# Its two timedatectl calls' limits (timezone); box_timezone.APPLY_SECS outlasts both.
+LIST_SECS, SET_SECS = 10, 20
 ZONE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+-]{0,40}(?:/[A-Za-z0-9_+-]{1,40}){0,2}")
 BACKUPS = 5
 # The engine's license files (teaport#474 F1): nothing here writes, renames or removes them,
@@ -194,10 +196,10 @@ def timezone(zone: str) -> None:
     if not ZONE_NAME.fullmatch(zone):
         raise SystemExit(f"refusing the time zone {zone[:60]!r}: not a zone name")
     listed = subprocess.run(["timedatectl", "list-timezones"], capture_output=True,
-                            text=True, timeout=10, check=True).stdout.splitlines()
+                            text=True, timeout=LIST_SECS, check=True).stdout.splitlines()
     if zone not in listed:
         raise SystemExit(f"refusing the time zone {zone!r}: timedatectl does not list it")
-    subprocess.run(["timedatectl", "set-timezone", "--", zone], check=True, timeout=20)
+    subprocess.run(["timedatectl", "set-timezone", "--", zone], check=True, timeout=SET_SECS)
 
 
 def main(argv: list[str]) -> int:

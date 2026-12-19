@@ -158,6 +158,21 @@ def test_the_helper_sets_only_a_zone_timedatectl_lists(monkeypatch):
         assert all(c[:2] != ["timedatectl", "set-timezone"] for c in calls[n:]), name
 
 
+def test_the_caller_waits_longer_than_the_helper_can_take(monkeypatch):
+    """The setup unit's wait (box_timezone.APPLY_SECS) outlasts every step of the helper
+    with room for sudo and the interpreter's start: it never says "not set" for a zone
+    that is set a moment later (#558 review)."""
+    asked = []
+
+    def run(argv, **kw):
+        asked.append(kw.get("timeout"))
+        return SimpleNamespace(returncode=0, stdout="Europe/Rome\n")
+    monkeypatch.setattr(config_apply.subprocess, "run", run)
+    config_apply.main(["timezone", "Europe/Rome"])
+    assert asked == [config_apply.LIST_SECS, config_apply.SET_SECS]
+    assert box_timezone.APPLY_SECS >= sum(asked) + 10
+
+
 def test_no_new_root_helper_and_no_new_sudoers_line():
     """The zone goes through config_apply, whose sudoers line already takes any argument:
     the package's list of root helpers and their lines is unchanged (#558)."""

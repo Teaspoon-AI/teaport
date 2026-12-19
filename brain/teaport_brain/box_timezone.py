@@ -33,7 +33,9 @@ ZONE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+-]{0,40}(?:/[A-Za-z0-9_+-]{1,40}){0
 SHIPPED = ("Etc/UTC", "UTC", "")
 APPLY_HELPER = "/usr/lib/teaport/config_apply.py"
 SYSTEM_PYTHON = "/usr/bin/python3"
-APPLY_SECS = 20
+# Past config_apply's own two limits (LIST_SECS + SET_SECS, 30 s) with room for sudo and
+# the system python's start: the zone is never reported unset while it is being set.
+APPLY_SECS = 45
 
 _zones: list[str] | None = None
 

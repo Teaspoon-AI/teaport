@@ -34,7 +34,7 @@ To change a setting there:
 
 Each save also writes a timestamped copy of the previous file next to the original, and keeps a bounded ring of those backups.
 
-<!-- source: brain/teaport_brain/config_apply.py:31-34,145-153#8ee46374 -->
+<!-- source: brain/teaport_brain/config_apply.py:31-34,147-155#8ee46374 -->
 
 ## Open the settings from your phone
 
