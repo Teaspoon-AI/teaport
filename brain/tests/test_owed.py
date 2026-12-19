@@ -1095,6 +1095,32 @@ async def test_a_sync_answer_cut_before_it_was_heard_is_owed():
     assert gate.asked == [(["call-ws"], "reoffer")], "no landing run, one re-offer"
 
 
+async def test_a_cut_sync_answers_owed_line_holds_no_caller_words_with_logging_off():
+    """#562: with TEAPORT_LOG_CONVERSATIONS off the OWED line of a cut sync answer carries
+    the sizes of the caller's words and of what was heard, never the words."""
+    from loguru import logger
+    from teaport_brain import conversation_log
+    asked = "Is the Quillmere ferry running past the lighthouse tonight?"
+    told = "The Quillmere ferry runs past the lighthouse until nine tonight."
+    heard = "The Quillmere ferry runs"
+    old, conversation_log.LOG_WORDS = conversation_log.LOG_WORDS, False
+    lines = []
+    sink = logger.add(lambda m: lines.append(m.record["message"]), level="INFO")
+    try:
+        b, _, _ = sync_book()
+        b.settle(answer_reply(b, round_msgs(asked, cid="call-qf")), heard, cut=True,
+                 audio=True, text=told)
+    finally:
+        logger.remove(sink)
+        conversation_log.LOG_WORDS = old
+    assert b.record("call-qf") is not None
+    line = [x for x in lines if x.startswith("OWED: call-qf") and "sync answer" in x]
+    assert len(line) == 1, lines
+    assert f"<{len(asked)} chars>" in line[0] and f"<{len(heard)} chars>" in line[0], line
+    for x in lines:
+        assert "Quillmere" not in x and "lighthouse" not in x, x
+
+
 async def test_a_round_started_by_words_that_ask_nothing_is_judged_on_the_question():
     """2026-10-24 01:21: a question, an offer to look it up, and a reply that asks nothing
     of its own ("Yeah, please go check.") started the web_search round; the telling was
