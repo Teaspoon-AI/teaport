@@ -834,13 +834,14 @@ async def _settings_on_screen(sleep) -> None:
     the screen shows a Settings code (settings_access.show_code) -- the QR code the
     phrase "open my settings" would show, for an owner who has no voice to say it, to add
     an AI account or pair Talk (#558). Where the box has a Settings site and a screen that
-    draws the code; the code is the phrase's, five minutes, once."""
+    draws the code; the code is the phrase's, five minutes, once -- one live already (asked
+    for in the seconds before) shown again, never replaced."""
     from teaport_brain import pairing, settings_access
     await sleep(wifi_setup.CONNECTED_SCREEN_SECS)
     if not settings_access.available() or not settings_access.screen_shows_codes():
         return
     try:
-        _, shown = settings_access.show_code()
+        _, shown = settings_access.show_code(again=True)
     except pairing.PairingUnavailable as e:
         logger.info(f"first boot: no Settings code after setup: {e.reason}")
         return

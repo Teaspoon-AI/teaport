@@ -1384,7 +1384,10 @@ def test_a_voiceless_setup_that_connects_puts_a_settings_code_on_the_screen(box,
     shown, slept = [], []
     monkeypatch.setattr(settings_access, "available", lambda: True)
     monkeypatch.setattr(settings_access, "screen_shows_codes", lambda: True)
-    monkeypatch.setattr(settings_access, "show_code", lambda: shown.append(True) or (None, True))
+    # again=True: a code the owner is typing already (asked for in the seconds before) is
+    # shown again, never replaced (#558 review).
+    monkeypatch.setattr(settings_access, "show_code",
+                        lambda **kw: shown.append(kw.get("again")) or (None, True))
 
     async def sleep(secs):
         slept.append(secs)
@@ -1392,7 +1395,8 @@ def test_a_voiceless_setup_that_connects_puts_a_settings_code_on_the_screen(box,
     async def alive():
         return True
     assert asyncio.run(first_boot._follow_headless(None, sleep, alive)) == "connected"
-    assert shown == [True] and slept[-1] == first_boot.wifi_setup.CONNECTED_SCREEN_SECS
+    assert shown == [True], "the live code would be replaced"
+    assert slept[-1] == first_boot.wifi_setup.CONNECTED_SCREEN_SECS
     assert box.screens == []
     # No Settings site: nothing shown.
     shown.clear()
