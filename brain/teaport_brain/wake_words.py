@@ -122,6 +122,12 @@ def carry_tail(text: str, phrases: list[str]) -> str:
     norm = normalize(text, join=True)[0]
     if not phrases or not norm:
         return ""
+    # A final that ends a sentence (。！？) after a character of a script without spaces:
+    # no phrase of that script runs on into the next one ("你好。" / "你好吗？").
+    end = unicodedata.normalize("NFKC", text).rstrip()[-1:]
+    if (_unspaced(norm[-1]) and end and unicodedata.category(end)[0] in "PS"
+            and end not in _IN_PHRASE):
+        return ""
     unspaced = any(_unspaced(c) for p in phrases for c in p)
     chars = max(len(p) for p in phrases) - 1
     words = max(max(len(p.split()) for p in phrases) - 1, 1 if unspaced else 0)

@@ -470,6 +470,15 @@ async def test_a_wake_phrase_split_across_two_finals_still_wakes_and_cuts_clean(
     from teaport_brain.wake_words import carry_tail
     assert carry_tail("the neighbours were arguing hey", parse_phrases("hey teaport")) == "hey"
     assert carry_tail("anything at all", parse_phrases("computer")) == ""
+    # A sentence end between two finals is not inside a phrase without spaces.
+    zh = parse_phrases("你好你好")
+    assert carry_tail("你好。", zh) == "" and carry_tail("你好！", zh) == ""
+    assert carry_tail("嗯，你好，", zh) == "嗯你好"              # a comma may be inside
+    stt, gate = _session("你好你好")
+    gate._clock = clock
+    await _say(stt, "你好。")
+    await _say(stt, "你好吗？")
+    assert gate.asleep and _texts(stt.pushed) == []
 
 
 async def test_a_call_that_lands_while_a_wake_session_sets_up_never_meets_its_stt():
