@@ -11,6 +11,7 @@
 # Run: python test_box_voice.py   (or via pytest test_suite.py)
 #
 import asyncio
+import io
 import json
 import os
 import re
@@ -518,10 +519,11 @@ def test_the_connected_status_is_adopted_once_by_the_watcher(monkeypatch):
         await asyncio.sleep(0.05)
         assert taken == []                               # an old run's: not taken
         with open(path, "w") as f:
-            json.dump(_connected("em_alex", run_id="now"), f)
+            json.dump({**_connected("em_alex", run_id="now"), "time": time.time()}, f)
         await asyncio.sleep(0.05)
         assert taken == ["em_alex"]
-        assert box_voice.adopt(_connected("em_alex", run_id="now")) == "em_alex"
+        assert box_voice.adopt({**_connected("em_alex", run_id="now"),
+                                "time": json.load(open(path))["time"]}) == "em_alex"
         await asyncio.sleep(0.05)
         assert taken == ["em_alex"]                      # once: a later Settings save stands
         task.cancel()
@@ -581,6 +583,152 @@ def test_a_write_is_refused_when_the_file_changed_since_it_was_read(monkeypatch)
     assert box_voice.apply("ef_dora", path=path, run=run) == (False, box_voice.CHOSEN)
     assert ran[0][-2:] == ["--base", box_voice.digest("A=1\n")] and len(ran) == 1
 
+
+
+# ------------------------------------------------------------------ review, round 2
+
+def _directives(session) -> list[str]:
+    return [m["content"] for m in session.context.get_messages()
+            if m.get("role") == "system" and str(m.get("content", "")).startswith("Always reply")]
+
+
+@pytest.mark.parametrize("start,new,want", [
+    ("af_heart", "ef_dora", ["Always reply to the user in Spanish."]),
+    ("ef_dora", "af_heart", []),
+    ("ef_dora", "if_sara", ["Always reply to the user in Italian."]),
+])
+def test_the_reply_language_follows_the_voice_in_an_open_session(start, new, want):
+    """An open (asleep, hours-long) room session told the model its reply language once,
+    at its build: the box's new voice changes that line in place, or adds or drops it
+    (English needs none), so the words and the voice agree."""
+    os.environ["TTS_VOICE"] = start
+
+    async def run():
+        s = _room_session()
+        s.context.add_message({"role": "user", "content": "hola"})   # a conversation since
+        before = len(s.context.get_messages())
+        s.heard._mark = mark = before                # as a reconcile leaves it
+        box_voice.set_box_voice(new)
+        assert _directives(s) == want
+        grew = len(s.context.get_messages()) - before
+        assert s.heard._mark == mark + grew          # the corrector's window stays true
+    asyncio.run(run())
+
+
+def test_phone_calls_and_sessions_with_their_own_language_do_not_follow():
+    async def run():
+        from teaport_brain.agent_session import build_agent_session
+        from test_post_tool_under_speech import TalkTransport
+        phone = build_agent_session(TalkTransport(), front_end="sip")
+        own_lang = build_agent_session(TalkTransport(), front_end="talk", language="it")
+        talk = build_agent_session(TalkTransport(), front_end="talk")
+        box_voice.set_box_voice("ef_dora")
+        assert phone.tts._voice != "ef_dora" and own_lang.tts._voice != "ef_dora"
+        assert talk.tts._voice == "ef_dora"
+    asyncio.run(run())
+
+
+def test_a_box_voice_drops_the_language_override():
+    env = {"TTS_VOICE": "af_heart", "TTS_LANGUAGE": "it"}
+    box_voice.set_box_voice("ef_dora", env)
+    assert env == {"TTS_VOICE": "ef_dora"}
+
+
+def test_a_setup_that_connects_as_the_brain_starts_is_taken(monkeypatch):
+    """A status written after this process started (os.environ was read at its exec) is
+    news even when it is there at the watcher's first look; one from before is not."""
+    path = os.path.join(tempdir(), "status.json")
+    taken = []
+    monkeypatch.setattr(box_voice, "set_box_voice", lambda v, environ=os.environ: taken.append(v) or 0)
+
+    async def run(status, started):
+        with open(path, "w") as f:
+            json.dump(status, f)
+        task = asyncio.create_task(box_voice.watch(path, poll=0.01, started=started))
+        await asyncio.sleep(0.05)
+        task.cancel()
+    asyncio.run(run({**_connected("ef_dora", run_id="a"), "time": 100.0}, started=99.0))
+    asyncio.run(run({**_connected("em_alex", run_id="b"), "time": 98.0}, started=99.0))
+    assert taken == ["ef_dora"]
+    assert box_voice.process_started() <= time.time()
+
+
+def test_the_status_file_is_read_only_when_it_changes(monkeypatch):
+    path = os.path.join(tempdir(), "status.json")
+    with open(path, "w") as f:
+        json.dump(_connected(run_id="x"), f)
+    reads = []
+    real = box_voice._status
+    monkeypatch.setattr(box_voice, "_status", lambda p: reads.append(p) or real(p))
+
+    async def run():
+        task = asyncio.create_task(box_voice.watch(path, poll=0.01, started=0.0))
+        await asyncio.sleep(0.1)
+        task.cancel()
+    asyncio.run(run())
+    assert len(reads) <= 2      # the first look, and the one stat that differs from none
+
+
+def test_a_voice_chosen_since_the_setup_connected_stands():
+    """Settings saved a voice between "connected" and the watcher's look: brain.env no
+    longer names the status's voice, so it is not taken (the owner's choice stands)."""
+    env = {}
+    chosen = _env_file("TTS_VOICE=if_sara\n")
+    assert box_voice.adopt(_connected("ef_dora", run_id="s"), env, brain_env=chosen) is None
+    assert env == {}
+    same = _env_file("TTS_VOICE=ef_dora\n")
+    assert box_voice.adopt(_connected("ef_dora", run_id="t"), env, brain_env=same) == "ef_dora"
+
+
+def test_the_session_that_ran_setup_speaks_its_voice_even_with_its_own(monkeypatch):
+    """A setup session that named its own voice (?voice=) does not follow the box's, but
+    it ran the setup: "connected" switches it too, so its line and its notice agree."""
+    tts = _TTS("am_onyx")
+    v = _Voice(tts)
+    box_voice._FOLLOWING.discard(v.follower)          # its own voice: not a follower
+    v.follow = v.follower.follow_box_voice
+    asyncio.run(v._announce(_connected("ef_dora", run_id="own", wake="despierta")))
+    assert tts.voice == "ef_dora"
+    assert v.said[0].endswith("Para hablar conmigo, di «despierta».")
+
+
+def test_the_helper_takes_base_only_as_a_digest_after_the_file(monkeypatch, capsys):
+    from teaport_brain import config_apply
+    etc = tempdir()
+    monkeypatch.setattr(config_apply, "ETC", etc)
+    with open(os.path.join(etc, "brain.env"), "w") as f:
+        f.write("A=1\n")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("A=2\n"))
+    assert config_apply.main(["write", "brain.env", "--base", "nothex"]) == 2
+    assert config_apply.main(["write", "--base", "a" * 64, "brain.env"]) == 2
+    assert open(os.path.join(etc, "brain.env")).read() == "A=1\n"
+    assert config_apply.main(["write", "brain.env", "--base", box_voice.digest("A=1\n")]) == 0
+    assert open(os.path.join(etc, "brain.env")).read() == "A=2\n"
+
+
+def test_two_writers_take_turns_under_the_helpers_lock(monkeypatch):
+    """The flock is what makes --base safe: a second writer waits for the first."""
+    import fcntl
+    import subprocess as sp
+    from teaport_brain import config_apply
+    etc = tempdir()
+    with open(os.path.join(etc, "brain.env"), "w") as f:
+        f.write("A=1\n")
+    lock = os.open(os.path.join(etc, config_apply.LOCK), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    code = ("import sys; from teaport_brain import config_apply as c; c.ETC=sys.argv[1]; "
+            "c.write('brain.env', 'A=2\\n', base=sys.argv[2])")
+    writer = sp.Popen([sys.executable, "-c", code, etc, box_voice.digest("A=1\n")],
+                      env={**os.environ, "PYTHONPATH": os.path.join(REPO, "brain")})
+    try:
+        time.sleep(0.5)
+        assert writer.poll() is None, "wrote without the lock"
+        with open(os.path.join(etc, "brain.env"), "w") as f:
+            f.write("A=1\nTTS_VOICE=if_sara\n")      # the first writer's change
+    finally:
+        os.close(lock)
+    assert writer.wait(10) == config_apply.CHANGED     # then refused: it read the old text
+    assert open(os.path.join(etc, "brain.env")).read() == "A=1\nTTS_VOICE=if_sara\n"
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

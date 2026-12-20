@@ -377,7 +377,7 @@ def test_settings_shows_the_zone_and_changes_it(zones, monkeypatch):
     monkeypatch.setattr(box_timezone, "current", lambda localtime=None: "Etc/UTC")
     done = []
 
-    async def privileged(action, target, stdin=None, base=None):
+    async def privileged(action, target, stdin=None, base=None, t=None):
         done.append((action, target))
     monkeypatch.setattr(config_ui, "_privileged", privileged)
     es = i18n.get("es")

@@ -91,6 +91,8 @@ BACKUPS = 5
 # rename; a --base write that finds the text changed exits with CHANGED.
 LOCK = ".config_apply.lock"
 CHANGED = 3
+# What --base takes: a SHA-256, in hex (anything else is a usage error, exit 2).
+DIGEST = re.compile(r"[0-9a-f]{64}")
 # The engine's license files (teaport#474 F1): nothing here writes, renames or removes them,
 # whatever a path above comes to name. The same tuple in every root helper the run user
 # reaches (license_link.PROTECTED is the one list; tests hold the copies to it).
@@ -242,7 +244,7 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "write":
         print(write(argv[1], sys.stdin.read()))
         return 0
-    if len(argv) == 4 and argv[0] == "write" and argv[2] == "--base":
+    if len(argv) == 4 and argv[0] == "write" and argv[2] == "--base" and DIGEST.fullmatch(argv[3]):
         print(write(argv[1], sys.stdin.read(), base=argv[3]))
         return 0
     if len(argv) == 2 and argv[0] == "restart":

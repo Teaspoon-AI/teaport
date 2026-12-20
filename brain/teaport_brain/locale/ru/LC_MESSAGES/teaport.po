@@ -1143,11 +1143,14 @@ msgstr "Прослушать"
 msgid "The voice Teaport speaks with. It sets the language Teaport speaks, too."
 msgstr "Голос, которым говорит Teaport. От него зависит и язык, на котором он говорит."
 
-msgid "Saved. Teaport speaks with this voice now."
-msgstr "Сохранено. Теперь Teaport говорит этим голосом."
+msgid "Saved. Teaport speaks with this voice now (on phone calls, from the next call)."
+msgstr "Сохранено. Теперь Teaport говорит этим голосом (в телефонных звонках — со следующего звонка)."
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "Teaport не может говорить этим голосом."
 
 msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
 msgstr "Когда Teaport перейдёт на язык «{language}», скажите «{phrase}», чтобы поговорить с ним."
+
+msgid "Someone else changed the settings just now. Reload the page and try again."
+msgstr "Кто-то только что изменил настройки. Перезагрузите страницу и попробуйте ещё раз."

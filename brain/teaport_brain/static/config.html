@@ -1034,7 +1034,8 @@
   // ---- the box's voice (#558): the setup page set it from its language; changed here,
   // through PUT /api/voice (saved in brain.env like any setting). The languages and their
   // voices are the setup page's list (voices.choices); a voice with a preview clip can be
-  // heard (GET /config/voices/<id>.mp3). The next conversation speaks the new voice.
+  // heard (GET /config/voices/<id>.mp3). The brain switches to the new voice at once, the open
+  // room session included (box_voice.set_box_voice); a phone call, from the next call.
   const renderVoice = async () => {
     const sec = $('#voice');
     let v;

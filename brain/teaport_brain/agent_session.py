@@ -230,6 +230,17 @@ _STT_RESOLVE_POLLS = 120
 _STT_RESOLVE_INTERVAL_S = 0.1
 
 
+def reply_language_line(lang_name: str) -> str:
+    """The system line that has the model reply in a non-English voice's language."""
+    return f"Always reply to the user in {lang_name}."
+
+
+def _is_reply_language_line(message) -> bool:
+    return (isinstance(message, dict) and message.get("role") == "system"
+            and isinstance(message.get("content"), str)
+            and message["content"].startswith("Always reply to the user in "))
+
+
 def _build_initial_messages(system_prompt: str, lang_name: str | None, *,
                             context_notes: bool = False, tools=(),
                             recorded: str | None = None) -> list:
@@ -249,7 +260,7 @@ def _build_initial_messages(system_prompt: str, lang_name: str | None, *,
     if AGENT_FIRST:
         msgs.append({"role": "system", "content": agent_first_directive(tools)})
     if lang_name:
-        msgs.append({"role": "system", "content": f"Always reply to the user in {lang_name}."})
+        msgs.append({"role": "system", "content": reply_language_line(lang_name)})
     if context_notes:
         msgs.append({"role": "system", "content": CONTEXT_NOTES_LINE})
     if recorded:
@@ -396,14 +407,40 @@ class AgentSession:
     goodbye_sleep: goodbye.GoodbyeSleep | None = None
     sleep_phrase: goodbye.SleepPhrase | None = None
     vad_analyzer: SpeechOnsetMixin | None = None
+    # The heard corrector (heard_context.py): what puts in or takes out a context line
+    # without shifting its window (follow_box_voice).
+    heard: HeardContextCorrector
 
     def follow_box_voice(self, voice: str) -> None:
         """The box's voice is `voice` now (box_voice.set_box_voice, #558): this session
-        speaks it from its next line, and its wake gate, on the voice language's phrase,
-        listens for the new language's."""
+        speaks it from its next line, the model is told to reply in its language (the
+        line its build put in, changed in place, added, or dropped for English: an
+        asleep room session lives for hours), and its wake gate, on the voice language's
+        phrase, listens for the new language's."""
         self.tts.set_voice(voice)
+        self._set_reply_language(_TTS_LANG_NAMES.get(getattr(self.tts, "espeak_language", "en-us")))
         if self.wake_gate is not None:
             self.wake_gate.follow_voice(voice)
+
+    def _set_reply_language(self, lang_name: str | None) -> None:
+        """The context's reply-language line to `lang_name`'s (None: none). Through the
+        heard corrector, whose positional window an insert or a removal would otherwise
+        shift; a change of language is one change in place."""
+        msgs = self.context.get_messages()
+        line = next((m for m in msgs if _is_reply_language_line(m)), None)
+        if line is not None and lang_name:
+            line["content"] = reply_language_line(lang_name)
+        elif line is not None:
+            self.heard.drop_messages([line])
+        elif lang_name:
+            # After the leading system lines (the persona, the AI line, agent-first),
+            # where the build puts it: before the notes line and the conversation.
+            at = 0
+            while (at < len(msgs) and msgs[at].get("role") == "system"
+                   and msgs[at].get("content") != CONTEXT_NOTES_LINE):
+                at += 1
+            self.heard.insert_message(at, {"role": "system",
+                                           "content": reply_language_line(lang_name)})
 
     async def greet(self, resumed: bool = False, *, speak: bool = True, hello: bool = True,
                     prepared: str | None = None, notice: str | None = None):
@@ -1919,6 +1956,11 @@ def build_agent_session(transport, *, voice: str | None = None,
     if wake_gate is not None:
         wake_gate.may_greet = session.may_greet   # a first-boot setup outranks it (#559)
     session.wake_gate = wake_gate
+    session.heard = heard_corrector   # what changes the context's lines in place (follow_box_voice)
+    if wifi is not None:
+        # The session that runs a setup speaks its voice once it connects, followed or
+        # not (wifi_voice.WifiSetupVoice._take_voice).
+        wifi.follow = session.follow_box_voice
     # A session on the box's own voice (none named: TTS_VOICE) follows it when setup or
     # Settings sets a new one (box_voice.follow, #558): the room's above all, which stays
     # open asleep for hours. Not a phone call: its caller keeps the voice they answered.

@@ -50,6 +50,7 @@ import hashlib
 import json
 import os
 import subprocess
+import time
 import weakref
 from typing import NamedTuple
 
@@ -231,15 +232,19 @@ def set_box_voice(voice: str, environ=os.environ) -> int:
     return switched
 
 
-def adopt(status: dict, environ=os.environ) -> str | None:
+def adopt(status: dict, environ=os.environ, brain_env: str = BRAIN_ENV) -> str | None:
     """The voice a setup's "connected" status says it set: the box's (set_box_voice), once
     per run -- whoever sees the status first (the watcher, or the session that ran the
-    setup, before its "connected" line), never again from the same status, so a voice
-    chosen in Settings since stands. Only a voice setup sets (voices.setup_voice): the
-    status file is the unit's, but nothing else is taken from it. Returns it, or None."""
+    setup, before its "connected" line), never again from the same status. Not when
+    brain.env (`brain_env`, read now) no longer names it: a voice chosen in Settings
+    since stands. Only a voice setup sets (voices.setup_voice): the status file is the
+    unit's, but nothing else is taken from it. Returns it, or None."""
     voice = status.get("voice")
     if status.get("phase") != "connected" or not isinstance(voice, str) \
             or not voices.setup_voice(voice):
+        return None
+    now = read_env(brain_env)
+    if now is not None and settings.normalize(settings.ROWS["TTS_VOICE"], now.get("TTS_VOICE")) != voice:
         return None
     run = (status.get("run_id"), status.get("time"))
     if run not in _ADOPTED:
@@ -257,17 +262,33 @@ def _status(path: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-async def watch(path: str, poll: float = WATCH_SECS) -> None:
+def process_started() -> float:
+    """When this process started (wall clock): /proc's start time after boot, else this
+    module's import -- what os.environ (brain.env at exec) is as old as."""
+    try:
+        with open("/proc/self/stat", encoding="ascii") as f:
+            ticks = int(f.read().rsplit(")", 1)[1].split()[19])
+        with open("/proc/stat", encoding="ascii") as f:
+            boot = next(int(line.split()[1]) for line in f if line.startswith("btime "))
+        return boot + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return _IMPORTED
+
+
+_IMPORTED = time.time()
+
+
+async def watch(path: str, poll: float = WATCH_SECS, started: float | None = None) -> None:
     """The brain's one watcher of the setup unit's status (wifi_voice.STATUS_PATH): every
     run's "connected" with a voice is adopted, whoever started the run -- a spoken setup
     (whose session may end before it connects), the headless first boot, Settings' Wi-Fi
-    card. A status already there as the brain starts is an earlier run's: not taken
-    (brain.env has it, and Settings may have changed it since). A stat every `poll`
-    seconds; the file is read only when it changed."""
+    card. A status written before this process `started` (process_started) is not taken:
+    the process read brain.env as it started, so it has that voice already, and
+    Settings may have changed it since; one written after is news even if it is there
+    at the first look. A stat every `poll` seconds; the file is read only when it
+    changed."""
+    started = process_started() if started is None else started
     seen = None
-    first = _status(path)
-    if first is not None:
-        _ADOPTED.add((first.get("run_id"), first.get("time")))
     while True:
         try:
             stamp = os.stat(path).st_mtime_ns
@@ -276,6 +297,8 @@ async def watch(path: str, poll: float = WATCH_SECS) -> None:
         if stamp is not None and stamp != seen:
             seen = stamp
             status = _status(path)
-            if status is not None:
+            fresh = status is not None and isinstance(status.get("time"), (int, float)) \
+                and status["time"] >= started
+            if fresh:
                 adopt(status)
         await asyncio.sleep(poll)

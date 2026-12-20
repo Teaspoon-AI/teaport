@@ -56,6 +56,7 @@ DYNAMIC = {
         "t._(ai_account.RAN_OUT_OF_CREDIT)",  # N_() there
         "t._(TIMEZONE_TEXT['unknown'])", "t._(TIMEZONE_TEXT['saved'])",  # N_() there (#558)
         "t._(VOICE_TEXT['unknown'])", "t._(VOICE_TEXT['saved'])",  # N_() there (#558)
+        "(t or i18n.get(i18n.SOURCE_LANG))._(CHANGED_TEXT)",  # N_() there (#558)
         "t._(WAKE_LINE)",                    # N_() there (#558)
     },
     "goodbye.py": {

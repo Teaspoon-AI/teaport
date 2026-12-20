@@ -383,18 +383,24 @@ async def _run(*argv: str, stdin: str | None = None) -> tuple[int, str, str]:
     return proc.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace")
 
 
+# A save made from a text the file no longer has (config_apply's --base): the owner's
+# words for the 409.
+CHANGED_TEXT = N_("Someone else changed the settings just now. Reload the page and try again.")
+
+
 async def _privileged(action: str, target: str, stdin: str | None = None,
-                      base: str | None = None) -> None:
+                      base: str | None = None, t: i18n.T | None = None) -> None:
     """config_apply under sudo — the root-owned copy, on the system python,
     byte-for-byte the command the sudoers line names. Replaced in tests. `base`: a write's
-    --base, the digest of the text it was made from; the file changed since is a 409."""
+    --base, the digest of the text it was made from; the file changed since is a 409,
+    said in t's language (CHANGED_TEXT)."""
     extra = ("--base", base) if base is not None else ()
     rc, out, err = await _run("sudo", "-n", SYSTEM_PYTHON, APPLY_HELPER, action, target, *extra,
                               stdin=stdin)
     if rc == config_apply.CHANGED and base is not None:
         logger.warning(f"config_apply {action} {target}: the file changed while saving")
-        raise HTTPException(status_code=409, detail=f"{target} changed while it was being "
-                            "saved (another save, or Wi-Fi setup): load the page again")
+        raise HTTPException(status_code=409,
+                            detail=(t or i18n.get(i18n.SOURCE_LANG))._(CHANGED_TEXT))
     if rc != 0:
         detail = (err or out).strip().splitlines()[-1:] or ["unknown error"]
         logger.warning(f"config_apply {action} {target} failed rc={rc}: {detail[0]}")
@@ -704,7 +710,7 @@ async def save_values(request: Request, body: dict, issued: bool = False) -> tup
             # Made from `current`: written only if the file is still that (config_apply's
             # --base, under its lock), so a save racing another writer drops nothing.
             await _privileged("write", STORE_FILES[store], stdin=new_text,
-                              base=config_apply.digest(current))
+                              base=config_apply.digest(current), t=_reader(request))
             logger.info(f"config: {STORE_FILES[store]} updated — {', '.join(sorted(env_updates))}")
     if "LLM_API_KEY" in superseded:
         ai_account.forget_env_copy()  # this brain reads the new file from the next session
@@ -830,7 +836,7 @@ VOICE_TEXT = {
     "voice": N_("Choose how Teaport sounds"),
     "listen": N_("Listen"),
     "save": N_("Save"),
-    "saved": N_("Saved. Teaport speaks with this voice now."),
+    "saved": N_("Saved. Teaport speaks with this voice now (on phone calls, from the next call)."),
     "unknown": N_("That isn't a voice Teaport can speak."),
 }
 

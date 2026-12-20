@@ -170,14 +170,14 @@ def test_the_card_saves_the_voice_and_switches_the_open_session(monkeypatch):
     monkeypatch.setenv("GATEWAY_TOKEN", "t0k3n")
     monkeypatch.setattr(engine_tts, "served_voices", lambda timeout=1.0, quiet=False: None)
     monkeypatch.setenv("TTS_VOICE", "af_heart")
-    monkeypatch.delenv("TTS_LANGUAGE", raising=False)
+    monkeypatch.setenv("TTS_LANGUAGE", "en")          # popped by the save
     etc = tempdir()
     with open(os.path.join(etc, "brain.env"), "w") as f:
         f.write("TTS_VOICE=af_heart\nTTS_LANGUAGE=en\n")
     monkeypatch.setattr(config_ui, "ETC_DIR", etc)
     written = []
 
-    async def privileged(action, target, stdin=None, base=None):
+    async def privileged(action, target, stdin=None, base=None, t=None):
         written.append((action, target))
         with open(os.path.join(etc, target), "w") as f:
             f.write(stdin)
@@ -201,7 +201,8 @@ def test_the_card_saves_the_voice_and_switches_the_open_session(monkeypatch):
             assert bad["ok"] is False and written == []
             ok = (await c.put("/api/voice", json={"voice": "em_alex"})).json()
             assert ok["ok"] and ok["voice"] == "em_alex"
-            assert ok["message"] == "Guardado. Teaport ya habla con esta voz."
+            assert ok["message"] == i18n.get("es")._(config_ui.VOICE_TEXT["saved"])
+            assert "llamada" in ok["message"]          # phone calls: from the next call
         async with _client(token="") as anon:
             assert (await anon.put("/api/voice", json={"voice": "ef_dora"})).status_code == 401
             assert (await anon.get("/api/voice")).status_code == 401
@@ -357,6 +358,26 @@ def test_the_clip_script_reads_the_model_the_engine_unit_loads():
              "--tts-model /opt/teaport/models/kokoro/Kokoro_espeak_F16.gguf --vad ; }")
     assert mk.unit_model(lambda: shown) == "/opt/teaport/models/kokoro/Kokoro_espeak_F16.gguf"
     assert mk.unit_model(lambda: "") is None
+
+
+def test_a_conflict_is_said_to_the_owner_in_their_words(monkeypatch):
+    from fastapi import HTTPException
+    from teaport_brain import config_apply
+
+    async def run(*argv, stdin=None, **kw):
+        return config_apply.CHANGED, "", "changed"
+    monkeypatch.setattr(config_ui, "_run", run)
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(config_ui._privileged("write", "brain.env", stdin="A=1\n", base="a" * 64,
+                                          t=i18n.get("es")))
+    assert e.value.detail == i18n.get("es")._(config_ui.CHANGED_TEXT)
+    assert "Reload" in config_ui.CHANGED_TEXT and "Recarga" in e.value.detail
+
+
+def test_the_card_does_not_promise_the_next_conversation():
+    page = open(os.path.join(os.path.dirname(config_ui.__file__), "static", "config.html"),
+                encoding="utf-8").read()
+    assert "The next conversation speaks the new voice" not in page
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

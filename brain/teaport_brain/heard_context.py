@@ -329,6 +329,17 @@ class HeardContextCorrector(FrameProcessor):
         logger.info("HeardCorrector[merge]: the unanswered turn is not the caller's message "
                     "before this one; left as two turns")
 
+    def insert_message(self, index: int, message: dict) -> None:
+        """Put `message` into the context at `index`, keeping _mark true (a message put in
+        below the mark shifts everything after it right by one): the counterpart of
+        drop_messages, for anything that adds a message anywhere but at the end (the
+        reply-language line, AgentSession.follow_box_voice)."""
+        msgs = list(self._context.get_messages())
+        msgs.insert(index, message)
+        self._context.set_messages(msgs)
+        if index < self._mark:
+            self._mark += 1
+
     def drop_messages(self, doomed):
         """Remove `doomed` (matched by identity) from the context, keeping _mark true.
 

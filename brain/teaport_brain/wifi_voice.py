@@ -681,6 +681,10 @@ class WifiSetupVoice(PhraseVoice):
         # an end that leaves the box offline says how to start it again.
         self._first_boot = False
         self._kept = -math.inf  # when the bridge was last told setup is under way
+        # This session's own switch to a voice (AgentSession.follow_box_voice): it ran the
+        # setup, so it speaks the voice the setup set even where it named its own and so
+        # does not follow the box's (_take_voice). None: none (a test's).
+        self.follow: Callable[[str], None] | None = None
 
     async def box_on_network(self) -> bool:
         """Is the box on a network a phone can reach it on, internet or not (Settings,
@@ -1053,6 +1057,11 @@ class WifiSetupVoice(PhraseVoice):
         voice = box_voice.adopt(status)
         if voice is None:
             return None, ""
+        if self.follow is not None:
+            try:
+                self.follow(voice)   # again for a follower: the same voice, no change
+            except Exception as e:  # noqa: BLE001 -- the connected line is said regardless
+                logger.warning(f"wifi setup: this session's voice was not switched ({e!r})")
         logger.info(f"wifi setup: the box's voice is now {voice}")
         from teaport_brain.engine_tts import LANG_NAMES
         espeak = i18n.voice_espeak(None, voice)[1]

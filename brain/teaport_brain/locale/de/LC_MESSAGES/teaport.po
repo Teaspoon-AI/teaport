@@ -1135,11 +1135,14 @@ msgstr "Anhören"
 msgid "The voice Teaport speaks with. It sets the language Teaport speaks, too."
 msgstr "Die Stimme, mit der Teaport spricht. Sie legt auch die Sprache fest, die Teaport spricht."
 
-msgid "Saved. Teaport speaks with this voice now."
-msgstr "Gespeichert. Teaport spricht jetzt mit dieser Stimme."
+msgid "Saved. Teaport speaks with this voice now (on phone calls, from the next call)."
+msgstr "Gespeichert. Teaport spricht jetzt mit dieser Stimme (bei Anrufen ab dem nächsten Anruf)."
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "Mit dieser Stimme kann Teaport nicht sprechen."
 
 msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
 msgstr "Sobald Teaport {language} spricht, sag „{phrase}“, um mit Teaport zu sprechen."
+
+msgid "Someone else changed the settings just now. Reload the page and try again."
+msgstr "Gerade hat jemand anderes die Einstellungen geändert. Lade die Seite neu und versuch es noch einmal."
