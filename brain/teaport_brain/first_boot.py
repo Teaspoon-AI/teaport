@@ -871,9 +871,8 @@ async def _hand_over(room: _Room) -> str:
 def _box_language() -> str:
     """The catalog the box's own voice speaks (TTS_LANGUAGE, else its TTS_VOICE): the
     language the setup network's screens begin in when no session hands them one."""
-    from teaport_brain import engine_tts, i18n
-    espeak = engine_tts._resolve_lang(setting("TTS_LANGUAGE"), setting("TTS_VOICE"))[1]
-    return i18n.for_espeak(espeak).lang
+    from teaport_brain import i18n
+    return i18n.voice_lang(setting("TTS_VOICE"), setting("TTS_LANGUAGE"))
 
 
 async def _start_headless() -> bool:
@@ -972,6 +971,8 @@ async def _follow_headless(before, sleep=asyncio.sleep, alive=None) -> str | Non
                 if phase == "timeout" and is_new():
                     await _again(sleep)
                 elif phase == "connected":
+                    # The voice the setup page set is taken by the brain's one watcher of
+                    # this status (box_voice.watch, #558), as for every setup.
                     await _settings_on_screen(sleep)
                 return phase
         now = _clock()

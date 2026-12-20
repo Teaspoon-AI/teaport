@@ -109,8 +109,17 @@ def setup():
 
     calls = []
 
-    async def fake_privileged(action, target, stdin=None):
+    async def fake_privileged(action, target, stdin=None, base=None, t=None):
         calls.append((action, target, stdin))
+        if action == "write" and target.endswith(".env"):
+            assert base is not None, "a save sent without the text it was made from"
+        if action == "write" and base is not None:   # config_apply's --base, as it checks it
+            from teaport_brain import config_apply
+            try:
+                now = open(os.path.join(etc, target)).read()
+            except FileNotFoundError:
+                now = ""
+            assert config_apply.digest(now) == base, "a save made from a stale read"
         if action == "write":
             with open(os.path.join(etc, target), "w") as f:
                 f.write(stdin)

@@ -16,16 +16,18 @@ from tempdirs import tempdir
 
 @pytest.fixture(autouse=True)
 def _no_wake_words(monkeypatch):
-    """The bridge without wake words unless a test sets them: the box ships with "wake
-    up" (test_the_shipped_wake_phrase_is_wake_up_and_empty_is_none)."""
+    """The bridge without wake words unless a test sets them: the box ships with the
+    phrase of its voice's language (test_unset_wake_words_are_the_voices_and_empty_is_none)."""
     monkeypatch.setattr(la, "WAKE_WORDS", "")
 
 
-def test_the_shipped_wake_phrase_is_wake_up_and_empty_is_none():
+def test_unset_wake_words_are_the_voices_and_empty_is_none():
+    """Unset, the bridge is in wake mode and asks the brain for the voice language's
+    phrase (#558: the brain picks it per session, tests/test_box_voice.py); set empty, none."""
     from teaport_brain.settings import setting
-    assert setting("LOCAL_AUDIO_WAKE_WORDS", env={}) == "wake up"
-    assert setting("LOCAL_AUDIO_WAKE_WORDS", env={"LOCAL_AUDIO_WAKE_WORDS": ""}) == ""
-    assert setting("LOCAL_AUDIO_WAKE_WORDS", env={"LOCAL_AUDIO_WAKE_WORDS": " hey tea "}) == "hey tea"
+    assert setting("LOCAL_AUDIO_WAKE_WORDS", default=None, env={}) is None
+    assert setting("LOCAL_AUDIO_WAKE_WORDS", default=None, env={"LOCAL_AUDIO_WAKE_WORDS": ""}) == ""
+    assert setting("LOCAL_AUDIO_WAKE_WORDS", default=None, env={"LOCAL_AUDIO_WAKE_WORDS": " hey tea "}) == "hey tea"
 
 
 def _tone(rate, secs, hz=440, amp=8000):

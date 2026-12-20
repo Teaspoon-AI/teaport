@@ -65,6 +65,12 @@
 #      tz), and the box takes it as the join begins while its own zone is still the one
 #      it shipped with (box_timezone.py, #558): no internet needed, and "what time is it?"
 #      answers in the owner's time from then on.
+#      The page's language is also the one the box speaks from then on (box_voice.py,
+#      #558): under the picker the page says which (English, said as such, for a page
+#      language with no voice yet), and once the join puts the box online the unit sets
+#      that language's voice in brain.env, while brain.env names none. The "connected"
+#      status carries it (`voice`) for the brain to switch to at once, and the room's
+#      wake phrase (`wake`), which the joining page and the "connected" screen show too.
 #   5. ten minutes without success, or the unit stopped (a spoken "cancel", SIGTERM):
 #      the access point goes down, a half-done join is undone, and the connection the
 #      box had before is brought back up. A first-time setup (first_time: a box never
@@ -114,8 +120,8 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 
-from teaport_brain import ai_account, box_timezone, conversation_log, display, i18n
-from teaport_brain import owner_license, owner_login
+from teaport_brain import ai_account, box_timezone, box_voice, conversation_log, display, i18n
+from teaport_brain import owner_license, owner_login, voices
 from teaport_brain import license_accept, sdnotify
 from teaport_brain.i18n import N_
 from teaport_brain.settings import setting, state_dir
@@ -328,7 +334,7 @@ PAGE = """<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="ut
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{title}</title><style>{css}</style></head><body><main>
 <div class="top"><div class="logo">{logo}</div>{picker}</div>
-<h1>{heading}</h1>
+{voice}<h1>{heading}</h1>
 <p>{intro}</p>
 {error}
 <form method="post" action="/connect?lang={lang_q}" onsubmit="this.querySelector('button[type=submit]').disabled=true;var p=document.getElementById('saving');if(p)p.hidden=false;try{{this.tz.value=Intl.DateTimeFormat().resolvedOptions().timeZone||''}}catch(e){{}}">
@@ -340,6 +346,7 @@ PAGE = """<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="ut
 <label class="f" for="pw">{password}</label>
 <input type="password" id="pw" name="password" autocomplete="off" autocapitalize="none" spellcheck="false">
 <label class="show"><input type="checkbox" onclick="pw.type=this.checked?'text':'password'"> {show}</label>
+{voices}
 {eula}
 {login}
 {account}
@@ -509,14 +516,17 @@ def render_saving(t: i18n.T, login: bool, eula: bool) -> str:
 
 def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
                 account: bool = False, login: bool = False, login_required: bool = True,
-                eula=NO_EULA, eula_accepted: dict | None = None, eula_lost: str | None = None) -> str:
+                eula=NO_EULA, eula_accepted: dict | None = None, eula_lost: str | None = None,
+                voice: str = "", voices_step: str = "") -> str:
     """The page, in t's language. `error` is already in that language. `account`: the AI
     account step is offered (the box's endpoint is OpenRouter's: main). `login`: the
     "Create your login" step is (a login is pending here: Setup.login_offered). `eula`: the
     "Read the license" step's text (render_eula), None for its line that it comes later,
     NO_EULA for no step; `eula_accepted`: the acceptance it may replace (render_eula);
     `eula_lost`: the box's license link was lost (license_link.LOST): the owner_license.TEXT
-    key saying why ("link_lost" or "link_failed"), with whom to ask."""
+    key saying why ("link_lost" or "link_failed"), with whom to ask. `voice`: the line
+    under the picker saying what the box will speak (box_voice.line), in t's language;
+    `voices_step`: the voice list (render_voices), "" for none."""
     t = t or i18n.get(i18n.SOURCE_LANG)
     rows = []
     for i, n in enumerate(networks):
@@ -528,6 +538,8 @@ def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
     return PAGE.format(
         lang=_lang_attr(t), dir=t.dir, css=PAGE_CSS, logo=logo_html(),
         picker=render_picker(t), lang_q=t.lang,
+        voice=f'<p class="hint" id="voice-lang">{html.escape(voice)}</p>' if voice else "",
+        voices=voices_step,
         title=html.escape(t._("Connect Teaport to Wi-Fi")),
         heading=html.escape(t._("Connect to Wi-Fi")),
         intro=html.escape(t._("Pick your network and type its password. Teaport will leave "
@@ -548,6 +560,41 @@ def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
              + (f'<p class="err">{html.escape(owner_license.say(t, owner_license.TEXT[eula_lost]))}</p>'
                 if eula_lost else ""),
         account=render_account(t) if account else "")
+
+
+# The voice step's script: the play button shows for a voice with a clip, and plays it on
+# the phone. Without script the list still works; there is just no preview.
+_VOICE_SCRIPT = ("<script>(function(){var s=document.getElementById('voice'),"
+                 "b=document.getElementById('play'),a=document.getElementById('clip');"
+                 "function u(){b.hidden=!s.options[s.selectedIndex].hasAttribute('data-clip');"
+                 "a.pause()}s.onchange=u;b.onclick=function(){a.src='/voice/'+"
+                 "encodeURIComponent(s.value)+'.mp3';a.play()};u()})()</script>")
+
+
+def render_voices(t: i18n.T, choices: list[str], clips: str = voices.CLIPS_DIR,
+                  selected: str | None = None) -> str:
+    """The voice step (#558): the page language's voices, named in it (voices.label), the
+    first (or `selected`) preselected; a voice whose clip ships (voices.preview) can be
+    heard on the phone. "" without voices (a language not offered, a voice already set)."""
+    if not choices:
+        return ""
+    selected = selected if selected in choices else choices[0]
+    options = "".join(
+        f'<option value="{html.escape(v, quote=True)}"'
+        f'{" data-clip" if voices.preview(v, clips) else ""}'
+        f'{" selected" if v == selected else ""}>{html.escape(voices.label(t, v))}</option>'
+        for v in choices)
+    return (f'<div class="voice"><h2>{html.escape(t._("Voice"))}</h2>'
+            f'<label class="f" for="voice">{html.escape(t._("Choose how Teaport sounds"))}</label>'
+            f'<select id="voice" name="voice">{options}</select>'
+            f'<button type="button" id="play" hidden>{html.escape(t._("Listen"))}</button>'
+            '<audio id="clip" preload="none"></audio>' + _VOICE_SCRIPT + '</div>')
+
+
+def parse_voice(body: bytes) -> str:
+    """The voice picked on the page ("" for none)."""
+    form = urllib.parse.parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+    return (form.get("voice") or [""])[0].strip()
 
 
 def _isolate(text: str, names: list[str]) -> str:
@@ -578,12 +625,31 @@ SETTINGS_LATER = N_("To open Teaport's settings later, go to {link} on your phon
                     "back on your Wi-Fi.")
 
 
-def render_joining(ssid: str, t: i18n.T, login: bool = False, settings: str | None = None) -> str:
+# The joining page's line with the room's wake phrase (box_voice.wake_phrase, #558): how to
+# talk to the box once it is back, which nothing else on a box without a voice says.
+WAKE_LINE = N_('To talk to Teaport, say "{phrase}".')
+# The same, before the voice it belongs to is written (once the box is online, after this
+# page): said for once the box speaks that language, never as a fact -- a write that
+# fails leaves the box as it was, and its screen and voice then say the phrase it has.
+WAKE_PLANNED = N_('Once Teaport speaks {language}, say "{phrase}" to talk to it.')
+
+
+def render_joining(ssid: str, t: i18n.T, login: bool = False, settings: str | None = None,
+                   wake: str | None = None, planned: str | None = None) -> str:
     """`login`: the owner's login was just created with this form; the page says so.
-    `settings`: the Settings page's address (settings_link), said last, as a link."""
+    `settings`: the Settings page's address (settings_link), said last, as a link.
+    `wake`: the room's wake phrase, said before it (none: no line); `planned`: the name
+    of the language whose voice the join is to set, the phrase being that language's
+    (WAKE_PLANNED), None when the box already speaks it (WAKE_LINE)."""
     strong = f"<strong><bdi>{html.escape(ssid)}</bdi></strong>"
     ready = (f'<p>{html.escape(owner_login.say(t, owner_login.TEXT["created"]))}</p>'
              if login else "")
+    if wake:
+        phrase = f"<strong><bdi>{html.escape(wake)}</bdi></strong>"
+        said = (html.escape(t._(WAKE_PLANNED)).format(language=html.escape(planned), phrase=phrase)
+                if planned else html.escape(t._(WAKE_LINE)).format(phrase=phrase))
+        ready += f'<p id="wake">{said}</p>'
+
     if settings:
         a = (f'<a href="{html.escape(settings, quote=True)}" dir="ltr">'
              f'{html.escape(settings)}</a>')
@@ -668,7 +734,22 @@ SCREEN_WORD_COLUMNS = {
     "Timed out": _ALONE,
     "Unplug Teaport,": _ALONE,
     "plug it back in": _ALONE,
+    # Before the room's wake phrase on the "connected" screen (#558): what the longest
+    # default phrase (voices.SETUP_LANGUAGES', held ones too: the budget does not move
+    # when one is offered) leaves. A longer phrase (the owner's) is not shown.
+    "Say": SCREEN_LINE_CHARS - 2 - max(display.columns(w) for w, _ in voices.SETUP_LANGUAGES.values()),
 }
+
+
+def say_line(wake: str | None, text: display.ScreenText | None = None) -> str | None:
+    """The "connected" screen's line with the room's wake phrase, "Say  <it>": only a
+    phrase the screen draws as it is (folded, it would be the wrong words) on a line that
+    fits the panel (a long one would scroll). None for none."""
+    s = text or display.ScreenText(False)
+    if not wake or s.text(wake) != wake:
+        return None
+    said = f"{s.p('screen', 'Say')}  {wake}"
+    return said if display.columns(said) <= SCREEN_LINE_CHARS else None
 
 
 def password_line(password: str, text: display.ScreenText | None = None) -> str:
@@ -767,6 +848,16 @@ class Setup:
         self.zone_thread: threading.Thread | None = None  # setting it (_take_zone)
         # How the zone is set (box_timezone.apply), and whether the box has one yet; tests'.
         self.set_zone, self.zone_unset = box_timezone.apply, box_timezone.unset
+        # The box's voice (box_voice.py, #558): set from the page's language once a join
+        # puts the box online (_take_voice), told on the page; the env files it is read
+        # from and the write, tests'.
+        self.set_voice = box_voice.apply
+        self.brain_env, self.local_audio_env = box_voice.BRAIN_ENV, box_voice.LOCAL_AUDIO_ENV
+        self.clips = voices.CLIPS_DIR
+        # The voices the engine's model holds (voices.fetch_served), asked as the run
+        # begins (_run); None: it could not be asked, and every voice is offered.
+        self.served: frozenset | None = None
+        self.voice_pick = ""  # the voice the page posted with the join ("" for none)
         # The owner's login (#421): asked once, as the run begins (_run), whether one is
         # pending here; the page offers the step while it is. Only a create from this
         # page changes that (and a login made elsewhere meanwhile is the helper's
@@ -835,6 +926,20 @@ class Setup:
                 self.end_headers()
                 self.wfile.write(data)
 
+            def _send_clip(self, voice: str):
+                """A voice's preview clip (voices.preview), or a 404."""
+                path = voices.preview(voice, setup.clips)
+                if path is None:
+                    return self.send_error(404)
+                with open(path, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "max-age=3600")
+                self.end_headers()
+                self.wfile.write(data)
+
             def _t(self) -> tuple[i18n.T, list]:
                 """The reader's language: a choice made on the picker (?lang=, then kept
                 in a cookie), else the phone's own (Accept-Language). Returns it and the
@@ -866,6 +971,9 @@ class Setup:
                     return self._send(302, "", extra=[("Location", f"http://{setup.address}/")])
                 if self.path.startswith("/generate_204") or self.path.startswith("/gen_204"):
                     return self._send(302, "", extra=[("Location", f"http://{setup.address}/")])
+                clip = re.fullmatch(r"/voice/([a-z]{2}_[a-z]{1,20})\.mp3", urllib.parse.urlsplit(self.path).path)
+                if clip:
+                    return self._send_clip(clip.group(1))
                 t, remember = self._t()
                 self._send(200, setup.page(setup.error_text(t), t), extra=remember)
 
@@ -913,13 +1021,13 @@ class Setup:
                     return self._send(200, outcome(t) if outcome else setup.page("", t), extra=remember)
                 try:
                     if setup.request is not None:   # the join is already asked for
-                        return self._send(200, render_joining(setup.request[0], t,
-                                                              settings=settings_link()),
+                        return self._send(200, setup.joining(setup.request[0], t),
                                           extra=remember)
                     setup.outcome, join = self._answer(body, ssid, error)
                     if join:   # asked for before the answer goes out; begun (wake) after it
                         setup.key = parse_key(body) if setup.account is not None else ""
                         setup.tz = parse_tz(body)
+                        setup.voice_pick = parse_voice(body)
                         setup.lang = t  # the screens from here on (_text)
                         setup.request = (ssid, password, hidden)
                     try:
@@ -957,8 +1065,7 @@ class Setup:
                                 else owner_login.WHY[why])
                         return page(lambda t: owner_login.say(t, said))
                     made = True
-                settings = settings_link()
-                return (lambda t: render_joining(ssid, t, login=made, settings=settings)), True
+                return (lambda t: setup.joining(ssid, t, login=made)), True
 
         return Handler
 
@@ -972,9 +1079,33 @@ class Setup:
             names.add(f"{self.avahi_name}.local".lower())
         return names
 
+    def voice_plan(self, t: i18n.T) -> box_voice.Plan:
+        """What a join from a page in t's language does with the box's voice, brain.env
+        read now."""
+        return box_voice.plan(t.lang, box_voice.read_env(self.brain_env), self.served)
+
+    def wake_phrase(self, lang: str) -> str | None:
+        """The room's wake phrase with the box speaking catalog `lang`, the env files read
+        now (box_voice.wake_phrase)."""
+        return box_voice.wake_phrase(box_voice.read_env(self.brain_env),
+                                     box_voice.read_env(self.local_audio_env), lang)
+
+    def joining(self, ssid: str, t: i18n.T, login: bool = False) -> str:
+        """The joining page, in t's language: with the Settings address, and the wake
+        phrase the box will listen for once a join from this page has set its voice."""
+        plan = self.voice_plan(t)
+        return render_joining(ssid, t, login=login, settings=settings_link(),
+                              wake=self.wake_phrase(plan.lang),
+                              planned=box_voice.language_name(t, plan.lang) if plan.voice else None)
+
     def page(self, error: str, t: i18n.T) -> str:
         """The setup page as this run offers it, `error` (in t's language) on top."""
+        plan = self.voice_plan(t)
         return render_page(self.networks, error, t, account=self.account is not None,
+                           voice=box_voice.line(t, plan),
+                           voices_step=render_voices(
+                               t, voices.choices(t.lang, self.served) if plan.voice else [],
+                               self.clips),
                            login=self.login_offered, login_required=not self.login_skippable,
                            eula=self.license_doc if self.license_offered or (
                                self.license_accepted and self.license_doc is not None) else NO_EULA,
@@ -1192,6 +1323,35 @@ class Setup:
             ok, why = False, type(e).__name__
         log(f"time zone: {tz}" if ok else f"time zone {tz!r} not set: {why}")
 
+    def _take_voice(self) -> tuple[str | None, str]:
+        """The box online through the page's join: the voice of the page's language
+        (self.lang, the page that asked) set in brain.env while it names none
+        (box_voice.plan, apply). Best effort: a voice that cannot be set is logged, and
+        nothing else changes. (the voice set or None, the catalog the box speaks now)."""
+        voice = self.voice_plan(self.lang).voice
+        if voice is not None and self.voice_pick in voices.choices(self.lang.lang, self.served):
+            voice = self.voice_pick   # the page's pick: one of its language's voices
+        if voice is not None:
+            try:
+                ok, why = self.set_voice(voice)
+            except Exception as e:  # noqa: BLE001 — never in the "connected" news's way
+                ok, why = False, type(e).__name__
+            log(f"voice: {voice} ({self.lang.lang})" if ok else f"voice {voice} not set: {why}")
+            voice = voice if ok else None
+        # Read again: what brain.env names now (the voice just set, or the one it had: a
+        # failed write leaves the box speaking that one, and its phrase is the one told).
+        return voice, box_voice.speaks(box_voice.read_env(self.brain_env))
+
+    @staticmethod
+    def _served_voices() -> frozenset | None:
+        """The voices the engine's model holds, asked once (voices.fetch_served): the
+        engine is the box's own. None when it cannot say (every voice is offered then)."""
+        try:
+            return voices.fetch_served(voices.engine_http(cast("str", setting("ENGINE_TTS_URL"))))
+        except Exception as e:  # noqa: BLE001 — a list to filter by, never in the way
+            log(f"engine voice list unavailable, offering every voice: {type(e).__name__}")
+            return None
+
     def _put_back(self, quick: bool = False) -> None:
         """The way out without a new network (the timeout, a stop, an error): the setup
         network down, a half-done join undone, and the old connection back up. `quick`
@@ -1221,6 +1381,7 @@ class Setup:
         self.license_doc = (self.license.text() if self.license is not None
                             and (self.license_offered or self.license_accepted) else None)
         self.license_lost = self.license.link_lost() if self.license is not None else None
+        self.served = self._served_voices()
         self.networks = [n for n in self.nm.scan(dev) if n["ssid"] != ssid]
         log(f"{len(self.networks)} networks in range; previous connection: "
             f"{self.previous['name'] if self.previous else 'none'}")
@@ -1302,11 +1463,18 @@ class Setup:
                 self.created = None
                 self._alive()  # the key's check, online: its own deadline, inside the watchdog's
                 account = self._adopt_key()
+                self._alive()
+                voice, speaks = self._take_voice()
+                wake = self.wake_phrase(speaks)
                 self.status.set("connected", target=target,
-                                **({"account": account} if account else {}))
+                                **({"account": account} if account else {}),
+                                **({"voice": voice} if voice else {}),
+                                **({"wake": wake} if wake else {}))
                 s = self._text()
+                say = say_line(wake, s)
                 self._show(s.p("screen", "Wi-Fi"),
-                           [s.p("screen", "Connected to"), s.text(target, "your network")],
+                           [s.p("screen", "Connected to"), s.text(target, "your network")]
+                           + ([say] if say else []),
                            secs=CONNECTED_SCREEN_SECS)
                 return 0
             if ok:

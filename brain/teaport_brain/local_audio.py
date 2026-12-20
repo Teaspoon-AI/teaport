@@ -177,9 +177,11 @@ WAKE_WINDOW_SECS = 0.4
 # Mic audio kept while waiting, sent first on the connection the voice opens.
 PREROLL_SECS = 1.0
 # Wake words: a comma-separated list of phrases, any language ("hey teaport, tea port").
-# Any value at all means wake mode; the brain matches them (wake_words.py).
-# Unset: the row's default ("wake up"); set empty: none (#559).
-WAKE_WORDS = cast(str, setting("LOCAL_AUDIO_WAKE_WORDS"))  # a string row
+# Any value at all means wake mode; the brain matches them (wake_words.py). Set empty:
+# none (#559). Unset (None): wake mode on the phrase of the language the box speaks
+# (voices.wake_phrase, #558) -- which the brain picks per session (?wake_by_voice=1), as
+# this process reads its settings only as it starts and setup can change the voice since.
+WAKE_WORDS = cast("str | None", setting("LOCAL_AUDIO_WAKE_WORDS", default=None))  # a string row
 # Awake, the session ends once nobody (user or bot) has spoken for KEEPALIVE_SECS. There
 # is no cap on a conversation that goes on: one that slept five minutes after its wake
 # word cut the user off mid-chat (2026-10-11). A TV the bot keeps answering is sent to
@@ -1605,8 +1607,9 @@ class Card:
 
 
 def wake_mode() -> bool:
-    """LOCAL_AUDIO_WAKE_WORDS set at all: wake words, and nothing heard without one."""
-    return bool(WAKE_WORDS.strip())
+    """LOCAL_AUDIO_WAKE_WORDS unset (the voice's phrase) or set to phrases: wake words,
+    and nothing heard without one. Set empty: the voice wake."""
+    return WAKE_WORDS is None or bool(WAKE_WORDS.strip())
 
 
 def _url(awake: bool = False) -> str:
@@ -1618,7 +1621,10 @@ def _url(awake: bool = False) -> str:
         query["keepalive"] = f"{KEEPALIVE_SECS:g}"
     if wake_mode():
         # The phrases ride the URL (they are settings, not speech); the brain parses them.
-        query["wake"] = WAKE_WORDS
+        if WAKE_WORDS is None:
+            query["wake_by_voice"] = "1"   # the brain picks the box voice's phrase
+        else:
+            query["wake"] = WAKE_WORDS
         query["conversation_secs"] = f"{CONVERSATION_SECS:g}"
         if awake:
             query["awake"] = "1"
@@ -2330,7 +2336,8 @@ async def run_bridge() -> None:
                     f"no Talk session has been live for {BACKOFF_SECS:g} s")
     wake = WakeState(backoff) if wake_mode() else None
     if wake is not None:
-        phrases = wake_phrases(WAKE_WORDS)
+        phrases = (wake_phrases(WAKE_WORDS) if WAKE_WORDS is not None
+                   else ["the phrase of the language the box speaks (the brain picks it)"])
         logger.info(f"wake words: {', '.join(phrases) or 'NONE usable'} (keep-alive "
                     f"{KEEPALIVE_SECS:g} s, "
                     f"conversation kept {CONVERSATION_SECS:g} s)")

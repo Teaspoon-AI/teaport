@@ -72,7 +72,7 @@ from teaport_brain.endpointing import (
     turn_settings,
 )
 from teaport_brain import ai_disclosure, call_recording, credit, echo_guard, goodbye
-from teaport_brain import endpoint_debug
+from teaport_brain import box_voice, endpoint_debug
 from teaport_brain import i18n
 from teaport_brain.i18n import N_
 from teaport_brain import llm_error_speaker
@@ -230,6 +230,11 @@ _STT_RESOLVE_POLLS = 120
 _STT_RESOLVE_INTERVAL_S = 0.1
 
 
+def reply_language_line(lang_name: str) -> str:
+    """The system line that has the model reply in a non-English voice's language."""
+    return f"Always reply to the user in {lang_name}."
+
+
 def _build_initial_messages(system_prompt: str, lang_name: str | None, *,
                             context_notes: bool = False, tools=(),
                             recorded: str | None = None) -> list:
@@ -249,7 +254,7 @@ def _build_initial_messages(system_prompt: str, lang_name: str | None, *,
     if AGENT_FIRST:
         msgs.append({"role": "system", "content": agent_first_directive(tools)})
     if lang_name:
-        msgs.append({"role": "system", "content": f"Always reply to the user in {lang_name}."})
+        msgs.append({"role": "system", "content": reply_language_line(lang_name)})
     if context_notes:
         msgs.append({"role": "system", "content": CONTEXT_NOTES_LINE})
     if recorded:
@@ -396,6 +401,52 @@ class AgentSession:
     goodbye_sleep: goodbye.GoodbyeSleep | None = None
     sleep_phrase: goodbye.SleepPhrase | None = None
     vad_analyzer: SpeechOnsetMixin | None = None
+    # The heard corrector (heard_context.py): what puts in or takes out a context line
+    # without shifting its window (follow_box_voice).
+    heard: HeardContextCorrector
+
+    def follow_box_voice(self, voice: str) -> None:
+        """The box's voice is `voice` now (box_voice.set_box_voice, #558): this session
+        speaks it from its next line, the model is told to reply in its language (the
+        line its build put in, changed in place, added, or dropped for English: an
+        asleep room session lives for hours), and its wake gate, on the voice language's
+        phrase, listens for the new language's."""
+        self.tts.set_voice(voice)
+        # The wake phrase before the context: an edit that fails leaves it switched.
+        if self.wake_gate is not None:
+            self.wake_gate.follow_voice(voice)
+        self._set_reply_language(_TTS_LANG_NAMES.get(getattr(self.tts, "espeak_language", "en-us")))
+
+    # The reply-language line this session's context holds (the dict itself, never found
+    # by its words: a persona can open with the same ones), or None.
+    reply_line: dict | None = None
+
+    def _set_reply_language(self, lang_name: str | None) -> None:
+        """The context's reply-language line to `lang_name`'s. English (None) needs none
+        in a session with nothing said yet (the line goes); once there is a conversation
+        -- in the old language, maybe with a note to keep to it -- the line says English
+        outright.
+        Through the heard corrector, whose positional window an insert or a removal would
+        otherwise shift; a change of language is one change in place. Never the first
+        message (the persona, which refresh_host rewrites in place)."""
+        msgs = self.context.get_messages()
+        line = self.reply_line if any(m is self.reply_line for m in msgs) else None
+        talked = any(not (isinstance(m, dict) and m.get("role") == "system") for m in msgs)
+        name = lang_name or ("English" if talked else None)
+        if name is not None and line is not None:
+            line["content"] = reply_language_line(name)
+        elif line is not None:
+            self.heard.drop_messages([line])
+            self.reply_line = None
+        elif name is not None:
+            # After the leading system lines (the persona, the AI line, agent-first),
+            # where the build puts it: before the notes line and the conversation.
+            at = 1
+            while (at < len(msgs) and msgs[at].get("role") == "system"
+                   and msgs[at].get("content") != CONTEXT_NOTES_LINE):
+                at += 1
+            self.reply_line = {"role": "system", "content": reply_language_line(name)}
+            self.heard.insert_message(at, self.reply_line)
 
     async def greet(self, resumed: bool = False, *, speak: bool = True, hello: bool = True,
                     prepared: str | None = None, notice: str | None = None):
@@ -1911,6 +1962,19 @@ def build_agent_session(transport, *, voice: str | None = None,
     if wake_gate is not None:
         wake_gate.may_greet = session.may_greet   # a first-boot setup outranks it (#559)
     session.wake_gate = wake_gate
+    session.heard = heard_corrector   # what changes the context's lines in place (follow_box_voice)
+    # The build's own reply-language line, by identity (never the persona, initial[0]).
+    session.reply_line = (next((m for m in initial[1:] if m.get("content")
+                                == reply_language_line(lang_name)), None) if lang_name else None)
+    if wifi is not None:
+        # The session that runs a setup speaks its voice once it connects, followed or
+        # not (wifi_voice.WifiSetupVoice._take_voice).
+        wifi.follow = session.follow_box_voice
+    # A session on the box's own voice (none named: TTS_VOICE) follows it when setup or
+    # Settings sets a new one (box_voice.follow, #558): the room's above all, which stays
+    # open asleep for hours. Not a phone call: its caller keeps the voice they answered.
+    if voice is None and language is None and front_end in ("room", "talk"):
+        box_voice.follow(session)
     session.room_hold = room_hold
     session.owed = owed    # what the caller is still owed (owed.py)
     session.goodbye_sleep = goodbye_sleep  # the room's goodbye backstop (goodbye.py), or None

@@ -33,7 +33,9 @@
 #     so does the run user's crontab;
 #   * a recordings or audio dump directory the owner set outside that home goes too;
 #   * /etc/teaport's settings files (brain.env, engine.env, bridge.env, local-audio.env)
-#     are the baseline's again, and the Settings backups of them (*.bak-*) go;
+#     are the baseline's again, and the Settings backups of them (*.bak-*) go; the box's
+#     voice (TTS_VOICE, TTS_LANGUAGE) is left unset whatever the baseline's copy says, so
+#     the next owner's first setup chooses it (box_voice.py, #558);
 #   * new tokens: GATEWAY_TOKEN, which also ends every Settings session (they are keyed
 #     on it, settings_access.py), and OpenClaw's own gateway.auth.token, written
 #     everywhere the installer writes them (brain.env, bridge.env, OpenClaw's token file
@@ -179,12 +181,20 @@ def env_value(text: str, key: str) -> str:
     return value
 
 
+# The box's voice (brain.env): never restored from the seal's copy (restore_etc).
+VOICE_KEYS = ("TTS_VOICE", "TTS_LANGUAGE")
+
+
+def without_env_keys(text: str, keys) -> str:
+    """`text` without its lines for `keys` (every other line as it was)."""
+    lines = [ln for ln in text.splitlines()
+             if not ((m := _ENV_LINE.match(ln)) and m.group(1) in keys)]
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
 def set_env_value(text: str, key: str, value: str) -> str:
     """`text` with `key` set to `value`: its lines for `key` dropped, one appended."""
-    lines = [ln for ln in text.splitlines()
-             if not ((m := _ENV_LINE.match(ln)) and m.group(1) == key)]
-    lines.append(f"{key}={value}")
-    return "\n".join(lines) + "\n"
+    return without_env_keys(text, (key,)) + f"{key}={value}\n"
 
 
 # Run as the run user: OpenClaw's config gets the new tokens, the way install.sh writes them
@@ -685,6 +695,13 @@ class Reset:
             tmp = dst + ".reset-tmp"
             _remove(tmp)
             shutil.copyfile(src, tmp)
+            if name == "brain.env":
+                # The box's voice is the next owner's to choose, at their first setup
+                # (box_voice.py, #558): one set on the bench before the seal is not kept.
+                with open(tmp, encoding="utf-8") as f:
+                    text = f.read()
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(without_env_keys(text, VOICE_KEYS))
             os.chmod(tmp, stat.S_IMODE(st.st_mode))
             self.ops.chown(tmp, st.st_uid, st.st_gid)
             os.replace(tmp, dst)

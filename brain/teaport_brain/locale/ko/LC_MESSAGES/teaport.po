@@ -1156,3 +1156,102 @@ msgstr "Teaport가 모르는 시간대입니다."
 
 msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
 msgstr "Teaport가 최근 몇 분 동안 코드를 여러 번 표시했습니다. 몇 분 후에 다시 시도하세요."
+
+# The box's voice language and wake phrase (#558, box_voice.py).
+msgctxt "language"
+msgid "English"
+msgstr "영어"
+
+msgctxt "language"
+msgid "Spanish"
+msgstr "스페인어"
+
+msgctxt "language"
+msgid "Italian"
+msgstr "이탈리아어"
+
+msgctxt "language"
+msgid "Mandarin Chinese"
+msgstr "중국어(보통화)"
+
+msgctxt "language"
+msgid "French"
+msgstr "프랑스어"
+
+msgctxt "language"
+msgid "Portuguese"
+msgstr "포르투갈어"
+
+msgctxt "language"
+msgid "Hindi"
+msgstr "힌디어"
+
+msgctxt "language"
+msgid "Japanese"
+msgstr "일본어"
+
+msgid "Teaport will speak English: this language isn't available as a voice yet."
+msgstr "Teaport는 영어로 말합니다. 이 언어는 아직 음성으로 제공되지 않습니다."
+
+msgid "Teaport will speak {language}."
+msgstr "Teaport는 {language}로 말합니다."
+
+msgid "To talk to Teaport, say \"{phrase}\"."
+msgstr "Teaport와 대화하려면 '{phrase}'라고 말하세요."
+
+msgid "To talk to me, say \"{phrase}\"."
+msgstr "저와 대화하려면 '{phrase}'라고 말하세요."
+
+#. Translators: before the room's wake phrase on the "connected" screen ("Say  wake up"); at most 10 columns.
+msgctxt "screen"
+msgid "Say"
+msgstr "말하세요"
+
+# The voice picker (#558, voices.py, wifi_setup.py, config_ui.py).
+msgctxt "voice"
+msgid "female"
+msgstr "여성"
+
+msgctxt "voice"
+msgid "male"
+msgstr "남성"
+
+msgctxt "voice"
+msgid "American"
+msgstr "미국"
+
+msgctxt "voice"
+msgid "British"
+msgstr "영국"
+
+msgctxt "voice"
+msgid "{name} ({details})"
+msgstr "{name} ({details})"
+
+msgctxt "voice"
+msgid ", "
+msgstr ", "
+
+msgid "Voice"
+msgstr "목소리"
+
+msgid "Choose how Teaport sounds"
+msgstr "Teaport의 목소리를 고르세요"
+
+msgid "Listen"
+msgstr "듣기"
+
+msgid "The voice Teaport speaks with. It sets the language Teaport speaks, too."
+msgstr "Teaport가 말할 때 쓰는 목소리입니다. 말하는 언어도 이 목소리로 정해집니다."
+
+msgid "Saved. Teaport speaks with this voice now (on phone calls, from the next call)."
+msgstr "저장했습니다. 이제 Teaport가 이 목소리로 말합니다(전화는 다음 통화부터)."
+
+msgid "That isn't a voice Teaport can speak."
+msgstr "Teaport는 그 목소리로 말할 수 없습니다."
+
+msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
+msgstr "Teaport가 {language}로 말하게 되면 '{phrase}'라고 말해서 대화하세요."
+
+msgid "Someone else changed the settings just now. Reload the page and try again."
+msgstr "방금 다른 사람이 설정을 바꿨습니다. 페이지를 새로 고친 뒤 다시 시도하세요."

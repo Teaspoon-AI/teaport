@@ -57,7 +57,7 @@ from teaport_brain.call_prompt import CallPrompt
 from teaport_brain.client_notes import ClientNotes
 from teaport_brain import agent_backend, audio_dump, barge_pause, config_ui, display, reply_hold, sdnotify, wake_gate, xvf_led
 from teaport_brain import agent_key, agent_ready, ai_account, conversation_log, credit, first_boot, host_context
-from teaport_brain import openrouter_connect, pairing, settings_access
+from teaport_brain import box_voice, openrouter_connect, pairing, settings_access, wifi_voice
 from teaport_brain import browser_idle, run_control, updates
 from teaport_brain import sip_server
 from teaport_brain.tasks import cancel_and_wait
@@ -328,16 +328,24 @@ def _qp_float(value, default: float) -> float:
 
 def wake_gate_for(qp, features) -> "wake_gate.WakeGate | None":
     """The session's wake gate from its query (?wake=, ?awake=, ?conversation_secs=), or
-    None without ?wake=. Only the room (?features=local) shares the mic conversation, and
-    only its wake waits for OpenClaw after a boot (agent_ready.py)."""
-    if qp.get("wake") is None:
+    None without ?wake= or ?wake_by_voice=1. ?wake_by_voice=1 (the bridge with
+    LOCAL_AUDIO_WAKE_WORDS unset, #558): the phrase of the language the session's voice
+    speaks, picked now -- the box's voice as it is at this dial (TTS_VOICE, which Wi-Fi
+    setup may have set since the bridge started), or the session's own (?voice=).
+    Only the room (?features=local) shares the mic conversation, and only its wake waits
+    for OpenClaw after a boot (agent_ready.py)."""
+    by_voice = qp.get("wake") is None and qp.get("wake_by_voice") == "1"
+    if qp.get("wake") is None and not by_voice:
         return None
     room = "local" in features
+    phrases = (wake_gate.voice_phrases(qp.get("voice") or setting("TTS_VOICE"),
+                                       qp.get("language") or setting("TTS_LANGUAGE"))
+               if by_voice else wake_gate.parse_phrases(qp.get("wake") or ""))
     return wake_gate.WakeGate(
-        wake_gate.parse_phrases(qp.get("wake") or ""), asleep=qp.get("awake") != "1",
+        phrases, asleep=qp.get("awake") != "1",
         conversation_secs=_qp_float(qp.get("conversation_secs"), 7200.0),
         store=wake_gate.MIC if room else wake_gate.MicConversation(),
-        ready=agent_ready.READY if room else None)
+        ready=agent_ready.READY if room else None, by_voice=by_voice)
 
 
 async def run_relay_bot(websocket: WebSocket):
@@ -834,6 +842,9 @@ async def _lifespan(_app):
     # The voices the engine's model holds (engine_tts.served_voices), asked here so no
     # session blocks on the question: a few seconds' asks until the engine is up.
     voices = asyncio.create_task(prefetch_served_voices())
+    # The voice every Wi-Fi setup sets (box_voice.py, #558), taken when its "connected"
+    # status appears, whoever started the setup: one watcher for them all.
+    box_voices = asyncio.create_task(box_voice.watch(wifi_voice.STATUS_PATH))
     # The start's wait for OpenClaw (agent_ready.py): until it answers, the room's wake
     # words are not heard, a room without them is not greeted or answered, and /ready
     # says 503, which keeps the face's boot logo up.
@@ -851,6 +862,7 @@ async def _lifespan(_app):
                         ("first-boot setup", driver),
                         ("credit monitor", monitor), ("update check", updater),
                         ("browser idle stop", browser), ("engine voice list", voices),
+                        ("box voice watcher", box_voices),
                         ("agent key restarter", restarter), ("OpenClaw start wait", waiter)):
             err = await cancel_and_wait(t)
             if err is not None:  # it had ended on its own, with this

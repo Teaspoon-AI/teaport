@@ -1047,3 +1047,102 @@ msgstr "Die tijdzone kent Teaport niet."
 
 msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
 msgstr "Teaport heeft de afgelopen minuten meerdere codes getoond. Probeer het over een paar minuten opnieuw."
+
+# The box's voice language and wake phrase (#558, box_voice.py).
+msgctxt "language"
+msgid "English"
+msgstr "Engels"
+
+msgctxt "language"
+msgid "Spanish"
+msgstr "Spaans"
+
+msgctxt "language"
+msgid "Italian"
+msgstr "Italiaans"
+
+msgctxt "language"
+msgid "Mandarin Chinese"
+msgstr "Mandarijn-Chinees"
+
+msgctxt "language"
+msgid "French"
+msgstr "Frans"
+
+msgctxt "language"
+msgid "Portuguese"
+msgstr "Portugees"
+
+msgctxt "language"
+msgid "Hindi"
+msgstr "Hindi"
+
+msgctxt "language"
+msgid "Japanese"
+msgstr "Japans"
+
+msgid "Teaport will speak English: this language isn't available as a voice yet."
+msgstr "Teaport spreekt Engels: deze taal is nog niet beschikbaar als stem."
+
+msgid "Teaport will speak {language}."
+msgstr "Teaport spreekt {language}."
+
+msgid "To talk to Teaport, say \"{phrase}\"."
+msgstr "Om met Teaport te praten, zeg je ‘{phrase}’."
+
+msgid "To talk to me, say \"{phrase}\"."
+msgstr "Om met mij te praten, zeg je ‘{phrase}’."
+
+#. Translators: before the room's wake phrase on the "connected" screen ("Say  wake up"); at most 10 columns.
+msgctxt "screen"
+msgid "Say"
+msgstr "Zeg"
+
+# The voice picker (#558, voices.py, wifi_setup.py, config_ui.py).
+msgctxt "voice"
+msgid "female"
+msgstr "vrouw"
+
+msgctxt "voice"
+msgid "male"
+msgstr "man"
+
+msgctxt "voice"
+msgid "American"
+msgstr "VS"
+
+msgctxt "voice"
+msgid "British"
+msgstr "VK"
+
+msgctxt "voice"
+msgid "{name} ({details})"
+msgstr "{name} ({details})"
+
+msgctxt "voice"
+msgid ", "
+msgstr ", "
+
+msgid "Voice"
+msgstr "Stem"
+
+msgid "Choose how Teaport sounds"
+msgstr "Kies hoe Teaport klinkt"
+
+msgid "Listen"
+msgstr "Luisteren"
+
+msgid "The voice Teaport speaks with. It sets the language Teaport speaks, too."
+msgstr "De stem waarmee Teaport spreekt. Die bepaalt ook de taal die Teaport spreekt."
+
+msgid "Saved. Teaport speaks with this voice now (on phone calls, from the next call)."
+msgstr "Opgeslagen. Teaport spreekt nu met deze stem (bij telefoongesprekken vanaf het volgende gesprek)."
+
+msgid "That isn't a voice Teaport can speak."
+msgstr "Met die stem kan Teaport niet spreken."
+
+msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
+msgstr "Zodra Teaport {language} spreekt, zeg je ‘{phrase}’ om met Teaport te praten."
+
+msgid "Someone else changed the settings just now. Reload the page and try again."
+msgstr "Iemand anders heeft de instellingen net gewijzigd. Laad de pagina opnieuw en probeer het nog eens."

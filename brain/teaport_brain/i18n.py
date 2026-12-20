@@ -31,12 +31,28 @@ import sys
 
 DOMAIN = "teaport"
 LOCALE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "locale")
-# The engine's TTS languages (engine_tts._PREFIX_ESPEAK) -> catalog languages.
+# The engine's TTS languages (VOICE_PREFIX_ESPEAK below) -> catalog languages.
 ESPEAK_TO_LANG = {
     "en-us": "en", "en-gb": "en", "es": "es", "fr-fr": "fr", "it": "it",
     "pt-br": "pt_BR", "hi": "hi", "ja": "ja", "cmn": "zh",
 }
 SOURCE_LANG = "en"
+# A voice's language is its id's FIRST letter (af_heart = American English, ef_dora =
+# Spanish, ...), as the engine's G2P language (which doubles as its lang_code letter):
+# pick a voice and the language follows. The brain sends the engine the voice alone.
+# Here, standard library only, for engine_tts and the setup unit alike (#558).
+VOICE_PREFIX_ESPEAK = {
+    "a": "en-us",  # American English
+    "b": "en-gb",  # British English
+    "e": "es",     # Spanish
+    "f": "fr-fr",  # French
+    "h": "hi",     # Hindi
+    "i": "it",     # Italian
+    "p": "pt-br",  # Brazilian Portuguese
+    "j": "ja",     # Japanese  (espeak g2p — lower quality than misaki)
+    "z": "cmn",    # Mandarin  (the engine's port of misaki's G2P, teaport-engine #122)
+}
+ESPEAK_VOICE_PREFIX = {v: k for k, v in VOICE_PREFIX_ESPEAK.items()}  # "es" -> "e", etc.
 # Catalogs written right to left (the page sets dir="rtl" for them).
 RTL = frozenset({"ar"})
 # Each language by its own name, for a language picker: never translated, so a reader
@@ -123,6 +139,29 @@ def for_espeak(code: str | None) -> T:
     if code in ESPEAK_TO_LANG:
         return get(ESPEAK_TO_LANG[code])
     return get(_best(code) or SOURCE_LANG)
+
+
+def voice_espeak(language, voice) -> tuple[str, str]:
+    """(engine lang_code letter, espeak language) for a voice / language request.
+
+    `language` may be an engine lang_code letter ("a"), an espeak/BCP-47-ish code
+    ("es", "fr-fr", "pt-BR"), or None — in which case the language is inferred from the
+    voice's first letter. An explicit `language` is what OpenClaw drives for multilingual.
+    """
+    if language:
+        code = language.strip().lower()
+        if len(code) == 1 and code in VOICE_PREFIX_ESPEAK:
+            return code, VOICE_PREFIX_ESPEAK[code]
+        letter = ESPEAK_VOICE_PREFIX.get(code) or ESPEAK_VOICE_PREFIX.get(code.split("-")[0]) \
+            or (voice or "a")[0]
+        return letter, code
+    letter = (voice or "a")[0]
+    return letter, VOICE_PREFIX_ESPEAK.get(letter, "en-us")
+
+
+def voice_lang(voice: str | None, language: str | None = None) -> str:
+    """The catalog a voice speaks ('ef_dora' -> 'es'; TTS_LANGUAGE `language` first)."""
+    return for_espeak(voice_espeak(language, voice)[1]).lang
 
 
 def for_accept_language(header: str | None) -> T:

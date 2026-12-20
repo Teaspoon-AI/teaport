@@ -294,6 +294,11 @@ overflow-wrap:anywhere;font-size:13px;line-height:1.5;background:var(--surface);
 border:1px solid var(--border-strong);border-radius:var(--radius)}
 .eula .show{align-items:flex-start;color:var(--text)}
 .eula p.f{margin:18px 0 0;font-weight:600;color:var(--text)}
+.voice{margin:26px 0 0}.voice h2{font-size:20px;line-height:1.3;margin:0 0 4px}
+.voice p{margin:0}.voice select{width:100%;box-sizing:border-box;height:48px;padding:0 10px;
+border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--surface);
+color:inherit;font:inherit}.voice button{margin-top:10px;background:var(--surface);
+color:var(--text);border:1px solid var(--border-strong)}
 /* The phone's own fonts, per script: the page sets lang, and a Han character must be
    drawn in the Japanese, Chinese or Korean form its reader expects (one code point,
    three glyph styles). Each list names the platform fonts (iOS/macOS, Android = Noto,

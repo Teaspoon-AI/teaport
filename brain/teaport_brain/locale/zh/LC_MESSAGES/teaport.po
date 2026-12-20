@@ -1047,3 +1047,102 @@ msgstr "Teaport 不认识这个时区。"
 
 msgid "Teaport has shown several codes in the last few minutes. Try again in a few minutes."
 msgstr "Teaport 在过去几分钟里已经显示了好几个代码。请过几分钟再试。"
+
+# The box's voice language and wake phrase (#558, box_voice.py).
+msgctxt "language"
+msgid "English"
+msgstr "英语"
+
+msgctxt "language"
+msgid "Spanish"
+msgstr "西班牙语"
+
+msgctxt "language"
+msgid "Italian"
+msgstr "意大利语"
+
+msgctxt "language"
+msgid "Mandarin Chinese"
+msgstr "普通话"
+
+msgctxt "language"
+msgid "French"
+msgstr "法语"
+
+msgctxt "language"
+msgid "Portuguese"
+msgstr "葡萄牙语"
+
+msgctxt "language"
+msgid "Hindi"
+msgstr "印地语"
+
+msgctxt "language"
+msgid "Japanese"
+msgstr "日语"
+
+msgid "Teaport will speak English: this language isn't available as a voice yet."
+msgstr "Teaport 将说英语：这种语言暂时还没有语音。"
+
+msgid "Teaport will speak {language}."
+msgstr "Teaport 将说{language}。"
+
+msgid "To talk to Teaport, say \"{phrase}\"."
+msgstr "要和 Teaport 说话，请说“{phrase}”。"
+
+msgid "To talk to me, say \"{phrase}\"."
+msgstr "要和我说话，请说“{phrase}”。"
+
+#. Translators: before the room's wake phrase on the "connected" screen ("Say  wake up"); at most 10 columns.
+msgctxt "screen"
+msgid "Say"
+msgstr "请说"
+
+# The voice picker (#558, voices.py, wifi_setup.py, config_ui.py).
+msgctxt "voice"
+msgid "female"
+msgstr "女声"
+
+msgctxt "voice"
+msgid "male"
+msgstr "男声"
+
+msgctxt "voice"
+msgid "American"
+msgstr "美式"
+
+msgctxt "voice"
+msgid "British"
+msgstr "英式"
+
+msgctxt "voice"
+msgid "{name} ({details})"
+msgstr "{name}（{details}）"
+
+msgctxt "voice"
+msgid ", "
+msgstr "，"
+
+msgid "Voice"
+msgstr "声音"
+
+msgid "Choose how Teaport sounds"
+msgstr "选择 Teaport 的声音"
+
+msgid "Listen"
+msgstr "试听"
+
+msgid "The voice Teaport speaks with. It sets the language Teaport speaks, too."
+msgstr "Teaport 说话用的声音。它也决定 Teaport 说哪种语言。"
+
+msgid "Saved. Teaport speaks with this voice now (on phone calls, from the next call)."
+msgstr "已保存。Teaport 现在用这个声音说话（电话从下一通开始）。"
+
+msgid "That isn't a voice Teaport can speak."
+msgstr "Teaport 不能用这个声音说话。"
+
+msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
+msgstr "等 Teaport 说{language}以后，说“{phrase}”就能和它说话。"
+
+msgid "Someone else changed the settings just now. Reload the page and try again."
+msgstr "刚才有人改了设置。请重新加载页面后再试一次。"

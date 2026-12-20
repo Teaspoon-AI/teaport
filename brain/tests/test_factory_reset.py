@@ -584,10 +584,6 @@ def test_the_package_ships_it_root_only_and_enabled_with_no_sudo_way_in():
                        "stat", "subprocess", "sys", "tarfile", "termios", "time"}, imports
 
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
-
-
 def test_a_home_the_run_user_made_unwritable_is_still_restored(tmp_path):
     root, ops = make_box(tmp_path)
     home = root / "home" / RUN
@@ -606,3 +602,20 @@ def test_a_disk_mounted_in_the_home_refuses_before_anything_goes(tmp_path):
     with pytest.raises(fr.Refused):
         fr.Reset(ops, say=lambda t: None).run()
     assert not (root / fr.IN_PROGRESS.lstrip("/")).exists() and fr.USERNAME in ops.users
+
+
+def test_a_voice_set_before_the_seal_is_not_restored(tmp_path):
+    """A voice set on the bench (setup or Settings) and baked into the seal's copy of
+    brain.env: the reset leaves the voice unset, so the next owner's setup chooses it."""
+    root, ops = make_box(tmp_path)
+    b = root / fr.BASELINE_DIR.lstrip("/")
+    write(b / "etc/brain.env", f"GATEWAY_TOKEN={OLD_TALK}\nTTS_VOICE=ef_dora\n"
+                               "TTS_LANGUAGE=es\nTEAPORT_SETUP_ON_FIRST_BOOT=1\n", 0o640)
+    fr.Reset(ops, say=lambda t: None).run()
+    env = (root / "etc/teaport/brain.env").read_text()
+    assert "TTS_VOICE" not in env and "TTS_LANGUAGE" not in env
+    assert "TEAPORT_SETUP_ON_FIRST_BOOT=1" in env
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

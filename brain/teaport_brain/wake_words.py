@@ -44,11 +44,18 @@ def normalize(text: str) -> tuple[str, list[int]]:
     return "".join(out), idx
 
 
+def split_phrases(raw: str) -> list[str]:
+    """LOCAL_AUDIO_WAKE_WORDS (a comma list, any script) -> its phrases as written,
+    stripped, in order (empty ones included): what the owner is told to say is the first."""
+    return [part.strip() for part in
+            raw.replace("，", ",").replace("、", ",").replace(";", ",").split(",")]
+
+
 def parse_phrases(raw: str) -> list[str]:
     """LOCAL_AUDIO_WAKE_WORDS (a comma list, any script) -> its normalized phrases, in
     order, empty ones and repeats dropped."""
     out: list[str] = []
-    for part in raw.replace("，", ",").replace("、", ",").replace(";", ",").split(","):
+    for part in split_phrases(raw):
         phrase = normalize(part)[0]
         if phrase and phrase not in out:
             out.append(phrase)

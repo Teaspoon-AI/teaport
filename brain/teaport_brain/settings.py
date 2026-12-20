@@ -369,3 +369,39 @@ def parse_env(text: str) -> dict[str, str]:
         if m and not line.lstrip().startswith("#"):
             out[m.group(1)] = unquote(m.group(2))
     return out
+
+
+def quote(value: str) -> str:
+    """Bare when it can be; double-quoted with escapes when whitespace, quotes,
+    a hash or a backslash would otherwise change what systemd reads."""
+    if value and not re.search(r"[\s\"'#\\]", value):
+        return value
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def render_env(text: str, updates: dict[str, str | None]) -> str:
+    """Apply {key: value | None} to an env file's text, keeping every line we
+    do not touch — comments, blank lines, keys the schema does not know —
+    where it was. None removes the key; a new key is appended."""
+    lines = text.splitlines()
+    seen: set[str] = set()
+    out: list[str] = []
+    for line in lines:
+        m = ENV_LINE.match(line)
+        key = m.group(1) if m and not line.lstrip().startswith("#") else None
+        if key in updates:
+            seen.add(key)
+            value = updates[key]
+            if value is None:
+                continue
+            # Only the LAST occurrence of a duplicated key wins in systemd, so
+            # keep exactly one: the first is rewritten, later ones dropped.
+            if any(l.startswith(f"{key}=") for l in out):
+                continue
+            out.append(f"{key}={quote(value)}")
+        else:
+            out.append(line)
+    for key, value in updates.items():
+        if key not in seen and value is not None:
+            out.append(f"{key}={quote(value)}")
+    return "\n".join(out) + ("\n" if out else "")

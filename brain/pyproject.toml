@@ -118,7 +118,7 @@ include = ["teaport_brain*"]
 # /opt/teaport/venv install would otherwise ship the code without its schema — and
 # without the translations (locale/, i18n.py) Wi-Fi setup speaks and shows.
 [tool.setuptools.package-data]
-teaport_brain = ["config_schema.toml", "static/*",
+teaport_brain = ["config_schema.toml", "static/*", "voice_clips/*",
                  "locale/*/LC_MESSAGES/*.po", "locale/*/LC_MESSAGES/*.mo"]
 
 [tool.pytest.ini_options]

@@ -46,7 +46,14 @@ from collections.abc import Awaitable, Callable, Sequence
 from loguru import logger
 from pipecat.frames.frames import LLMRunFrame, OutputTransportMessageUrgentFrame
 
+from teaport_brain import i18n, voices
 from teaport_brain.wake_words import carry_tail, find_wake, join_carry, normalize, parse_phrases  # noqa: F401
+
+def voice_phrases(voice: str | None, language: str | None) -> list[str]:
+    """The wake phrases while LOCAL_AUDIO_WAKE_WORDS is unset: the one of the language
+    `voice` (or `language`, TTS_LANGUAGE's) speaks (voices.wake_phrase, #558)."""
+    return parse_phrases(voices.wake_phrase(i18n.voice_lang(voice, language)))
+
 
 # The kept conversation: at most this many messages and characters, the newest. There is
 # no context cap elsewhere in the brain (a session is one sitting); one that is carried
@@ -116,8 +123,12 @@ class WakeGate:
     def __init__(self, phrases: list[str], *, asleep: bool = True,
                  conversation_secs: float = 7200.0, greeting: str = "",
                  store: MicConversation | None = None, clock=time.monotonic,
-                 ready=None):
+                 ready=None, by_voice: bool = False):
         self.phrases = phrases
+        # The phrases are the voice language's (voice_phrases: LOCAL_AUDIO_WAKE_WORDS
+        # unset, #558), so they follow the box's voice when setup sets it mid-session
+        # (follow_voice); a list the owner set never changes.
+        self.by_voice = by_voice
         # Whether a wake phrase may wake it yet (agent_ready.AgentReady, or None: always).
         self.ready = ready
         self.asleep = asleep
@@ -145,6 +156,12 @@ class WakeGate:
         self.woke = not asleep
         self._clock = clock
         self._carry: tuple[str, float] | None = None   # (tail, when) -- see CARRY_SECS
+
+    def follow_voice(self, voice: str) -> None:
+        """The box's voice is now `voice` (Wi-Fi setup set it, wifi_voice.py): a gate on
+        the voice language's phrase listens for the new language's from now on."""
+        if self.by_voice:
+            self.phrases = voice_phrases(voice, None)
 
     async def final(self, text: str, push) -> str | None:
         """The text to push as this final, or None for a wordless close. `push` pushes a
