@@ -35,6 +35,22 @@ from teaport_brain import wifi_voice as wv  # noqa: E402
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 
 
+@pytest.fixture(autouse=True)
+def _box_voice_env():
+    """The voice settings as they were, after each test: the code under test writes
+    os.environ itself (box_voice.set_box_voice), which monkeypatch does not undo for a
+    key that was absent; and no session followed by one test is switched by the next."""
+    saved = {k: os.environ.get(k) for k in ("TTS_VOICE", "TTS_LANGUAGE")}
+    yield
+    for k, v in saved.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+    box_voice._FOLLOWING.clear()
+    box_voice._ADOPTED.clear()
+
+
 def _env_file(text: str = "") -> str:
     path = os.path.join(tempdir(), "brain.env")
     with open(path, "w", encoding="utf-8") as f:
@@ -58,7 +74,7 @@ def test_one_map_names_each_language_its_phrase_offered_or_held():
     assert voices.OFFERED == ("en", "es", "it")
     assert {l: voices.wake_phrase(l) for l in voices.OFFERED} == {
         "en": "wake up", "es": "despierta", "it": "svegliati"}
-    assert voices.SETUP_LANGUAGES["zh"] == ("醒醒", False)      # held: one field
+    assert voices.SETUP_LANGUAGES["zh"] == ("你好你好", False)    # held: one field
     for lang in voices.SETUP_LANGUAGES:
         first = voices.ENGINE_VOICES[voices.espeak_codes(lang)[0]][0]
         assert i18n.voice_lang(first) == lang and not first.startswith("zm_")
@@ -106,7 +122,7 @@ def test_apply_writes_the_voice_through_the_root_helper_keeping_every_line():
     path, ran = _env_file("# mine\nLLM_MODEL=x\n"), []
     assert box_voice.apply("ef_dora", path=path, run=_helper(path, ran)) == (True, "")
     assert ran == [["sudo", "-n", "/usr/bin/python3", "/usr/lib/teaport/config_apply.py",
-                    "write", "brain.env"]]
+                    "write", "brain.env", "--base", box_voice.digest("# mine\nLLM_MODEL=x\n")]]
     assert open(path).read() == "# mine\nLLM_MODEL=x\nTTS_VOICE=ef_dora\n"
 
 
@@ -264,7 +280,7 @@ def test_a_spanish_setup_sets_the_spanish_voice_and_tells_the_phrase():
     assert connected["phase"] == "connected"
     assert connected["voice"] == "ef_dora" and connected["wake"] == "despierta"
     assert "Teaport hablará en español." in page
-    assert "Para hablar con Teaport, di «<strong><bdi>despierta</bdi></strong>»." in joining
+    assert "Cuando Teaport hable español, di «<strong><bdi>despierta</bdi></strong>»" in joining
     title, lines = shown[-1]
     assert lines[-1] == "Di  despierta" and display.columns(lines[-1]) <= ws.SCREEN_LINE_CHARS
     # Only once online: the "joining" status names no voice.
@@ -276,7 +292,7 @@ def test_the_page_lists_its_languages_voices_and_takes_the_one_picked():
     assert '<select id="voice" name="voice">' in page
     assert [o.split('"')[1] for o in page.split("<option value=")[1:]
             if o.split('"')[1].startswith(("ef_", "em_"))] == ["ef_dora", "em_alex", "em_santa"]
-    assert '<option value="ef_dora" selected>' in page      # the first, preselected
+    assert re.search(r'<option value="ef_dora"[^>]* selected>', page)   # the first, preselected
     assert env == "TTS_VOICE=em_alex\n" and history[-1]["voice"] == "em_alex"
 
 
@@ -342,20 +358,30 @@ class _TTS:
         return {"ok": True, "voice": voice, "language_name": "Spanish"}
 
 
+class _Follower:
+    """A session on the box's voice, as box_voice.follow holds one (AgentSession's
+    follow_box_voice): its TTS and wake gate switch."""
+
+    def __init__(self, tts, gate=None):
+        self.tts, self.gate = tts, gate
+
+    def follow_box_voice(self, voice):
+        self.tts.set_voice(voice)
+        if self.gate is not None:
+            self.gate.follow_voice(voice)
+
+
 class _Voice(wv.WifiSetupVoice):
     def __init__(self, tts, gate=None):
         self.said = []
-
-        def switch(voice):
-            tts.set_voice(voice)
-            if gate is not None:
-                gate.follow_voice(voice)
+        self.follower = _Follower(tts, gate)   # held here: box_voice holds it weakly
+        box_voice.follow(self.follower)
 
         async def offline():
             return False
         super().__init__(run=lambda *a: None, status_path=os.path.join(tempdir(), "s.json"),
                          online=offline, lang_fn=lambda: tts.espeak_language,
-                         set_voice=switch, hand_language=lambda lang: None)
+                         hand_language=lambda lang: None)
 
     async def say(self, text):
         self.said.append(text)
@@ -369,8 +395,7 @@ def test_connected_switches_the_live_session_and_says_the_line_in_it(monkeypatch
     tts = _TTS()
     gate = wake_gate.WakeGate(wake_gate.voice_phrases("af_heart", None), by_voice=True)
     v = _Voice(tts, gate)
-    asyncio.run(v._announce({"phase": "connected", "target": "home", "voice": "ef_dora",
-                             "wake": "despierta"}))
+    asyncio.run(v._announce(_connected("ef_dora", wake="despierta")))
     assert tts.switched == ["ef_dora"] and os.environ["TTS_VOICE"] == "ef_dora"
     assert gate.phrases == ["despierta"]
     es = i18n.get("es")
@@ -382,16 +407,17 @@ def test_a_connected_status_without_a_voice_changes_nothing(monkeypatch):
     monkeypatch.setenv("TTS_VOICE", "if_sara")
     tts = _TTS("if_sara")
     v = _Voice(tts)
-    asyncio.run(v._announce({"phase": "connected", "target": "home", "wake": "svegliati"}))
+    asyncio.run(v._announce(_connected(voice=None, wake="svegliati")))
     assert tts.switched == [] and os.environ["TTS_VOICE"] == "if_sara"
     assert "svegliati" not in v.said[0]       # not new to the owner: not said again
 
 
 def test_only_a_setup_voice_is_taken_from_the_status():
     env = {}
-    assert box_voice.adopt({"voice": "ff_siwis"}, env) is None and env == {}   # not offered
-    assert box_voice.adopt({"voice": "zf_xiaobei"}, env) is None      # held
-    assert box_voice.adopt({"voice": "ef_dora"}, env) == "ef_dora" and env == {"TTS_VOICE": "ef_dora"}
+    assert box_voice.adopt(_connected("ff_siwis"), env) is None and env == {}   # not offered
+    assert box_voice.adopt(_connected("zf_xiaobei"), env) is None      # held
+    assert box_voice.adopt({**_connected("ef_dora"), "phase": "joining"}, env) is None
+    assert box_voice.adopt(_connected("ef_dora"), env) == "ef_dora" and env == {"TTS_VOICE": "ef_dora"}
 
 
 def test_from_the_spanish_post_to_the_voice_a_new_session_opens_with(monkeypatch):
@@ -412,6 +438,148 @@ def test_from_the_spanish_post_to_the_voice_a_new_session_opens_with(monkeypatch
     assert services.make_tts(voice="am_onyx")._voice == "am_onyx"
     # And a brain started later reads it from brain.env.
     assert box_voice.read_env(_env_file(env)) == {"TTS_VOICE": "ef_dora"}
+
+
+# ------------------------------------------------------------------ review (#558)
+
+def _connected(voice="ef_dora", run_id="r1", **kw):
+    return {"run_id": run_id, "time": 1.0, "phase": "connected", "target": "home",
+            **({"voice": voice} if voice else {}), **kw}
+
+
+def test_a_failed_write_reports_no_voice_and_keeps_the_old_phrase():
+    """A write the helper refuses: the status names no voice (nothing for the brain to
+    take), and the phrase told is the one of the voice the box still has."""
+    status = ws.Status(tempdir(), "test")
+    history = []
+    record = status.set
+    status.set = lambda phase, **kw: (record(phase, **kw), history.append(dict(status.data)))
+    setup = ws.Setup(_NM(), status, port=0, minutes=1.0, bind="127.0.0.1", screen=_Screen())
+    setup.publish = setup.unpublish = lambda *a: None
+    setup.brain_env = _env_file("")
+    setup.local_audio_env = _env_file("")
+    setup._served_voices = lambda: None
+    setup.set_voice = lambda voice: (False, "sudo: a password is required")
+    t = threading.Thread(target=lambda: setup.run("teaport-9e35", "47190352"))
+    t.start()
+    deadline = time.time() + 10
+    while status.data.get("phase") != "ap_up" and time.time() < deadline:
+        time.sleep(0.02)
+    body = urllib.parse.urlencode({"ssid": "home", "password": "homepass1"}).encode()
+    urllib.request.urlopen(f"http://127.0.0.1:{setup.port}/connect?lang=es", body).read()
+    t.join(10)
+    assert history[-1]["phase"] == "connected" and "voice" not in history[-1]
+    assert history[-1]["wake"] == "wake up"
+    assert box_voice.adopt(history[-1]) is None and "TTS_VOICE" not in os.environ
+
+
+def test_the_joining_page_tells_the_phrase_as_the_plan_until_the_voice_is_written():
+    """The voice is written once the box is online, after the joining page: there the
+    phrase is said for once the box speaks the language, never as a fact."""
+    _, _, joining, _, _, _ = _setup_run("es")
+    assert "Cuando Teaport hable español, di «<strong><bdi>despierta</bdi></strong>»" in joining
+    _, _, joining, _, _, _ = _setup_run("es", brain_env="TTS_VOICE=ef_dora\n")   # nothing to write
+    assert "Para hablar con Teaport, di «<strong><bdi>despierta</bdi></strong>»." in joining
+
+
+def _room_session(voice=None, by_voice=True):
+    from teaport_brain.agent_session import build_agent_session
+    from test_post_tool_under_speech import TalkTransport
+    gate = wake_gate.WakeGate(wake_gate.voice_phrases(voice or "af_heart", None),
+                              by_voice=by_voice)
+    return build_agent_session(TalkTransport(), front_end="room", voice=voice, wake_gate=gate,
+                               client_features=frozenset({"local"}))
+
+
+def test_an_open_room_session_follows_the_box_voice():
+    """The bridge keeps one asleep session open for hours: a voice set for the box (by
+    setup or Settings) switches it, and its wake gate, at once."""
+    async def run():
+        followed, own = _room_session(), _room_session(voice="am_onyx")
+        assert box_voice.set_box_voice("ef_dora") >= 1
+        assert followed.tts._voice == "ef_dora" and followed.wake_gate.phrases == ["despierta"]
+        assert own.tts._voice == "am_onyx"              # chose its own: left alone
+        assert os.environ["TTS_VOICE"] == "ef_dora"
+    asyncio.run(run())
+
+
+def test_the_connected_status_is_adopted_once_by_the_watcher(monkeypatch):
+    """One watcher sees every setup's "connected" (a spoken one, the headless one, one
+    started from Settings): the voice is taken once per run, never again from the same
+    file, and a status already there when the brain starts is not taken at all."""
+    path = os.path.join(tempdir(), "status.json")
+    with open(path, "w") as f:
+        json.dump(_connected(run_id="before"), f)
+    taken = []
+    monkeypatch.setattr(box_voice, "set_box_voice", lambda v, environ=os.environ: taken.append(v) or 0)
+
+    async def run():
+        task = asyncio.create_task(box_voice.watch(path, poll=0.01))
+        await asyncio.sleep(0.05)
+        assert taken == []                               # an old run's: not taken
+        with open(path, "w") as f:
+            json.dump(_connected("em_alex", run_id="now"), f)
+        await asyncio.sleep(0.05)
+        assert taken == ["em_alex"]
+        assert box_voice.adopt(_connected("em_alex", run_id="now")) == "em_alex"
+        await asyncio.sleep(0.05)
+        assert taken == ["em_alex"]                      # once: a later Settings save stands
+        task.cancel()
+    asyncio.run(run())
+
+
+def test_the_brain_watches_for_setups_it_did_not_start():
+    src = open(os.path.join(REPO, "brain", "teaport_brain", "gateway_server.py")).read()
+    assert "box_voice.watch(wifi_voice.STATUS_PATH)" in src
+    first = open(os.path.join(REPO, "brain", "teaport_brain", "first_boot.py")).read()
+    assert "box_voice.adopt" not in first                # the watcher's, not a copy
+
+
+def test_the_wake_line_is_said_on_a_first_setup_without_a_voice_change():
+    tts = _TTS()
+    v = _Voice(tts)
+    v._first_boot = True
+    asyncio.run(v._announce(_connected(voice=None, wake="wake up")))
+    assert v.said[0].endswith('To talk to me, say "wake up".')
+
+
+def test_the_network_fallback_is_in_the_new_language():
+    tts = _TTS()
+    v = _Voice(tts)
+    asyncio.run(v._announce({"run_id": "x", "time": 2.0, "phase": "connected",
+                             "voice": "ef_dora"}))
+    assert i18n.get("es")._("your network") in v.said[0]
+
+
+def test_a_write_is_refused_when_the_file_changed_since_it_was_read(monkeypatch):
+    """config_apply's write takes the text it was read from (--base): a write from a
+    stale read (a Settings save racing setup's) is refused under the helper's lock, and
+    setup reads again -- finding the owner's voice there, it writes nothing."""
+    from teaport_brain import config_apply
+    etc = tempdir()
+    monkeypatch.setattr(config_apply, "ETC", etc)
+    path = os.path.join(etc, "brain.env")
+    with open(path, "w") as f:
+        f.write("A=1\n")
+    base = box_voice.digest("A=1\n")
+    with open(path, "w") as f:
+        f.write("A=1\nTTS_VOICE=if_sara\n")          # Settings saved meanwhile
+    with pytest.raises(SystemExit) as e:
+        config_apply.write("brain.env", "A=1\nTTS_VOICE=ef_dora\n", base=base)
+    assert e.value.code == config_apply.CHANGED
+    assert open(path).read() == "A=1\nTTS_VOICE=if_sara\n"
+    config_apply.write("brain.env", "A=2\n", base=box_voice.digest(open(path).read()))
+    assert open(path).read() == "A=2\n"
+
+    reads = iter(["A=1\n", "A=1\nTTS_VOICE=if_sara\n"])
+    ran = []
+
+    def run(argv, input=None, **kw):
+        ran.append(argv)
+        return SimpleNamespace(returncode=config_apply.CHANGED, stdout="", stderr="changed")
+    monkeypatch.setattr(box_voice, "_read", lambda p: next(reads))
+    assert box_voice.apply("ef_dora", path=path, run=run) == (False, box_voice.CHOSEN)
+    assert ran[0][-2:] == ["--base", box_voice.digest("A=1\n")] and len(ran) == 1
 
 
 if __name__ == "__main__":

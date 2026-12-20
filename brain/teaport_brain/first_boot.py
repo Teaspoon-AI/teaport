@@ -971,11 +971,8 @@ async def _follow_headless(before, sleep=asyncio.sleep, alive=None) -> str | Non
                 if phase == "timeout" and is_new():
                     await _again(sleep)
                 elif phase == "connected":
-                    # The voice the setup page set (box_voice.py, #558): every session
-                    # from now on, a room the box gets a speaker for included.
-                    from teaport_brain import box_voice
-                    if box_voice.adopt(status):
-                        logger.info(f"first boot: the box's voice is now {status['voice']}")
+                    # The voice the setup page set is taken by the brain's one watcher of
+                    # this status (box_voice.watch, #558), as for every setup.
                     await _settings_on_screen(sleep)
                 return phase
         now = _clock()

@@ -1244,8 +1244,11 @@ msgstr "듣기"
 msgid "The voice Teaport speaks with. It sets the language Teaport speaks, too."
 msgstr "Teaport가 말할 때 쓰는 목소리입니다. 말하는 언어도 이 목소리로 정해집니다."
 
-msgid "Saved. Teaport speaks with this voice from your next conversation."
-msgstr "저장했습니다. 다음 대화부터 Teaport가 이 목소리로 말합니다."
+msgid "Saved. Teaport speaks with this voice now."
+msgstr "저장했습니다. 이제 Teaport가 이 목소리로 말합니다."
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "Teaport는 그 목소리로 말할 수 없습니다."
+
+msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
+msgstr "Teaport가 {language}로 말하게 되면 '{phrase}'라고 말해서 대화하세요."

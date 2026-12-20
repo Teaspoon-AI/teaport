@@ -1135,8 +1135,11 @@ msgstr "Ouvir"
 msgid "The voice Teaport speaks with. It sets the language Teaport speaks, too."
 msgstr "A voz com que o Teaport fala. Ela também define o idioma em que ele fala."
 
-msgid "Saved. Teaport speaks with this voice from your next conversation."
-msgstr "Salvo. O Teaport vai falar com esta voz a partir da sua próxima conversa."
+msgid "Saved. Teaport speaks with this voice now."
+msgstr "Salvo. O Teaport já fala com esta voz."
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "O Teaport não consegue falar com essa voz."
+
+msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
+msgstr "Quando o Teaport falar {language}, diga “{phrase}” para falar com ele."

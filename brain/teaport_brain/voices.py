@@ -64,13 +64,16 @@ LANG_NAMES = {
 # and a voice of a held language set by hand wakes on the English phrase. Its voices are
 # ENGINE_VOICES' for it (choices(): the first is the one preselected), less those the
 # engine's model lacks.
-#   zh: HELD (2026-12-19). The engine's Mandarin transcripts are fixed, but the speech
-#   recognizer still hears 醒醒 as 星星 (a tone homophone): the phrase may change.
+#   es: "despierta" also wakes the box on "está despierta" (matching is on whole words).
+#   zh: HELD while the pinned engine is v1.7, which drops a Mandarin session on invalid
+#   UTF-8 in its transcripts: it is offered in the change that pins engine 1.7.1. Its
+#   phrase is the owner's choice of 2026-12-19, 你好你好 (heard 8/8 across the voices on
+#   the fixed engine; 醒醒 was heard as 星星, 2/8).
 SETUP_LANGUAGES = {
     "en": ("wake up", True),
     "es": ("despierta", True),
     "it": ("svegliati", True),
-    "zh": ("醒醒", False),
+    "zh": ("你好你好", False),
 }
 OFFERED = tuple(lang for lang, (_, on) in SETUP_LANGUAGES.items() if on)
 

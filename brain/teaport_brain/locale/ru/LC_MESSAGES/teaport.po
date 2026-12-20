@@ -1143,8 +1143,11 @@ msgstr "Прослушать"
 msgid "The voice Teaport speaks with. It sets the language Teaport speaks, too."
 msgstr "Голос, которым говорит Teaport. От него зависит и язык, на котором он говорит."
 
-msgid "Saved. Teaport speaks with this voice from your next conversation."
-msgstr "Сохранено. Teaport будет говорить этим голосом со следующего разговора."
+msgid "Saved. Teaport speaks with this voice now."
+msgstr "Сохранено. Теперь Teaport говорит этим голосом."
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "Teaport не может говорить этим голосом."
+
+msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
+msgstr "Когда Teaport перейдёт на язык «{language}», скажите «{phrase}», чтобы поговорить с ним."

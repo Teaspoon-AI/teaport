@@ -45,8 +45,12 @@
 # Standard library only (settings' loguru aside): the setup unit imports it, on a box
 # short of memory.
 #
+import asyncio
+import hashlib
+import json
 import os
 import subprocess
+import weakref
 from typing import NamedTuple
 
 from teaport_brain import box_timezone, i18n, settings, voices, wake_words
@@ -62,6 +66,10 @@ CHOICE = ("TTS_VOICE", "TTS_LANGUAGE")
 APPLY_SECS = 30
 # apply()'s answer when brain.env already sets a voice.
 CHOSEN = "the box has a voice already"
+# How many times apply() reads again after the helper said the file changed meanwhile.
+RETRIES = 3
+# How often the brain's watcher looks at the setup unit's status file (watch()).
+WATCH_SECS = 2.0
 
 
 def read_env(path: str) -> dict[str, str] | None:
@@ -96,10 +104,15 @@ def plan(page_lang: str, brain_env: dict[str, str] | None, served=None) -> Plan:
         voice = voices.default(page_lang, served)
         if voice:
             return Plan(voice, i18n.voice_lang(voice), False)
+    return Plan(None, speaks(brain_env), brain_env is not None and not chosen(brain_env))
+
+
+def speaks(brain_env: dict[str, str] | None) -> str:
+    """The catalog the box speaks now: brain.env's voice (None: it cannot be read, and
+    the box speaks the one its process started with, os.environ's)."""
     env = os.environ if brain_env is None else brain_env
-    lang = i18n.voice_lang(settings.setting("TTS_VOICE", env=env),
+    return i18n.voice_lang(settings.setting("TTS_VOICE", env=env),
                            settings.setting("TTS_LANGUAGE", env=env))
-    return Plan(None, lang, brain_env is not None and not chosen(brain_env))
 
 
 def language_name(t: i18n.T, lang: str) -> str:
@@ -137,35 +150,132 @@ def wake_phrase(brain_env: dict[str, str] | None, local_audio: dict[str, str] | 
     return next((p for p in wake_words.split_phrases(words) if wake_words.normalize(p)[0]), None)
 
 
+def digest(text: str) -> str:
+    """A file text's SHA-256, as config_apply's --base takes it (config_apply.digest)."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _read(path: str) -> str:
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+# config_apply's exit for a --base write whose file changed (config_apply.CHANGED; the
+# helper is not imported here: it is the root-owned copy that runs).
+_CHANGED = 3
+
+
 def apply(voice: str, path: str = BRAIN_ENV, run=subprocess.run) -> tuple[bool, str]:
     """Write TTS_VOICE=`voice` into brain.env, through config_apply as root: (done, why
     not). Read again here, right before the write: a voice chosen meanwhile (Settings)
-    stays (CHOSEN), and every other line is kept as it is (settings.render_env)."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-    except (OSError, ValueError) as e:
-        return False, f"brain.env cannot be read ({type(e).__name__})"
-    if chosen(settings.parse_env(text)):
-        return False, CHOSEN
-    try:
-        p = run(["sudo", "-n", box_timezone.SYSTEM_PYTHON, box_timezone.APPLY_HELPER,
-                 "write", "brain.env"], input=settings.render_env(text, {"TTS_VOICE": voice}),
-                capture_output=True, text=True, timeout=APPLY_SECS)
-    except (OSError, subprocess.SubprocessError) as e:
-        return False, type(e).__name__
-    if p.returncode != 0:
-        return False, ((p.stderr or p.stdout or "").strip().splitlines() or ["failed"])[-1]
-    return True, ""
+    stays (CHOSEN), and every other line is kept as it is (settings.render_env). The write
+    names the text it was made from (--base): a Settings save that lands between this read
+    and the write is not overwritten -- the helper refuses, under its lock, and this reads
+    again (RETRIES)."""
+    why = "the file kept changing"
+    for _ in range(RETRIES):
+        try:
+            text = _read(path)
+        except (OSError, ValueError) as e:
+            return False, f"brain.env cannot be read ({type(e).__name__})"
+        if chosen(settings.parse_env(text)):
+            return False, CHOSEN
+        try:
+            p = run(["sudo", "-n", box_timezone.SYSTEM_PYTHON, box_timezone.APPLY_HELPER,
+                     "write", "brain.env", "--base", digest(text)],
+                    input=settings.render_env(text, {"TTS_VOICE": voice}),
+                    capture_output=True, text=True, timeout=APPLY_SECS)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, type(e).__name__
+        if p.returncode == 0:
+            return True, ""
+        why = ((p.stderr or p.stdout or "").strip().splitlines() or ["failed"])[-1]
+        if p.returncode != _CHANGED:
+            return False, why
+    return False, why
+
+
+# ------------------------------------------------------------------ the brain's side
+#
+# A voice set for the box -- by a setup's "connected" status (adopt), or by Settings'
+# Voice card -- is the box's at once (set_box_voice): this process's environment, which
+# every session reads as it starts, and every open session that speaks the box's voice
+# (follow): the room's above all, which the bridge keeps open, asleep, for hours, so its
+# replies and its wake phrase would otherwise stay the old ones until it ends. A session
+# that named a voice of its own (?voice=, a bridge's TEAPORT_VOICE) is not one of them.
+
+_FOLLOWING: "weakref.WeakSet" = weakref.WeakSet()
+# The setup runs whose voice was taken ((run_id, time)): each is taken once.
+_ADOPTED: set = set()
+
+
+def follow(session) -> None:
+    """`session` (its follow_box_voice(voice)) speaks the box's voice: a voice set for the
+    box switches it. Held weakly: a session gone is forgotten."""
+    _FOLLOWING.add(session)
+
+
+def set_box_voice(voice: str, environ=os.environ) -> int:
+    """`voice` is the box's from now on, in this process: its environment (TTS_VOICE, and
+    no TTS_LANGUAGE to override it) and each open session that follows it. How many
+    sessions switched."""
+    environ["TTS_VOICE"] = voice
+    environ.pop("TTS_LANGUAGE", None)
+    switched = 0
+    for session in list(_FOLLOWING):
+        try:
+            session.follow_box_voice(voice)
+            switched += 1
+        except Exception:  # noqa: BLE001 -- one session's trouble is not the others'
+            continue
+    return switched
 
 
 def adopt(status: dict, environ=os.environ) -> str | None:
-    """The brain's side: the voice a "connected" setup status says it set, taken into this
-    process's environment (every session reads TTS_VOICE as it starts). Only a voice setup
-    sets (voices.setup_voice): the status file is the unit's, but nothing else is taken
-    from it. Returns it, or None."""
+    """The voice a setup's "connected" status says it set: the box's (set_box_voice), once
+    per run -- whoever sees the status first (the watcher, or the session that ran the
+    setup, before its "connected" line), never again from the same status, so a voice
+    chosen in Settings since stands. Only a voice setup sets (voices.setup_voice): the
+    status file is the unit's, but nothing else is taken from it. Returns it, or None."""
     voice = status.get("voice")
-    if not isinstance(voice, str) or not voices.setup_voice(voice):
+    if status.get("phase") != "connected" or not isinstance(voice, str) \
+            or not voices.setup_voice(voice):
         return None
-    environ["TTS_VOICE"] = voice
+    run = (status.get("run_id"), status.get("time"))
+    if run not in _ADOPTED:
+        _ADOPTED.add(run)
+        set_box_voice(voice, environ)
     return voice
+
+
+def _status(path: str) -> dict | None:
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+async def watch(path: str, poll: float = WATCH_SECS) -> None:
+    """The brain's one watcher of the setup unit's status (wifi_voice.STATUS_PATH): every
+    run's "connected" with a voice is adopted, whoever started the run -- a spoken setup
+    (whose session may end before it connects), the headless first boot, Settings' Wi-Fi
+    card. A status already there as the brain starts is an earlier run's: not taken
+    (brain.env has it, and Settings may have changed it since). A stat every `poll`
+    seconds; the file is read only when it changed."""
+    seen = None
+    first = _status(path)
+    if first is not None:
+        _ADOPTED.add((first.get("run_id"), first.get("time")))
+    while True:
+        try:
+            stamp = os.stat(path).st_mtime_ns
+        except OSError:
+            stamp = None
+        if stamp is not None and stamp != seen:
+            seen = stamp
+            status = _status(path)
+            if status is not None:
+                adopt(status)
+        await asyncio.sleep(poll)

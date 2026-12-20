@@ -72,7 +72,7 @@ from teaport_brain.endpointing import (
     turn_settings,
 )
 from teaport_brain import ai_disclosure, call_recording, credit, echo_guard, goodbye
-from teaport_brain import endpoint_debug
+from teaport_brain import box_voice, endpoint_debug
 from teaport_brain import i18n
 from teaport_brain.i18n import N_
 from teaport_brain import llm_error_speaker
@@ -396,6 +396,14 @@ class AgentSession:
     goodbye_sleep: goodbye.GoodbyeSleep | None = None
     sleep_phrase: goodbye.SleepPhrase | None = None
     vad_analyzer: SpeechOnsetMixin | None = None
+
+    def follow_box_voice(self, voice: str) -> None:
+        """The box's voice is `voice` now (box_voice.set_box_voice, #558): this session
+        speaks it from its next line, and its wake gate, on the voice language's phrase,
+        listens for the new language's."""
+        self.tts.set_voice(voice)
+        if self.wake_gate is not None:
+            self.wake_gate.follow_voice(voice)
 
     async def greet(self, resumed: bool = False, *, speak: bool = True, hello: bool = True,
                     prepared: str | None = None, notice: str | None = None):
@@ -1210,15 +1218,7 @@ def build_agent_session(transport, *, voice: str | None = None,
                     and any(t.name == goodbye.TOOL for t in session_tools) else None)
     fixed = [p for p in (settings_phrase, sleep_phrase) if p is not None]
     voice_lang = lambda: getattr(tts, "espeak_language", "en-us")  # noqa: E731
-    def box_voice_set(voice: str) -> None:
-        """Wi-Fi setup set the box's voice (box_voice.py, #558): this session speaks it at
-        once, and its wake gate, on the voice language's phrase, listens for the new one."""
-        tts.set_voice(voice)
-        if wake_gate is not None:
-            wake_gate.follow_voice(voice)
-
-    wifi = (WifiSetupVoice(lang_fn=voice_lang, model=llm is not None, phrases=fixed,
-                           set_voice=box_voice_set)
+    wifi = (WifiSetupVoice(lang_fn=voice_lang, model=llm is not None, phrases=fixed)
             if any(t.name == "wifi_setup" for t in session_tools) else None)
     # The session's fixed phrases, one processor (wifi_voice.PhraseVoice): Wi-Fi setup's
     # where it is on, else one for the phrases above alone.
@@ -1919,6 +1919,11 @@ def build_agent_session(transport, *, voice: str | None = None,
     if wake_gate is not None:
         wake_gate.may_greet = session.may_greet   # a first-boot setup outranks it (#559)
     session.wake_gate = wake_gate
+    # A session on the box's own voice (none named: TTS_VOICE) follows it when setup or
+    # Settings sets a new one (box_voice.follow, #558): the room's above all, which stays
+    # open asleep for hours. Not a phone call: its caller keeps the voice they answered.
+    if voice is None and language is None and front_end in ("room", "talk"):
+        box_voice.follow(session)
     session.room_hold = room_hold
     session.owed = owed    # what the caller is still owed (owed.py)
     session.goodbye_sleep = goodbye_sleep  # the room's goodbye backstop (goodbye.py), or None

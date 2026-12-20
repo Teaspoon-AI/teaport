@@ -628,18 +628,28 @@ SETTINGS_LATER = N_("To open Teaport's settings later, go to {link} on your phon
 # The joining page's line with the room's wake phrase (box_voice.wake_phrase, #558): how to
 # talk to the box once it is back, which nothing else on a box without a voice says.
 WAKE_LINE = N_('To talk to Teaport, say "{phrase}".')
+# The same, before the voice it belongs to is written (once the box is online, after this
+# page): said for once the box speaks that language, never as a fact -- a write that
+# fails leaves the box as it was, and its screen and voice then say the phrase it has.
+WAKE_PLANNED = N_('Once Teaport speaks {language}, say "{phrase}" to talk to it.')
 
 
 def render_joining(ssid: str, t: i18n.T, login: bool = False, settings: str | None = None,
-                   wake: str | None = None) -> str:
+                   wake: str | None = None, planned: str | None = None) -> str:
     """`login`: the owner's login was just created with this form; the page says so.
     `settings`: the Settings page's address (settings_link), said last, as a link.
-    `wake`: the room's wake phrase, said before it (none: no line)."""
+    `wake`: the room's wake phrase, said before it (none: no line); `planned`: the name
+    of the language whose voice the join is to set, the phrase being that language's
+    (WAKE_PLANNED), None when the box already speaks it (WAKE_LINE)."""
     strong = f"<strong><bdi>{html.escape(ssid)}</bdi></strong>"
     ready = (f'<p>{html.escape(owner_login.say(t, owner_login.TEXT["created"]))}</p>'
              if login else "")
     if wake:
-        ready += (f'<p id="wake">{html.escape(t._(WAKE_LINE)).format(phrase=f"<strong><bdi>{html.escape(wake)}</bdi></strong>")}</p>')
+        phrase = f"<strong><bdi>{html.escape(wake)}</bdi></strong>"
+        said = (html.escape(t._(WAKE_PLANNED)).format(language=html.escape(planned), phrase=phrase)
+                if planned else html.escape(t._(WAKE_LINE)).format(phrase=phrase))
+        ready += f'<p id="wake">{said}</p>'
+
     if settings:
         a = (f'<a href="{html.escape(settings, quote=True)}" dir="ltr">'
              f'{html.escape(settings)}</a>')
@@ -1083,8 +1093,10 @@ class Setup:
     def joining(self, ssid: str, t: i18n.T, login: bool = False) -> str:
         """The joining page, in t's language: with the Settings address, and the wake
         phrase the box will listen for once a join from this page has set its voice."""
+        plan = self.voice_plan(t)
         return render_joining(ssid, t, login=login, settings=settings_link(),
-                              wake=self.wake_phrase(self.voice_plan(t).lang))
+                              wake=self.wake_phrase(plan.lang),
+                              planned=box_voice.language_name(t, plan.lang) if plan.voice else None)
 
     def page(self, error: str, t: i18n.T) -> str:
         """The setup page as this run offers it, `error` (in t's language) on top."""
@@ -1326,8 +1338,9 @@ class Setup:
                 ok, why = False, type(e).__name__
             log(f"voice: {voice} ({self.lang.lang})" if ok else f"voice {voice} not set: {why}")
             voice = voice if ok else None
-        # Read again: what brain.env names now (the voice just set, or the one it had).
-        return voice, self.voice_plan(self.lang).lang
+        # Read again: what brain.env names now (the voice just set, or the one it had: a
+        # failed write leaves the box speaking that one, and its phrase is the one told).
+        return voice, box_voice.speaks(box_voice.read_env(self.brain_env))
 
     @staticmethod
     def _served_voices() -> frozenset | None:

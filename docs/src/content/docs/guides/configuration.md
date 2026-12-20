@@ -34,13 +34,13 @@ To change a setting there:
 
 Each save also writes a timestamped copy of the previous file next to the original, and keeps a bounded ring of those backups.
 
-<!-- source: brain/teaport_brain/config_apply.py:31-34,147-155#8ee46374 -->
+<!-- source: brain/teaport_brain/config_apply.py:32-35,183-191#8ee46374 -->
 
 ## Open the settings from your phone
 
 On a device with a front door, the owner can reach the same page from a phone without the token. Say "open my settings" at the device, or in a Talk conversation. You can also ask it as a question, such as "Can you open my settings?". A sentence that only mentions the settings, such as "How do I open my settings?", or one that goes on after the request, goes to the assistant as usual, which, with a model set up, answers it in words. Said while the assistant is talking, the phrase stops the answer, and the device shows the code and tells you so straight away, at the device and in Talk. The phrase works without the agent and without a model, so it also works before an AI account is set up. A phone call never hears it.
 
-<!-- source: brain/teaport_brain/settings_access.py:16-20#8a2ca8e8; brain/teaport_brain/wifi_voice.py:470-488#c2e5be2a; brain/teaport_brain/agent_session.py:1200-1204#abcad8a7; brain/teaport_brain/wifi_voice.py:281-290#58fd5ac9 -->
+<!-- source: brain/teaport_brain/settings_access.py:16-20#8a2ca8e8; brain/teaport_brain/wifi_voice.py:470-488#c2e5be2a; brain/teaport_brain/agent_session.py:1208-1212#abcad8a7; brain/teaport_brain/wifi_voice.py:281-290#58fd5ac9 -->
 
 When a model is set up, you can also ask in your own words, for example "I need to change my AI key". The model then opens the settings the same way the phrase does, with the same code on the screen. This works in the room and in Talk on a device whose settings site is set up, never on a phone call or through the Discord bridge, and `TEAPORT_TOOL_OPEN_SETTINGS` turns it off.
 
@@ -70,7 +70,7 @@ A device without a microphone can't hear "open my settings". If it has a screen 
 
 Only someone who can see the device's screen can use the code, as with the spoken phrase. While a code can still be used, tapping the button again shows the same code, so nobody else on your network can replace the code that you are typing. The button makes at most three new codes in 10 minutes; after that, the page asks you to try again in a few minutes. A device that joined Wi-Fi through the setup page without a voice also shows a settings code on its screen by itself, a few seconds after it connects.
 
-<!-- source: brain/teaport_brain/settings_access.py:31-45#36020cd7; brain/teaport_brain/first_boot.py:997-1003#0be9d73a -->
+<!-- source: brain/teaport_brain/settings_access.py:31-45#36020cd7; brain/teaport_brain/first_boot.py:994-1000#0be9d73a -->
 
 If the device is on no network at all and spoken Wi-Fi setup is on, the device asks you to get it online first: a phone cannot reach it yet. A home network without internet is enough. In setup mode the setup page takes the key too, as [Connect the device to Wi-Fi](/guides/wifi-setup/#connect-your-ai-account) shows.
 
@@ -84,25 +84,25 @@ To change it, open the settings from your phone, as [Open the settings from your
 
 The time zone is set with `timedatectl set-timezone`, through the same root helper, `config_apply.py`, that writes the settings files. The helper accepts only a time zone name that `timedatectl list-timezones` lists.
 
-<!-- source: brain/teaport_brain/box_timezone.py:4-19#83bc00e9; brain/teaport_brain/config_apply.py:46-49#b5f18bc8 -->
+<!-- source: brain/teaport_brain/box_timezone.py:4-19#83bc00e9; brain/teaport_brain/config_apply.py:53-56#b5f18bc8 -->
 
 ## Change the device's voice
 
 The device's voice also sets the language it speaks. Setup chooses it from the setup page's language and the voice you pick there; see [Choose the device's language and voice](/guides/wifi-setup/#choose-the-devices-language-and-voice).
 
-To change it, open the settings from your phone, as [Open the settings from your phone](#open-the-settings-from-your-phone) shows. Under **Voice**, pick a language, English, Spanish, or Italian, and one of its voices. Tap **Listen** to hear a sample, and tap **Save**. The device speaks with the new voice from your next conversation, with no restart. The card also shows the phrase that wakes the device; unless you set your own wake words, it follows the language. See [Wake words](/guides/local-audio/#wake-words).
+To change it, open the settings from your phone, as [Open the settings from your phone](#open-the-settings-from-your-phone) shows. Under **Voice**, pick a language, English, Spanish, or Italian, and one of its voices. Tap **Listen** to hear a sample, and tap **Save**. The device speaks with the new voice straight away, with no restart, in a conversation already going too, and the room listens for the new language's wake phrase. The card also shows the phrase that wakes the device; unless you set your own wake words, it follows the language. See [Wake words](/guides/local-audio/#wake-words).
 
 The voice is saved as `TTS_VOICE` in `/etc/teaport/brain.env`, through the same root helper that writes the other settings, and `TTS_LANGUAGE` is cleared so the voice's own language applies.
 
-The samples are short recordings of each voice that the engine made with the voice model the release ships. Like any speech the engine makes, they carry its AI watermark. They come with the brain package. The teaport maintainers make them again, on a machine with a GPU, with `tools/make_voice_clips.py`, whenever a release changes the voice model; a test fails until they do.
+The samples are short recordings of each voice that the engine made with the voice model the release ships. Like any speech the engine makes, they carry its AI watermark. They come with the brain package. The teaport maintainers make them again, on a machine with a GPU running the engine, with `tools/make_voice_clips.py`, whenever a release changes the voice model; a test fails until they do. The engine doesn't say which model it runs, so the script hashes the model file: on a device it reads the file from the engine's service, and elsewhere its `--model` must be the file the engine loaded.
 
-<!-- source: brain/teaport_brain/config_ui.py:815-881#75ddb7ff; brain/teaport_brain/voices.py:12-16#5cade0aa -->
+<!-- source: brain/teaport_brain/config_ui.py:826-893#399d71da; brain/teaport_brain/voices.py:12-16#5cade0aa -->
 
 ## Create your login in the settings
 
 On a device that ships ready to set up, such as a Teaspoon AI device, you create the device's login yourself: an administrator account named `teaport` that signs in with SSH and runs commands with `sudo`. The Wi-Fi setup page offers this step (see [Create your login](/guides/wifi-setup/#create-your-login)). A device that went online another way, over Ethernet or with Wi-Fi setup by voice, never shows that page, so the settings offer the same step instead: a **Create your login** card at the top, until a login exists. A device that you installed yourself never shows the card.
 
-<!-- source: brain/teaport_brain/config_ui.py:956-1013#a82259db; brain/teaport_brain/static/config.html:379#aad8baf1; brain/teaport_brain/static/config.html:900-939#181ce55e -->
+<!-- source: brain/teaport_brain/config_ui.py:968-1025#a82259db; brain/teaport_brain/static/config.html:379#aad8baf1; brain/teaport_brain/static/config.html:900-939#181ce55e -->
 
 To create your login in the settings, follow these steps:
 
@@ -134,7 +134,7 @@ If you forgot the current password, the settings can't change it; see [You forgo
 
 On a device that ships ready to set up, you accept the engine license, the license of the device's speech engine, during setup. The Wi-Fi setup page offers this step (see [Accept the license](/guides/wifi-setup/#accept-the-license)). A device that went online another way, or whose setup page had no copy of the license to show, offers the same step in the settings: a **Read the license** card at the top, before **Create your login**, until the license is accepted. Setup finishes only after that, and the **Create your login** card says to accept the license first; the speech engine works all the while. A device that you installed yourself never shows the card.
 
-<!-- source: brain/teaport_brain/config_ui.py:1032-1100#13912845; brain/teaport_brain/config_ui.py:1001-1007#7c51670f; brain/teaport_brain/static/config.html:378#d26e338c; brain/teaport_brain/static/config.html:940-998#58e17d0c -->
+<!-- source: brain/teaport_brain/config_ui.py:1044-1112#13912845; brain/teaport_brain/config_ui.py:1013-1019#7c51670f; brain/teaport_brain/static/config.html:378#d26e338c; brain/teaport_brain/static/config.html:940-998#58e17d0c -->
 
 To accept the license in the settings, follow these steps:
 
@@ -244,7 +244,7 @@ A change to `wifi-setup.env` needs no restart: the Wi-Fi setup unit reads the fi
 
 On the configuration page, the restart runs the same command two seconds later. The delay gives the brain time to answer the page before it replaces itself, and the timer survives the brain exiting.
 
-<!-- source: brain/teaport_brain/config_apply.py:51-57#77a7cfcd -->
+<!-- source: brain/teaport_brain/config_apply.py:58-64#77a7cfcd -->
 
 ## Set up the language model
 
@@ -274,7 +274,7 @@ Groq is second, for when BaseTen does not answer. After those two, OpenRouter pi
 4. Enter the model name in `LLM_MODEL`, or leave it empty for the default, `gpt-oss-120b`.
 5. Save. The page lists the brain as still running the old values; restart it from the page, or as [Apply the change](/guides/configuration/#apply-the-change) describes.
 
-<!-- source: brain/teaport_brain/config_ui.py:57-62#bb168482; brain/teaport_brain/config_schema.toml:244-263#4b586e90; brain/teaport_brain/ai_account.py:173-183#7532ad3d; brain/teaport_brain/config_ui.py:672-689#3511862a; brain/teaport_brain/ai_account.py:505-540#c7fe96e5 -->
+<!-- source: brain/teaport_brain/config_ui.py:57-62#bb168482; brain/teaport_brain/config_schema.toml:244-263#4b586e90; brain/teaport_brain/ai_account.py:173-183#7532ad3d; brain/teaport_brain/config_ui.py:680-697#3511862a; brain/teaport_brain/ai_account.py:505-540#c7fe96e5 -->
 
 ### From the command line
 

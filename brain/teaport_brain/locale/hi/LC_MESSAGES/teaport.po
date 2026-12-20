@@ -1240,8 +1240,11 @@ msgstr "सुनें"
 msgid "The voice Teaport speaks with. It sets the language Teaport speaks, too."
 msgstr "वह आवाज़ जिसमें Teaport बोलता है। इसी से यह भी तय होता है कि वह किस भाषा में बोलेगा।"
 
-msgid "Saved. Teaport speaks with this voice from your next conversation."
-msgstr "सहेजा गया। आपकी अगली बातचीत से Teaport इसी आवाज़ में बोलेगा।"
+msgid "Saved. Teaport speaks with this voice now."
+msgstr "सहेजा गया। Teaport अब इसी आवाज़ में बोलता है।"
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "Teaport इस आवाज़ में नहीं बोल सकता।"
+
+msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
+msgstr "जब Teaport {language} में बोलने लगे, तो उससे बात करने के लिए “{phrase}” बोलें।"

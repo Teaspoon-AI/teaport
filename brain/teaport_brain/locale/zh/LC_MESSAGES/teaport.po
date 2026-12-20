@@ -1135,8 +1135,11 @@ msgstr "试听"
 msgid "The voice Teaport speaks with. It sets the language Teaport speaks, too."
 msgstr "Teaport 说话用的声音。它也决定 Teaport 说哪种语言。"
 
-msgid "Saved. Teaport speaks with this voice from your next conversation."
-msgstr "已保存。从下一次对话开始，Teaport 会用这个声音说话。"
+msgid "Saved. Teaport speaks with this voice now."
+msgstr "已保存。Teaport 现在用这个声音说话。"
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "Teaport 不能用这个声音说话。"
+
+msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
+msgstr "等 Teaport 说{language}以后，说“{phrase}”就能和它说话。"

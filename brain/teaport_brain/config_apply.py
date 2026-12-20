@@ -19,6 +19,7 @@ sudo's env_reset strips PYTHONPATH, and python puts the script's own root-owned
 directory first on sys.path.
 
     python3 config_apply.py write brain.env   < new-content
+    python3 config_apply.py write brain.env --base <sha256 of the text read>   < new-content
     python3 config_apply.py restart teaport-brain
     python3 config_apply.py stop teaport-wifi-setup
     python3 config_apply.py timezone Europe/Rome
@@ -43,6 +44,12 @@ no environment file; tests/test_wifi_root_env.py checks every unit). Whatever a
 value says is the run user's choice: install.sh, which reads a few back as root
 (the front door's name), checks each before it uses it.
 
+--base: the SHA-256 of the file's text the new content was made from (the writer read
+it, changed it, and sends the whole). Under the helper's lock (LOCK, an flock every write
+takes), a file whose text is no longer that is not written, exit CHANGED: a write made
+from a stale read (a Settings save racing the setup unit's voice, #558) would otherwise
+drop what the other wrote. The writer reads again and decides again.
+
 timezone: `timedatectl set-timezone <zone>`, the box's time zone (box_timezone.py: the
 setup page sends the phone's, Settings changes it, #558), for a zone name of the shape
 ZONE_NAME that `timedatectl list-timezones` lists, and nothing else. The same sudoers
@@ -58,6 +65,8 @@ outside the package, on whatever python3 the OS ships (3.8+).
 """
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import os
 import re
 import stat
@@ -78,6 +87,10 @@ MAX_BYTES = 64 * 1024
 LIST_SECS, SET_SECS = 10, 20
 ZONE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+-]{0,40}(?:/[A-Za-z0-9_+-]{1,40}){0,2}")
 BACKUPS = 5
+# Every write holds this lock (an flock, in ETC) from its read of the old text to the
+# rename; a --base write that finds the text changed exits with CHANGED.
+LOCK = ".config_apply.lock"
+CHANGED = 3
 # The engine's license files (teaport#474 F1): nothing here writes, renames or removes them,
 # whatever a path above comes to name. The same tuple in every root helper the run user
 # reaches (license_link.PROTECTED is the one list; tests hold the copies to it).
@@ -109,7 +122,12 @@ UNSAFE_KEY = re.compile(r"^(LD_\w*|GCONV_PATH|LOCPATH|PATH|IFS|BASH_ENV|ENV|SHEL
                         r"|OPENSSL_MODULES|OPENSSL_ENGINES)$")
 
 
-def write(name: str, content: str) -> str:
+def digest(text: str) -> str:
+    """The SHA-256 of a file's text, as --base names it (box_voice.digest is the same)."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def write(name: str, content: str, base: str | None = None) -> str:
     if name not in FILES:
         raise SystemExit(f"refusing to write {name!r}: not one of {FILES}")
     if len(content.encode()) > MAX_BYTES:
@@ -126,6 +144,24 @@ def write(name: str, content: str) -> str:
     path = os.path.join(ETC, name)
     if protected(path):
         raise SystemExit(f"refusing to write {name!r}: it is the engine's license")
+    lock = os.open(os.path.join(ETC, LOCK), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _write_locked(name, path, content, base)
+    finally:
+        os.close(lock)   # the lock goes with it
+
+
+def _write_locked(name: str, path: str, content: str, base: str | None) -> str:
+    if base is not None:
+        try:
+            with open(path, encoding="utf-8") as f:
+                now = f.read()
+        except FileNotFoundError:
+            now = ""
+        if digest(now) != base:
+            print(f"{name} changed since it was read: not written", file=sys.stderr)
+            raise SystemExit(CHANGED)
     mode, uid, gid = 0o640, 0, int(os.environ.get("SUDO_GID", "0"))
     if os.path.exists(path):
         st = os.stat(path)
@@ -206,6 +242,9 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "write":
         print(write(argv[1], sys.stdin.read()))
         return 0
+    if len(argv) == 4 and argv[0] == "write" and argv[2] == "--base":
+        print(write(argv[1], sys.stdin.read(), base=argv[3]))
+        return 0
     if len(argv) == 2 and argv[0] == "restart":
         restart(argv[1])
         return 0
@@ -216,7 +255,7 @@ def main(argv: list[str]) -> int:
         timezone(argv[1])
         return 0
     print((__doc__ or "").split("\n\n")[0], file=sys.stderr)
-    print("usage: write <engine.env|brain.env|bridge.env|local-audio.env> < content | restart <unit> | stop <unit> | timezone <zone>", file=sys.stderr)
+    print("usage: write <engine.env|brain.env|bridge.env|local-audio.env> [--base <sha256>] < content | restart <unit> | stop <unit> | timezone <zone>", file=sys.stderr)
     return 2
 
 

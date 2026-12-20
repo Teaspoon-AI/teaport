@@ -1135,8 +1135,11 @@ msgstr "Luisteren"
 msgid "The voice Teaport speaks with. It sets the language Teaport speaks, too."
 msgstr "De stem waarmee Teaport spreekt. Die bepaalt ook de taal die Teaport spreekt."
 
-msgid "Saved. Teaport speaks with this voice from your next conversation."
-msgstr "Opgeslagen. Teaport spreekt vanaf je volgende gesprek met deze stem."
+msgid "Saved. Teaport speaks with this voice now."
+msgstr "Opgeslagen. Teaport spreekt nu met deze stem."
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "Met die stem kan Teaport niet spreken."
+
+msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
+msgstr "Zodra Teaport {language} spreekt, zeg je ‘{phrase}’ om met Teaport te praten."

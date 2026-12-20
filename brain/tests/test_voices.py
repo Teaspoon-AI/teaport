@@ -61,16 +61,16 @@ def test_voices_the_model_lacks_are_hidden():
 
 
 def test_mandarin_is_one_flag_away():
-    assert voices.SETUP_LANGUAGES["zh"] == ("醒醒", False)
+    assert voices.SETUP_LANGUAGES["zh"] == ("你好你好", False)
     saved = dict(voices.SETUP_LANGUAGES)
     try:
-        voices.SETUP_LANGUAGES["zh"] = ("醒醒", True)
+        voices.SETUP_LANGUAGES["zh"] = ("你好你好", True)
         offered = tuple(l for l, (_, on) in voices.SETUP_LANGUAGES.items() if on)
         old, voices.OFFERED = voices.OFFERED, offered
         assert voices.choices("zh", frozenset({"zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao",
                                                "zf_xiaoyi"})) == [
             "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi"]   # no zm_* in the pin
-        assert voices.wake_phrase("zh") == "醒醒"
+        assert voices.wake_phrase("zh") == "你好你好"
     finally:
         voices.SETUP_LANGUAGES.clear()
         voices.SETUP_LANGUAGES.update(saved)
@@ -162,7 +162,7 @@ def _client(token="t0k3n"):
                                  {"authorization": "Bearer " + token} if token else {})})
 
 
-def test_the_card_shows_and_saves_the_voice_for_the_next_conversation(monkeypatch):
+def test_the_card_saves_the_voice_and_switches_the_open_session(monkeypatch):
     """Settings' Voice card: the list, the current voice and wake phrase; a save writes
     brain.env through the one save path (config_apply as root, faked to write the file)
     and this brain takes it at once, so the next session opens with it."""
@@ -177,11 +177,19 @@ def test_the_card_shows_and_saves_the_voice_for_the_next_conversation(monkeypatc
     monkeypatch.setattr(config_ui, "ETC_DIR", etc)
     written = []
 
-    async def privileged(action, target, stdin=None):
+    async def privileged(action, target, stdin=None, base=None):
         written.append((action, target))
         with open(os.path.join(etc, target), "w") as f:
             f.write(stdin)
     monkeypatch.setattr(config_ui, "_privileged", privileged)
+
+    from teaport_brain import box_voice
+    heard = []
+
+    class Room:                                            # the open room session
+        follow_box_voice = staticmethod(heard.append)
+    room = Room()
+    box_voice.follow(room)
 
     async def run():
         async with _client() as c:
@@ -193,7 +201,7 @@ def test_the_card_shows_and_saves_the_voice_for_the_next_conversation(monkeypatc
             assert bad["ok"] is False and written == []
             ok = (await c.put("/api/voice", json={"voice": "em_alex"})).json()
             assert ok["ok"] and ok["voice"] == "em_alex"
-            assert "próxima conversación" in ok["message"]
+            assert ok["message"] == "Guardado. Teaport ya habla con esta voz."
         async with _client(token="") as anon:
             assert (await anon.put("/api/voice", json={"voice": "ef_dora"})).status_code == 401
             assert (await anon.get("/api/voice")).status_code == 401
@@ -202,6 +210,8 @@ def test_the_card_shows_and_saves_the_voice_for_the_next_conversation(monkeypatc
     assert open(os.path.join(etc, "brain.env")).read() == "TTS_VOICE=em_alex\n"
     assert os.environ["TTS_VOICE"] == "em_alex" and "TTS_LANGUAGE" not in os.environ
     assert services.make_tts()._voice == "em_alex"        # the next session's voice
+    assert heard == ["em_alex"]                           # and the open one's, now
+    box_voice._FOLLOWING.discard(room)
 
 
 def test_settings_has_the_card_and_its_clip_route():
@@ -319,6 +329,34 @@ def test_the_clip_script_refuses_a_model_that_is_not_the_pin(monkeypatch, capsys
     assert mk.main(["--engine", "http://127.0.0.1:9", "--model", model, "--out", tempdir()]) == 1
     assert "not the pinned model" in capsys.readouterr().err
 
+
+
+def test_a_settings_save_names_the_text_it_was_made_from(monkeypatch):
+    """config_ui's writes carry --base (config_apply refuses one made from a stale read,
+    under its lock): the file changed meanwhile is a 409, not a lost write (#558 review)."""
+    from fastapi import HTTPException
+    from teaport_brain import config_apply
+    ran = []
+
+    async def run(*argv, stdin=None, **kw):
+        ran.append(argv)
+        return config_apply.CHANGED, "", "brain.env changed since it was read: not written"
+    monkeypatch.setattr(config_ui, "_run", run)
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(config_ui._privileged("write", "brain.env", stdin="A=1\n", base="abc"))
+    assert e.value.status_code == 409 and ran[0][-3:] == ("brain.env", "--base", "abc")
+    assert config_apply.digest("A=1\n") == __import__("teaport_brain.box_voice").box_voice.digest("A=1\n")
+
+
+def test_the_clip_script_reads_the_model_the_engine_unit_loads():
+    spec = importlib.util.spec_from_file_location(
+        "make_voice_clips", os.path.join(REPO, "tools", "make_voice_clips.py"))
+    mk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mk)
+    shown = ("{ path=/opt/teaport/bin/voxtral ; argv[]=/opt/teaport/bin/voxtral -d m --serve 8000 "
+             "--tts-model /opt/teaport/models/kokoro/Kokoro_espeak_F16.gguf --vad ; }")
+    assert mk.unit_model(lambda: shown) == "/opt/teaport/models/kokoro/Kokoro_espeak_F16.gguf"
+    assert mk.unit_model(lambda: "") is None
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

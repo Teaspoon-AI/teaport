@@ -18,11 +18,13 @@
 # speech it makes. Nothing here strips or bypasses it; the only step after the engine is
 # the MP3 encode.
 #
-#   PYTHONPATH=brain python3 tools/make_voice_clips.py \
-#       --engine http://127.0.0.1:8000 --model /path/to/Kokoro_espeak_F16.gguf
+#   PYTHONPATH=brain python3 tools/make_voice_clips.py --engine http://127.0.0.1:8000
 #
-# --model is hashed and must be the pinned file: the engine does not say which model it
-# runs, so this is how the manifest knows. Needs ffmpeg (with libmp3lame).
+# The engine does not say which model it runs (no endpoint names it), so the model file
+# is hashed here and must be the pinned one. On a box, it is the one the engine unit
+# loads (teaport-engine's --tts-model, read with systemctl); elsewhere --model must name
+# the file the engine at --engine loaded, and it is on whoever runs this to make sure it
+# is. Needs ffmpeg (with libmp3lame).
 #
 import argparse
 import hashlib
@@ -52,6 +54,19 @@ def sha256_file(path: str) -> str:
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
+
+
+def unit_model(show=None) -> str | None:
+    """The Kokoro model teaport-engine loads (its ExecStart's --tts-model), or None
+    without that unit."""
+    try:
+        line = (show or (lambda: subprocess.run(
+            ["systemctl", "show", "-p", "ExecStart", "--value", "teaport-engine"],
+            capture_output=True, text=True, timeout=10).stdout))()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    words = line.replace(";", " ").split()
+    return words[words.index("--tts-model") + 1] if "--tts-model" in words[:-1] else None
 
 
 def pinned() -> dict:
@@ -89,10 +104,16 @@ def to_mp3(wav_bytes: bytes, out: str) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="make the voice preview clips (teaport #558)")
     ap.add_argument("--engine", required=True, help="the engine's HTTP base, e.g. http://127.0.0.1:8000")
-    ap.add_argument("--model", required=True, help="the Kokoro GGUF the engine runs (hashed)")
+    ap.add_argument("--model", help="the Kokoro GGUF the engine loaded (hashed); default: "
+                    "teaport-engine's --tts-model on this box")
     ap.add_argument("--out", default=voices.CLIPS_DIR)
     args = ap.parse_args(argv)
     pin = pinned()
+    model = args.model or unit_model()
+    if not model:
+        print("no --model, and no teaport-engine unit here to read it from", file=sys.stderr)
+        return 1
+    args.model = model
     have = sha256_file(args.model)
     if have != pin["sha256"]:
         print(f"{args.model} is not the pinned model ({have} != {pin['sha256']})", file=sys.stderr)

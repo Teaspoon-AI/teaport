@@ -119,7 +119,7 @@ def _setup(host=HOST, port=PORT):
     os.environ["HOME"] = home
     writes = []
 
-    async def privileged(action, target, stdin=None):
+    async def privileged(action, target, stdin=None, base=None):
         writes.append((action, target))
         if action == "write":
             with open(os.path.join(etc, target), "w") as f:

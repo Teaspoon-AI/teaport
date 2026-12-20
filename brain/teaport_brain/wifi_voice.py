@@ -646,12 +646,8 @@ class WifiSetupVoice(PhraseVoice):
 
     def __init__(self, run=None, status_path: str = STATUS_PATH, clock=time.monotonic,
                  lang_fn=lambda: "en-us", alive=None, online=None, model: bool = True,
-                 on_network=None, hand_language=None, set_voice=None, **kw):
+                 on_network=None, hand_language=None, **kw):
         super().__init__(lang_fn=lang_fn, clock=clock, **kw)
-        # The session's own voice switch (agent_session: the TTS's set_voice and the wake
-        # gate's follow_voice), for a voice the setup set (box_voice.py, #558): the
-        # "connected" line is in the new language. None: this session keeps its voice.
-        self._set_voice = set_voice
         # How the unit learns the voice's language for its screens (wifi_setup).
         self._hand_language = hand_language or hand_screen_language
         # The session has a model (#277). Without one the phrase works online too: the
@@ -968,6 +964,9 @@ class WifiSetupVoice(PhraseVoice):
             return self.says != before
 
     async def _announce(self, status: dict) -> None:
+        # The voice a connected setup set, the box's -- and so this session's, which
+        # follows it -- before a word of the "connected" line is made (_take_voice).
+        taken = self._take_voice(status) if status["phase"] == "connected" else (None, "")
         phase, t = status["phase"], self.t
         network = status.get("target") or t._("your network")
         logger.info(f"wifi setup: {phase}")
@@ -991,8 +990,7 @@ class WifiSetupVoice(PhraseVoice):
                 account = {}
             saved = account.get("result") == "saved"
             first = self._first_boot
-            voice, speaks = self._take_voice(status)
-            t = self.t  # the new voice's language, where setup set one
+            voice, speaks = taken
             self._ended((f"connected to {json.dumps(target, ensure_ascii=False)}"
                          if target else "connected") + "; the box is online." + (
                 f" The setup page set the box's voice to {voice}: from now on reply only "
@@ -1048,17 +1046,13 @@ class WifiSetupVoice(PhraseVoice):
                     retry=status.get("reason") != NO_WIFI_DEVICE)
 
     def _take_voice(self, status: dict) -> tuple[str | None, str]:
-        """The voice the setup set (the status's `voice`, box_voice.adopt): this process's
-        from now on, and this session's at once. (it or None, its language's English name
-        for the model's notice)."""
+        """The voice the setup set (the status's `voice`): the box's, through the one way
+        a setup's voice is taken (box_voice.adopt, which the brain's watcher calls too:
+        once per run), so this session -- which follows the box's voice -- speaks it from
+        here on. (it or None, its language's English name for the model's notice)."""
         voice = box_voice.adopt(status)
         if voice is None:
             return None, ""
-        if self._set_voice is not None:
-            try:
-                self._set_voice(voice)
-            except Exception as e:  # noqa: BLE001 -- the connected line is said regardless
-                logger.warning(f"wifi setup: the session's voice was not switched ({e!r})")
         logger.info(f"wifi setup: the box's voice is now {voice}")
         from teaport_brain.engine_tts import LANG_NAMES
         espeak = i18n.voice_espeak(None, voice)[1]

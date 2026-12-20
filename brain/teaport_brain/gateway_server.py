@@ -57,7 +57,7 @@ from teaport_brain.call_prompt import CallPrompt
 from teaport_brain.client_notes import ClientNotes
 from teaport_brain import agent_backend, audio_dump, barge_pause, config_ui, display, reply_hold, sdnotify, wake_gate, xvf_led
 from teaport_brain import agent_key, agent_ready, ai_account, conversation_log, credit, first_boot, host_context
-from teaport_brain import openrouter_connect, pairing, settings_access
+from teaport_brain import box_voice, openrouter_connect, pairing, settings_access, wifi_voice
 from teaport_brain import browser_idle, run_control, updates
 from teaport_brain import sip_server
 from teaport_brain.tasks import cancel_and_wait
@@ -842,6 +842,9 @@ async def _lifespan(_app):
     # The voices the engine's model holds (engine_tts.served_voices), asked here so no
     # session blocks on the question: a few seconds' asks until the engine is up.
     voices = asyncio.create_task(prefetch_served_voices())
+    # The voice every Wi-Fi setup sets (box_voice.py, #558), taken when its "connected"
+    # status appears, whoever started the setup: one watcher for them all.
+    box_voices = asyncio.create_task(box_voice.watch(wifi_voice.STATUS_PATH))
     # The start's wait for OpenClaw (agent_ready.py): until it answers, the room's wake
     # words are not heard, a room without them is not greeted or answered, and /ready
     # says 503, which keeps the face's boot logo up.
@@ -859,6 +862,7 @@ async def _lifespan(_app):
                         ("first-boot setup", driver),
                         ("credit monitor", monitor), ("update check", updater),
                         ("browser idle stop", browser), ("engine voice list", voices),
+                        ("box voice watcher", box_voices),
                         ("agent key restarter", restarter), ("OpenClaw start wait", waiter)):
             err = await cancel_and_wait(t)
             if err is not None:  # it had ended on its own, with this

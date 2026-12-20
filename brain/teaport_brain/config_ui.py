@@ -78,7 +78,7 @@ from loguru import logger
 
 from teaport_brain.i18n import N_
 
-from teaport_brain import agent_key, ai_account, config_schema, credit, i18n, licenses, settings, settings_access, updates
+from teaport_brain import agent_key, ai_account, config_apply, config_schema, credit, i18n, licenses, settings, settings_access, updates
 
 ETC_DIR = "/etc/teaport"
 # The root-owned copy of config_apply.py the sudoers line trusts: the package ships it
@@ -383,10 +383,18 @@ async def _run(*argv: str, stdin: str | None = None) -> tuple[int, str, str]:
     return proc.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace")
 
 
-async def _privileged(action: str, target: str, stdin: str | None = None) -> None:
+async def _privileged(action: str, target: str, stdin: str | None = None,
+                      base: str | None = None) -> None:
     """config_apply under sudo — the root-owned copy, on the system python,
-    byte-for-byte the command the sudoers line names. Replaced in tests."""
-    rc, out, err = await _run("sudo", "-n", SYSTEM_PYTHON, APPLY_HELPER, action, target, stdin=stdin)
+    byte-for-byte the command the sudoers line names. Replaced in tests. `base`: a write's
+    --base, the digest of the text it was made from; the file changed since is a 409."""
+    extra = ("--base", base) if base is not None else ()
+    rc, out, err = await _run("sudo", "-n", SYSTEM_PYTHON, APPLY_HELPER, action, target, *extra,
+                              stdin=stdin)
+    if rc == config_apply.CHANGED and base is not None:
+        logger.warning(f"config_apply {action} {target}: the file changed while saving")
+        raise HTTPException(status_code=409, detail=f"{target} changed while it was being "
+                            "saved (another save, or Wi-Fi setup): load the page again")
     if rc != 0:
         detail = (err or out).strip().splitlines()[-1:] or ["unknown error"]
         logger.warning(f"config_apply {action} {target} failed rc={rc}: {detail[0]}")
@@ -693,7 +701,10 @@ async def save_values(request: Request, body: dict, issued: bool = False) -> tup
     if env_updates:
         new_text = render_env(current, env_updates)
         if new_text != current:
-            await _privileged("write", STORE_FILES[store], stdin=new_text)
+            # Made from `current`: written only if the file is still that (config_apply's
+            # --base, under its lock), so a save racing another writer drops nothing.
+            await _privileged("write", STORE_FILES[store], stdin=new_text,
+                              base=config_apply.digest(current))
             logger.info(f"config: {STORE_FILES[store]} updated — {', '.join(sorted(env_updates))}")
     if "LLM_API_KEY" in superseded:
         ai_account.forget_env_copy()  # this brain reads the new file from the next session
@@ -819,7 +830,7 @@ VOICE_TEXT = {
     "voice": N_("Choose how Teaport sounds"),
     "listen": N_("Listen"),
     "save": N_("Save"),
-    "saved": N_("Saved. Teaport speaks with this voice from your next conversation."),
+    "saved": N_("Saved. Teaport speaks with this voice now."),
     "unknown": N_("That isn't a voice Teaport can speak."),
 }
 
@@ -859,9 +870,11 @@ async def voice_state(request: Request):
 async def voice_set(request: Request):
     """{voice}: the box's voice, saved in brain.env like any setting (save_values: as
     root, through config_apply), TTS_LANGUAGE dropped so the voice's own language is the
-    box's. This brain takes it at once (its environment, which each session reads as it
-    starts): the next conversation speaks it, no restart. {ok, voice, message, wake}."""
-    from teaport_brain import engine_tts, voices
+    box's. This brain takes it at once (box_voice.set_box_voice): its environment, which
+    each new session reads, and every open session on the box's voice -- the room's,
+    asleep or not, with its wake phrase -- switches now, no restart. {ok, voice, message,
+    wake}."""
+    from teaport_brain import box_voice, engine_tts, voices
     _authorize(request)
     try:
         body = await request.json()
@@ -877,9 +890,8 @@ async def voice_set(request: Request):
         "TTS_VOICE": voice, "TTS_LANGUAGE": None}})
     if status != 200:
         return JSONResponse(status_code=status, content=content)
-    os.environ["TTS_VOICE"] = voice
-    os.environ.pop("TTS_LANGUAGE", None)
-    logger.info(f"config: the box's voice is {voice} now")
+    switched = box_voice.set_box_voice(voice)
+    logger.info(f"config: the box's voice is {voice} now ({switched} open session(s) switched)")
     card = await asyncio.to_thread(_voice_card, t, await brain_env())
     return {"ok": True, "voice": voice, "message": t._(VOICE_TEXT["saved"]), "wake": card["wake"]}
 
