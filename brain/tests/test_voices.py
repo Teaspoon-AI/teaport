@@ -69,6 +69,14 @@ def test_mandarin_offers_the_pinned_models_voices_and_wakes_on_two_phrases():
     assert wake_words.told("，起床了") == "起床了" and wake_words.told(" , ") is None
 
 
+def test_an_engine_that_could_not_be_asked_offers_only_the_pinned_models_voices():
+    # The pin has no zm_ voice: offered with the engine unreachable, one picked would be
+    # written and the engine would refuse every reply in it.
+    assert voices.choices("zh") == ["zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi"]
+    assert not voices.setup_voice("zm_yunxi") and voices.setup_voice("zf_xiaoyi")
+    assert len(voices.choices("en")) == 28
+
+
 def test_the_engine_and_the_tools_read_the_one_inventory():
     assert engine_tts.ENGINE_VOICES is voices.ENGINE_VOICES
     assert engine_tts.VOICE_NAMES is voices.VOICE_NAMES and tools.VOICE_NAMES is voices.VOICE_NAMES

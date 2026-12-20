@@ -8,7 +8,8 @@
 # Matching is on normalized text (NFKC, casefold, punctuation and symbols as spaces, runs
 # of space collapsed), whole words, any script. No fuzziness: "teapot" does not wake a
 # box listening for "teaport" unless the user lists it. A phrase in a script written
-# without spaces (Chinese, Japanese, Thai, ...) is matched inside a run of text.
+# without spaces (Chinese, Japanese, Thai, ...) is matched inside a run of text, and the
+# punctuation or space the STT puts between two of its characters is ignored.
 #
 import unicodedata
 
@@ -24,8 +25,8 @@ def _unspaced(ch: str) -> bool:
 def normalize(text: str) -> tuple[str, list[int]]:
     """`text` normalized for matching, and for each of its characters the index in
     NFKC(text) it came from: NFKC, casefold, every punctuation/symbol/control character a
-    space, runs of space one, no space at the ends. Letters, marks and digits of every
-    script are kept."""
+    space, runs of space one, none between two characters of a script written without
+    spaces, no space at the ends. Letters, marks and digits of every script are kept."""
     src = unicodedata.normalize("NFKC", text)
     out: list[str] = []
     idx: list[int] = []
@@ -36,6 +37,11 @@ def normalize(text: str) -> tuple[str, list[int]]:
                 idx.append(i)
             continue
         for c in ch.casefold():
+            # A space between two characters of a script without spaces is punctuation
+            # the STT put inside a phrase ("你好，你好"): dropped, or the phrase is missed.
+            if len(out) > 1 and out[-1] == " " and _unspaced(out[-2]) and _unspaced(c):
+                out.pop()
+                idx.pop()
             out.append(c)
             idx.append(i)
     if out and out[-1] == " ":

@@ -8,7 +8,7 @@
 # setting the box's language is setting TTS_VOICE:
 #
 #   - The setup page's language (the phone's, or the one picked on the page) names a
-#     voice (voices.SETUP_LANGUAGES: English, Spanish, Italian; Mandarin held), and the
+#     voice (voices.SETUP_LANGUAGES: English, Spanish, Italian, Mandarin), and the
 #     page lists that language's voices, named (voices.choices, voices.label; the first
 #     preselected), each with a preview clip where one ships. Under the picker the
 #     page says what the box will speak (line()): English, said as such, for a language

@@ -97,7 +97,7 @@ Under **Voice**, the page lists the voices of that language, by name: 28 for Eng
 
 The device takes the voice when it's online through the network you picked. It switches to it straight away, so it tells you it's connected in that language, and it keeps the voice after a restart. It does this only while no voice has been chosen on the device, the case on a new device. Setting up Wi-Fi again later, from a phone in another language, doesn't change the voice. To change it later, use **Voice** in the settings, as [Change the device's voice](/guides/configuration/#change-the-devices-voice) shows.
 
-<!-- source: brain/teaport_brain/box_voice.py:10-31#d4cb7545; brain/teaport_brain/voices.py:60-78#1da3b6a6 -->
+<!-- source: brain/teaport_brain/box_voice.py:10-31#a1e3fe1b; brain/teaport_brain/voices.py:60-78#1da3b6a6 -->
 
 ## Accept the license
 

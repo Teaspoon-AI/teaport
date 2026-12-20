@@ -98,6 +98,11 @@ def test_matching_any_script_whole_words_no_fuzz():
     for miss in ("the teapot is hot", "teaports", "hey tea", "a heytea portrait"):
         assert find_wake(miss, ph) is None, miss                            # no fuzz
     assert parse_phrases(" , ;") == []
+    # Punctuation the STT puts between two characters of a script without spaces.
+    zh = parse_phrases("你好你好, 起床了")
+    assert find_wake("你好，你好，现在几点了？", zh) == ("你好你好", "现在几点了?")
+    assert find_wake("你好 你好", zh) == ("你好你好", "")
+    assert find_wake("起床了！", zh) == ("起床了", "")
 
 
 # ---------------------------------------------------------------- privacy
