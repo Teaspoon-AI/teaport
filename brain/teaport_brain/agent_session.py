@@ -431,7 +431,7 @@ class AgentSession:
         message (the persona, which refresh_host rewrites in place)."""
         msgs = self.context.get_messages()
         line = self.reply_line if any(m is self.reply_line for m in msgs) else None
-        talked = any(m.get("role") != "system" for m in msgs)
+        talked = any(not (isinstance(m, dict) and m.get("role") == "system") for m in msgs)
         name = lang_name or ("English" if talked else None)
         if name is not None and line is not None:
             line["content"] = reply_language_line(name)

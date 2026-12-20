@@ -604,7 +604,8 @@ def _tail(context) -> tuple:
     leading lines themselves: a reply-language line put in or taken out there while a
     completion runs (AgentSession.follow_box_voice, #558) is not the context moving on."""
     messages = context.get_messages()
-    lead = next((i for i, m in enumerate(messages) if m.get("role") != "system"), len(messages))
+    lead = next((i for i, m in enumerate(messages)
+                 if not (isinstance(m, dict) and m.get("role") == "system")), len(messages))
     return len(messages) - lead, (messages[-1] if messages else None)
 
 
