@@ -57,23 +57,24 @@ LANG_NAMES = {
     "pt-br": "Portuguese", "cmn": "Chinese (Mandarin)",
 }
 
-# The languages the box can be set up to speak (box_voice.py): (the room's wake phrase
-# while LOCAL_AUDIO_WAKE_WORDS is unset, offered). One entry each; a language is offered,
+# The languages the box can be set up to speak (box_voice.py): (the room's wake phrases
+# while LOCAL_AUDIO_WAKE_WORDS is unset, a comma list as that setting takes; offered). One entry each; a language is offered,
 # or held back, by its last field alone. A page in a held language, as in any language
 # not here (de, fr, ja, ...), leaves the voice as it is and says the box speaks English,
 # and a voice of a held language set by hand wakes on the English phrase. Its voices are
 # ENGINE_VOICES' for it (choices(): the first is the one preselected), less those the
 # engine's model lacks.
 #   es: "despierta" also wakes the box on "está despierta" (matching is on whole words).
-#   zh: HELD while the pinned engine is v1.7, which drops a Mandarin session on invalid
-#   UTF-8 in its transcripts: it is offered in the change that pins engine 1.7.1. Its
-#   phrase is the owner's choice of 2026-12-19, 你好你好 (heard 8/8 across the voices on
-#   the fixed engine; 醒醒 was heard as 星星, 2/8).
+#   zh: offered from engine 1.7.1, whose realtime transcripts no longer split a UTF-8
+#   character (engine#147; 1.7 lost Mandarin finals). It wakes on either phrase, the
+#   owner's choice of 2026-12-20: 你好你好 (heard 8/8 across the voices) or 起床了 (4/8:
+#   heard right in two voices, misspoken by the other two); the owner is told the first
+#   (box_voice.wake_phrase). Simplified characters: the recognizer writes no others.
 SETUP_LANGUAGES = {
     "en": ("wake up", True),
     "es": ("despierta", True),
     "it": ("svegliati", True),
-    "zh": ("你好你好", False),
+    "zh": ("你好你好, 起床了", True),
 }
 OFFERED = tuple(lang for lang, (_, on) in SETUP_LANGUAGES.items() if on)
 
@@ -132,8 +133,9 @@ def setup_voice(voice) -> bool:
 
 
 def wake_phrase(lang: str) -> str:
-    """The room's default wake phrase for a voice speaking catalog `lang`: an offered
-    language's own, else the English one."""
+    """The room's default wake phrases for a voice speaking catalog `lang`, a comma list
+    (wake_words.parse_phrases; the owner is told the first): an offered language's own,
+    else the English one."""
     return SETUP_LANGUAGES[lang][0] if lang in OFFERED else SETUP_LANGUAGES[i18n.SOURCE_LANG][0]
 
 

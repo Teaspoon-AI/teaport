@@ -72,10 +72,9 @@ def _helper(path: str, ran: list):
 # ------------------------------------------------------------------ the map
 
 def test_one_map_names_each_language_its_phrase_offered_or_held():
-    assert voices.OFFERED == ("en", "es", "it")
+    assert voices.OFFERED == ("en", "es", "it", "zh")
     assert {l: voices.wake_phrase(l) for l in voices.OFFERED} == {
-        "en": "wake up", "es": "despierta", "it": "svegliati"}
-    assert voices.SETUP_LANGUAGES["zh"] == ("你好你好", False)    # held: one field
+        "en": "wake up", "es": "despierta", "it": "svegliati", "zh": "你好你好, 起床了"}
     for lang in voices.SETUP_LANGUAGES:
         first = voices.ENGINE_VOICES[voices.espeak_codes(lang)[0]][0]
         assert i18n.voice_lang(first) == lang and not first.startswith("zm_")
@@ -90,7 +89,7 @@ def test_engine_tts_resolves_a_voice_by_the_same_rule():
 @pytest.mark.parametrize("page,voice,speaks,missing", [
     ("en", "af_heart", "en", False), ("es", "ef_dora", "es", False),
     ("it", "if_sara", "it", False),
-    ("zh", None, "en", True),            # held: a Chinese page stays English, and says so
+    ("zh", "zf_xiaobei", "zh", False),
     ("de", None, "en", True), ("ja", None, "en", True), ("ar", None, "en", True),
 ])
 def test_a_page_language_names_the_voice_setup_sets(page, voice, speaks, missing):
@@ -110,7 +109,7 @@ def test_the_page_says_what_the_box_will_speak_in_the_pages_language():
     assert box_voice.line(es, box_voice.plan("es", {})) == "Teaport hablará en español."
     assert box_voice.line(de, box_voice.plan("de", {})) == \
         "Teaport spricht Englisch: Diese Sprache gibt es noch nicht als Stimme."
-    assert "英语" in box_voice.line(zh, box_voice.plan("zh", {}))
+    assert "英语" not in box_voice.line(zh, box_voice.plan("zh", {}))
     assert box_voice.line(de, box_voice.plan("de", {"TTS_VOICE": "ef_dora"})) == \
         "Teaport spricht Spanisch."
     page = ws.render_page([], t=de, voice=box_voice.line(de, box_voice.plan("de", {})))
@@ -168,7 +167,7 @@ def test_the_wake_phrase_follows_the_voice_unless_the_owner_set_one():
     assert box_voice.wake_phrase({}, {}, "es") == "despierta"
     assert box_voice.wake_phrase({}, {}, "it") == "svegliati"
     assert box_voice.wake_phrase({}, {}, "en") == "wake up"
-    assert box_voice.wake_phrase({}, {}, "zh") == "wake up"     # held: English
+    assert box_voice.wake_phrase({}, {}, "zh") == "你好你好"     # wakes on two; told the first
     assert box_voice.wake_phrase({}, {}, "fr") == "wake up"     # no phrase of its own
     assert box_voice.wake_phrase({}, {"LOCAL_AUDIO_WAKE_WORDS": "Hey Tea, tea port"}, "es") == "Hey Tea"
     assert box_voice.wake_phrase({}, {"LOCAL_AUDIO_WAKE_WORDS": ""}, "es") is None   # none
@@ -416,7 +415,7 @@ def test_a_connected_status_without_a_voice_changes_nothing(monkeypatch):
 def test_only_a_setup_voice_is_taken_from_the_status():
     env = {}
     assert box_voice.adopt(_connected("ff_siwis"), env) is None and env == {}   # not offered
-    assert box_voice.adopt(_connected("zf_xiaobei"), env) is None      # held
+    assert box_voice.adopt(_connected("hf_alpha"), env) is None        # not offered either
     assert box_voice.adopt({**_connected("ef_dora"), "phase": "joining"}, env) is None
     assert box_voice.adopt(_connected("ef_dora"), env) == "ef_dora" and env == {"TTS_VOICE": "ef_dora"}
 

@@ -34,7 +34,7 @@ from fastapi import FastAPI
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tempdirs import tempdir  # noqa: E402
 
-from teaport_brain import config_ui, engine_tts, i18n, tools, voices  # noqa: E402
+from teaport_brain import config_ui, engine_tts, i18n, tools, voices, wake_words  # noqa: E402
 from teaport_brain import wifi_setup as ws  # noqa: E402
 
 REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
@@ -49,7 +49,7 @@ def test_every_voice_of_an_offered_language_is_listed_the_first_preselected():
     assert voices.choices("es") == ["ef_dora", "em_alex", "em_santa"]
     assert voices.choices("it") == ["if_sara", "im_nicola"]
     assert [voices.default(l) for l in ("en", "es", "it")] == ["af_heart", "ef_dora", "if_sara"]
-    assert voices.choices("zh") == [] and voices.default("zh") is None   # held
+    assert voices.default("zh") == "zf_xiaobei"
     assert voices.choices("fr") == [] and voices.choices("de") == []
 
 
@@ -60,22 +60,13 @@ def test_voices_the_model_lacks_are_hidden():
     assert voices.choices("en", None) == voices.choices("en")     # unknown: nothing hidden
 
 
-def test_mandarin_is_one_flag_away():
-    assert voices.SETUP_LANGUAGES["zh"] == ("你好你好", False)
-    saved = dict(voices.SETUP_LANGUAGES)
-    try:
-        voices.SETUP_LANGUAGES["zh"] = ("你好你好", True)
-        offered = tuple(l for l, (_, on) in voices.SETUP_LANGUAGES.items() if on)
-        old, voices.OFFERED = voices.OFFERED, offered
-        assert voices.choices("zh", frozenset({"zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao",
-                                               "zf_xiaoyi"})) == [
-            "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi"]   # no zm_* in the pin
-        assert voices.wake_phrase("zh") == "你好你好"
-    finally:
-        voices.SETUP_LANGUAGES.clear()
-        voices.SETUP_LANGUAGES.update(saved)
-        voices.OFFERED = old
-    assert voices.wake_phrase("zh") == "wake up"
+def test_mandarin_offers_the_pinned_models_voices_and_wakes_on_two_phrases():
+    assert voices.choices("zh", frozenset({"zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao",
+                                           "zf_xiaoyi"})) == [
+        "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi"]   # no zm_* in the pin
+    assert wake_words.parse_phrases(voices.wake_phrase("zh")) == ["你好你好", "起床了"]
+    assert wake_words.told(voices.wake_phrase("zh")) == "你好你好"    # the owner is told one
+    assert wake_words.told("，起床了") == "起床了" and wake_words.told(" , ") is None
 
 
 def test_the_engine_and_the_tools_read_the_one_inventory():
@@ -129,7 +120,7 @@ def test_a_voice_without_a_clip_has_no_play_button():
     assert '<option value="af_heart" data-clip selected>' in page
     assert '<option value="af_bella">' in page        # no clip: the button stays hidden
     assert voices.preview("af_heart", d) and voices.preview("af_bella", d) is None
-    assert voices.preview("../manifest", d) is None and voices.preview("zf_xiaobei", _clips("zf_xiaobei")) is None
+    assert voices.preview("../manifest", d) is None and voices.preview("ff_siwis", _clips("ff_siwis")) is None
     assert voices.preview("af_heart", tempdir()) is None      # no manifest: nothing
 
 
@@ -195,9 +186,9 @@ def test_the_card_saves_the_voice_and_switches_the_open_session(monkeypatch):
         async with _client() as c:
             card = (await c.get("/api/voice")).json()
             assert card["voice"] == "af_heart" and card["lang"] == "en"
-            assert [x["lang"] for x in card["languages"]] == ["en", "es", "it"]
+            assert [x["lang"] for x in card["languages"]] == ["en", "es", "it", "zh"]
             assert card["text"]["title"] == "Voz"
-            bad = (await c.put("/api/voice", json={"voice": "zf_xiaobei"})).json()
+            bad = (await c.put("/api/voice", json={"voice": "ff_siwis"})).json()
             assert bad["ok"] is False and written == []
             ok = (await c.put("/api/voice", json={"voice": "em_alex"})).json()
             assert ok["ok"] and ok["voice"] == "em_alex"

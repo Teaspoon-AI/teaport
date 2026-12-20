@@ -51,6 +51,13 @@ def split_phrases(raw: str) -> list[str]:
             raw.replace("，", ",").replace("、", ",").replace(";", ",").split(",")]
 
 
+def told(raw: str) -> str | None:
+    """The phrase of a wake words list (LOCAL_AUDIO_WAKE_WORDS, or a language's default,
+    voices.wake_phrase) the owner is told to say: its first that is not empty, as
+    written. None for a list with none."""
+    return next((p for p in split_phrases(raw) if normalize(p)[0]), None)
+
+
 def parse_phrases(raw: str) -> list[str]:
     """LOCAL_AUDIO_WAKE_WORDS (a comma list, any script) -> its normalized phrases, in
     order, empty ones and repeats dropped."""

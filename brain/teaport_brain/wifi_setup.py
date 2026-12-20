@@ -121,7 +121,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 
 from teaport_brain import ai_account, box_timezone, box_voice, conversation_log, display, i18n
-from teaport_brain import owner_license, owner_login, voices
+from teaport_brain import owner_license, owner_login, voices, wake_words
 from teaport_brain import license_accept, sdnotify
 from teaport_brain.i18n import N_
 from teaport_brain.settings import setting, state_dir
@@ -735,9 +735,11 @@ SCREEN_WORD_COLUMNS = {
     "Unplug Teaport,": _ALONE,
     "plug it back in": _ALONE,
     # Before the room's wake phrase on the "connected" screen (#558): what the longest
-    # default phrase (voices.SETUP_LANGUAGES', held ones too: the budget does not move
-    # when one is offered) leaves. A longer phrase (the owner's) is not shown.
-    "Say": SCREEN_LINE_CHARS - 2 - max(display.columns(w) for w, _ in voices.SETUP_LANGUAGES.values()),
+    # default phrase the owner is told (wake_words.told: a language's first;
+    # voices.SETUP_LANGUAGES', held ones too: the budget does not move when one is
+    # offered) leaves. A longer phrase (the owner's) is not shown.
+    "Say": SCREEN_LINE_CHARS - 2 - max(display.columns(wake_words.told(w) or "")
+                                       for w, _ in voices.SETUP_LANGUAGES.values()),
 }
 
 

@@ -140,17 +140,15 @@ def line(t: i18n.T, p: Plan) -> str:
 def wake_phrase(brain_env: dict[str, str] | None, local_audio: dict[str, str] | None,
                 lang: str) -> str | None:
     """The phrase the room wakes on, for the owner to be told, with the box speaking
-    catalog `lang`: LOCAL_AUDIO_WAKE_WORDS's first phrase as written, or, unset, the
-    language's (voices.wake_phrase). None without a bridge on the box (no local-audio.env),
-    or with none ("": the voice wake, no phrase to say)."""
+    catalog `lang`: the first phrase, as written, of LOCAL_AUDIO_WAKE_WORDS or, unset, of
+    the language's (voices.wake_phrase). None without a bridge on the box (no
+    local-audio.env), or with none ("": the voice wake, no phrase to say)."""
     if local_audio is None:
         return None
     # The bridge's environment: brain.env, then its own file over it (its unit's order).
     words = settings.setting("LOCAL_AUDIO_WAKE_WORDS", default=None,
                              env={**(brain_env or {}), **local_audio})
-    if words is None:
-        return voices.wake_phrase(lang)
-    return next((p for p in wake_words.split_phrases(words) if wake_words.normalize(p)[0]), None)
+    return wake_words.told(voices.wake_phrase(lang) if words is None else words)
 
 
 def digest(text: str) -> str:
