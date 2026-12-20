@@ -116,7 +116,9 @@ def pinned() -> frozenset[str]:
     """The setup voices the pinned model holds: those its preview clips' manifest lists
     (tools/make_voice_clips.py makes one for each it serves). What setup and Settings
     go by when the engine could not be asked, so a voice the model lacks (the zm_ ones)
-    is never offered: the engine would refuse to speak in it. Empty without a manifest."""
+    is never offered: the engine would refuse to speak in it. Empty without a manifest.
+    It holds every voice of an offered language the pin serves: the script makes a clip
+    for each, from the pinned model (tests/test_voices.py checks the clips are the pin's)."""
     return frozenset(manifest().get("clips") or {})
 
 
@@ -136,12 +138,10 @@ def default(lang: str, served=None) -> str | None:
 
 
 def setup_voice(voice) -> bool:
-    """`voice` is one setup or Settings may set: a voice of an offered language that the
-    pinned model holds (choices())."""
-    if not isinstance(voice, str):
-        return False
-    have = offered(pinned())
-    return any(voice in have.get(code, []) for lang in OFFERED for code in espeak_codes(lang))
+    """`voice` is one setup or Settings may set: a voice of an offered language. Which of
+    them the engine's model holds is choices()' to say, for the pages' lists."""
+    return isinstance(voice, str) and any(voice in ENGINE_VOICES[code]
+                                          for lang in OFFERED for code in espeak_codes(lang))
 
 
 def wake_phrase(lang: str) -> str:

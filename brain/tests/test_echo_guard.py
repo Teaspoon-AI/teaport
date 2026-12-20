@@ -122,6 +122,12 @@ def test_the_bots_words_heard_back_are_nothing():
                    since=_echo_of(0)) == ""
 
 
+def test_the_bots_mandarin_heard_back_is_nothing():
+    # The TTS's word frames end at its punctuation; the STT writes the same marks.
+    g, clock = _guard("你好， 我是晓北。 今天天气很好。")
+    assert g.strip("你好，我是晓北。今天天气很好。", final=True, since=_echo_of(0)) == ""
+
+
 def test_the_bots_words_in_front_of_the_users_are_taken_off():
     g, clock = _guard(CAMERA)
     assert g.strip("This began with a camera. Is it a horned owl?", final=True,

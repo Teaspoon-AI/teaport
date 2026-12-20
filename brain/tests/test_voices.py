@@ -73,7 +73,8 @@ def test_an_engine_that_could_not_be_asked_offers_only_the_pinned_models_voices(
     # The pin has no zm_ voice: offered with the engine unreachable, one picked would be
     # written and the engine would refuse every reply in it.
     assert voices.choices("zh") == ["zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi"]
-    assert not voices.setup_voice("zm_yunxi") and voices.setup_voice("zf_xiaoyi")
+    assert voices.choices("zh", frozenset({"zf_xiaoyi", "zm_yunxi"})) == [
+        "zf_xiaoyi", "zm_yunxi"]                       # an engine that answers decides
     assert len(voices.choices("en")) == 28
 
 
