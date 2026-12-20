@@ -599,10 +599,13 @@ async def _shown(chunks, completion: _Completion):
 
 
 def _tail(context) -> tuple:
-    """The context's length and its newest message: what a newer turn, or any message
-    after the one being answered, changes."""
+    """How many messages the context has past its leading system lines, and its newest:
+    what a newer turn, or any message after the one being answered, changes. Not the
+    leading lines themselves: a reply-language line put in or taken out there while a
+    completion runs (AgentSession.follow_box_voice, #558) is not the context moving on."""
     messages = context.get_messages()
-    return len(messages), (messages[-1] if messages else None)
+    lead = next((i for i, m in enumerate(messages) if m.get("role") != "system"), len(messages))
+    return len(messages) - lead, (messages[-1] if messages else None)
 
 
 # The request the LLM is answering now, in the task answering it (process_frame): an

@@ -54,6 +54,8 @@ import time
 import weakref
 from typing import NamedTuple
 
+from loguru import logger
+
 from teaport_brain import box_timezone, i18n, settings, voices, wake_words
 
 ETC = "/etc/teaport"
@@ -227,8 +229,9 @@ def set_box_voice(voice: str, environ=os.environ) -> int:
         try:
             session.follow_box_voice(voice)
             switched += 1
-        except Exception:  # noqa: BLE001 -- one session's trouble is not the others'
-            continue
+        except Exception as e:  # noqa: BLE001 -- one session's trouble is not the others'
+            logger.warning(f"box voice: a session did not follow {voice} ({type(e).__name__}: "
+                           f"{e})")
     return switched
 
 

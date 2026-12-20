@@ -594,14 +594,14 @@ def _directives(session) -> list[str]:
 
 @pytest.mark.parametrize("start,new,want", [
     ("af_heart", "ef_dora", ["Always reply to the user in Spanish."]),
-    ("ef_dora", "af_heart", []),
+    ("ef_dora", "af_heart", ["Always reply to the user in English."]),   # a conversation in Spanish
     ("ef_dora", "if_sara", ["Always reply to the user in Italian."]),
 ])
-def test_the_reply_language_follows_the_voice_in_an_open_session(start, new, want):
+def test_the_reply_language_follows_the_voice_in_an_open_session(start, new, want, monkeypatch):
     """An open (asleep, hours-long) room session told the model its reply language once,
     at its build: the box's new voice changes that line in place, or adds or drops it
     (English needs none), so the words and the voice agree."""
-    os.environ["TTS_VOICE"] = start
+    monkeypatch.setenv("TTS_VOICE", start)
 
     async def run():
         s = _room_session()
@@ -729,6 +729,139 @@ def test_two_writers_take_turns_under_the_helpers_lock(monkeypatch):
         os.close(lock)
     assert writer.wait(10) == config_apply.CHANGED     # then refused: it read the old text
     assert open(os.path.join(etc, "brain.env")).read() == "A=1\nTTS_VOICE=if_sara\n"
+
+
+# ------------------------------------------------------------------ review, round 3
+
+LOOKALIKE = "Always reply to the user in Spanish. You are Kettlebot, the family assistant."
+
+
+@pytest.mark.parametrize("new", ["af_heart", "if_sara"])
+def test_a_persona_that_opens_like_the_line_is_never_taken_for_it(new, monkeypatch):
+    """The line is the one the build (or a switch) made, by identity: a persona or host
+    text that opens with the same words stays whole, first, and the very dict
+    refresh_host writes OpenClaw's text into."""
+    monkeypatch.setenv("TTS_VOICE", "ef_dora")
+
+    async def run():
+        s = _room_session()
+        persona = s.context.get_messages()[0]
+        persona["content"] = LOOKALIKE
+        box_voice.set_box_voice(new)
+        msgs = s.context.get_messages()
+        assert msgs[0] is persona and persona["content"] == LOOKALIKE
+        assert sum(1 for m in msgs if m["content"] == LOOKALIKE) == 1
+        box_voice.set_box_voice("ef_dora")
+        assert s.context.get_messages()[0] is persona and persona["content"] == LOOKALIKE
+    asyncio.run(run())
+
+
+def test_english_with_no_conversation_needs_no_line(monkeypatch):
+    monkeypatch.setenv("TTS_VOICE", "ef_dora")
+
+    async def run():
+        s = _room_session()                     # built Spanish, nothing said yet
+        box_voice.set_box_voice("af_heart")
+        assert _directives(s) == []
+    asyncio.run(run())
+
+
+def test_the_talk_layout_keeps_the_line_before_the_notes_line(monkeypatch):
+    from teaport_brain.agent_session import CONTEXT_NOTES_LINE, build_agent_session
+    from test_post_tool_under_speech import TalkTransport
+    monkeypatch.setenv("TTS_VOICE", "af_heart")
+
+    async def run():
+        s = build_agent_session(TalkTransport(), front_end="talk", context_notes=True)
+        box_voice.set_box_voice("ef_dora")
+        contents = [m["content"] for m in s.context.get_messages()]
+        assert contents.index("Always reply to the user in Spanish.") < contents.index(CONTEXT_NOTES_LINE)
+        assert contents.index("Always reply to the user in Spanish.") > 0
+    asyncio.run(run())
+
+
+def test_the_wake_gate_switches_even_if_the_context_edit_fails(monkeypatch):
+    """The wake phrase first: a context edit that raises leaves the phrase switched,
+    and set_box_voice logs it (no words of the conversation) and goes on."""
+    from loguru import logger
+    monkeypatch.setenv("TTS_VOICE", "af_heart")
+    logged = []
+    sink = logger.add(lambda m: logged.append(str(m)), level="WARNING")
+
+    async def run():
+        s = _room_session()
+
+        def boom(*a):
+            raise RuntimeError("context edit failed")
+        s._set_reply_language = boom
+        box_voice.set_box_voice("ef_dora")
+        assert s.tts._voice == "ef_dora" and s.wake_gate.phrases == ["despierta"]
+    try:
+        asyncio.run(run())
+    finally:
+        logger.remove(sink)
+    assert any("did not follow" in m and "RuntimeError" in m for m in logged), logged
+
+
+def test_a_line_edit_during_a_completion_is_not_the_context_moving_on(monkeypatch):
+    """#15's retry asks whether anything came in after the words being answered: a
+    reply-language line put in or taken out among the leading system lines is not that."""
+    from teaport_brain import services
+    monkeypatch.setenv("TTS_VOICE", "af_heart")
+
+    async def run():
+        s = _room_session()
+        s.context.add_message({"role": "user", "content": "hola"})
+        tail = services._tail(s.context)
+        box_voice.set_box_voice("ef_dora")              # a line put in
+        me = SimpleNamespace(owed=None)
+        assert services.BoundedOpenAILLMService._moved_on(me, s.context, tail) is None
+        s.context.add_message({"role": "user", "content": "y otra cosa"})
+        assert services.BoundedOpenAILLMService._moved_on(me, s.context, tail)
+    asyncio.run(run())
+
+
+def _corrector(msgs, mark):
+    from teaport_brain.heard_context import HeardContextCorrector
+    from test_heard_truncate import FakeContext
+    c = HeardContextCorrector.__new__(HeardContextCorrector)
+    c._ledger, c._context, c._mode, c._done = SimpleNamespace(events=[]), FakeContext(msgs), "truncate", 0
+    c._mark, c._merge, c._last_user = mark, None, None
+    return c
+
+
+def test_insert_message_keeps_the_mark_true():
+    line = {"role": "system", "content": "Always reply to the user in Spanish."}
+    c = _corrector([{"role": "system", "content": "p"}], mark=0)
+    c.insert_message(1, dict(line))
+    assert c._mark == 0                                   # nothing reconciled yet
+    msgs = [{"role": "system", "content": "p"}, {"role": "user", "content": "a"},
+            {"role": "assistant", "content": "b"}]
+    c = _corrector(list(msgs), mark=3)
+    c.insert_message(3, dict(line))                       # at the mark: after it
+    assert c._mark == 3
+    c = _corrector(list(msgs), mark=3)
+    c.insert_message(1, dict(line))                       # below the mark
+    assert c._mark == 4
+
+
+@pytest.mark.parametrize("edit", ["insert", "drop"])
+def test_a_cut_reply_is_still_found_after_a_line_edit(edit):
+    from test_heard_truncate import ROME_FULL, ROME_HEARD, U
+    line = {"role": "system", "content": "Always reply to the user in Italian."}
+    msgs = [{"role": "system", "content": "p"}] + ([line] if edit == "drop" else []) + [
+        {"role": "user", "content": "rome?"}]
+    c = _corrector(msgs, mark=len(msgs))                  # the turn reconciled
+    c._context.add_message({"role": "assistant", "content": ROME_FULL})
+    c._context.add_message({"role": "user", "content": "what?"})
+    if edit == "insert":
+        c.insert_message(1, line)
+    else:
+        c.drop_messages([line])
+    c._ledger = SimpleNamespace(events=[U(ROME_FULL, ROME_HEARD)])
+    c._reconcile()
+    spoken = [m["content"] for m in c._context.get_messages() if m["role"] == "assistant"]
+    assert spoken == ["Ancient Rome began as a small city-state"]
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
