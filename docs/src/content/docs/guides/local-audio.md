@@ -31,7 +31,7 @@ The device listens for the wake phrase of its language, "wake up" in English, un
 
 The brain runs one conversation at a time. A dashboard Talk session can take the device only while the bridge sleeps; while any conversation is live the brain refuses the bridge, and the bridge waits the conversation out (`LOCAL_AUDIO_BACKOFF_SECS`) before it listens for a voice again.
 
-<!-- source: brain/teaport_brain/local_audio.py:14-27#01d06bc5; brain/teaport_brain/config_schema.toml:226#ad2708f2; brain/teaport_brain/config_schema.toml:2770-2775#1afac441 -->
+<!-- source: brain/teaport_brain/local_audio.py:14-27#01d06bc5; brain/teaport_brain/config_schema.toml:226#ad2708f2; brain/teaport_brain/config_schema.toml:2770-2775#f2e45988 -->
 
 Right after the device starts, it waits for the agent before it greets you, which takes about 40 seconds on the device. Anything said before then goes unanswered. A conversation started earlier wouldn't have the agent's instructions or its memory. If the agent hasn't come up after five minutes, the device greets you without it. If the speech engine is still starting when the bridge connects, the device waits for it quietly instead of saying that it can't hear you. It says so only when the engine stops answering after it has been up.
 
@@ -46,10 +46,11 @@ Unless you set `LOCAL_AUDIO_WAKE_WORDS`, the wake phrase follows the language th
 | English | wake up |
 | Spanish | despierta |
 | Italian | svegliati |
+| Chinese (Mandarin) | 起床了 |
 
-A voice in any other language wakes on "wake up". Because matching is on whole words, "despierta" also wakes the device when it's said inside a sentence, as in "está despierta". When Wi-Fi setup or the settings change the device's language, the new phrase works straight away, with no restart, even while the microphone sleeps. The setup page, the device's screen, and the device's "connected" line tell you the phrase. A phrase you set, or **none**, is never replaced.
+A voice in any other language wakes on "wake up". A phrase also wakes the device when it's said inside a sentence: "despierta" in "está despierta", and 起床了 in "我起床了". When Wi-Fi setup or the settings change the device's language, the new phrase works straight away, with no restart, even while the microphone sleeps. The setup page, the device's screen, and the device's "connected" line tell you the phrase. A phrase you set, or **none**, is never replaced.
 
-<!-- source: brain/teaport_brain/box_voice.py:33-44#fa89fb13; brain/teaport_brain/gateway_server.py:329-348#504a18f7 -->
+<!-- source: brain/teaport_brain/box_voice.py:33-44#fa89fb13; brain/teaport_brain/voices.py:73-78#90ae8133; brain/teaport_brain/gateway_server.py:329-348#504a18f7 -->
 
 Set it to your own phrases, separated by commas, or tick **none** on the configuration page to listen without a wake word. With one or more phrases set, the bridge holds its session asleep: the brain's speech-to-text keeps transcribing the room, in any language the engine hears, but nothing it hears goes anywhere, not the model's context, not the agent, not a caption, not a log, until a transcript contains one of the phrases.
 
@@ -65,7 +66,7 @@ You can also say "that's all"; the agent says a short goodbye and the microphone
 
 All of this works only while wake words are set, and only on the device's own microphone: a Talk session has no sleep, and a phone call ends when you hang up.
 
-<!-- source: brain/teaport_brain/wake_gate.py:3-12#609ddef1; brain/teaport_brain/wake_words.py:5-11#7bc70717; brain/teaport_brain/config_schema.toml:1766#a4e8fb74; brain/teaport_brain/goodbye.py:13-19#bace4f09; brain/teaport_brain/goodbye.py:43-50#8ab45d2d; brain/teaport_brain/goodbye.py:53-58#76a042d2; brain/teaport_brain/goodbye.py:63-81#4363c977; brain/teaport_brain/goodbye.py:87-107#afe96c7b; brain/teaport_brain/goodbye.py:568#ffd4f075; brain/teaport_brain/agent_session.py:1256-1261#0a35e83a -->
+<!-- source: brain/teaport_brain/wake_gate.py:3-12#609ddef1; brain/teaport_brain/wake_words.py:5-12#63146d8a; brain/teaport_brain/config_schema.toml:1766#a4e8fb74; brain/teaport_brain/goodbye.py:13-19#bace4f09; brain/teaport_brain/goodbye.py:43-50#8ab45d2d; brain/teaport_brain/goodbye.py:53-58#76a042d2; brain/teaport_brain/goodbye.py:63-81#4363c977; brain/teaport_brain/goodbye.py:87-107#afe96c7b; brain/teaport_brain/goodbye.py:568#ffd4f075; brain/teaport_brain/agent_session.py:1256-1261#0a35e83a -->
 
 ## Tell visitors it's an AI
 

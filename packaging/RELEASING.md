@@ -145,11 +145,17 @@ In a PR, set in `manifest/stable.json` (the beta channel keeps its `TODO` until 
 
       ```sh
       read -rsp 'DL_CHECK_TOKEN: ' DL_CHECK_TOKEN && echo && export DL_CHECK_TOKEN
-      python3 manifest/check.py manifest/<channel>.json   # beta: add --placeholders-ok
+      python3 -u manifest/check.py manifest/<channel>.json   # beta: add --placeholders-ok
       unset DL_CHECK_TOKEN
       ```
 
-      It downloads every artifact (~4.6 GB), and the gate logs those downloads as `ci`.
+      It downloads every artifact (~4.6 GB), and the gate logs those downloads as `ci`;
+      `-u` prints each entry's `ok` as it finishes (piped through `tee`, Python would hold
+      them back for the whole download). A stable engine release PR that lands before
+      the signed brain release also reports three problems that are on the base
+      branch already, not the PR's: `stable.json.sig` missing, the brain `TODO`
+      placeholder, and the named `brain.deb` installing no `/usr/lib/teaport/allowed_signers`.
+      They clear with the signed brain release manifest. Anything else is a real failure.
 - [ ] `brain.deb` is in `REQUIRED` in `manifest/check.py` (since 0.1.0), so a stable
       manifest without one fails the check. The beta channel's `TODO` passes only under
       `--placeholders-ok`.

@@ -241,7 +241,7 @@ yourself.
 
 The installer does these tasks:
 
-- It downloads the engine, release 1.7, with its models and the pronunciation dictionary
+- It downloads the engine, release 1.7.1, with its models and the pronunciation dictionary
   into `/opt/teaport`.
 - It installs the brain: the `teaport-brain` package, which carries the Python 3.12 environment, the `teaport` command, and the helpers that run as root.
 - It installs the plugin into your agent and connects the agent to the brain.
@@ -253,7 +253,7 @@ The installer does these tasks:
   its Wi-Fi address, the same name as its Wi-Fi setup network.
 - It starts the services and checks the installation.
 
-<!-- source: install.sh:162,962,2273,3980,3994,5548,5947,5953,4143,4726#50e075ca; manifest/stable.json:13-29#7ead3b8d -->
+<!-- source: install.sh:162,962,2273,3980,3994,5548,5947,5953,4143,4726#50e075ca; manifest/stable.json:13-29#c936d678 -->
 <!-- source: install.sh:4411-4422,4460-4511#8a545f5c; install.sh:4415-4426,4442-4445,4460-4515#b3f0a18e -->
 
 ## Optional components

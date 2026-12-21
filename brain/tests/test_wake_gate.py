@@ -98,6 +98,13 @@ def test_matching_any_script_whole_words_no_fuzz():
     for miss in ("the teapot is hot", "teaports", "hey tea", "a heytea portrait"):
         assert find_wake(miss, ph) is None, miss                            # no fuzz
     assert parse_phrases(" , ;") == []
+    # Punctuation the STT puts between two characters of a script without spaces.
+    zh = parse_phrases("你好你好, 起床了")
+    assert find_wake("你好，你好，现在几点了？", zh) == ("你好你好", "现在几点了?")
+    assert find_wake("你好 你好", zh) == ("你好你好", "")
+    assert find_wake("起床了！", zh) == ("起床了", "")
+    for miss in ("你好。你好吗", "我说你好！你好吗？"):     # a sentence end is not inside a phrase
+        assert find_wake(miss, zh) is None, miss
 
 
 # ---------------------------------------------------------------- privacy
@@ -463,6 +470,15 @@ async def test_a_wake_phrase_split_across_two_finals_still_wakes_and_cuts_clean(
     from teaport_brain.wake_words import carry_tail
     assert carry_tail("the neighbours were arguing hey", parse_phrases("hey teaport")) == "hey"
     assert carry_tail("anything at all", parse_phrases("computer")) == ""
+    # A sentence end between two finals is not inside a phrase without spaces.
+    zh = parse_phrases("你好你好")
+    assert carry_tail("你好。", zh) == "" and carry_tail("你好！", zh) == ""
+    assert carry_tail("嗯，你好，", zh) == "嗯你好"              # a comma may be inside
+    stt, gate = _session("你好你好")
+    gate._clock = clock
+    await _say(stt, "你好。")
+    await _say(stt, "你好吗？")
+    assert gate.asleep and _texts(stt.pushed) == []
 
 
 async def test_a_call_that_lands_while_a_wake_session_sets_up_never_meets_its_stt():
