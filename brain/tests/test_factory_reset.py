@@ -648,13 +648,32 @@ def test_the_zone_is_the_one_the_box_ships_on_again(tmp_path):
 
 
 def test_a_zone_timedated_already_set_is_left_as_it_made_it(tmp_path):
+    """timedated made the link (a relative one): kept. Ubuntu 24.04's leaves /etc/timezone
+    as it was, so the reset writes that itself; a link there is no file of its."""
     root, ops = make_box(tmp_path)
     lt = root / "etc/localtime"
     lt.parent.mkdir(parents=True, exist_ok=True)
     lt.symlink_to("../usr/share/zoneinfo/Etc/UTC")
+    write(root / "etc/timezone", "America/Chicago\n")
     fr.Reset(ops, say=lambda t: None).run()
+    assert ["timedatectl", "set-timezone", "--", "Etc/UTC"] in ops.calls
     assert os.readlink(lt) == "../usr/share/zoneinfo/Etc/UTC"
-    assert not (root / "etc/timezone").exists()
+    assert (root / "etc/timezone").read_text() == "Etc/UTC\n"
+    assert (root / "etc/timezone").stat().st_mode & 0o777 == 0o644
+    assert not (root / "etc/timezone.teaport-reset").exists()
+
+
+@pytest.mark.parametrize("localtime", ["plain", "missing"])
+def test_a_localtime_that_names_no_zone_becomes_the_link(tmp_path, localtime):
+    root, ops = make_box(tmp_path)
+    lt = root / "etc/localtime"
+    if localtime == "plain":
+        write(lt, "TZif")
+    (root / "etc/timezone").parent.mkdir(parents=True, exist_ok=True)
+    (root / "etc/timezone").symlink_to("/elsewhere")
+    fr.Reset(ops, say=lambda t: None).run()
+    assert os.readlink(lt) == "/usr/share/zoneinfo/Etc/UTC"
+    assert os.readlink(root / "etc/timezone") == "/elsewhere"    # a link: not its to write
 
 
 if __name__ == "__main__":

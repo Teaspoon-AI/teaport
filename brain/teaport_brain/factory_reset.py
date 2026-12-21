@@ -716,23 +716,28 @@ class Reset:
 
     def reset_zone(self) -> None:
         """The zone the box ships on, through timedated as setup set it (config_apply's
-        `timezone`); if that left /etc/localtime naming another, the link is made here."""
+        `timezone`); if that left /etc/localtime naming another, the link is made here.
+        Debian's name file, /etc/timezone, is written too where it is a file: Ubuntu
+        24.04's timedated no longer keeps it, and tzlocal and the like read it."""
         self.ops.tool(["timedatectl", "set-timezone", "--", SHIPPED_ZONE])
         lt = self.ops.path(LOCALTIME)
         try:
             target = os.readlink(lt)
         except OSError:
             target = ""
-        if target.endswith("/zoneinfo/" + SHIPPED_ZONE):
-            return
-        tmp = lt + ".teaport-reset"
-        _remove(tmp)
-        os.symlink(f"{ZONEINFO}/{SHIPPED_ZONE}", tmp)
-        os.replace(tmp, lt)
-        legacy = self.ops.path("/etc/timezone")   # Debian's name file, which timedated keeps
-        if os.path.isfile(legacy) and not os.path.islink(legacy):
-            with open(legacy, "w") as f:
+        if not target.endswith("/zoneinfo/" + SHIPPED_ZONE):
+            tmp = lt + ".teaport-reset"
+            _remove(tmp)
+            os.symlink(f"{ZONEINFO}/{SHIPPED_ZONE}", tmp)
+            os.replace(tmp, lt)
+        legacy = self.ops.path("/etc/timezone")
+        if os.path.isfile(legacy) and not os.path.islink(legacy) \
+                and _read(legacy) != SHIPPED_ZONE + "\n":
+            tmp = legacy + ".teaport-reset"
+            _remove(tmp)
+            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644), "w") as f:
                 f.write(SHIPPED_ZONE + "\n")
+            os.replace(tmp, legacy)
 
     def new_tokens(self, user) -> None:
         talk = secrets.token_hex(18)   # install.sh's resolve_gateway_token: 18 bytes, hex
