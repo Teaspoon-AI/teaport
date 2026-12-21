@@ -151,8 +151,8 @@ In a PR, set in `manifest/stable.json` (the beta channel keeps its `TODO` until 
 
       It downloads every artifact (~4.6 GB), and the gate logs those downloads as `ci`;
       `-u` prints each entry's `ok` as it finishes (piped through `tee`, Python would hold
-      them back for the whole download). An engine release PR that lands before the
-      channel's signed brain release also reports three problems that are on the base
+      them back for the whole download). A stable engine release PR that lands before
+      the signed brain release also reports three problems that are on the base
       branch already, not the PR's: `stable.json.sig` missing, the brain `TODO`
       placeholder, and the named `brain.deb` installing no `/usr/lib/teaport/allowed_signers`.
       They clear with the signed brain release manifest. Anything else is a real failure.
