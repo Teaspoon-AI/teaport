@@ -38,7 +38,7 @@ import threading
 import pytest
 
 from teaport_brain import factory_reset as fr
-from teaport_brain import login_apply
+from teaport_brain import box_timezone, login_apply
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 RUN = "runner"
@@ -615,6 +615,68 @@ def test_a_voice_set_before_the_seal_is_not_restored(tmp_path):
     env = (root / "etc/teaport/brain.env").read_text()
     assert "TTS_VOICE" not in env and "TTS_LANGUAGE" not in env
     assert "TEAPORT_SETUP_ON_FIRST_BOOT=1" in env
+
+
+def test_a_voice_line_with_blanks_before_the_equals_goes_too(tmp_path):
+    root, ops = make_box(tmp_path)
+    b = root / fr.BASELINE_DIR.lstrip("/")
+    write(b / "etc/brain.env", f"GATEWAY_TOKEN={OLD_TALK}\nTTS_VOICE = ef_dora\n"
+                               "export TTS_LANGUAGE =es\nTTS_VOICE_SPEED=1.1\n", 0o640)
+    fr.Reset(ops, say=lambda t: None).run()
+    env = (root / "etc/teaport/brain.env").read_text()
+    assert "TTS_VOICE " not in env and "TTS_LANGUAGE" not in env
+    assert "TTS_VOICE_SPEED=1.1" in env
+
+
+def test_the_zone_is_the_one_the_box_ships_on_again(tmp_path):
+    """A zone the last owner's setup set (#558): the next owner's first setup takes the
+    phone's only while the box is on the shipped one, so the reset puts that back."""
+    assert fr.SHIPPED_ZONE in box_timezone.SHIPPED
+    assert (fr.LOCALTIME, fr.ZONEINFO) == (box_timezone.LOCALTIME, box_timezone.ZONEINFO)
+    root, ops = make_box(tmp_path)
+    lt = root / "etc/localtime"
+    lt.parent.mkdir(parents=True, exist_ok=True)
+    lt.symlink_to("../usr/share/zoneinfo/Europe/Rome")
+    write(root / "etc/timezone", "Europe/Rome\n")
+    fr.Reset(ops, say=lambda t: None).run()
+    assert ["timedatectl", "set-timezone", "--", "Etc/UTC"] in ops.calls
+    # timedated did nothing here (a fake), so the reset made the link itself
+    assert os.readlink(lt) == "/usr/share/zoneinfo/Etc/UTC"
+    assert box_timezone.current(str(lt)) == "Etc/UTC" and box_timezone.unset(str(lt))
+    assert (root / "etc/timezone").read_text() == "Etc/UTC\n"
+    assert not (root / "etc/localtime.teaport-reset").exists()
+
+
+def test_a_zone_timedated_already_set_is_left_as_it_made_it(tmp_path):
+    """timedated made the link (a relative one): kept. Ubuntu 24.04's leaves /etc/timezone
+    as it was, so the reset writes that itself; a link there is no file of its."""
+    root, ops = make_box(tmp_path)
+    lt = root / "etc/localtime"
+    lt.parent.mkdir(parents=True, exist_ok=True)
+    lt.symlink_to("../usr/share/zoneinfo/Etc/UTC")
+    write(root / "etc/timezone", "America/Chicago\n")
+    fr.Reset(ops, say=lambda t: None).run()
+    assert ["timedatectl", "set-timezone", "--", "Etc/UTC"] in ops.calls
+    assert os.readlink(lt) == "../usr/share/zoneinfo/Etc/UTC"
+    assert (root / "etc/timezone").read_text() == "Etc/UTC\n"
+    assert (root / "etc/timezone").stat().st_mode & 0o777 == 0o644
+    assert not (root / "etc/timezone.teaport-reset").exists()
+
+
+@pytest.mark.parametrize("localtime", ["plain", "missing"])
+def test_a_localtime_that_names_no_zone_becomes_the_link(tmp_path, localtime):
+    root, ops = make_box(tmp_path)
+    lt = root / "etc/localtime"
+    if localtime == "plain":
+        write(lt, "TZif")
+    elsewhere = write(tmp_path / "elsewhere", "Europe/Rome\n")
+    (root / "etc/timezone").parent.mkdir(parents=True, exist_ok=True)
+    (root / "etc/timezone").symlink_to(elsewhere)
+    fr.Reset(ops, say=lambda t: None).run()
+    assert os.readlink(lt) == "/usr/share/zoneinfo/Etc/UTC"
+    # a link, even to a file, is not its to write
+    assert os.readlink(root / "etc/timezone") == str(elsewhere)
+    assert elsewhere.read_text() == "Europe/Rome\n"
 
 
 if __name__ == "__main__":
