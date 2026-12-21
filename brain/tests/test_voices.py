@@ -60,12 +60,13 @@ def test_voices_the_model_lacks_are_hidden():
     assert voices.choices("en", None) == voices.choices("en")     # unknown: nothing hidden
 
 
-def test_mandarin_offers_the_pinned_models_voices_and_wakes_on_two_phrases():
+def test_mandarin_offers_the_pinned_models_voices_and_wakes_on_qichuangle():
     assert voices.choices("zh", frozenset({"zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao",
                                            "zf_xiaoyi"})) == [
         "zf_xiaobei", "zf_xiaoni", "zf_xiaoxiao", "zf_xiaoyi"]   # no zm_* in the pin
-    assert wake_words.parse_phrases(voices.wake_phrase("zh")) == ["你好你好", "起床了"]
-    assert wake_words.told(voices.wake_phrase("zh")) == "你好你好"    # the owner is told one
+    assert wake_words.parse_phrases(voices.wake_phrase("zh")) == ["起床了"]
+    assert wake_words.told(voices.wake_phrase("zh")) == "起床了"
+    assert wake_words.told("你好你好, 起床了") == "你好你好"       # a list: told the first
     assert wake_words.told("，起床了") == "起床了" and wake_words.told(" , ") is None
 
 

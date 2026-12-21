@@ -66,15 +66,15 @@ LANG_NAMES = {
 # engine's model lacks.
 #   es: "despierta" also wakes the box on "está despierta" (matching is on whole words).
 #   zh: offered from engine 1.7.1, whose realtime transcripts no longer split a UTF-8
-#   character (engine#147; 1.7 lost Mandarin finals). It wakes on either phrase, the
-#   owner's choice of 2026-12-20: 你好你好 (heard 8/8 across the voices) or 起床了 (4/8:
-#   heard right in two voices, misspoken by the other two); the owner is told the first
-#   (box_voice.wake_phrase). Simplified characters: the recognizer writes no others.
+#   character (engine#147; 1.7 lost Mandarin finals). It wakes on 起床了 ("time to get
+#   up", the "wake up" of the other languages; a native listener's pick). Like
+#   "despierta" it also wakes inside a sentence ("我起床了"). Simplified characters: the
+#   recognizer writes no others.
 SETUP_LANGUAGES = {
     "en": ("wake up", True),
     "es": ("despierta", True),
     "it": ("svegliati", True),
-    "zh": ("你好你好, 起床了", True),
+    "zh": ("起床了", True),
 }
 OFFERED = tuple(lang for lang, (_, on) in SETUP_LANGUAGES.items() if on)
 

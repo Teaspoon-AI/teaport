@@ -74,7 +74,7 @@ def _helper(path: str, ran: list):
 def test_one_map_names_each_language_its_phrase_offered_or_held():
     assert voices.OFFERED == ("en", "es", "it", "zh")
     assert {l: voices.wake_phrase(l) for l in voices.OFFERED} == {
-        "en": "wake up", "es": "despierta", "it": "svegliati", "zh": "你好你好, 起床了"}
+        "en": "wake up", "es": "despierta", "it": "svegliati", "zh": "起床了"}
     for lang in voices.SETUP_LANGUAGES:
         first = voices.ENGINE_VOICES[voices.espeak_codes(lang)[0]][0]
         assert i18n.voice_lang(first) == lang and not first.startswith("zm_")
@@ -167,7 +167,7 @@ def test_the_wake_phrase_follows_the_voice_unless_the_owner_set_one():
     assert box_voice.wake_phrase({}, {}, "es") == "despierta"
     assert box_voice.wake_phrase({}, {}, "it") == "svegliati"
     assert box_voice.wake_phrase({}, {}, "en") == "wake up"
-    assert box_voice.wake_phrase({}, {}, "zh") == "你好你好"     # wakes on two; told the first
+    assert box_voice.wake_phrase({}, {}, "zh") == "起床了"
     assert box_voice.wake_phrase({}, {}, "fr") == "wake up"     # no phrase of its own
     assert box_voice.wake_phrase({}, {"LOCAL_AUDIO_WAKE_WORDS": "Hey Tea, tea port"}, "es") == "Hey Tea"
     assert box_voice.wake_phrase({}, {"LOCAL_AUDIO_WAKE_WORDS": ""}, "es") is None   # none
