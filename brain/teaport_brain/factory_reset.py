@@ -36,6 +36,8 @@
 #     are the baseline's again, and the Settings backups of them (*.bak-*) go; the box's
 #     voice (TTS_VOICE, TTS_LANGUAGE) is left unset whatever the baseline's copy says, so
 #     the next owner's first setup chooses it (box_voice.py, #558);
+#   * the time zone goes back to Etc/UTC, the one the box ships on, so the next owner's
+#     first setup takes their phone's (box_timezone.py, #558);
 #   * new tokens: GATEWAY_TOKEN, which also ends every Settings session (they are keyed
 #     on it, settings_access.py), and OpenClaw's own gateway.auth.token, written
 #     everywhere the installer writes them (brain.env, bridge.env, OpenClaw's token file
@@ -145,7 +147,7 @@ CONFIRM_SECS = 120
 WORD = "RESET"
 # Linux input key codes a keyboard has (a USB audio device's buttons do not): R and Enter.
 KEY_R, KEY_ENTER = 19, 28
-_ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+_ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")   # settings.ENV_LINE
 
 
 class Refused(Exception):
@@ -183,6 +185,11 @@ def env_value(text: str, key: str) -> str:
 
 # The box's voice (brain.env): never restored from the seal's copy (restore_etc).
 VOICE_KEYS = ("TTS_VOICE", "TTS_LANGUAGE")
+# The zone a box ships on (box_timezone.SHIPPED): the next owner's first setup sets the
+# phone's zone only while the box is still on it (box_timezone.unset, #558).
+SHIPPED_ZONE = "Etc/UTC"
+LOCALTIME = "/etc/localtime"
+ZONEINFO = "/usr/share/zoneinfo"
 
 
 def without_env_keys(text: str, keys) -> str:
@@ -562,6 +569,7 @@ class Reset:
                  ("Restoring the agent and teaport as the factory left them",
                   lambda: self.restore_home(base)),
                  ("Restoring the settings", lambda: self.restore_etc(base)),
+                 ("Putting the time zone back", self.reset_zone),
                  ("Making new access tokens", lambda: self.new_tokens(user)),
                  ("Bringing the agent's copy of the docs up to date",
                   lambda: self.ops.as_user(user, [DOCS_WIKI_SYNC, "--if-present"],
@@ -705,6 +713,26 @@ class Reset:
             os.chmod(tmp, stat.S_IMODE(st.st_mode))
             self.ops.chown(tmp, st.st_uid, st.st_gid)
             os.replace(tmp, dst)
+
+    def reset_zone(self) -> None:
+        """The zone the box ships on, through timedated as setup set it (config_apply's
+        `timezone`); if that left /etc/localtime naming another, the link is made here."""
+        self.ops.tool(["timedatectl", "set-timezone", "--", SHIPPED_ZONE])
+        lt = self.ops.path(LOCALTIME)
+        try:
+            target = os.readlink(lt)
+        except OSError:
+            target = ""
+        if target.endswith("/zoneinfo/" + SHIPPED_ZONE):
+            return
+        tmp = lt + ".teaport-reset"
+        _remove(tmp)
+        os.symlink(f"{ZONEINFO}/{SHIPPED_ZONE}", tmp)
+        os.replace(tmp, lt)
+        legacy = self.ops.path("/etc/timezone")   # Debian's name file, which timedated keeps
+        if os.path.isfile(legacy) and not os.path.islink(legacy):
+            with open(legacy, "w") as f:
+                f.write(SHIPPED_ZONE + "\n")
 
     def new_tokens(self, user) -> None:
         talk = secrets.token_hex(18)   # install.sh's resolve_gateway_token: 18 bytes, hex

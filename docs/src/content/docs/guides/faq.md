@@ -51,7 +51,7 @@ The engine serves a single speech-to-text session at a time, and the brain holds
 
 The settings change the login's password only when you type the current one. If you forgot it, reset the device to its factory state, at the device itself, with a USB keyboard and a display. The reset erases everything on the device, and you then set it up again. See [Reset the device to its factory state](/guides/factory-reset/).
 
-<!-- source: brain/teaport_brain/factory_reset.py:884-905#45a651be -->
+<!-- source: brain/teaport_brain/factory_reset.py:912-933#45a651be -->
 
 ## How do updates work?
 
