@@ -112,8 +112,14 @@ def test_the_page_says_what_the_box_will_speak_in_the_pages_language():
     assert "英语" not in box_voice.line(zh, box_voice.plan("zh", {}))
     assert box_voice.line(de, box_voice.plan("de", {"TTS_VOICE": "ef_dora"})) == \
         "Teaport spricht Spanisch."
+    # Under the picker, before the steps, where the page has no voice step to say it in...
     page = ws.render_page([], t=de, voice=box_voice.line(de, box_voice.plan("de", {})))
-    assert re.search(r'</div>\n<p class="hint" id="voice-lang">Teaport spricht Englisch', page)
+    assert re.search(r'</h1>\n<p class="hint" id="voice-lang">Teaport spricht Englisch[^<]*</p><div class="prog', page)
+    # ...and in the voice step, under its heading, where there is one: said once.
+    line = box_voice.line(es, box_voice.plan("es", {}))
+    page = ws.render_page([], t=es, voice=line, voices_step=ws.render_voices(es, ["ef_dora"], line=line))
+    assert page.count('id="voice-lang"') == 1
+    assert re.search(r'id="step-voice"[^>]*><div class="voice"><h2>[^<]+</h2><p id="voice-lang">Teaport hablará en español\.</p>', page)
 
 
 # ------------------------------------------------------------------ writing it
@@ -289,10 +295,10 @@ def test_a_spanish_setup_sets_the_spanish_voice_and_tells_the_phrase():
 
 def test_the_page_lists_its_languages_voices_and_takes_the_one_picked():
     history, env, _, _, _, page = _setup_run("es", form={"voice": "em_alex"})
-    assert '<select id="voice" name="voice">' in page
-    assert [o.split('"')[1] for o in page.split("<option value=")[1:]
-            if o.split('"')[1].startswith(("ef_", "em_"))] == ["ef_dora", "em_alex", "em_santa"]
-    assert re.search(r'<option value="ef_dora"[^>]* selected>', page)   # the first, preselected
+    assert 'role="radiogroup"' in page
+    assert re.findall(r'<input type="radio" name="voice" value="(\w+)"', page) == ["ef_dora", "em_alex", "em_santa"]
+    assert re.search(r'name="voice" value="ef_dora"[^>]* checked>', page)   # the first, preselected
+    assert page.count(" checked>") == 2    # that voice, and the first network: nothing else
     assert env == "TTS_VOICE=em_alex\n" and history[-1]["voice"] == "em_alex"
 
 

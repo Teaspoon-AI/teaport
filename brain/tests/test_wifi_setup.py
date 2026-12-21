@@ -4,6 +4,7 @@ server) and its voice half (wifi_voice.py — the phrase, confirming, speaking t
 details digit by digit, following status.json, repeat and cancel). No radio needed."""
 import re
 import asyncio
+import html
 import json
 import os
 import subprocess
@@ -115,7 +116,251 @@ def test_the_page_carries_both_logos_inline():
 
 def test_the_page_escapes_network_names():
     page = ws.render_page([{"ssid": '<script>"x"</script>', "signal": 60, "open": False}])
-    assert "<script>" not in page and "&lt;script&gt;" in page and "&quot;x&quot;" in page
+    assert '<script>"x"' not in page and "&lt;script&gt;" in page and "&quot;x&quot;" in page
+    # The page's own two scripts are the only ones (the steps': SETUP_SCRIPT).
+    assert page.count("<script") == 2 and page.count("</script>") == 2
+
+
+# ------------------------------------------------------------------ the page's steps
+
+_DOC = {"version": "2.0", "sha256": "a" * 64, "text": "Synthetic license text."}
+_NETS = [{"ssid": "home", "signal": 80, "open": False}, {"ssid": "cafe", "signal": 30, "open": True}]
+_FIELDS = {"tz", "ssid", "other", "password", "voice", "eula_email", "eula_accept", "eula_sha256",
+           "eula_use", "login_password", "login_again", "ai_key"}
+
+
+def _steps(page: str) -> list[str]:
+    return re.findall(r'<section class="step(?: cur)?" id="step-(\w+)"', page)
+
+
+def _opens(page: str) -> str:
+    return re.search(r'<section class="step cur" id="step-(\w+)"', page).group(1)
+
+
+def _step(page: str, name: str) -> str:
+    return page.split(f'id="step-{name}"', 1)[1].split("</section>", 1)[0]
+
+
+def test_the_page_is_one_form_in_steps_each_only_where_the_run_offers_it():
+    en = i18n.get("en")
+    voices_step = ws.render_voices(en, ["af_heart", "af_bella"])
+    full = ws.render_page(_NETS, t=en, account=True, login=True, eula=_DOC, voices_step=voices_step)
+    # Wi-Fi last: Connect is its button, and the phone loses the page with it.
+    assert _steps(full) == ["voice", "license", "login", "account", "wifi", "password"]
+    assert _opens(full) == "voice"
+    assert _steps(ws.render_page(_NETS, t=en)) == ["wifi", "password"]
+    assert _steps(ws.render_page(_NETS, t=en, login=True)) == ["login", "wifi", "password"]
+    assert _steps(ws.render_page(_NETS, t=en, eula=None)) == ["license", "wifi", "password"]   # its "later" line
+    assert _steps(ws.render_page(_NETS, t=en, voices_step=voices_step)) == ["voice", "wifi", "password"]
+    # One form and one post, with the fields it always had and nothing new, and one button
+    # that sends it (the others are type=button: the steps' own, shown by the script).
+    assert full.count('action="/connect?lang=en"') == 1
+    form = full.split('<form id="setup"', 1)[1].split("</form>", 1)[0]
+    assert set(re.findall(r'\sname="(\w+)"', form)) == _FIELDS
+    assert re.findall(r'<button type="(\w+)" id="(\w+)"( hidden)?>', form) == [
+        ("button", "back", " hidden"), ("button", "next", " hidden"), ("submit", "go", "")]
+    assert '<button type="submit" id="go">Connect</button>' in form
+
+
+def test_without_script_the_page_is_the_long_form():
+    page = ws.render_page(_NETS, login=True, eula=_DOC)
+    # Only the script's own class on <html> hides a step, and a script that fails takes
+    # it off again: every section shows, and Connect (never hidden) posts the lot.
+    assert "<script>document.documentElement.className='js'</script>" in page
+    assert ".js .step{display:none" in page and not re.search(r"[^.\w ]\.step\{display:none", page.replace(".js .step", ""))
+    assert "}catch(e){root.className=''}" in ws.SETUP_SCRIPT
+    for name in _steps(page):
+        assert " hidden" not in page.split(f'id="step-{name}"', 1)[1].split(">", 1)[0], name
+    # What only the script fills or works stays out of sight without it.
+    assert '<div class="prog only-js" id="prog"' in page and '<h2 class="only-js"><bdi id="net"></bdi>' in page
+    assert ".only-js{display:none}" in page
+    # Nothing is kept on the phone, and nothing comes from anywhere but the box.
+    for word in ("localStorage", "sessionStorage", "document.cookie", "fetch(", "XMLHttpRequest", "http://", "https://"):
+        assert word not in ws.SETUP_SCRIPT, word
+    assert not re.search(r'(?:src|href)="(?!data:)', page)
+    assert set(re.findall(r"url\((/[^)]+)\)", ws.SETUP_CSS)) == set(ws.FONTS)
+
+
+def test_a_refusal_comes_back_on_the_step_it_concerns():
+    en = i18n.get("en")
+    page = ws.render_page(_NETS, "Nope.", en, login=True, eula=_DOC, error_step=ws.STEP_LOGIN)
+    assert _opens(page) == "login" and _step(page, "login").split(">", 1)[1].startswith(
+        '<p class="err" role="alert">Nope.</p><div class="login">')
+    assert page.count('<p class="err" role="alert">Nope.</p>') == 1
+    assert '<noscript><p class="err">Nope.</p></noscript>' in page   # without script: on top as well
+    # A failed join's is the network's (the default). A step no longer on the page: the
+    # first one. No refusal: the page opens on its first step.
+    assert _opens(ws.render_page(_NETS, "Nope.", en, login=True)) == "wifi"
+    assert _opens(ws.render_page(_NETS, "Nope.", en, login=True, error_step=ws.STEP_LICENSE)) == "login"
+    assert _opens(ws.render_page(_NETS, "", en, login=True, error_step=ws.STEP_WIFI)) == "login"
+    assert "<noscript><p" not in ws.render_page(_NETS, "", en, login=True)
+    # A network's name in it keeps its direction (as before).
+    assert '<p class="err" role="alert">Could not join <bdi>home</bdi>.</p>' in ws.render_page(_NETS, "Could not join home.", en)
+
+
+def test_the_server_says_which_step_each_refusal_is_for():
+    from teaport_brain import owner_license, owner_login
+    state = {"license": "pending", "login": "pending"}
+
+    def accept(verb, req):
+        if verb == "status":
+            return {"state": state["license"], "email": "o***r@example.com", "replaceable": False}
+        if verb == "text":
+            return dict(_DOC)
+        state["license"] = "queued"
+        return {"ok": True, "state": "queued"}
+
+    def login(verb, req):
+        if verb == "status":
+            return {"state": state["login"]}
+        state["login"] = "created"
+        return {"ok": True}
+    setup = ws.Setup(None, None, port=0, bind="127.0.0.1", login=owner_login.Login(helper=login),
+                     license=owner_license.License(accept_helper=accept, link_helper=lambda v, r: {}))
+    setup.networks, setup.login_offered, setup.license_offered, setup.license_doc = _NETS, True, True, dict(_DOC)
+    setup.serve()
+    lic = {"eula_email": "owner@example.com", "eula_accept": "yes", "eula_use": "personal", "eula_sha256": _DOC["sha256"]}
+    good = "correct horse battery"
+
+    def post(**form):
+        body = urllib.parse.urlencode(form).encode()
+        return html.unescape(urllib.request.urlopen(f"http://127.0.0.1:{setup.port}/connect?lang=en", body).read().decode())
+    try:
+        for form, step, says in [
+            ({"ssid": ""}, "wifi", "Pick a network, or type its name under Other."),
+            ({"ssid": "x" * 33}, "wifi", "That network name is too long."),
+            ({"ssid": "home", "password": "short"}, "password", "Wi-Fi passwords are 8 to 63 characters."),
+            ({"ssid": "home", "password": "homepass1"}, "license", "Tick the box to accept the license."),
+            ({"ssid": "home", "password": "homepass1", **lic, "login_password": good, "login_again": good + "!"},
+             "login", "The two passwords don't match."),
+            ({"ssid": "home", "password": "homepass1", "login_password": "short-one", "login_again": "short-one"},
+             "login", "Your password needs at least 12 characters."),
+        ]:
+            page = post(**form)
+            assert _opens(page) == step, (form, _opens(page))
+            assert f'<p class="err" role="alert">{says}</p>' in _step(page, step), form
+            assert page.count('role="alert">' + says) == 1 and setup.request is None, form
+        # A join that failed: said on the network's step, by a later GET (the phone is back).
+        setup.failure = ("home", "the password did not work")
+        page = html.unescape(urllib.request.urlopen(f"http://127.0.0.1:{setup.port}/?lang=en").read().decode())
+        assert _opens(page) == "wifi" and "Could not join <bdi>home</bdi>: the password did not work. Try again." in _step(page, "wifi")
+        setup.failure = None
+        joining = post(ssid="home", password="homepass1", login_password=good, login_again=good)
+        assert "Teaport is joining" in joining and setup.request == ("home", "homepass1", False)
+    finally:
+        setup.server.shutdown()
+
+
+def test_the_pages_own_checks_go_by_the_servers_numbers_and_words():
+    """What the script checks before a step is left, it reads from the step: the same
+    limits the server applies, and the server's own lines in the page's language."""
+    from teaport_brain import license_accept, login_apply, owner_license, owner_login
+    es = i18n.get("es")
+    page = ws.render_page(_NETS, t=es, login=True, eula=_DOC)
+
+    def attr(step, name):
+        return html.unescape(re.search(rf' data-{name}="([^"]*)"', page.split(f'id="step-{step}"', 1)[1].split(">", 1)[0]).group(1))
+    assert attr("wifi", "pick") == es._(ws.PICK_NETWORK) != ws.PICK_NETWORK
+    assert (int(attr("password", "min")), int(attr("password", "max"))) == (ws.WIFI_PASSWORD_MIN, ws.WIFI_PASSWORD_MAX)
+    assert attr("password", "length") == es._(ws.PASSWORD_LENGTH)
+    for password, refused in (("1234567", True), ("12345678", False), ("x" * 63, False), ("x" * 64, True), ("", False)):
+        why = ws.parse_form(urllib.parse.urlencode({"ssid": "home", "password": password}).encode())[3]
+        assert (why == ws.PASSWORD_LENGTH) is refused, password
+    assert int(attr("login", "min")) == owner_login.MIN_PASSWORD == login_apply.MIN_PASSWORD
+    assert attr("login", "short") == owner_login.say(es, owner_login.WHY[login_apply.SHORT])
+    assert attr("login", "mismatch") == owner_login.say(es, owner_login.WHY[owner_login.MISMATCH])
+    assert attr("license", "tick") == owner_license.say(es, owner_license.WHY[owner_license.UNTICKED])
+    assert attr("license", "email") == owner_license.say(es, owner_license.WHY[license_accept.EMAIL_BAD])
+    assert attr("license", "use") == owner_license.say(es, owner_license.WHY[license_accept.USE])
+    # Required steps say so (data-need); one that may be left empty does not, and then the
+    # script checks only what is typed, as the server does.
+    assert ' data-need="1"' in page.split('id="step-license"', 1)[1].split(">", 1)[0]
+    assert ' data-need="1"' in page.split('id="step-login"', 1)[1].split(">", 1)[0]
+    loose = ws.render_page(_NETS, t=es, login=True, login_required=False, eula=_DOC,
+                           eula_accepted={"email": "o***r@example.com"})
+    assert "data-need" not in loose
+    # The script reads these and no rule of its own; the word the pages count on being
+    # absent once nothing is required (test_owner_login) is in neither script nor CSS.
+    assert "required" not in ws.SETUP_SCRIPT + ws.SETUP_CSS + ws.JOINING_CSS
+    for name in ("pick", "length", "email", "use", "tick", "short", "mismatch", "min", "max", "need"):
+        assert f"'{name}'" in ws.SETUP_SCRIPT, name
+
+
+def test_the_license_step_is_whole_and_no_easier_to_accept():
+    """The redesign's promise for the license step: the same text, fields and hidden hash,
+    nothing ticked or chosen for the owner, and no script that ticks, fills or sends."""
+    en = i18n.get("en")
+    text = "TEAPORT ENGINE LICENSE\n\n1. A term.\n" + "More terms. " * 400
+    page = ws.render_page(_NETS, t=en, login=True, eula={"version": "2.0", "sha256": "b" * 64, "text": text})
+    step = _step(page, "license")
+    assert html.unescape(step.split("<pre", 1)[1].split(">", 1)[1].split("</pre>", 1)[0]) == text   # whole, as published
+    assert '<pre lang="en" dir="ltr" tabindex="0">' in step
+    assert '<input type="checkbox" name="eula_accept" value="yes" required>' in step
+    assert '<input type="hidden" name="eula_sha256" value="' + "b" * 64 + '">' in step
+    assert " checked" not in step and 'value="owner' not in step
+    script = ws.SETUP_SCRIPT
+    assert "eula_accept.checked=" not in script and "t.checked=" not in script
+    assert ".submit(" not in script and ".click(" not in script
+    # The only things the script sets checked are a voice it plays (r.checked=true).
+    assert re.findall(r"\b(\w+)\.checked\s*=[^=]", script) == ["r"]
+    assert "I have read the Teaport Engine License and I accept it." in html.unescape(step)
+
+
+def test_the_account_step_is_not_on_the_page_of_a_box_on_its_starter_credit():
+    """The owner, 2026-12-21: no OpenRouter step right after Wi-Fi on a box that came with
+    credit. A box without it (an install of one's own) keeps the optional key step."""
+    en = i18n.get("en")
+    for starter, shown in ((True, False), (False, True)):
+        setup = ws.Setup(None, None, port=0, bind="127.0.0.1",
+                         account="https://openrouter.ai/api/v1", starter=starter)
+        setup.networks = _NETS
+        page = setup.page("", en)
+        assert ('name="ai_key"' in page) is shown and ("account" in _steps(page)) is shown
+        assert ("OpenRouter" in page) is shown
+    # No OpenRouter endpoint: no step either way, as before.
+    assert "account" not in _steps(ws.Setup(None, None, port=0, bind="127.0.0.1").page("", en))
+    # The last page sends the owner to talk to the box, not to an account.
+    joining = ws.render_joining("home", en, wake="wake up")
+    assert "OpenRouter" not in joining and "account" not in joining
+    assert '<p id="wake">To talk to Teaport, say &quot;<strong><bdi>wake up</bdi></strong>&quot;.</p>' in joining
+
+
+def test_starter_credit_is_read_from_the_boxs_own_files(monkeypatch):
+    from teaport_brain import ai_account, credit
+    from teaport_brain.settings import state_dir, write_secret
+    monkeypatch.setenv("HOME", tempdir())
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    assert ws.on_starter_credit() is False            # no key, no marker
+    write_secret(ai_account.key_path(), "sk-or-v1-made-up")
+    assert ws.on_starter_credit() is False            # a key of one's own
+    os.makedirs(state_dir(), exist_ok=True)
+    with open(os.path.join(state_dir(), credit.MARKER), "w") as f:
+        f.write(credit.key_hash("sk-or-v1-made-up") + "\n")
+    assert ws.on_starter_credit() is True             # the key provisioning marked
+    write_secret(ai_account.key_path(), "sk-or-v1-the-owners")
+    assert ws.on_starter_credit() is False            # replaced since
+    monkeypatch.setattr(ai_account, "current_key", lambda: 1 / 0)
+    assert ws.on_starter_credit() is False            # it cannot be told: the step stays
+
+
+def test_the_page_serves_its_heading_font_and_nothing_else_by_name():
+    static = os.path.join(os.path.dirname(os.path.abspath(ws.__file__)), "static")
+    setup = ws.Setup(None, None, port=0, bind="127.0.0.1")
+    setup.networks = _NETS
+    setup.serve()
+    base = f"http://127.0.0.1:{setup.port}"
+    try:
+        for path, name in ws.FONTS.items():
+            with urllib.request.urlopen(base + path) as r:
+                assert r.headers["Content-Type"] == "font/woff2"
+                with open(os.path.join(static, name), "rb") as f:
+                    assert r.read() == f.read()
+        # Any other path is the page, as before: no file is served by a name from the request.
+        for path in ("/font/archivo-700.woff2/../config.html", "/font/config.html", "/font/", "/static/config.html"):
+            with urllib.request.urlopen(base + path) as r:
+                assert r.headers["Content-Type"].startswith("text/html") and b'id="setup"' in r.read(), path
+    finally:
+        setup.server.shutdown()
 
 
 def test_the_form_is_validated():

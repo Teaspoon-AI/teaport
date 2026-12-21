@@ -27,8 +27,13 @@
 #   4. the user picks a network and types its password on the phone; the access point
 #      goes down and the box joins it. Internet confirmed: done. Otherwise the network's
 #      new profile is dropped, the access point comes back and the page says why.
+#      The page is one form and one post, shown a step at a time (the voice, the license,
+#      the login, the AI account, the network, its password: "the page", below, says how,
+#      and what it is without script); everything said here of "the page" is that form's.
 #      The page also takes the key of the owner's own AI account (an OpenRouter key,
-#      optional: left empty, the box keeps the account it has). It goes with the Wi-Fi
+#      optional: left empty, the box keeps the account it has) -- but not on a box still
+#      on the starter credit it shipped with (Setup.starter): its owner is not asked for
+#      an account before they have said a word to it. It goes with the Wi-Fi
 #      choice, in memory only, and is checked once the box is online through the network
 #      picked -- setup mode itself has no internet -- by the one way every page takes a
 #      key (ai_account.adopt): saved only if the provider accepts it. How that went rides
@@ -122,10 +127,11 @@ from typing import cast
 
 from teaport_brain import ai_account, box_timezone, box_voice, conversation_log, display, i18n
 from teaport_brain import owner_license, owner_login, voices, wake_words
-from teaport_brain import license_accept, sdnotify
+from teaport_brain import license_accept, login_apply, sdnotify
 from teaport_brain.i18n import N_
 from teaport_brain.settings import setting, state_dir
-from teaport_brain.wifi import AP_ADDRESS, AP_PREFIX, CONNECT_WAIT_SECS, NM, PAGE_CSS, logo_html
+from teaport_brain.wifi import AP_ADDRESS, AP_PREFIX, CONNECT_WAIT_SECS, NM, logo_html
+from teaport_brain.wifi import PAGE_LANG_FONTS, PAGE_TOKENS
 
 # Where the page listens. teaport-wifi-setup.service sends AP_ADDRESS:80 here with an
 # iptables DNAT rule while it runs (packaging/wifi-setup/wifi-setup-net names this port too).
@@ -165,6 +171,8 @@ SCREEN_ID = "wifi-setup"
 PASSWORD_ALPHABET = "abcdefghjkmnprstuvwxyz23456789"
 GROUPS, GROUP_LEN = 3, 4
 STATUS_FILE = "status.json"
+# The package's static files (the logo's, the fonts': FONTS).
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 # The unit's RuntimeDirectory=teaport-wifi-setup (kept after the run with
 # RuntimeDirectoryPreserve=yes, so the brain reads how it ended).
 STATUS_DIR = "/run/teaport-wifi-setup"
@@ -329,34 +337,311 @@ class Status:
 
 
 # ------------------------------------------------------------------ the page
+#
+# One form, one post to /connect, shown a step at a time (the owner, 2026-12-21: "still a
+# long scroll"). The steps are sections of the one form, in the order render_page gives
+# them: the voice, the license, the login, the AI account, the network, its password --
+# each only where this run offers it. Wi-Fi comes last because the button that ends the
+# page is its own: Connect posts everything, and the phone then loses the page.
+#   The page's script (SETUP_SCRIPT) only shows one section at a time, with Back and
+#   Continue, and checks a step before leaving it; what it checks, it checks by the
+#   server's own numbers and says in the server's own words, both written into the
+#   step's data- attributes here, so the two cannot disagree. The server still checks
+#   everything (Handler._answer), and what it refuses comes back on the step it concerns
+#   (render_page's error_step).
+#   Without script (or when the script fails: it then takes its own class off <html>),
+#   every section shows, one under the other, and the page is the long form it was.
+#   Nothing is kept on the phone: no cookie, no storage. The step's name is also put in
+#   the address's fragment (#wifi; not an element's id, so the browser scrolls nowhere),
+#   only so that a phone's Back gesture goes a step back instead of closing the page; the
+#   page works the same where that does nothing.
+#   Conservative on purpose (a captive-portal sheet may be an old WebView): the script is
+#   ES5, the CSS has no grid, no flex gap, no logical properties without their -webkit-
+#   forms, and what an old browser lacks (:has, :focus-visible, masks) only costs polish.
 
+# The steps' names: a section's id is "step-" + the name, and render_page's `error_step`
+# is one of them.
+STEP_VOICE, STEP_LICENSE, STEP_LOGIN, STEP_ACCOUNT = "voice", "license", "login", "account"
+STEP_WIFI, STEP_PASSWORD = "wifi", "password"
+
+# The page's headings in the config page's Archivo (static/, served by this unit at
+# FONTS' paths: the box is offline, so the font is the box's own copy or the phone's
+# system font, which is what shows until it loads, and for good if it does not).
+FONTS = {"/font/archivo-700.woff2": "font-archivo-latin-700-normal.woff2",
+         "/font/archivo-700-ext.woff2": "font-archivo-latin-ext-700-normal.woff2"}
+_LATIN = ("U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,"
+          "U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD")
+_LATIN_EXT = ("U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,"
+              "U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,"
+              "U+2113,U+2C60-2C7F,U+A720-A7FF")
+_LOCK = ("url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 14'>"
+         "<path fill-rule='evenodd' d='M3 6V4a3 3 0 016 0v2h1a1 1 0 011 1v6a1 1 0 01-1 1H2a1 1 0 01-1-1V7a1 1 0 011-1zm1.5 "
+         "0h3V4a1.5 1.5 0 00-3 0z'/></svg>\")")
+_CHEVRON = ("url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' "
+            "viewBox='0 0 12 8'><path d='M1 1l5 5 5-5' fill='none' stroke='%23{ink}' stroke-width='1.6'/></svg>\")")
+
+# The setup page's look, and the joining page's: the config page's tokens (wifi.PAGE_TOKENS)
+# and its shapes -- the slate ground, white controls with an 8px radius, the navy primary
+# button, the cyan highlight, Archivo headings -- sized for a phone held in one hand.
+# _BASE_CSS is what both pages share; SETUP_CSS adds the steps, JOINING_CSS the last page.
+_BASE_CSS = PAGE_TOKENS + f"""
+@font-face{{font-family:Archivo;font-style:normal;font-weight:700;font-display:swap;
+src:url(/font/archivo-700.woff2) format("woff2");unicode-range:{_LATIN}}}
+@font-face{{font-family:Archivo;font-style:normal;font-weight:700;font-display:swap;
+src:url(/font/archivo-700-ext.woff2) format("woff2");unicode-range:{_LATIN_EXT}}}
+:root{{color-scheme:light dark;--display:Archivo,var(--sans);--wash:rgba(8,145,178,.12);
+--bg0:rgba(241,245,249,0);--on-accent:#FFFFFF;--ok-ink:#178347;
+--chev:{_CHEVRON.format(ink="64748B")}}}
+@media (prefers-color-scheme:dark){{:root{{--wash:rgba(34,211,238,.14);--bg0:rgba(2,6,23,0);
+--on-accent:#020617;--ok-ink:#4ADE80;--chev:{_CHEVRON.format(ink="94A3B8")}}}}}
+""" + """
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%;scroll-padding-bottom:150px}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+main{max-width:30rem;margin:0 auto;padding:16px 16px 0}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.top{display:flex;align-items:center;justify-content:space-between;min-height:44px;margin:0 0 18px}
+.logo img{display:block;height:44px;width:auto}
+.lang{display:flex;align-items:center;margin:0}
+.lang select{height:40px;max-width:11rem;margin:0;padding:0 34px 0 14px;border:1px solid var(--border-strong);
+border-radius:20px;background:var(--surface) var(--chev) no-repeat right 14px center;color:inherit;
+font:inherit;-webkit-appearance:none;appearance:none}
+[dir=rtl] .lang select{padding:0 14px 0 34px;background-position:left 14px center}
+.lang button{height:40px;margin:0 6px;padding:0 12px;border:1px solid var(--border-strong);border-radius:20px;
+background:var(--surface);color:inherit;font:inherit}
+h1,h2{font:700 26px/1.15 var(--display);letter-spacing:-.01em;margin:0 0 10px;word-wrap:break-word;overflow-wrap:anywhere}
+h2:focus{outline:0}
+p{margin:0 0 16px;color:var(--muted)}
+a{color:var(--accent)}
+.hint{font-size:14px;line-height:1.5;color:var(--faint)}
+a:focus{outline:2px solid var(--accent);outline-offset:2px}
+a:focus:not(:focus-visible){outline:0}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+"""
+
+SETUP_CSS = _BASE_CSS + """
+.prog{margin:0 0 22px}
+.prog p{margin:0 0 8px;font-size:13px;line-height:1.3;font-weight:600;color:var(--faint)}
+.bar{display:flex;margin:0 -2px}
+.bar i{flex:1;height:4px;margin:0 2px;border-radius:2px;background:var(--border-strong)}
+.bar i.on{background:var(--accent)}
+.step{margin:0 0 36px}
+.only-js{display:none}
+.js .only-js{display:block}
+.js .step{display:none;margin:0}
+.js .step.cur{display:block;animation:rise .18s ease-out}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.err{margin:0 0 16px;padding:12px 14px;border-radius:var(--radius);background:var(--err-bg);color:var(--err-ink);
+font-weight:600;word-wrap:break-word;overflow-wrap:anywhere}
+.opt{display:flex;align-items:center;min-height:52px;margin:0 0 8px;padding:8px 14px;background:var(--surface);
+border:1px solid var(--border-strong);border-radius:var(--radius);cursor:pointer}
+.opt input,.show input{flex:none;width:20px;height:20px;margin:0;-webkit-margin-end:12px;margin-inline-end:12px;
+accent-color:var(--accent)}
+.opt span{flex:1;min-width:0;font-weight:500;word-wrap:break-word;overflow-wrap:anywhere}
+.opt small{flex:none;display:flex;align-items:center;-webkit-margin-start:10px;margin-inline-start:10px;
+color:var(--faint);font-size:13px}
+.opt:has(input:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);
+background:linear-gradient(var(--wash),var(--wash)),var(--surface)}
+.opt:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.lock{display:inline-block;width:12px;height:14px;background:currentColor;
+-webkit-mask:""" + _LOCK + """ center/contain no-repeat;mask:""" + _LOCK + """ center/contain no-repeat}
+.sig{display:inline-block;width:18px;height:14px;-webkit-margin-start:8px;margin-inline-start:8px;
+--b1:var(--muted);--b2:var(--border-strong);--b3:var(--border-strong);--b4:var(--border-strong);
+background:linear-gradient(var(--b1),var(--b1)) 0 100%/3px 5px no-repeat,
+linear-gradient(var(--b2),var(--b2)) 5px 100%/3px 8px no-repeat,
+linear-gradient(var(--b3),var(--b3)) 10px 100%/3px 11px no-repeat,
+linear-gradient(var(--b4),var(--b4)) 15px 100%/3px 14px no-repeat}
+.s2{--b2:var(--muted)}.s3{--b2:var(--muted);--b3:var(--muted)}
+.s4{--b2:var(--muted);--b3:var(--muted);--b4:var(--muted)}
+.v{padding:0;cursor:default}
+.v label{flex:1;min-width:0;display:flex;align-items:center;align-self:stretch;min-height:50px;padding:8px 14px;cursor:pointer}
+.play{position:relative;flex:none;display:flex;align-items:center;justify-content:center;width:40px;height:40px;
+margin:0 6px;padding:0;border:1px solid var(--border-strong);border-radius:50%;background:var(--bg);
+color:var(--text);cursor:pointer}
+.play:after{content:"";position:absolute;top:-6px;right:-6px;bottom:-6px;left:-6px}
+.play i{width:0;height:0;margin:0 0 0 3px;border-style:solid;border-width:7px 0 7px 11px;
+border-color:transparent transparent transparent currentColor}
+.play.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.play.on i{width:11px;height:11px;margin:0;border:0;border-radius:2px;background:currentColor}
+input[type=text],input[type=password],input[type=email]{display:block;width:100%;height:52px;margin:0;padding:0 14px;
+border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--surface);color:inherit;
+font:inherit;-webkit-appearance:none;appearance:none}
+input[type=text]:focus,input[type=password]:focus,input[type=email]:focus,.lang select:focus{outline:0;
+border-color:var(--accent);box-shadow:0 0 0 3px var(--wash)}
+input[readonly]{background:transparent;color:var(--muted)}
+input::placeholder{color:var(--faint);opacity:1}
+button:focus,pre:focus,input[type=radio]:focus,input[type=checkbox]:focus{outline:2px solid var(--accent);outline-offset:2px}
+button:focus:not(:focus-visible),pre:focus:not(:focus-visible){outline:0}
+label.f,p.f{display:block;margin:20px 0 6px;font-weight:600;color:var(--text)}
+#otherrow{margin:0 0 8px}
+.show{display:flex;align-items:center;min-height:44px;margin:4px 0 0;color:var(--muted);cursor:pointer}
+.pill{display:inline-block;vertical-align:middle;padding:2px 10px;border-radius:12px;background:var(--border);
+color:var(--muted);font:600 13px/1.5 var(--sans);letter-spacing:0}
+.eula pre{max-height:46vh;min-height:9rem;overflow:auto;-webkit-overflow-scrolling:touch;margin:12px 0 4px;padding:12px 14px;
+white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere;font:14px/1.55 var(--sans);color:var(--text);
+background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--radius)}
+.eula .show{align-items:flex-start;min-height:0;padding:10px 0;color:var(--text)}
+.eula .show input{margin-top:2px}
+.eula .hint,.login .hint{margin:8px 0 0}
+.save{margin:16px 0 0;padding:12px 14px;border-radius:var(--radius);color:var(--text);font-size:15px;line-height:1.5;
+background:linear-gradient(var(--wash),var(--wash)),var(--surface)}
+.foot{margin:20px 0 0;padding:0 0 28px}
+.foot p{margin:0 0 12px}
+.js .foot{position:-webkit-sticky;position:sticky;bottom:0;z-index:2;margin:20px -16px 0;padding:12px 16px 16px;
+padding-bottom:calc(16px + env(safe-area-inset-bottom));background:var(--bg)}
+.js .foot:before{content:"";position:absolute;left:0;right:0;bottom:100%;height:20px;pointer-events:none;
+background:linear-gradient(to top,var(--bg),var(--bg0))}
+.nav{display:flex}
+.nav button{min-height:52px;margin:0;padding:8px 18px;border-radius:var(--radius);font:inherit;line-height:1.2;
+font-weight:700;cursor:pointer}
+#next,#go{flex:1;min-width:0;border:1px solid transparent;background:var(--btn-bg);color:var(--btn-fg)}
+#back{flex:none;-webkit-margin-end:10px;margin-inline-end:10px;border:1px solid var(--border-strong);
+background:var(--surface);color:var(--text);font-weight:600}
+button[disabled]{opacity:.55;cursor:default}
+""" + PAGE_LANG_FONTS
+
+JOINING_CSS = _BASE_CSS + """
+.dots{display:flex;margin:10px 0 24px}
+.dots i{width:10px;height:10px;margin:0 4px;border-radius:50%;background:var(--accent);animation:dot 1.2s ease-in-out infinite both}
+.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
+@keyframes dot{0%,80%,100%{opacity:.25;transform:scale(.8)}40%{opacity:1;transform:none}}
+.done{padding-bottom:40px}
+.done a{word-wrap:break-word;overflow-wrap:anywhere}
+.ok{color:var(--ok-ink);font-weight:600}
+#wake{margin:20px 0;padding:16px;border:1px solid var(--border-strong);border-radius:12px;background:var(--surface);
+color:var(--text);font-size:18px;line-height:1.4}
+#wake strong{color:var(--accent)}
+""" + PAGE_LANG_FONTS
+
+# The page's script (the section's comment says what it does and does not do). ES5, and
+# nothing here names a field the page may not have: a step that is not on the page has
+# no check. On any error it takes its class off <html>, and the page is the long form.
+SETUP_SCRIPT = r"""
+(function(){
+var d=document,root=d.documentElement;
+try{
+var form=d.getElementById('setup'),steps=[].slice.call(form.querySelectorAll('.step')),
+back=d.getElementById('back'),next=d.getElementById('next'),go=d.getElementById('go'),
+why=d.getElementById('why'),prog=d.getElementById('prog'),count=d.getElementById('count'),
+bar=d.getElementById('bar'),lang=d.querySelector('.lang'),line=d.getElementById('voice-lang'),
+clip=d.getElementById('clip'),
+cur=0,init,playing=null,plays,nets,fields,i,k;
+function name(i){return steps[i].getAttribute('data-step')}
+function said(i,k){return steps[i].getAttribute('data-'+k)}
+function trim(s){return s.replace(/^\s+|\s+$/g,'')}
+function len(s){return s.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g,'_').length}
+function picked(n){var r=form.querySelectorAll('input[name="'+n+'"]'),k;
+for(k=0;k<r.length;k++)if(r[k].checked)return r[k];return null}
+var checks={
+wifi:function(){var r=picked('ssid'),o=form.other;
+if((r&&r.value)||trim(o.value))return null;
+return [o.offsetParent?o:r,'pick']},
+password:function(i){var p=form.password,n=len(p.value);
+if(p.disabled||!n)return null;
+return n<+said(i,'min')||n>+said(i,'max')?[p,'length']:null},
+license:function(i){var e=form.eula_email,t=form.eula_accept;
+if(!e||(said(i,'need')===null&&!trim(e.value)))return null;
+if(!trim(e.value)||(e.checkValidity&&!e.checkValidity()))return [e,'email'];
+if(!picked('eula_use'))return [form.querySelector('input[name="eula_use"]'),'use'];
+return t.checked?null:[t,'tick']},
+login:function(i){var p=form.login_password,a=form.login_again;
+if(!p||(said(i,'need')===null&&!p.value&&!a.value))return null;
+if(len(p.value)<+said(i,'min'))return [p,'short'];
+return p.value===a.value?null:[a,'mismatch']}
+};
+function halt(){if(clip)clip.pause();
+if(playing){playing.className='play';playing.setAttribute('aria-pressed','false');playing=null}}
+function other(){var r=picked('ssid');d.getElementById('otherrow').hidden=!!(r&&r.value)}
+function network(){var r=picked('ssid'),open=!!(r&&r.value&&r.hasAttribute('data-open'));
+d.getElementById('net').textContent=r&&r.value?r.value:trim(form.other.value);
+d.getElementById('isopen').hidden=!open;d.getElementById('pwrow').hidden=open;form.password.disabled=open}
+function show(i,quiet,first){var k,h;
+halt();steps[cur].className='step';cur=i;steps[i].className='step cur';
+why.hidden=true;back.hidden=!i;next.hidden=i==steps.length-1;go.hidden=!next.hidden;
+if(lang)lang.style.visibility=i?'hidden':'';if(line&&line.className)line.hidden=!!i;
+count.textContent=prog.getAttribute('data-label').replace('{n}',i+1).replace('{total}',steps.length);
+for(k=0;k<bar.children.length;k++)bar.children[k].className=k<=i?'on':'';
+if(name(i)=='password')network();
+if(first)return;
+if(!quiet)try{location.hash=name(i)}catch(e){}
+window.scrollTo(0,0);
+h=steps[i].querySelector('h2');if(h){h.tabIndex=-1;h.focus()}}
+function fail(b){why.textContent=said(cur,b[1]);why.hidden=false;if(b[0])try{b[0].focus()}catch(e){}}
+function sound(){var c=checks[name(cur)],b=c?c(cur):null;if(b)fail(b);return !b}
+function forward(quiet){if(!sound())return false;show(cur+1,quiet);return true}
+for(i=0;i<steps.length;i++){bar.appendChild(d.createElement('i'));if(/\bcur\b/.test(steps[i].className))cur=i;
+fields=steps[i].querySelectorAll('input[type=text],input[type=password],input[type=email]');
+for(k=0;k<fields.length;k++)fields[k].setAttribute('enterkeyhint',i<steps.length-1?'next':'go')}
+init=cur;prog.hidden=steps.length<2;
+next.onclick=function(){forward()};
+back.onclick=function(){show(cur-1)};
+go.onclick=function(e){
+if(cur<steps.length-1){e.preventDefault();forward();return}
+if(!sound())e.preventDefault()};
+form.addEventListener('keydown',function(e){var t=e.target;
+if((e.key=='Enter'||e.keyCode==13)&&t.tagName=='INPUT'&&!/^(checkbox|radio)$/.test(t.type)&&cur<steps.length-1){
+e.preventDefault();forward()}});
+form.addEventListener('input',function(){why.hidden=true});
+form.addEventListener('change',function(){why.hidden=true});
+form.addEventListener('submit',function(){back.disabled=true});
+form.addEventListener('invalid',function(e){var k;
+for(k=0;k<steps.length;k++)if(steps[k].contains(e.target)&&k!=cur)show(k)},true);
+nets=form.querySelectorAll('input[name="ssid"]');
+for(i=0;i<nets.length;i++)nets[i].onchange=other;
+other();
+function listen(r){var b=d.createElement('button'),p;
+b.type='button';b.className='play';b.appendChild(d.createElement('i'));
+b.setAttribute('aria-pressed','false');
+b.setAttribute('aria-label',d.getElementById('voices').getAttribute('data-listen')+': '+r.parentNode.textContent);
+b.onclick=function(){var was=playing===b;
+halt();if(was)return;
+r.checked=true;playing=b;b.className='play on';b.setAttribute('aria-pressed','true');
+clip.src='/voice/'+encodeURIComponent(r.value)+'.mp3';p=clip.play();
+if(p&&p['catch'])p['catch'](function(){if(playing===b)halt()})};
+r.parentNode.parentNode.appendChild(b)}
+plays=form.querySelectorAll('input[data-clip]');
+for(i=0;i<plays.length;i++)listen(plays[i]);
+if(clip)clip.onended=clip.onerror=function(){halt()};
+window.onhashchange=function(){var id=location.hash.slice(1),j=id?-1:init,k;
+for(k=0;k<steps.length;k++)if(name(k)==id)j=k;
+if(j<0||j==cur)return;
+if(j<cur){show(j,1);return}
+while(cur<j&&forward(1)){}
+if(cur!=j)try{location.replace('#'+name(cur))}catch(e){}};
+if(location.hash)try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
+show(cur,1,1);
+}catch(e){root.className=''}
+})();
+"""
+
+# The inline handler stays as it was (a second tap posts nothing, the "saving" line shows,
+# the phone's zone goes with the form: #558); the steps' script runs before it and never
+# in its place.
 PAGE = """<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title}</title><style>{css}</style></head><body><main>
+<meta name="theme-color" content="#F1F5F9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#020617" media="(prefers-color-scheme: dark)">
+<title>{title}</title><style>{css}</style>
+<script>document.documentElement.className='js'</script></head><body><main>
 <div class="top"><div class="logo">{logo}</div>{picker}</div>
-{voice}<h1>{heading}</h1>
-<p>{intro}</p>
-{error}
-<form method="post" action="/connect?lang={lang_q}" onsubmit="this.querySelector('button[type=submit]').disabled=true;var p=document.getElementById('saving');if(p)p.hidden=false;try{{this.tz.value=Intl.DateTimeFormat().resolvedOptions().timeZone||''}}catch(e){{}}">
+<h1 class="sr">{title}</h1>
+{notices}<div class="prog only-js" id="prog" data-label="{step_label}" hidden><p id="count"></p><div class="bar" id="bar" aria-hidden="true"></div></div>
+<form id="setup" method="post" action="/connect?lang={lang_q}" onsubmit="this.querySelector('button[type=submit]').disabled=true;var p=document.getElementById('saving');if(p)p.hidden=false;try{{this.tz.value=Intl.DateTimeFormat().resolvedOptions().timeZone||''}}catch(e){{}}">
 <input type="hidden" name="tz" value="">
-{networks}
-<label class="net"><input type="radio" name="ssid" value="" {other_checked}>
-<span>{other}</span></label>
-<input type="text" name="other" placeholder="{name}" autocomplete="off" autocapitalize="none">
-<label class="f" for="pw">{password}</label>
-<input type="password" id="pw" name="password" autocomplete="off" autocapitalize="none" spellcheck="false">
-<label class="show"><input type="checkbox" onclick="pw.type=this.checked?'text':'password'"> {show}</label>
-{voices}
-{eula}
-{login}
-{account}
-{saving}<button type="submit">{connect}</button>
-</form></main></body></html>"""
+{steps}
+<div class="foot"><p class="err" id="why" role="alert" hidden></p>{saving}
+<div class="nav"><button type="button" id="back" hidden>{back}</button><button type="button" id="next" hidden>{next}</button><button type="submit" id="go">{connect}</button></div></div>
+</form></main><script>{script}</script></body></html>"""
 
 JOINING = """<!doctype html><html lang="{lang}" dir="{dir}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title>
-<style>{css}</style></head><body><main>
-<div class="logo">{logo}</div>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#F1F5F9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#020617" media="(prefers-color-scheme: dark)">
+<title>{title}</title>
+<style>{css}</style></head><body><main class="done">
+<div class="top"><div class="logo">{logo}</div></div>
+<div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
 <h1>{heading}</h1>
 <p>{body}</p>{login}</main></body></html>"""
 
@@ -419,15 +704,16 @@ def settings_link() -> str | None:
 
 
 def render_account(t: i18n.T) -> str:
-    """The AI account step: the owner's own key, optional, closed until tapped. OpenRouter's
-    sign-in is for later, in Settings (SIGN_IN_LATER)."""
+    """The AI account step: the owner's own key, optional. OpenRouter's sign-in is for
+    later, in Settings (SIGN_IN_LATER). Not on the page of a box on its starter credit
+    (Setup.starter): that owner has nothing to connect yet."""
     later = f'<p>{html.escape(t._(SIGN_IN_LATER))}</p>' if sign_in_later() else ""
-    return (f'<details class="acct"><summary>{html.escape(t._("AI account (optional)"))}</summary>'
+    return (f'<div class="acct"><h2>{html.escape(t._("AI account (optional)"))}</h2>'
             f'<p>{html.escape(t._(ACCOUNT_HELP))}</p>{later}'
             f'<label class="f" for="ai_key">{html.escape(t._("OpenRouter key"))}</label>'
             '<input type="password" id="ai_key" name="ai_key" autocomplete="off" '
             f'autocapitalize="none" spellcheck="false" maxlength="{ai_account.KEY_MAX_CHARS}">'
-            '</details>')
+            '</div>')
 
 
 def render_login(t: i18n.T, required: bool = True) -> str:
@@ -514,81 +800,144 @@ def render_saving(t: i18n.T, login: bool, eula: bool) -> str:
             if msgid else "")
 
 
+def _said(need: bool = False, **words) -> str:
+    """A step's data- attributes for the page's script: `need` (the step's fields are
+    required), and what it checks by and says (numbers, and lines in the page's language)."""
+    return (' data-need="1"' if need else "") + "".join(
+        f' data-{k}="{html.escape(str(v), quote=True)}"' for k, v in words.items())
+
+
+def _bars(signal) -> int:
+    """A network's signal as one to four bars."""
+    try:
+        return max(1, min(4, int(signal) // 25 + 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def render_networks(networks: list[dict], t: i18n.T) -> str:
+    """The network step's list: the networks in range, the first preselected, then
+    "Other" and the field for a hidden network's name (shown with it, by the script)."""
+    rows = []
+    for i, n in enumerate(networks):
+        lock = (html.escape(t._("open")) if n["open"]
+                else '<i class="lock" aria-hidden="true"></i><span class="sr">🔒</span>')
+        rows.append(
+            f'<label class="opt"><input type="radio" name="ssid" value="{html.escape(n["ssid"], quote=True)}"'
+            f'{" data-open" if n["open"] else ""}{" checked" if i == 0 else ""}>'
+            f'<span><bdi>{html.escape(n["ssid"])}</bdi></span>'
+            f'<small dir="ltr">{lock}<i class="sig s{_bars(n["signal"])}" aria-hidden="true"></i>'
+            f'<span class="sr">{html.escape(str(n["signal"]))}%</span></small></label>')
+    name = html.escape(t._("Network name"), quote=True)
+    return (("\n".join(rows) or f"<p>{html.escape(t._('No networks found — use Other.'))}</p>")
+            + f'\n<label class="opt"><input type="radio" name="ssid" value=""{"" if networks else " checked"}>'
+            f'<span>{html.escape(t._("Other (hidden) network"))}</span></label>'
+            f'<div id="otherrow"><input type="text" name="other" placeholder="{name}" aria-label="{name}" '
+            'autocomplete="off" autocapitalize="none" spellcheck="false"></div>')
+
+
 def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
                 account: bool = False, login: bool = False, login_required: bool = True,
                 eula=NO_EULA, eula_accepted: dict | None = None, eula_lost: str | None = None,
-                voice: str = "", voices_step: str = "") -> str:
-    """The page, in t's language. `error` is already in that language. `account`: the AI
-    account step is offered (the box's endpoint is OpenRouter's: main). `login`: the
+                voice: str = "", voices_step: str = "", error_step: str = STEP_WIFI) -> str:
+    """The page, in t's language: its steps, each a section of the one form (the section's
+    comment). `error` is already in that language, and is shown on the step it concerns,
+    `error_step` (one of the STEP_ names; a step not on the page: the first), where the
+    page then opens. `account`: the AI account step is offered (the box's endpoint is
+    OpenRouter's, and the box is not on its starter credit: Setup.page). `login`: the
     "Create your login" step is (a login is pending here: Setup.login_offered). `eula`: the
     "Read the license" step's text (render_eula), None for its line that it comes later,
     NO_EULA for no step; `eula_accepted`: the acceptance it may replace (render_eula);
     `eula_lost`: the box's license link was lost (license_link.LOST): the owner_license.TEXT
     key saying why ("link_lost" or "link_failed"), with whom to ask. `voice`: the line
-    under the picker saying what the box will speak (box_voice.line), in t's language;
-    `voices_step`: the voice list (render_voices), "" for none."""
+    saying what the box will speak (box_voice.line), in t's language, shown under the
+    picker unless the voice step carries it (render_voices' `line`); `voices_step`: the
+    voice list (render_voices), "" for none."""
     t = t or i18n.get(i18n.SOURCE_LANG)
-    rows = []
-    for i, n in enumerate(networks):
-        lock = t._("open") if n["open"] else "🔒"
-        rows.append(
-            f'<label class="net"><input type="radio" name="ssid" value="{html.escape(n["ssid"], quote=True)}"'
-            f'{" checked" if i == 0 else ""}><span><bdi>{html.escape(n["ssid"])}</bdi></span>'
-            f'<small dir="ltr">{lock} {n["signal"]}%</small></label>')
-    return PAGE.format(
-        lang=_lang_attr(t), dir=t.dir, css=PAGE_CSS, logo=logo_html(),
-        picker=render_picker(t), lang_q=t.lang,
-        voice=f'<p class="hint" id="voice-lang">{html.escape(voice)}</p>' if voice else "",
-        voices=voices_step,
-        title=html.escape(t._("Connect Teaport to Wi-Fi")),
-        heading=html.escape(t._("Connect to Wi-Fi")),
-        intro=html.escape(t._("Pick your network and type its password. Teaport will leave "
-                              "this setup network and join yours, and say out loud whether "
-                              "that worked.")),
-        error=f'<p class="err">{_isolate(error, [n["ssid"] for n in networks])}</p>' if error else "",
-        networks="\n".join(rows) or f"<p>{html.escape(t._('No networks found — use Other.'))}</p>",
-        other_checked="" if networks else "checked",
-        other=html.escape(t._("Other (hidden) network")),
-        name=html.escape(t._("Network name"), quote=True),
-        password=html.escape(t._("Password")),
-        show=html.escape(t._("Show password")),
-        connect=html.escape(t._("Connect")),
-        saving=render_saving(t, login, eula is not NO_EULA and eula is not None),
-        login=render_login(t, login_required) if login else "",
+
+    def lic(key):
+        return owner_license.say(t, owner_license.WHY[key])
+
+    def log(key):
+        return owner_login.say(t, owner_login.WHY[key])
+    lost = (f'<p class="err">{html.escape(owner_license.say(t, owner_license.TEXT[eula_lost]))}</p>'
+            if eula_lost else "")
+    steps: list[tuple[str, str, str]] = []   # (name, what it shows, its data- attributes)
+    if voices_step:
+        steps.append((STEP_VOICE, voices_step, ""))
+    if eula is not NO_EULA:
         # Not NO_EULA (checked above): the step's license text, or None for its "later" line.
-        eula=("" if eula is NO_EULA else render_eula(t, cast("dict | None", eula), eula_accepted))
-             + (f'<p class="err">{html.escape(owner_license.say(t, owner_license.TEXT[eula_lost]))}</p>'
-                if eula_lost else ""),
-        account=render_account(t) if account else "")
-
-
-# The voice step's script: the play button shows for a voice with a clip, and plays it on
-# the phone. Without script the list still works; there is just no preview.
-_VOICE_SCRIPT = ("<script>(function(){var s=document.getElementById('voice'),"
-                 "b=document.getElementById('play'),a=document.getElementById('clip');"
-                 "function u(){b.hidden=!s.options[s.selectedIndex].hasAttribute('data-clip');"
-                 "a.pause()}s.onchange=u;b.onclick=function(){a.src='/voice/'+"
-                 "encodeURIComponent(s.value)+'.mp3';a.play()};u()})()</script>")
+        doc = cast("dict | None", eula)
+        steps.append((STEP_LICENSE, render_eula(t, doc, eula_accepted) + lost,
+                      "" if doc is None else _said(
+                          not eula_accepted, email=lic(license_accept.EMAIL_BAD),
+                          use=lic(license_accept.USE), tick=lic(owner_license.UNTICKED))))
+        lost = ""
+    if login:
+        steps.append((STEP_LOGIN, render_login(t, login_required), _said(
+            login_required, min=owner_login.MIN_PASSWORD, short=log(login_apply.SHORT),
+            mismatch=log(owner_login.MISMATCH))))
+    if account:
+        steps.append((STEP_ACCOUNT, render_account(t), ""))
+    intro = t._("Pick your network and type its password. Teaport will leave this setup "
+                "network and join yours, and say out loud whether that worked.")
+    steps.append((STEP_WIFI, (
+        f'<div class="wifi"><h2>{html.escape(t._("Connect to Wi-Fi"))}</h2>'
+        f'<p>{html.escape(intro)}</p>\n' + render_networks(networks, t) + '</div>'),
+        _said(pick=t._(PICK_NETWORK))))
+    # The network's name over its password is the script's (it knows which is picked);
+    # without script this section just follows the list.
+    steps.append((STEP_PASSWORD, (
+        '<div class="pw"><h2 class="only-js"><bdi id="net"></bdi> '
+        f'<span class="pill" id="isopen" hidden>{html.escape(t._("open"))}</span></h2>'
+        f'<div id="pwrow"><label class="f" for="pw">{html.escape(t._("Password"))}</label>\n'
+        '<input type="password" id="pw" name="password" autocomplete="off" autocapitalize="none" spellcheck="false">\n'
+        '<label class="show"><input type="checkbox" onclick="pw.type=this.checked?\'text\':\'password\'"> '
+        f'{html.escape(t._("Show password"))}</label></div></div>'),
+        _said(min=WIFI_PASSWORD_MIN, max=WIFI_PASSWORD_MAX, length=t._(PASSWORD_LENGTH))))
+    names = [name for name, _, _ in steps]
+    opens = error_step if error and error_step in names else names[0]
+    said = _isolate(error, [n["ssid"] for n in networks]) if error else ""
+    notices = lost
+    if voice and 'id="voice-lang"' not in voices_step:
+        notices += f'<p class="hint" id="voice-lang">{html.escape(voice)}</p>'   # the first step's
+    if said:   # without script the step may be far down the page: said on top as well
+        notices += f'<noscript><p class="err">{said}</p></noscript>'
+    return PAGE.format(
+        lang=_lang_attr(t), dir=t.dir, css=SETUP_CSS, script=SETUP_SCRIPT, logo=logo_html(),
+        picker=render_picker(t), lang_q=t.lang, notices=notices,
+        title=html.escape(t._("Connect Teaport to Wi-Fi")),
+        step_label=html.escape(t._("Step {n} of {total}"), quote=True),
+        steps="\n".join(
+            f'<section class="step{" cur" if name == opens else ""}" id="step-{name}" '
+            f'data-step="{name}"{attrs}>'
+            + (f'<p class="err" role="alert">{said}</p>' if said and name == opens else "")
+            + f'{body}</section>' for name, body, attrs in steps),
+        back=html.escape(t._("Back")), next=html.escape(t._("Continue")),
+        connect=html.escape(t._("Connect")),
+        saving=render_saving(t, login, eula is not NO_EULA and eula is not None))
 
 
 def render_voices(t: i18n.T, choices: list[str], clips: str = voices.CLIPS_DIR,
-                  selected: str | None = None) -> str:
+                  selected: str | None = None, line: str = "") -> str:
     """The voice step (#558): the page language's voices, named in it (voices.label), the
-    first (or `selected`) preselected; a voice whose clip ships (voices.preview) can be
-    heard on the phone. "" without voices (a language not offered, a voice already set)."""
+    first (or `selected`) preselected; a voice whose clip ships (voices.preview, marked
+    data-clip) gets a button that plays it on the phone, made by the page's script (it
+    plays one at a time, a second tap stops it), which also picks that voice. Without script the list still
+    works; there is just no preview. `line`: what the box will speak (box_voice.line),
+    under the heading. "" without voices (a language not offered, a voice already set)."""
     if not choices:
         return ""
     selected = selected if selected in choices else choices[0]
-    options = "".join(
-        f'<option value="{html.escape(v, quote=True)}"'
-        f'{" data-clip" if voices.preview(v, clips) else ""}'
-        f'{" selected" if v == selected else ""}>{html.escape(voices.label(t, v))}</option>'
-        for v in choices)
-    return (f'<div class="voice"><h2>{html.escape(t._("Voice"))}</h2>'
-            f'<label class="f" for="voice">{html.escape(t._("Choose how Teaport sounds"))}</label>'
-            f'<select id="voice" name="voice">{options}</select>'
-            f'<button type="button" id="play" hidden>{html.escape(t._("Listen"))}</button>'
-            '<audio id="clip" preload="none"></audio>' + _VOICE_SCRIPT + '</div>')
+    rows = "".join(
+        f'<div class="opt v"><label><input type="radio" name="voice" value="{html.escape(v, quote=True)}"'
+        f'{" data-clip" if voices.preview(v, clips) else ""}{" checked" if v == selected else ""}>'
+        f'<span>{html.escape(voices.label(t, v))}</span></label></div>' for v in choices)
+    return (f'<div class="voice"><h2>{html.escape(t._("Choose how Teaport sounds"))}</h2>'
+            + (f'<p id="voice-lang">{html.escape(line)}</p>' if line else "")
+            + f'<div id="voices" role="radiogroup" aria-label="{html.escape(t._("Voice"), quote=True)}" '
+            f'data-listen="{html.escape(t._("Listen"), quote=True)}">{rows}</div>'
+            '<audio id="clip" preload="none"></audio></div>')
 
 
 def parse_voice(body: bytes) -> str:
@@ -642,7 +991,7 @@ def render_joining(ssid: str, t: i18n.T, login: bool = False, settings: str | No
     of the language whose voice the join is to set, the phrase being that language's
     (WAKE_PLANNED), None when the box already speaks it (WAKE_LINE)."""
     strong = f"<strong><bdi>{html.escape(ssid)}</bdi></strong>"
-    ready = (f'<p>{html.escape(owner_login.say(t, owner_login.TEXT["created"]))}</p>'
+    ready = (f'<p class="ok">{html.escape(owner_login.say(t, owner_login.TEXT["created"]))}</p>'
              if login else "")
     if wake:
         phrase = f"<strong><bdi>{html.escape(wake)}</bdi></strong>"
@@ -655,7 +1004,7 @@ def render_joining(ssid: str, t: i18n.T, login: bool = False, settings: str | No
              f'{html.escape(settings)}</a>')
         ready += f'<p>{html.escape(t._(SETTINGS_LATER)).format(link=a)}</p>'
     return JOINING.format(
-        lang=_lang_attr(t), dir=t.dir, css=PAGE_CSS, logo=logo_html(), login=ready,
+        lang=_lang_attr(t), dir=t.dir, css=JOINING_CSS, logo=logo_html(), login=ready,
         title=html.escape(t._("Teaport is joining")),
         heading=html.escape(t._("Joining {network}…")).format(network=f"<bdi>{html.escape(ssid)}</bdi>"),
         body=html.escape(t._("Teaport is leaving this setup network now. Switch your phone "
@@ -686,6 +1035,13 @@ def parse_login(body: bytes) -> tuple[owner_login.Secret, owner_login.Secret]:
             owner_login.Secret((form.get("login_again") or [""])[0]))
 
 
+# The form's own refusals (parse_form), and the Wi-Fi password's length they go by: the
+# page's script checks the same, by these, before the form is sent (render_page).
+PICK_NETWORK = N_("Pick a network, or type its name under Other.")
+PASSWORD_LENGTH = N_("Wi-Fi passwords are 8 to 63 characters.")
+WIFI_PASSWORD_MIN, WIFI_PASSWORD_MAX = 8, 63
+
+
 def parse_form(body: bytes) -> tuple[str, str, bool, str]:
     """(ssid, password, hidden, error) from the posted form."""
     form = urllib.parse.parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
@@ -695,11 +1051,11 @@ def parse_form(body: bytes) -> tuple[str, str, bool, str]:
     hidden = not ssid and bool(other)
     ssid = ssid or other
     if not ssid:
-        return "", "", False, N_("Pick a network, or type its name under Other.")
+        return "", "", False, PICK_NETWORK
     if len(ssid.encode()) > 32:
         return "", "", False, N_("That network name is too long.")
-    if password and not 8 <= len(password) <= 63:
-        return "", "", False, N_("Wi-Fi passwords are 8 to 63 characters.")
+    if password and not WIFI_PASSWORD_MIN <= len(password) <= WIFI_PASSWORD_MAX:
+        return "", "", False, PASSWORD_LENGTH
     return ssid, password, hidden, ""
 
 
@@ -834,7 +1190,7 @@ class Setup:
                  bind: str | None = None, screen: display.Screen | None = None,
                  account: str | None = None, lang: i18n.T | None = None,
                  login: owner_login.Login | None = None,
-                 license: owner_license.License | None = None):
+                 license: owner_license.License | None = None, starter: bool = False):
         self.nm, self.status, self.port = nm, status, port
         self.screen = screen
         # The language of whoever reads the screen (_text): the voice's to begin with
@@ -845,6 +1201,12 @@ class Setup:
         # The AI endpoint the account step's key is for (LLM_BASE_URL), when the step is
         # offered (an OpenRouter endpoint: main); None, and the page has no such step.
         self.account = account
+        # The box is on its starter credit (credit.on_starter, asked in main): the page
+        # shows no account step -- the owner has just unboxed it, and the credit it came
+        # with answers them; the nudge to connect an account is the credit notices', later
+        # (credit.py: half used, almost used up, run out). A key posted all the same is
+        # still taken as before: only the page changes.
+        self.starter = starter
         self.key = ""  # the key posted with the last Wi-Fi choice (never logged)
         self.tz = ""   # the phone's time zone, posted with it (box_timezone, #558)
         self.zone_thread: threading.Thread | None = None  # setting it (_take_zone)
@@ -928,19 +1290,23 @@ class Setup:
                 self.end_headers()
                 self.wfile.write(data)
 
-            def _send_clip(self, voice: str):
-                """A voice's preview clip (voices.preview), or a 404."""
-                path = voices.preview(voice, setup.clips)
-                if path is None:
+            def _send_file(self, path: str | None, ctype: str):
+                """One of the page's own files (a voice's clip, a font), or a 404."""
+                try:
+                    with open(path or "", "rb") as f:
+                        data = f.read()
+                except OSError:
                     return self.send_error(404)
-                with open(path, "rb") as f:
-                    data = f.read()
                 self.send_response(200)
-                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "max-age=3600")
                 self.end_headers()
                 self.wfile.write(data)
+
+            def _send_clip(self, voice: str):
+                """A voice's preview clip (voices.preview), or a 404."""
+                self._send_file(voices.preview(voice, setup.clips), "audio/mpeg")
 
             def _t(self) -> tuple[i18n.T, list]:
                 """The reader's language: a choice made on the picker (?lang=, then kept
@@ -976,6 +1342,9 @@ class Setup:
                 clip = re.fullmatch(r"/voice/([a-z]{2}_[a-z]{1,20})\.mp3", urllib.parse.urlsplit(self.path).path)
                 if clip:
                     return self._send_clip(clip.group(1))
+                font = FONTS.get(urllib.parse.urlsplit(self.path).path)
+                if font:   # the headings' font (FONTS): the box's own copy, two fixed names
+                    return self._send_file(os.path.join(STATIC_DIR, font), "font/woff2")
                 t, remember = self._t()
                 self._send(200, setup.page(setup.error_text(t), t), extra=remember)
 
@@ -1014,8 +1383,8 @@ class Setup:
                     # A second tap while the first is under way: the first one's answer,
                     # once it has one -- a create can still fail, and then nothing joins.
                     if not setup.posting.acquire(timeout=POST_WAIT_SECS):
-                        return self._send(200, setup.page(owner_login.say(t, owner_login.TEXT["creating"]), t),
-                                          extra=remember)
+                        return self._send(200, setup.page(owner_login.say(t, owner_login.TEXT["creating"]), t,
+                                                          STEP_LOGIN), extra=remember)
                     try:
                         outcome = setup.outcome
                     finally:
@@ -1046,17 +1415,19 @@ class Setup:
             def _answer(self, body: bytes, ssid: str, error: str):
                 """What this post comes to: (the page it answers with, a function of the
                 reader's language kept for its second tap; whether to join)."""
-                def page(said):
-                    return (lambda t: setup.page(said(t), t)), False
+                def page(said, step):
+                    return (lambda t: setup.page(said(t), t, step)), False
                 if error:
-                    return page(lambda t: t._(error))
+                    return page(lambda t: t._(error),
+                                STEP_PASSWORD if error == PASSWORD_LENGTH else STEP_WIFI)
                 if setup.license_doc is not None and (setup.license_offered or setup.license_accepted):
                     email, ticked, sha, use = parse_eula(body)
                     # Required while nothing is accepted; to replace one, only when typed.
                     if setup.license_offered or email.strip():
                         why = setup.accept_license(email, ticked, sha, use, replace=not setup.license_offered)
                         if why:
-                            return page(lambda t: owner_license.say(t, owner_license.WHY[why]))
+                            return page(lambda t: owner_license.say(t, owner_license.WHY[why]),
+                                        STEP_LICENSE)
                 made = False
                 login_password, login_again = parse_login(body)
                 skipped = setup.login_skippable and not (login_password.reveal() or login_again.reveal())
@@ -1065,7 +1436,7 @@ class Setup:
                     if why:
                         said = (owner_login.TEXT["skip"] if why in owner_login.SYSTEM
                                 else owner_login.WHY[why])
-                        return page(lambda t: owner_login.say(t, said))
+                        return page(lambda t: owner_login.say(t, said), STEP_LOGIN)
                     made = True
                 return (lambda t: setup.joining(ssid, t, login=made)), True
 
@@ -1100,14 +1471,18 @@ class Setup:
                               wake=self.wake_phrase(plan.lang),
                               planned=box_voice.language_name(t, plan.lang) if plan.voice else None)
 
-    def page(self, error: str, t: i18n.T) -> str:
-        """The setup page as this run offers it, `error` (in t's language) on top."""
+    def page(self, error: str, t: i18n.T, step: str = STEP_WIFI) -> str:
+        """The setup page as this run offers it, `error` (in t's language) on the step it
+        concerns (`step`, one of the STEP_ names: a failed join's is the network's), where
+        the page then opens."""
         plan = self.voice_plan(t)
-        return render_page(self.networks, error, t, account=self.account is not None,
-                           voice=box_voice.line(t, plan),
+        line = box_voice.line(t, plan)
+        return render_page(self.networks, error, t, error_step=step,
+                           account=self.account is not None and not self.starter,
+                           voice=line,
                            voices_step=render_voices(
                                t, voices.choices(t.lang, self.served) if plan.voice else [],
-                               self.clips),
+                               self.clips, line=line),
                            login=self.login_offered, login_required=not self.login_skippable,
                            eula=self.license_doc if self.license_offered or (
                                self.license_accepted and self.license_doc is not None) else NO_EULA,
@@ -1498,6 +1873,19 @@ class Setup:
                 return 2
 
 
+def on_starter_credit() -> bool:
+    """Whether the box runs on the starter credit it shipped with (credit.on_starter: the
+    key in use is the one provisioning marked, a comparison of two local files, no
+    network): the rule ai_account.sign_in_after_setup reads it by. False when it cannot
+    be told (no marker: an install of one's own), and the page is as it was."""
+    try:
+        from teaport_brain import credit  # as ai_account does: it imports that module
+        return bool(credit.on_starter(ai_account.current_key()))
+    except Exception as e:  # noqa: BLE001 — a page with one step more, never no page
+        log(f"starter credit unknown, the account step stays: {type(e).__name__}")
+        return False
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="teaport Wi-Fi setup (run by teaport-wifi-setup.service)")
     ap.add_argument("--port", type=int, default=PAGE_PORT)
@@ -1523,7 +1911,8 @@ def main(argv=None) -> int:
     setup = Setup(nm, status, port=args.port, minutes=args.minutes,
                   screen=display.Screen(SCREEN_ID),
                   account=base_url if ai_account.is_openrouter(base_url) else None,
-                  lang=lang, login=owner_login.Login(), license=owner_license.License())
+                  lang=lang, login=owner_login.Login(), license=owner_license.License(),
+                  starter=on_starter_credit())
     signal.signal(signal.SIGTERM, _on_sigterm)
     return setup.run(ssid, password)
 

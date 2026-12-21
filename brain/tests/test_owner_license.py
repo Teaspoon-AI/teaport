@@ -61,6 +61,10 @@ def _license(tmp_path, online=True, gate=True, text_kept=True):
     return owner_license.License(box=box, link_helper=link), box, server, links
 
 
+# How the page shows a refusal, on the step it concerns (wifi_setup.render_page).
+ERR = '<p class="err" role="alert">'
+
+
 class _Page:
     """The setup page's server alone (no run): what a post answers and whether it asked
     for a join (test_owner_login's, with the license step)."""
@@ -130,7 +134,10 @@ def test_setup_cannot_finish_until_the_license_is_accepted(tmp_path, form, says)
     try:
         assert 'name="eula_email"' in page.get()
         reply = page.post(**form)
-        assert says in reply and page.setup.request is None, "no join"
+        # Said as the refusal, on the license step (the page also carries these lines for
+        # its own checks, in its steps' data- attributes: the words alone prove nothing).
+        assert f'{ERR}{says}</p>' in reply.split('id="step-license"', 1)[1].split("</section>", 1)[0]
+        assert page.setup.request is None, "no join"
         assert 'name="eula_email"' in reply and not os.path.exists(box.queue)
     finally:
         page.close()
