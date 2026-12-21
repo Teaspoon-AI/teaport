@@ -735,7 +735,9 @@ class Reset:
                 and _read(legacy) != SHIPPED_ZONE + "\n":
             tmp = legacy + ".teaport-reset"
             _remove(tmp)
-            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644), "w") as f:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            os.fchmod(fd, 0o644)   # whatever the umask
+            with open(fd, "w") as f:
                 f.write(SHIPPED_ZONE + "\n")
             os.replace(tmp, legacy)
 

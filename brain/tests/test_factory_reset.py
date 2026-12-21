@@ -669,11 +669,14 @@ def test_a_localtime_that_names_no_zone_becomes_the_link(tmp_path, localtime):
     lt = root / "etc/localtime"
     if localtime == "plain":
         write(lt, "TZif")
+    elsewhere = write(tmp_path / "elsewhere", "Europe/Rome\n")
     (root / "etc/timezone").parent.mkdir(parents=True, exist_ok=True)
-    (root / "etc/timezone").symlink_to("/elsewhere")
+    (root / "etc/timezone").symlink_to(elsewhere)
     fr.Reset(ops, say=lambda t: None).run()
     assert os.readlink(lt) == "/usr/share/zoneinfo/Etc/UTC"
-    assert os.readlink(root / "etc/timezone") == "/elsewhere"    # a link: not its to write
+    # a link, even to a file, is not its to write
+    assert os.readlink(root / "etc/timezone") == str(elsewhere)
+    assert elsewhere.read_text() == "Europe/Rome\n"
 
 
 if __name__ == "__main__":
