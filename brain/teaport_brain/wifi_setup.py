@@ -537,8 +537,9 @@ var checks={
 wifi:function(){var r=picked('ssid'),o=form.other;
 if((r&&r.value)||trim(o.value))return null;
 return [o.offsetParent?o:r,'pick']},
-password:function(i){var p=form.password,n=len(p.value);
-if(p.disabled||!n)return null;
+password:function(i){var p=form.password,n=len(p.value),r=picked('ssid');
+if(p.disabled)return null;
+if(!n)return r&&r.value?[p,'length']:null;
 return n<+said(i,'min')||n>+said(i,'max')?[p,'length']:null},
 license:function(i){var e=form.eula_email,t=form.eula_accept;
 if(!e||(said(i,'need')===null&&!trim(e.value)))return null;
@@ -1386,12 +1387,13 @@ class Setup:
                     # once it has one -- a create can still fail, and then nothing joins.
                     if not setup.posting.acquire(timeout=POST_WAIT_SECS):
                         return self._send(200, setup.page(owner_login.say(t, owner_login.TEXT["creating"]), t,
-                                                          STEP_LOGIN), extra=remember)
+                                                          STEP_LOGIN, parse_pick(body)), extra=remember)
                     try:
                         outcome = setup.outcome
                     finally:
                         setup.posting.release()
-                    return self._send(200, outcome(t) if outcome else setup.page("", t), extra=remember)
+                    return self._send(200, outcome(t) if outcome else setup.page("", t, STEP_WIFI, parse_pick(body)),
+                                      extra=remember)
                 try:
                     if setup.request is not None:   # the join is already asked for
                         return self._send(200, setup.joining(setup.request[0], t),
