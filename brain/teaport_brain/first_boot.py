@@ -864,9 +864,14 @@ async def _a_room() -> _Room | None:
 async def _hand_over(room: _Room) -> str:
     """Give the room session the setup (run) and hear how it went (STARTED, BUSY, GONE,
     FAILED). One that does not say within HANDOVER_SECS counts as FAILED: it may have
-    started, and a second start would only fight it."""
+    started, and a second start would only fight it. The HANDOVER_SECS count from when the
+    boot logo is gone: the session says nothing while it shows (run), and a long logo must
+    not have the driver give up -- clearing "Getting ready" -- while the session goes on."""
     if not room.turn.done():
         room.turn.set_result(None)
+    from teaport_brain import agent_ready
+    while not room.answer.done() and display.boot_logo_up():
+        await asyncio.wait([room.answer], timeout=agent_ready.LOGO_POLL_S)
     try:
         how = await asyncio.wait_for(asyncio.shield(room.answer), HANDOVER_SECS)
     except asyncio.TimeoutError:

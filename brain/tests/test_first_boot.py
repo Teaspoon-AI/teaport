@@ -240,8 +240,11 @@ def test_the_setup_says_nothing_while_the_boot_logo_shows(box, monkeypatch):
     looks = []
 
     def logo_up(*a, **k):
-        # Each look: the face is due already (no deadlock), nothing said, nobody heard.
-        looks.append((ready.face_due(), list(session.wifi.said), session.room_hold.asleep))
+        # Each of the setup's own looks (the driver's hand-over looks too, from before the
+        # face): the face is due already (no deadlock), nothing said, nobody heard.
+        if sys._getframe(1).f_code.co_name == "until_boot_logo_down":
+            looks.append((ready.face_due(), list(session.wifi.said),
+                          session.room_hold.asleep))
         return len(looks) < 4
     monkeypatch.setattr(display, "boot_logo_up", logo_up)
 
@@ -270,6 +273,30 @@ def test_a_session_that_ends_while_the_boot_logo_shows_is_not_set_up(box, monkey
         assert not await _run(session, "none")
         assert session.wifi.said == [] and session.wifi.calls == []
         assert session.wake_gate.asleep
+    asyncio.run(run())
+
+
+def test_the_hand_over_s_time_counts_from_the_end_of_the_boot_logo(box, monkeypatch):
+    """A logo that outlasts HANDOVER_SECS does not have the driver give up (and clear
+    "Getting ready") while the session still waits to speak: the time counts from its end."""
+    from teaport_brain import agent_ready
+    monkeypatch.setattr(agent_ready, "LOGO_POLL_S", 0.01)
+    monkeypatch.setattr(first_boot, "HANDOVER_SECS", 0.1)
+    session, _ = _room()
+    logo = {"up": True}
+    monkeypatch.setattr(display, "boot_logo_up", lambda *a, **k: logo["up"])
+
+    async def run():
+        async def lift():
+            await asyncio.sleep(0.5)                      # five hand-overs' worth
+            logo["up"] = False
+        lifting = asyncio.ensure_future(lift())
+        assert await _run(session, "none"), "the driver gave up during the logo"
+        await lifting
+        assert session.wifi.said[0] == EN._(wv.WELCOME_TEXT)
+        assert box.screens and all(s.closed != "taken down" for s in box.screens), \
+            [(s.id, s.closed) for s in box.screens]
+        await session.wifi._stop_following()
     asyncio.run(run())
 
 
