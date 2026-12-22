@@ -1856,7 +1856,8 @@ class Setup:
 def on_starter_credit() -> bool:
     """Whether the box runs on the starter credit it shipped with (credit.on_starter: the
     key in use is the one provisioning marked, a comparison of two local files, no
-    network): the rule ai_account.sign_in_after_setup reads it by. False when it cannot
+    network); a box on it is not offered the sign-in after setup either
+    (ai_account.sign_in_after_setup). False when it cannot
     be told (no marker: an install of one's own), and the page is as it was."""
     try:
         from teaport_brain import credit  # as ai_account does: it imports that module

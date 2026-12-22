@@ -685,17 +685,18 @@ async def adopt(key: str, base_url: str | None, timeout: float = CHECK_TIMEOUT_S
 def sign_in_after_setup(base_url: str | None, brain_env: dict | None, settings_site: bool) -> bool:
     """Whether the end of Wi-Fi setup offers OpenRouter's sign-in (#282): the box has a
     Settings site, its endpoint is OpenRouter's, no key is set where Settings cannot change
-    it (shadowed: `brain_env` as for that), and the box has no key of the owner's (none, or
-    the starter key: credit.on_starter). The one rule for the offer
+    it (shadowed: `brain_env` as for that), and the box has no key at all. A box on the
+    starter key it shipped with (credit.on_starter) is not offered it: its owner uses the
+    credit first, and the credit notices (credit.py) bring up the account as it runs low.
+    The one rule for the offer
     (openrouter_connect.offer_after_setup, which also needs "open my settings" heard where
     it is said) and for the setup page's line about it (wifi_setup), each passing what it
     can read: the setup unit cannot read brain.env apart from its environment (None), so
     there a copy in brain.env counts as set elsewhere and the page promises nothing the
     box might not do."""
-    from teaport_brain import credit  # it imports this module
     key = current_key()
     return (settings_site and is_openrouter(base_url)
-            and shadowed(brain_env) != ELSEWHERE and (not key or credit.on_starter(key)))
+            and shadowed(brain_env) != ELSEWHERE and not key)
 
 
 def adopt_blocking(key: str, base_url: str | None, issued: bool = False) -> Check:
