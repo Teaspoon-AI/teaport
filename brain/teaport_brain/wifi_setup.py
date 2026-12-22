@@ -71,7 +71,7 @@
 #      it shipped with (box_timezone.py, #558): no internet needed, and "what time is it?"
 #      answers in the owner's time from then on.
 #      The page's language is also the one the box speaks from then on (box_voice.py,
-#      #558): under the picker the page says which (English, said as such, for a page
+#      #558): on its first step the page says which (English, said as such, for a page
 #      language with no voice yet), and once the join puts the box online the unit sets
 #      that language's voice in brain.env, while brain.env names none. The "connected"
 #      status carries it (`voice`) for the brain to switch to at once, and the room's
@@ -509,9 +509,6 @@ JOINING_CSS = _BASE_CSS + """
 .done{padding-bottom:40px}
 .done a{word-wrap:break-word;overflow-wrap:anywhere}
 .ok{color:var(--ok-ink);font-weight:600}
-#wake{margin:20px 0;padding:16px;border:1px solid var(--border-strong);border-radius:12px;background:var(--surface);
-color:var(--text);font-size:18px;line-height:1.4}
-#wake strong{color:var(--accent)}
 """ + PAGE_LANG_FONTS
 
 # The page's script (the section's comment says what it does and does not do). ES5, and
@@ -988,8 +985,9 @@ def render_joining(ssid: str, t: i18n.T, login: bool = False,
                    settings: str | None = None) -> str:
     """`login`: the owner's login was just created with this form; the page says so.
     `settings`: the Settings page's address (settings_link), said last, as a link.
-    No wake phrase here (the owner, 2026-12-21): the room is awake when setup ends, and
-    the box says the phrase itself as it connects (wifi_voice.py)."""
+    No wake phrase here (the owner, 2026-12-21): the room is awake when setup ends. The
+    box says the phrase itself as it connects, where it is new to the owner: a first
+    setup, or a voice this setup set (wifi_voice.py)."""
     strong = f"<strong><bdi>{html.escape(ssid)}</bdi></strong>"
     ready = (f'<p class="ok">{html.escape(owner_login.say(t, owner_login.TEXT["created"]))}</p>'
              if login else "")
