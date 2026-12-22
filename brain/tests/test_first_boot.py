@@ -23,7 +23,7 @@ require_pinned()
 from pipecat.frames.frames import OutputTransportMessageUrgentFrame  # noqa: E402
 
 import test_wifi_voice as wvt  # noqa: E402
-from teaport_brain import first_boot, i18n, wifi_apply, wifi_voice as wv  # noqa: E402
+from teaport_brain import display, first_boot, i18n, wifi_apply, wifi_voice as wv  # noqa: E402
 from teaport_brain.wake_gate import MicConversation, WakeGate  # noqa: E402
 
 EN = i18n.get("en")
@@ -73,6 +73,8 @@ def box(monkeypatch):
         screens.append(screen)
         return screen
     monkeypatch.setattr(first_boot, "_new_screen", new_screen)
+    # No boot logo on the panel unless a test puts one there (not this machine's own).
+    monkeypatch.setattr(display, "boot_logo_up", lambda *a, **k: False)
     monkeypatch.setattr(first_boot, "_headless_run", None)
     monkeypatch.setattr(first_boot, "_bridge_polls", 0)
     monkeypatch.setattr(first_boot, "_room_dialled_at", float("-inf"))
@@ -220,6 +222,84 @@ def test_the_setup_shows_the_face_and_opens_a_room_held_for_openclaw(box, monkey
         assert ready.face_due() and not ready.is_ready()
         assert ready.status() == {"ready": False, "gave_up": False, "face": "first-boot setup"}
         assert session.wifi.said[0] == EN._(wv.WELCOME_TEXT)
+        await session.wifi._stop_following()
+    asyncio.run(run())
+
+
+def test_the_setup_says_nothing_while_the_boot_logo_shows(box, monkeypatch):
+    """The boot logo says the box is not ready yet: the setup shows the face first (that
+    is what ends the logo, so the wait comes after it), then waits for the logo to end
+    before its hold opens or its welcome is said -- the room unheard meanwhile."""
+    from teaport_brain import agent_ready
+    ready = agent_ready.AgentReady(has_agent=True)
+    monkeypatch.setattr(agent_ready, "READY", ready)
+    monkeypatch.setattr(agent_ready, "LOGO_POLL_S", 0.01)
+    session, _ = _room()
+    session.wake_gate = None
+    session.room_hold = agent_ready.RoomHold(ready)
+    looks = []
+
+    def logo_up(*a, **k):
+        # Each of the setup's own looks (the driver's hand-over looks too, from before the
+        # face): the face is due already (no deadlock), nothing said, nobody heard.
+        if sys._getframe(1).f_code.co_name == "until_boot_logo_down":
+            looks.append((ready.face_due(), list(session.wifi.said),
+                          session.room_hold.asleep))
+        return len(looks) < 4
+    monkeypatch.setattr(display, "boot_logo_up", logo_up)
+
+    async def run():
+        assert await _run(session, "none")
+        assert len(looks) >= 4 and all(look == (True, [], True) for look in looks), looks
+        assert session.wifi.said[0] == EN._(wv.WELCOME_TEXT)
+        assert not session.room_hold.asleep
+        await session.wifi._stop_following()
+    asyncio.run(run())
+
+
+def test_a_session_that_ends_while_the_boot_logo_shows_is_not_set_up(box, monkeypatch):
+    """The session ends during the setup's own wait for the logo (after show_face): it
+    says nothing, starts nothing and wakes nothing."""
+    from teaport_brain import agent_ready
+    monkeypatch.setattr(agent_ready, "LOGO_POLL_S", 0.01)
+    session, _ = _room()
+    waits = []   # the setup's own looks (until_boot_logo_down), not the driver's
+    session.task.has_finished = lambda: len(waits) >= 2
+
+    def logo_up(*a, **k):
+        if sys._getframe(1).f_code.co_name == "until_boot_logo_down":
+            waits.append(1)
+        return True
+    monkeypatch.setattr(display, "boot_logo_up", logo_up)
+
+    async def run():
+        assert not await _run(session, "none")
+        assert len(waits) >= 2, "the session ended before the setup reached its wait"
+        assert session.wifi.said == [] and session.wifi.calls == []
+        assert session.wake_gate.asleep
+    asyncio.run(run())
+
+
+def test_the_hand_over_s_time_counts_from_the_end_of_the_boot_logo(box, monkeypatch):
+    """A logo that outlasts HANDOVER_SECS does not have the driver give up (and clear
+    "Getting ready") while the session still waits to speak: the time counts from its end."""
+    from teaport_brain import agent_ready
+    monkeypatch.setattr(agent_ready, "LOGO_POLL_S", 0.01)
+    monkeypatch.setattr(first_boot, "HANDOVER_SECS", 0.1)
+    session, _ = _room()
+    logo = {"up": True}
+    monkeypatch.setattr(display, "boot_logo_up", lambda *a, **k: logo["up"])
+
+    async def run():
+        async def lift():
+            await asyncio.sleep(0.5)                      # five hand-overs' worth
+            logo["up"] = False
+        lifting = asyncio.ensure_future(lift())
+        assert await _run(session, "none"), "the driver gave up during the logo"
+        await lifting
+        assert session.wifi.said[0] == EN._(wv.WELCOME_TEXT)
+        assert box.screens and all(s.closed != "taken down" for s in box.screens), \
+            [(s.id, s.closed) for s in box.screens]
         await session.wifi._stop_following()
     asyncio.run(run())
 

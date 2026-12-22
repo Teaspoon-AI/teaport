@@ -96,7 +96,10 @@ REMINDERS = 4
 # for such a start, after a "give me a moment" that has already said to wait; only a box
 # whose avatar never comes pays it, once. A screen that comes later still is pointed
 # at then, once (_screen_came); a "repeat" meanwhile ends the wait (the details at once).
-# Any other setup: the avatar, if there is one, is up already.
+# Any other setup: the avatar, if there is one, is up already. The twenty seconds count
+# from when the boot logo is gone (display.boot_logo_up): the avatar takes the panel only
+# then, and the setup waits for it before its welcome (first_boot.run), so the logo is
+# normally gone already.
 SCREEN_WAIT_SECS = 20.0
 # No status this long after starting the unit: it did not start.
 START_TIMEOUT_SECS = 60.0
@@ -656,10 +659,12 @@ class WifiSetupVoice(PhraseVoice):
 
     def __init__(self, run=None, status_path: str = STATUS_PATH, clock=time.monotonic,
                  lang_fn=lambda: "en-us", alive=None, online=None, model: bool = True,
-                 on_network=None, hand_language=None, **kw):
+                 on_network=None, hand_language=None, logo_up=None, **kw):
         super().__init__(lang_fn=lang_fn, clock=clock, **kw)
         # How the unit learns the voice's language for its screens (wifi_setup).
         self._hand_language = hand_language or hand_screen_language
+        # Whether the boot logo holds the panel (the screen wait counts from its end).
+        self._logo_up = logo_up  # None: display.boot_logo_up, looked up when asked
         # The session has a model (#277). Without one the phrase works online too: the
         # rule that leaves it to the model online has no model to leave it to.
         self.model = model
@@ -799,6 +804,7 @@ class WifiSetupVoice(PhraseVoice):
         self.state, self._last, self._why = "running", {}, ""
         self._in_mode = False  # set by the first ap_up announcement
         self._screen_wait_from: float | None = None  # _waits_for_screen
+        self._logo_gone = False  # _waits_for_screen saw the boot logo gone: not asked again
         self._pointed = False  # _screen_came: a late screen is pointed at once a run
         # What the status file says before this run: any other content is this run's.
         # By content, not by clock: the clock jumps when the box comes online (NTP).
@@ -964,13 +970,19 @@ class WifiSetupVoice(PhraseVoice):
 
     def _waits_for_screen(self, status: dict, now: float) -> bool:
         """The first-boot setup's first "ap_up" says no screen: not announced yet, for up
-        to SCREEN_WAIT_SECS from when it was first read, in case the avatar is only late."""
+        to SCREEN_WAIT_SECS from when it was first read with the boot logo gone, in case
+        the avatar is only late: while the logo holds the panel the wait does not count."""
         if (status["phase"] != "ap_up" or status.get("screen") or self._in_mode
                 or not self._first_boot):
             return False
         if self._screen_wait_from is None:
-            self._screen_wait_from = now
             logger.info("wifi setup: no screen yet, waiting for it before the details")
+            self._screen_wait_from = now
+        elif not self._logo_gone:
+            if (self._logo_up or display.boot_logo_up)():
+                self._screen_wait_from = now  # counted from the logo's end
+            else:
+                self._logo_gone = True  # a look at /proc each poll is not needed any more
         return now - self._screen_wait_from < SCREEN_WAIT_SECS
 
     def _screen_came(self, status: dict) -> bool:

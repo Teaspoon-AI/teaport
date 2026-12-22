@@ -789,6 +789,162 @@ async def test_a_room_that_connects_once_the_box_is_ready_is_not_held():
     assert r.hold is None and r.greeted == [None]
 
 
+# ---- the boot logo ----------------------------------------------------------------------
+
+class Logo:
+    """The boot logo, up until `down()`; counts the looks."""
+
+    def __init__(self, up=True):
+        self.up, self.looks = up, 0
+
+    def __call__(self):
+        self.looks += 1
+        return self.up
+
+    def down(self):
+        self.up = False
+
+
+async def test_the_box_is_not_ready_to_talk_while_its_boot_logo_shows():
+    """OpenClaw up is not enough: the logo says the box is not ready yet. The logo is not
+    looked at before OpenClaw is up, nor once it has been seen gone; each change is said
+    once in the log."""
+    logo = Logo()
+    ready = agent_ready.AgentReady(has_agent=True, probe=_true, logo_up=logo)
+    assert not ready.is_ready() and logo.looks == 0, "no look before OpenClaw is up"
+    lines = []
+    sink = logger.add(lambda m: lines.append(str(m)), level="INFO")
+    try:
+        await ready.run()
+        assert ready.ready and not ready.is_ready() and not ready.is_ready()
+        logo.down()
+        assert ready.is_ready()
+        looks = logo.looks
+        logo.up = True   # it shows only at a boot: not looked for again
+        assert ready.is_ready() and logo.looks == looks
+    finally:
+        logger.remove(sink)
+    assert sum("start-up logo is still showing" in ln for ln in lines) == 1, lines
+    assert sum("start-up logo has ended" in ln for ln in lines) == 1, lines
+
+
+async def test_a_box_without_a_logo_is_ready_with_openclaw_and_says_nothing_of_it():
+    logo = Logo(up=False)
+    ready = agent_ready.AgentReady(has_agent=False, logo_up=logo)
+    lines = []
+    sink = logger.add(lambda m: lines.append(str(m)), level="INFO")
+    try:
+        assert ready.is_ready() and ready.is_ready() and logo.looks == 1
+    finally:
+        logger.remove(sink)
+    assert not any("logo" in ln for ln in lines), lines
+
+
+def test_ready_route_says_200_while_the_logo_shows_or_the_face_would_wait_for_ever():
+    """/ready is what the face waits on before it stops the logo: it must not wait on
+    the logo itself."""
+    from fastapi.testclient import TestClient
+    from teaport_brain import gateway_server
+    saved = agent_ready.READY
+    try:
+        agent_ready.READY = agent_ready.AgentReady(has_agent=False, logo_up=Logo())
+        box = TestClient(gateway_server.app, base_url="http://127.0.0.1:7861",
+                         client=("127.0.0.1", 50000))
+        assert box.get("/ready").status_code == 200
+        assert not agent_ready.READY.is_ready()
+        agent_ready.READY = agent_ready.AgentReady(has_agent=True, logo_up=Logo())
+        agent_ready.READY.show_face("first-boot setup")
+        assert box.get("/ready").status_code == 200
+    finally:
+        agent_ready.READY = saved
+
+
+async def test_a_wake_word_while_the_logo_shows_is_not_heard():
+    logo = Logo()
+    ready = agent_ready.AgentReady(has_agent=False, logo_up=logo)
+    gate, pushed = _room(ready)
+    assert await gate.final("wake up, what's the time", push=_push(pushed)) is None
+    assert gate.asleep and pushed == []
+    logo.down()
+    assert await gate.final("wake up, what's the time", push=_push(pushed)) == "what's the time"
+
+
+async def test_a_held_room_stays_held_until_the_logo_ends():
+    logo = Logo()
+    ready = agent_ready.AgentReady(has_agent=False, logo_up=logo)
+    slept = []
+
+    async def sleep(s):
+        slept.append(s)
+        if len(slept) == 3:
+            logo.down()
+    hold = agent_ready.RoomHold(ready, poll_s=10.0, sleep=sleep)
+    assert await hold.final("hello?", _push([])) is None
+    assert await hold.until_ready() is True and len(slept) == 3
+
+
+async def test_the_wait_for_the_logo_sleeps_between_looks_and_says_so_once_each_way():
+    logo, slept = Logo(), []
+
+    async def sleep(s):
+        slept.append(s)
+        if len(slept) == 4:
+            logo.down()
+    lines = []
+    sink = logger.add(lambda m: lines.append(str(m)), level="INFO")
+    try:
+        assert await agent_ready.until_boot_logo_down("a synthetic line", logo_up=logo,
+                                                      poll_s=0.5, sleep=sleep) is True
+    finally:
+        logger.remove(sink)
+    assert slept == [0.5] * 4
+    assert sum("start-up logo is showing" in ln for ln in lines) == 1, lines
+    assert sum("start-up logo has ended" in ln for ln in lines) == 1, lines
+    # No logo: on at once, nothing said, no sleep.
+    lines.clear()
+    sink = logger.add(lambda m: lines.append(str(m)), level="INFO")
+    try:
+        assert await agent_ready.until_boot_logo_down("x", logo_up=Logo(up=False),
+                                                      sleep=sleep) is True
+    finally:
+        logger.remove(sink)
+    assert len(slept) == 4 and not any("logo" in ln for ln in lines), lines
+
+
+async def test_the_wait_for_the_logo_ends_with_the_session_or_a_cancel():
+    ended = []
+
+    async def sleep(s):
+        ended.append(1)
+    assert await agent_ready.until_boot_logo_down("x", ended=lambda: bool(ended),
+                                                  logo_up=Logo(), sleep=sleep) is False
+    # The real sleep: the loop runs on meanwhile, and a cancel ends the wait.
+    waiting = asyncio.ensure_future(agent_ready.until_boot_logo_down(
+        "x", logo_up=Logo(), poll_s=0.01))
+    ticks = 0
+    for _ in range(5):
+        await asyncio.sleep(0.01)
+        ticks += 1
+    assert ticks == 5 and not waiting.done()
+    waiting.cancel()
+    try:
+        await waiting
+        raise AssertionError("the cancel was swallowed")
+    except asyncio.CancelledError:
+        pass
+
+
+async def test_a_room_is_not_greeted_while_the_logo_shows():
+    logo = Logo()
+    ready = agent_ready.AgentReady(has_agent=False, logo_up=logo)
+    r = await _dial_room(ready, {"features": "volume,restart,local", "client": "local-audio"})
+    assert isinstance(r.hold, agent_ready.RoomHold), "held: the logo shows"
+    assert r.greeted == [], "greeted over the logo"
+    logo.down()
+    r = await _dial_room(ready, {"features": "volume,restart,local", "client": "local-audio"})
+    assert r.hold is None and r.greeted == [None]
+
+
 async def _true():
     return True
 

@@ -33,9 +33,9 @@ The brain runs one conversation at a time. A dashboard Talk session can take the
 
 <!-- source: brain/teaport_brain/local_audio.py:14-27#01d06bc5; brain/teaport_brain/config_schema.toml:226#ad2708f2; brain/teaport_brain/config_schema.toml:2770-2775#f2e45988 -->
 
-Right after the device starts, it waits for the agent before it greets you, which takes about 40 seconds on the device. Anything said before then goes unanswered. A conversation started earlier wouldn't have the agent's instructions or its memory. If the agent hasn't come up after five minutes, the device greets you without it. If the speech engine is still starting when the bridge connects, the device waits for it quietly instead of saying that it can't hear you. It says so only when the engine stops answering after it has been up.
+Right after the device starts, it waits for the agent before it greets you, which takes about 40 seconds on the device. It also says nothing while its start-up logo shows, because the logo means the device isn't ready yet. Anything said before then goes unanswered. A conversation started earlier wouldn't have the agent's instructions or its memory. If the agent hasn't come up after five minutes, the device greets you without it. If the speech engine is still starting when the bridge connects, the device waits for it quietly instead of saying that it can't hear you. It says so only when the engine stops answering after it has been up.
 
-<!-- source: brain/teaport_brain/agent_ready.py:13-16#4a15cc77; brain/teaport_brain/agent_ready.py:66#28b8b117; brain/teaport_brain/gateway_server.py:691-697#a7c5230e -->
+<!-- source: brain/teaport_brain/agent_ready.py:13-16#4a15cc77; brain/teaport_brain/agent_ready.py:77#28b8b117; brain/teaport_brain/gateway_server.py:691-697#a7c5230e; brain/teaport_brain/agent_ready.py:20-26#ad290bf4 -->
 
 ## Wake words
 
@@ -50,13 +50,13 @@ Unless you set `LOCAL_AUDIO_WAKE_WORDS`, the wake phrase follows the language th
 
 A voice in any other language wakes on "wake up". A phrase also wakes the device when it's said inside a sentence: "despierta" in "está despierta", and 起床了 in "我起床了". When Wi-Fi setup or the settings change the device's language, the new phrase works straight away, with no restart, even while the microphone sleeps. When Wi-Fi setup connects, the device's screen shows the phrase if it can draw it as it is written and it fits on one line, and on a new device, or one whose language setup has set, the device's "connected" line says it too. A phrase you set, or **none**, is never replaced.
 
-<!-- source: brain/teaport_brain/box_voice.py:33-44#fa89fb13; brain/teaport_brain/voices.py:73-78#90ae8133; brain/teaport_brain/gateway_server.py:329-348#504a18f7; brain/teaport_brain/wifi_setup.py:1102-1111#2a12edee; brain/teaport_brain/wifi_voice.py:1087-1097#13164b7b -->
+<!-- source: brain/teaport_brain/box_voice.py:33-44#fa89fb13; brain/teaport_brain/voices.py:73-78#90ae8133; brain/teaport_brain/gateway_server.py:329-348#504a18f7; brain/teaport_brain/wifi_setup.py:1102-1111#2a12edee; brain/teaport_brain/wifi_voice.py:1099-1109#13164b7b -->
 
 Set it to your own phrases, separated by commas, or tick **none** on the configuration page to listen without a wake word. With one or more phrases set, the bridge holds its session asleep: the brain's speech-to-text keeps transcribing the room, in any language the engine hears, but nothing it hears goes anywhere, not the model's context, not the agent, not a caption, not a log, until a transcript contains one of the phrases.
 
 Matching is exact, on whole words: "teapot" does not wake a device listening for "teaport" unless you list it too.
 
-Right after the device starts, the wake words aren't heard until the agent is up, which takes about 40 seconds on the device. Saying a wake word before then does nothing. A conversation started earlier wouldn't have the agent's instructions or its memory. If the agent hasn't come up after five minutes, the wake words work without it.
+Right after the device starts, the wake words aren't heard until the agent is up, which takes about 40 seconds on the device, and while the start-up logo shows. Saying a wake word before then does nothing. A conversation started earlier wouldn't have the agent's instructions or its memory. If the agent hasn't come up after five minutes, the wake words work without it.
 
 To send the bridge back to sleep when you are done, say "go to sleep". The device answers "Okay, going to sleep." and the microphone sleeps after that has played. This works even when the agent can't answer, for example with no AI account set up or one that has run out of credit. Plain variants work too: "okay, go to sleep", "you can go back to sleep now", "can you go to sleep?", "stop listening". The phrase is understood in English and in the voice's language. A question about sleep, such as "how do I make you go to sleep?", is passed to the agent as usual. Said while the agent is talking, the phrase stops the answer, and the device says its line straight away. Saying "go to sleep" again while the line plays still sends it to sleep; if you say something else before the line ends, the device stays awake.
 

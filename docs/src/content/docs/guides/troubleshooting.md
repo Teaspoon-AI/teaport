@@ -352,7 +352,7 @@ The device answers without your agent's instructions or memory after you or the 
 
 **Cause** OpenClaw has several agents and none is marked as its default, so it can't say which agent the device talks to. A device whose OpenClaw the installer set up itself, with `install.sh --install-agent`, names `main` in `OPENCLAW_AGENT_ID` and isn't affected. On any other device, the brain switches to `main` by itself and logs `OpenClaw has several agents and none is its default`. If OpenClaw has no agent named `main` either, the device talks without the agent and logs `OpenClaw is up, but no agent this box can use answers`.
 
-<!-- source: brain/teaport_brain/openclaw_client.py:111-130#6821a3b4; brain/teaport_brain/agent_ready.py:207-210#9d3b1290; install.sh:4844#d9cea38b -->
+<!-- source: brain/teaport_brain/openclaw_client.py:111-130#6821a3b4; brain/teaport_brain/agent_ready.py:241-244#9d3b1290; install.sh:4844#d9cea38b -->
 
 **Fix** Set `OPENCLAW_AGENT_ID` to the agent the device should talk to, in the configuration page's **Agent consult and follow-ups** group or in `/etc/teaport/brain.env`. Then restart the brain:
 

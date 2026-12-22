@@ -17,13 +17,24 @@
 #   * GET /ready (gateway_server) answers 503 until then, 200 after: the OLED face keeps
 #     the boot logo up until it does (the avatar's --ready checks).
 #
+# And the box is not ready to talk while its boot logo shows (display.boot_logo_up): the
+# logo tells the room the box is not ready yet, so nothing the box says by itself plays
+# over it, and nothing said in the room is acted on. The face stops the logo about a
+# second after /ready answers 200, so is_ready() -- what the wake words, the RoomHold and
+# a new room session ask -- is OpenClaw up AND the logo gone; /ready itself (face_due)
+# asks only the first, or the face would wait on the brain while the brain waits on the
+# face. Once seen gone, the logo is not looked for again: it shows only at a boot.
+#
 # One thing speaks before it, and shows the face when it does (show_face): a new box's
 # first-boot setup (first_boot.run), which needs no OpenClaw -- it gets the box online --
 # and is for an owner who may be waiting on an offline box. Held for the latch it could
 # wait out the whole BOOT_WAIT_S in silence; so it goes ahead, and the face leaves the
 # boot logo as it starts, so the box never talks while it looks like it is booting. The
 # latch itself stays shut: only the setup's own session hears the room (it opens its
-# RoomHold, or wakes its wake gate); wake words and every other greeting still wait.
+# RoomHold, or wakes its wake gate); wake words and every other greeting still wait. And
+# the setup waits for the logo to end (until_boot_logo_down) after show_face and before
+# its welcome or its hold opens: the logo is stopped because /ready says 200, so a wait
+# before show_face would wait for ever.
 #
 # Ready means both of what a conversation needs answered:
 #
@@ -59,7 +70,7 @@ import urllib.request
 
 from loguru import logger
 
-from teaport_brain import agent_backend, host_context
+from teaport_brain import agent_backend, display, host_context
 
 # How long the start waits for the gateway: the face's own limit on its boot logo
 # (the avatar's --boot-logo-max, 300 s), so the two give up together.
@@ -76,6 +87,8 @@ MEMORY_NOT_THERE = frozenset({403, 404})
 AGENT_PROBLEMS = {(503, "agent_unresolved"): "unresolved", (400, "agent_unknown"): "unknown"}
 # What the last probe found wrong with the agent (an AGENT_PROBLEMS value), or None.
 agent_problem: str | None = None
+# Between two looks at the boot logo, while something waits for it to end.
+LOGO_POLL_S = 0.5
 
 
 def _voice_context_sync(token: str) -> bool:
@@ -147,7 +160,8 @@ class AgentReady:
 
     def __init__(self, *, has_agent: bool | None = None, probe=probe,
                  wait_s: float = BOOT_WAIT_S, poll_s: float = POLL_S,
-                 clock=time.monotonic, sleep=asyncio.sleep, since_boot=None):
+                 clock=time.monotonic, sleep=asyncio.sleep, since_boot=None,
+                 logo_up=None):
         self._has_agent = agent_backend.HAS_AGENT if has_agent is None else has_agent
         self.ready = not self._has_agent
         self.gave_up = False
@@ -158,16 +172,36 @@ class AgentReady:
         self._since_boot = since_boot or seconds_since_boot
         # Why the face is shown before the box is ready (show_face), or None.
         self.face_for: str | None = None
+        # Whether the boot logo shows (display.boot_logo_up), and what is_ready() has
+        # seen of it: it showed after OpenClaw came up, and it has gone (for good).
+        self._logo_up = logo_up  # None: display.boot_logo_up, looked up when asked
+        self._logo_seen = self._logo_gone = False
 
     def is_ready(self) -> bool:
-        return self.ready
+        """Ready to talk: OpenClaw up (or waited for long enough), and the boot logo gone
+        (the module note). Asked often (each wake word, each poll of a RoomHold): no look
+        at the logo before OpenClaw is up, and none once it has been seen gone."""
+        if not self.ready:
+            return False
+        if self._logo_gone:
+            return True
+        if (self._logo_up or display.boot_logo_up)():
+            if not self._logo_seen:
+                self._logo_seen = True
+                logger.info("OpenClaw is up, but the start-up logo is still showing — "
+                            "not talking yet")
+            return False
+        self._logo_gone = True
+        if self._logo_seen:
+            logger.info("the start-up logo has ended — the box is ready to talk")
+        return True
 
     def ignored_wake(self) -> None:
         """A wake word said while the gateway was still starting: counted, and said once
         in the log (the phrase is the operator's setting, not the room's words)."""
         self._ignored += 1
         if self._ignored == 1:
-            logger.info("wake word heard while OpenClaw is still starting — not woken yet")
+            logger.info("wake word heard while the box is still starting — not woken yet")
 
     def in_boot_window(self) -> bool:
         """Still within BOOT_WAIT_S of the box's boot (not the brain's start: a brain
@@ -200,7 +234,7 @@ class AgentReady:
                 up = False
             if up:
                 logger.info(f"OpenClaw is up after {self._clock() - start:.1f}s — "
-                            "the box is ready to talk"
+                            "the box is ready to talk once any start-up logo is gone"
                             + (f" ({self._ignored} wake(s) before it not heard)"
                                if self._ignored else ""))
                 if agent_problem:
@@ -261,7 +295,7 @@ class RoomHold:
             return text
         self.dropped += 1
         if self.dropped == 1:
-            logger.info("the room spoke while OpenClaw is still starting — not answered yet")
+            logger.info("the room spoke while the box is still starting — not answered yet")
         return None
 
     def open(self, why: str) -> None:
@@ -313,6 +347,27 @@ class RoomHold:
 # (gateway_server._keep_alive): well inside pipecat's idle timeout (300 s), which counts
 # only speech.
 KEEP_ALIVE_S = 30.0
+
+
+async def until_boot_logo_down(why: str, ended=lambda: False, logo_up=None,
+                               poll_s: float = LOGO_POLL_S, sleep=asyncio.sleep) -> bool:
+    """Before `why` speaks in the room on its own while the box is not ready (the
+    first-boot setup, after show_face): wait while the boot logo shows
+    (display.boot_logo_up). True once it is gone (at once when it is not there), False
+    when `ended()` meanwhile. Said once in the log when it waits, once when it goes on. A
+    sleep between looks, so the event loop runs on and a cancel ends it; no limit of its
+    own: the player exits at its own limit (up to 15 minutes)."""
+    up = logo_up or display.boot_logo_up
+    if not up():
+        return not ended()
+    logger.info(f"{why}: the start-up logo is showing — saying nothing until it ends")
+    while up():
+        if ended():
+            logger.info(f"{why}: the session ended while the start-up logo showed")
+            return False
+        await sleep(poll_s)
+    logger.info(f"{why}: the start-up logo has ended — going on")
+    return not ended()
 
 
 # The one wait: this process is the box's one brain.

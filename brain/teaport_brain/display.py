@@ -64,15 +64,23 @@ FEATURES_MAX_BYTES = 4096
 DATAGRAM_MAX_BYTES = 4096
 
 
-def features(path: str = SOCK) -> dict:
-    """What the avatar on `path` draws beyond its face, from its features file: {} when
-    it is not running, or the file is missing or not a JSON object."""
+def _read_features(path: str) -> dict | None:
+    """The features file on `path`: None when there is none (no avatar running), {} when
+    it cannot be read or is not a JSON object."""
     try:
         with open(path + FEATURES_SUFFIX, "rb") as f:
             found = json.loads(f.read(FEATURES_MAX_BYTES))
+    except FileNotFoundError:
+        return None
     except (OSError, ValueError):
         return {}
     return found if isinstance(found, dict) else {}
+
+
+def features(path: str = SOCK) -> dict:
+    """What the avatar on `path` draws beyond its face, from its features file: {} when
+    it is not running, or the file is missing or not a JSON object."""
+    return _read_features(path) or {}
 
 
 def started(path: str = SOCK):
@@ -89,6 +97,68 @@ def started(path: str = SOCK):
 def supports_screens(path: str = SOCK) -> bool:
     """Whether the avatar on `path` is running and draws screens."""
     return bool(features(path).get("screen"))
+
+
+# --- The boot logo ------------------------------------------------------------------------
+# A box with a panel plays its boot logo from power-on (a process of its own, comm
+# `bootlogo`, started from the initrd or by teaport-boot-logo.service) until the avatar
+# is ready to take the panel: the avatar stops it once its ready checks pass (the engine,
+# and the brain's /ready). The logo says the box is not ready yet, so nothing the box says
+# by itself in the room plays over it, and nothing said in the room is acted on meanwhile
+# (agent_ready.AgentReady.is_ready, agent_ready.until_boot_logo_down).
+#
+# The player being alive is the signal: the avatar stops it when it hands over, and a
+# player nobody stops exits at its own time limit (-t, up to 15 minutes). The avatar's
+# features file only refines it: "boot_logo": false says the avatar has the panel even
+# though a player still runs (one that is not the avatar's to stop). True, no key (every
+# avatar from before it; an avatar writes its file at once, before it holds for the logo)
+# or no file (the avatar not started yet) leave it to the player. A "boot_logo": true
+# left behind by an avatar killed outright says nothing once the player is gone.
+BOOT_LOGO_COMM = "bootlogo"
+PROC = "/proc"
+_found_pid: dict[str, str] = {}   # (proc root) -> the pid last found running the player
+
+
+def _comm_is(proc: str, pid: str, want: bytes) -> bool:
+    try:
+        with open(os.path.join(proc, pid, "comm"), "rb") as f:
+            return f.read(64) == want
+    except OSError:
+        return False  # gone meanwhile, or not ours to read
+
+
+def _process_running(comm: str, proc: str = PROC) -> bool:
+    """Whether a process whose /proc comm is `comm` is running. The pid found is kept:
+    while it runs, a look is one small read; only when it is gone is /proc scanned."""
+    want = comm.encode() + b"\n"
+    key = proc + "\0" + comm
+    pid = _found_pid.get(key)
+    if pid is not None and _comm_is(proc, pid, want):
+        return True
+    _found_pid.pop(key, None)
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return False
+    with entries:
+        for entry in entries:
+            if entry.name.isdigit() and _comm_is(proc, entry.name, want):
+                _found_pid[key] = entry.name
+                return True
+    return False
+
+
+def boot_logo_up(path: str = SOCK, proc: str = PROC) -> bool:
+    """Whether the boot logo holds the panel (above): a `bootlogo` process is running,
+    and the avatar's features file does not say "boot_logo": false. Never raises: a
+    check that cannot tell says no logo."""
+    try:
+        if not _process_running(BOOT_LOGO_COMM, proc):
+            return False
+        found = _read_features(path)
+        return not (found is not None and found.get("boot_logo") is False)
+    except Exception:  # noqa: BLE001 — never keep the box quiet on a check's own bug
+        return False
 
 
 def fold_ascii(text: str, fallback: str = "your network") -> str:
