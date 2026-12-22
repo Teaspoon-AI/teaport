@@ -75,7 +75,7 @@
 #      language with no voice yet), and once the join puts the box online the unit sets
 #      that language's voice in brain.env, while brain.env names none. The "connected"
 #      status carries it (`voice`) for the brain to switch to at once, and the room's
-#      wake phrase (`wake`), which the joining page and the "connected" screen show too.
+#      wake phrase (`wake`), which the "connected" screen shows too.
 #   5. ten minutes without success, or the unit stopped (a spoken "cancel", SIGTERM):
 #      the access point goes down, a half-done join is undone, and the connection the
 #      box had before is brought back up. A first-time setup (first_time: a box never
