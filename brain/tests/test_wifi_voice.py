@@ -170,6 +170,76 @@ def test_with_a_code_on_screen_it_points_there_and_repeat_reads_the_details(fast
     asyncio.run(run())
 
 
+class _NewBox:
+    """first_boot as a new box's, offline, without its files."""
+    @staticmethod
+    def is_new():
+        return True
+
+    @staticmethod
+    def setup_started():
+        pass
+
+    @staticmethod
+    def reached_online(why):
+        pass
+
+
+async def _first_boot_up(v, path, **screen):
+    """The first-boot setup, its setup network up with `screen`'s fields."""
+    assert await v.begin_first_boot()
+    _write(path, phase="ap_up", **screen, **DETAILS)
+    await asyncio.sleep(0.05)
+
+
+def test_a_first_boot_waits_a_while_for_a_late_screen_and_then_points_at_it(fast, monkeypatch):
+    """A first boot's avatar starts late (its unit after multi-user.target): the setup
+    network is up before it, with no screen. The voice does not spell the password over
+    the boot logo the moment it reads that; the unit shows the details once the avatar
+    is up, with its code, and the voice points at the screen then."""
+    monkeypatch.setattr(wv, "_first_boot", lambda: _NewBox)
+    monkeypatch.setattr(wv, "SCREEN_WAIT_SECS", 5.0)
+    path = _path()
+
+    async def run():
+        v = Voice(path)
+        await _first_boot_up(v, path, screen=False, qr=False)
+        assert v.said == [EN._(wv.WELCOME_TEXT)]                   # nothing yet
+        _write(path, phase="ap_up", screen=True, qr=True, **DETAILS)  # the avatar is up
+        await asyncio.sleep(0.05)
+        assert v.said[-1].startswith("I'm in setup mode. Open the camera app on your phone")
+        assert not any("four, seven" in said for said in v.said)
+        await v._stop_following()
+    asyncio.run(run())
+
+
+def test_a_screen_that_never_comes_gets_the_details_read_and_a_later_one_pointed_at(
+        fast, monkeypatch):
+    """No screen within SCREEN_WAIT_SECS: the details are read out as without one. An
+    avatar that comes up after that gets the code (the unit's ap_up again), and the voice
+    points at it, once. A setup the owner asked for does not wait (_running: the avatar,
+    if there is one, is up long since)."""
+    monkeypatch.setattr(wv, "_first_boot", lambda: _NewBox)
+    monkeypatch.setattr(wv, "SCREEN_WAIT_SECS", 0.1)
+    path = _path()
+
+    async def run():
+        v = Voice(path)
+        await _first_boot_up(v, path, screen=False, qr=False)
+        assert len(v.said) == 1
+        await asyncio.sleep(0.15)
+        assert v.said[-1].startswith("I'm in setup mode. On your phone, join the Wi-Fi network ")
+        assert "four, seven" in v.said[-1]
+        _write(path, phase="ap_up", screen=True, qr=True, **DETAILS)
+        await asyncio.sleep(0.1)
+        assert v.said[-1].startswith("Open the camera app on your phone")
+        assert len(v.said) == 3                                    # said once
+        assert await v._heard("repeat")                            # the details still
+        assert "four, seven" in v.said[-1]
+        await v._stop_following()
+    asyncio.run(run())
+
+
 def test_an_error_before_setup_mode_is_a_failure_to_go_into_it(fast):
     """An error before any ap_up (no Wi-Fi device, the network or the page would not
     start): the user never heard "I'm in setup mode", so the box did not leave it. An

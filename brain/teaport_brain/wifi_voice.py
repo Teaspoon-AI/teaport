@@ -88,6 +88,15 @@ REMIND_SECS = 120.0
 # setup waits for a phone with no time limit (wifi_setup.first_time, #558), and a room
 # told every two minutes for hours would only be nagged.
 REMINDERS = 4
+# The first-boot setup's first "ap_up" without a screen: the voice waits this long for
+# one before it reads the details out. The avatar's unit starts after multi-user.target,
+# so on a first boot it can come up many seconds after the setup network; the unit then
+# shows the details on it and says so (wifi_setup.Setup._ap_up), and the voice points at
+# the screen instead of spelling a password over the boot logo. Twenty seconds is room
+# for such a start, after a "give me a moment" that has already said to wait; only a box
+# whose avatar never comes pays it, once. A screen that comes later still is pointed
+# at then (_screen_came). Any other setup: the avatar, if there is one, is up already.
+SCREEN_WAIT_SECS = 20.0
 # No status this long after starting the unit: it did not start.
 START_TIMEOUT_SECS = 60.0
 # How often a running setup checks that its unit is still there. A unit that dies
@@ -783,6 +792,7 @@ class WifiSetupVoice(PhraseVoice):
     async def _start(self, welcome: bool = False) -> None:
         self.state, self._last, self._why = "running", {}, ""
         self._in_mode = False  # set by the first ap_up announcement
+        self._screen_wait_from: float | None = None  # _waits_for_screen
         # What the status file says before this run: any other content is this run's.
         # By content, not by clock: the clock jumps when the box comes online (NTP).
         old = self._read_file()
@@ -878,9 +888,15 @@ class WifiSetupVoice(PhraseVoice):
                 seen = True
                 if status["phase"] == "ap_up":
                     unlimited = status.get("time_limit") is False
-                if self._news(status):
+                if self._waits_for_screen(status, now):
+                    pass
+                elif self._news(status):
                     reminded, reminders = now, 0
                     await self._announce(status)
+                    continue
+                elif self._screen_came(status):
+                    reminded, reminders = now, 0
+                    await self.say(instructions(status, self.t))
                     continue
                 if (status["phase"] == "ap_up" and now - reminded >= REMIND_SECS
                         and reminders < REMINDERS):
@@ -916,6 +932,30 @@ class WifiSetupVoice(PhraseVoice):
                                        f"{self._last.get('phase')!r}")
                         await self._lost()
                     return
+
+    def _waits_for_screen(self, status: dict, now: float) -> bool:
+        """The first-boot setup's first "ap_up" says no screen: not announced yet, for up
+        to SCREEN_WAIT_SECS from when it was first read, in case the avatar is only late."""
+        if (status["phase"] != "ap_up" or status.get("screen") or self._in_mode
+                or not self._first_boot):
+            return False
+        if self._screen_wait_from is None:
+            self._screen_wait_from = now
+            logger.info("wifi setup: no screen yet, waiting for it before the details")
+        return now - self._screen_wait_from < SCREEN_WAIT_SECS
+
+    def _screen_came(self, status: dict) -> bool:
+        """An "ap_up" already announced, made again for an avatar that came up, restarted
+        or changed meanwhile (wifi_setup.Setup._ap_up): remembered as what the screen
+        shows now, and True when the screen shows more than it did when the details were
+        last said (a screen where there was none, or a code where there was text only),
+        for the voice to point at it."""
+        last = self._last
+        if status["phase"] != "ap_up" or last.get("phase") != "ap_up" or status == last:
+            return False
+        self._last = status
+        return bool(status.get("screen")) and (not last.get("screen")
+                                                or bool(status.get("qr") and not last.get("qr")))
 
     def _news(self, status: dict) -> bool:
         """A phase (or failure) not yet announced; remembered as announced."""
