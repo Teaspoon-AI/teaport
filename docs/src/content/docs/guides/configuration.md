@@ -166,9 +166,9 @@ The button shows only on the settings site, at the port `TEAPORT_SETTINGS_PORT` 
 
 <!-- source: brain/teaport_brain/openrouter_connect.py:225-230#9f8c7080 -->
 
-Setup mode can't use the sign-in, because neither the phone nor the device has internet there. When Wi-Fi setup ends without a key on the setup page, and the device has no key of your own, the device offers it: it says so out loud and shows the settings QR code on its screen, the same code that "open my settings" shows. A device without a screen that draws it reads out the address and the code instead.
+Setup mode can't use the sign-in, because neither the phone nor the device has internet there. When Wi-Fi setup ends without a key on the setup page, and the device has no key at all, the device offers it: it says so out loud and shows the settings QR code on its screen, the same code that "open my settings" shows. A device without a screen that draws it reads out the address and the code instead. A device that runs on its trial credit doesn't offer it: the trial credit's own warnings tell you when to connect your account, as [The included trial credit](#the-included-trial-credit) describes.
 
-<!-- source: brain/teaport_brain/openrouter_connect.py:233-248#4ad57aee; brain/teaport_brain/settings_access.py:112-117#529ed769 -->
+<!-- source: brain/teaport_brain/openrouter_connect.py:233-248#4ad57aee; brain/teaport_brain/settings_access.py:112-117#529ed769; brain/teaport_brain/ai_account.py:685-699#7a77b405 -->
 
 ## Change a setting in a configuration file
 

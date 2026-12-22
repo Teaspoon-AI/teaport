@@ -506,6 +506,12 @@ msgstr "コード"
 msgid "Continue"
 msgstr "続ける"
 
+msgid "Back"
+msgstr "戻る"
+
+msgid "Step {n} of {total}"
+msgstr "ステップ {n}/{total}"
+
 msgid "Enter the code Teaport gave you. It works once."
 msgstr "Teaport から伝えられたコードを入力してください。コードは1回だけ使えます。"
 
@@ -1245,9 +1251,6 @@ msgstr "保存しました。Teaport はこの声で話します（電話は次�
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "Teaport はその声では話せません。"
-
-msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
-msgstr "Teaport が{language}で話すようになったら、「{phrase}」と言って話しかけてください。"
 
 msgid "Someone else changed the settings just now. Reload the page and try again."
 msgstr "ほかの人がたった今設定を変更しました。ページを再読み込みして、もう一度お試しください。"

@@ -16,6 +16,7 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 import struct
 import sys
@@ -113,7 +114,8 @@ def _clips(*names) -> str:
 def test_the_setup_page_and_settings_list_the_same_voices(monkeypatch):
     t = i18n.get("es")
     page = ws.render_voices(t, voices.choices("es"))
-    listed = [o.split('"')[1] for o in page.split("<option value=")[1:]]
+    listed = re.findall(r'<input type="radio" name="voice" value="(\w+)"', page)
+    assert listed
     monkeypatch.setattr(engine_tts, "served_voices", lambda timeout=1.0, quiet=False: None)
     card = config_ui._voice_card(t, {})
     assert {x["lang"]: [v["id"] for v in x["voices"]] for x in card["languages"]} == {
@@ -127,8 +129,10 @@ def test_a_voice_without_a_clip_has_no_play_button():
     t = i18n.get("en")
     d = _clips("af_heart")
     page = ws.render_voices(t, voices.choices("en"), d)
-    assert '<option value="af_heart" data-clip selected>' in page
-    assert '<option value="af_bella">' in page        # no clip: the button stays hidden
+    # data-clip is what the page's script makes a play button from (wifi_setup.SETUP_SCRIPT).
+    assert '<input type="radio" name="voice" value="af_heart" data-clip checked>' in page
+    assert '<input type="radio" name="voice" value="af_bella">' in page   # no clip: no button
+    assert "querySelectorAll('input[data-clip]')" in ws.SETUP_SCRIPT
     assert voices.preview("af_heart", d) and voices.preview("af_bella", d) is None
     assert voices.preview("../manifest", d) is None and voices.preview("ff_siwis", _clips("ff_siwis")) is None
     assert voices.preview("af_heart", tempdir()) is None      # no manifest: nothing

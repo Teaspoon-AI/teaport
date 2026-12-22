@@ -506,6 +506,12 @@ msgstr "Code"
 msgid "Continue"
 msgstr "Doorgaan"
 
+msgid "Back"
+msgstr "Terug"
+
+msgid "Step {n} of {total}"
+msgstr "Stap {n} van {total}"
+
 msgid "Enter the code Teaport gave you. It works once."
 msgstr "Voer de code in die je van Teaport hebt gekregen. Hij werkt één keer."
 
@@ -1140,9 +1146,6 @@ msgstr "Opgeslagen. Teaport spreekt nu met deze stem (bij telefoongesprekken van
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "Met die stem kan Teaport niet spreken."
-
-msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
-msgstr "Zodra Teaport {language} spreekt, zeg je ‘{phrase}’ om met Teaport te praten."
 
 msgid "Someone else changed the settings just now. Reload the page and try again."
 msgstr "Iemand anders heeft de instellingen net gewijzigd. Laad de pagina opnieuw en probeer het nog eens."

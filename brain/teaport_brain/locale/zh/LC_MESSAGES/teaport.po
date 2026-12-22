@@ -506,6 +506,12 @@ msgstr "验证码"
 msgid "Continue"
 msgstr "继续"
 
+msgid "Back"
+msgstr "返回"
+
+msgid "Step {n} of {total}"
+msgstr "第 {n} 步，共 {total} 步"
+
 msgid "Enter the code Teaport gave you. It works once."
 msgstr "请输入 Teaport 给你的验证码。它只能用一次。"
 
@@ -1140,9 +1146,6 @@ msgstr "已保存。Teaport 现在用这个声音说话（电话从下一通开�
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "Teaport 不能用这个声音说话。"
-
-msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
-msgstr "等 Teaport 说{language}以后，说“{phrase}”就能和它说话。"
 
 msgid "Someone else changed the settings just now. Reload the page and try again."
 msgstr "刚才有人改了设置。请重新加载页面后再试一次。"

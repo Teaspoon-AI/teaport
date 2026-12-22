@@ -951,7 +951,7 @@ def test_the_setup_page_promises_the_offer_only_where_the_box_makes_it():
         return screen.shown != []
 
     async def run():
-        for case, promised in (("no key", True), ("starter key", True), ("own key", False),
+        for case, promised in (("no key", True), ("starter key", False), ("own key", False),
                                ("not openrouter", False), ("no settings site", False)):
             home, *_rest = _setup()
             os.environ.update(env)
