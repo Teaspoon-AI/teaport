@@ -537,9 +537,8 @@ var checks={
 wifi:function(){var r=picked('ssid'),o=form.other;
 if((r&&r.value)||trim(o.value))return null;
 return [o.offsetParent?o:r,'pick']},
-password:function(i){var p=form.password,n=len(p.value),r=picked('ssid');
-if(p.disabled)return null;
-if(!n)return r&&r.value?[p,'length']:null;
+password:function(i){var p=form.password,n=len(p.value);
+if(p.disabled||!n)return null;
 return n<+said(i,'min')||n>+said(i,'max')?[p,'length']:null},
 license:function(i){var e=form.eula_email,t=form.eula_accept;
 if(!e||(said(i,'need')===null&&!trim(e.value)))return null;
