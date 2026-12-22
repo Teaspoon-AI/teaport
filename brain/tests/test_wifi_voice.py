@@ -217,8 +217,8 @@ def test_a_screen_that_never_comes_gets_the_details_read_and_a_later_one_pointed
         fast, monkeypatch):
     """No screen within SCREEN_WAIT_SECS: the details are read out as without one. An
     avatar that comes up after that gets the code (the unit's ap_up again), and the voice
-    points at it, once. A setup the owner asked for does not wait (_running: the avatar,
-    if there is one, is up long since)."""
+    points at it, once: an avatar that restarts (no screen a moment, then the screen
+    again) is not pointed at again."""
     monkeypatch.setattr(wv, "_first_boot", lambda: _NewBox)
     monkeypatch.setattr(wv, "SCREEN_WAIT_SECS", 0.1)
     path = _path()
@@ -236,6 +236,66 @@ def test_a_screen_that_never_comes_gets_the_details_read_and_a_later_one_pointed
         assert len(v.said) == 3                                    # said once
         assert await v._heard("repeat")                            # the details still
         assert "four, seven" in v.said[-1]
+        n = len(v.said)
+        for screen in (False, True, False, True):                  # restarts
+            _write(path, phase="ap_up", screen=screen, qr=screen, **DETAILS)
+            await asyncio.sleep(0.05)
+        assert len(v.said) == n
+        await v._stop_following()
+    asyncio.run(run())
+
+
+def test_a_setup_the_owner_asked_for_does_not_wait_for_a_screen(fast, monkeypatch):
+    """Not a first boot: the avatar, if the box has one, is up long since, so no screen
+    means none -- the details are read out at once (_running checks it)."""
+    monkeypatch.setattr(wv, "_first_boot", lambda: _NewBox)
+    monkeypatch.setattr(wv, "SCREEN_WAIT_SECS", 5.0)
+    path = _path()
+
+    async def run():
+        v = Voice(path)
+        await _running(v, path)
+        await v._stop_following()
+    asyncio.run(run())
+
+
+def test_no_reminder_while_the_announcement_waits_for_a_screen(fast, monkeypatch):
+    """A long scan before the setup network: the reminder's clock has run out by the time
+    ap_up comes. While its announcement waits for a screen, no "still in setup mode"
+    (setup mode was never announced), but the liveness check still runs."""
+    monkeypatch.setattr(wv, "_first_boot", lambda: _NewBox)
+    monkeypatch.setattr(wv, "SCREEN_WAIT_SECS", 5.0)
+    monkeypatch.setattr(wv, "REMIND_SECS", 0.0)
+    path = _path()
+
+    async def run():
+        v = Voice(path)
+        await _first_boot_up(v, path, screen=False, qr=False)
+        await asyncio.sleep(0.2)
+        assert v.said == [EN._(wv.WELCOME_TEXT)]
+        v.alive = False
+        await asyncio.sleep(0.2)
+        assert v.state == "idle"
+        assert v.said[-1].startswith("I've left setup mode: something went wrong.")
+    asyncio.run(run())
+
+
+def test_repeat_while_the_announcement_waits_reads_the_details_at_once(fast, monkeypatch):
+    """Asked for the details while the voice waits for a screen: the wait ends, and setup
+    mode is announced with them, once."""
+    monkeypatch.setattr(wv, "_first_boot", lambda: _NewBox)
+    monkeypatch.setattr(wv, "SCREEN_WAIT_SECS", 5.0)
+    path = _path()
+
+    async def run():
+        v = Voice(path)
+        await _first_boot_up(v, path, screen=False, qr=False)
+        assert v.said == [EN._(wv.WELCOME_TEXT)]
+        assert await v._heard("repeat")
+        assert v.said[-1].startswith("I'm in setup mode. On your phone, join the Wi-Fi network ")
+        assert "four, seven" in v.said[-1]
+        await asyncio.sleep(0.1)
+        assert len(v.said) == 2                                    # not said again
         await v._stop_following()
     asyncio.run(run())
 

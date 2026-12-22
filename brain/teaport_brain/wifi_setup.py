@@ -1455,12 +1455,15 @@ class Setup:
             while not self.wake.wait(timeout=1.0):
                 self._alive()
                 # The avatar can come up after the setup network (on a first boot its unit
-                # starts late), restart, or be upgraded: its held screen is re-sent as it
-                # was made (display.Screen), so the details are made again for it -- with
-                # the code it now draws -- and the status says so, for the voice to
-                # point at the screen after all.
-                if (found := self._details_look(ssid, password)) != look:
-                    look = found
+                # starts late) or be upgraded: its held screen is re-sent as it was made
+                # (display.Screen), so the details are made again for it -- with the code
+                # it now draws -- and the status says so, for the voice to point at the
+                # screen after all. Only for what it gains: a restart (its features file
+                # gone a moment, then back) gets the held screen at the next refresh.
+                found = self._details_look(ssid, password)
+                if any(f and not had for f, had in zip(found, look)):
+                    look = tuple(f or had for f, had in zip(found, look))
+                    url = self.page_url(ssid)
                     self._ap_up(ssid, password, url)
                 if time.monotonic() >= self.deadline:
                     self.status.set("timeout")

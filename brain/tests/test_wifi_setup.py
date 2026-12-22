@@ -656,7 +656,8 @@ def test_an_avatar_without_qr_codes_and_the_status_says_text_only():
 def test_an_avatar_that_comes_up_after_the_setup_network_gets_the_code():
     """On a first boot the avatar can start after the setup network is up: the details
     are made again once it is there -- with the code it draws, decided then -- and the
-    status says the screen shows them, for the voice to point at it."""
+    status says the screen shows them, for the voice to point at it. A restart after
+    that (its features file gone a moment) changes nothing: the held screen goes to it."""
     sent, feats = [], {}
 
     def send(ev, path):
@@ -665,16 +666,24 @@ def test_an_avatar_that_comes_up_after_the_setup_network_gets_the_code():
     screen = display.Screen("wifi-setup", send=send, features=lambda path: feats)
     nm = FakeNM([])
     status = _Recorded(tempdir())
-    setup = ws.Setup(nm, status, port=0, minutes=0.05, screen=screen, bind="127.0.0.1")
+    setup = ws.Setup(nm, status, port=0, minutes=0.1, screen=screen, bind="127.0.0.1")
     _no_avahi(setup, None)
     t = threading.Thread(target=setup.run, args=("teaport-9e35", "47190352"))
     t.start()
-    deadline = time.time() + 5
-    while not any(s["phase"] == "ap_up" for s in list(status.history)) and time.time() < deadline:
-        time.sleep(0.02)
+
+    def ups_reach(n):
+        deadline = time.time() + 5
+        while sum(s["phase"] == "ap_up" for s in list(status.history)) < n and time.time() < deadline:
+            time.sleep(0.02)
+    ups_reach(1)
     assert not sent                                       # no avatar: nothing sent
-    feats.update({"screen": 1, "qr": 1, "qr_max_bytes": 53})
-    t.join(10)
+    up = {"screen": 1, "qr": 1, "qr_max_bytes": 53}
+    feats.update(up)
+    ups_reach(2)
+    feats.clear()                                          # a restart
+    time.sleep(1.3)
+    feats.update(up)
+    t.join(15)
     ups = [s for s in status.history if s["phase"] == "ap_up"]
     assert (ups[0]["screen"], ups[0]["qr"]) == (False, False)
     assert len(ups) == 2 and (ups[1]["screen"], ups[1]["qr"]) == (True, True)
