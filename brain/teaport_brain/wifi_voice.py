@@ -88,6 +88,16 @@ REMIND_SECS = 120.0
 # setup waits for a phone with no time limit (wifi_setup.first_time, #558), and a room
 # told every two minutes for hours would only be nagged.
 REMINDERS = 4
+# The first-boot setup's first "ap_up" without a screen: the voice waits this long for
+# one before it reads the details out. The avatar's unit starts after multi-user.target,
+# so on a first boot it can come up many seconds after the setup network; the unit then
+# shows the details on it and says so (wifi_setup.Setup._ap_up), and the voice points at
+# the screen instead of spelling a password over the boot logo. Twenty seconds is room
+# for such a start, after a "give me a moment" that has already said to wait; only a box
+# whose avatar never comes pays it, once. A screen that comes later still is pointed
+# at then, once (_screen_came); a "repeat" meanwhile ends the wait (the details at once).
+# Any other setup: the avatar, if there is one, is up already.
+SCREEN_WAIT_SECS = 20.0
 # No status this long after starting the unit: it did not start.
 START_TIMEOUT_SECS = 60.0
 # How often a running setup checks that its unit is still there. A unit that dies
@@ -702,6 +712,11 @@ class WifiSetupVoice(PhraseVoice):
         if self.state == "running":
             self._by_model = self._by_model or by_model  # it asked: it hears the end
             t = self.t
+            if self._waiting_for_screen():
+                await self._end_screen_wait()  # not "already": it was never said
+                return
+            if self._last.get("phase") == "ap_up":
+                self._details_said()
             await self.say(t._("I'm already in setup mode.") + (
                 " " + instructions(self._last, t) if self._last.get("phase") == "ap_up" else ""))
             return
@@ -783,6 +798,8 @@ class WifiSetupVoice(PhraseVoice):
     async def _start(self, welcome: bool = False) -> None:
         self.state, self._last, self._why = "running", {}, ""
         self._in_mode = False  # set by the first ap_up announcement
+        self._screen_wait_from: float | None = None  # _waits_for_screen
+        self._pointed = False  # _screen_came: a late screen is pointed at once a run
         # What the status file says before this run: any other content is this run's.
         # By content, not by clock: the clock jumps when the box comes online (NTP).
         old = self._read_file()
@@ -857,8 +874,8 @@ class WifiSetupVoice(PhraseVoice):
             await self._keep_awake(False)
 
     async def _following(self) -> None:
-        started = reminded = checked = self._clock()
-        reminders = 0
+        started = checked = self._clock()
+        self._reminded, self._reminders = started, 0  # _announce resets them too
         unlimited = False  # this run said it has no time limit (its ap_up's time_limit)
         seen = False  # a status of this run has been read: the unit is up
         while self.state == "running":
@@ -878,13 +895,22 @@ class WifiSetupVoice(PhraseVoice):
                 seen = True
                 if status["phase"] == "ap_up":
                     unlimited = status.get("time_limit") is False
-                if self._news(status):
-                    reminded, reminders = now, 0
+                if self._waits_for_screen(status, now):
+                    pass
+                elif self._news(status):
+                    self._reminded, self._reminders = now, 0
                     await self._announce(status)
                     continue
-                if (status["phase"] == "ap_up" and now - reminded >= REMIND_SECS
-                        and reminders < REMINDERS):
-                    reminded, reminders = now, reminders + 1
+                elif self._screen_came(status):
+                    self._details_said()
+                    await self.say(instructions(status, self.t))
+                    continue
+                # Only once setup mode was announced: not while its announcement waits
+                # for a screen (the scan before it can take minutes, wifi.HELPER_SECS).
+                if (status["phase"] == "ap_up" and self._in_mode
+                        and now - self._reminded >= REMIND_SECS
+                        and self._reminders < REMINDERS):
+                    self._reminded, self._reminders = now, self._reminders + 1
                     t = self.t
                     await self.say(t._("I'm still in setup mode, waiting for you.") + " "
                                    + instructions(status, t))
@@ -916,6 +942,53 @@ class WifiSetupVoice(PhraseVoice):
                                        f"{self._last.get('phase')!r}")
                         await self._lost()
                     return
+
+    def _waiting_for_screen(self) -> bool:
+        """Setup mode is up, its announcement waiting for a screen (_waits_for_screen)."""
+        return self._screen_wait_from is not None and not self._in_mode
+
+    async def _end_screen_wait(self) -> None:
+        """Asked for the details meanwhile ("repeat", "set up Wi-Fi" again): the wait ends,
+        and setup mode is announced with them now -- or, nothing to announce after all
+        (the file changed meanwhile), the getting-ready line."""
+        status = self._read()
+        if status is not None and status["phase"] == "ap_up" and self._news(status):
+            await self._announce(status)
+        else:
+            await self.say(self.t._("One moment, I'm getting setup mode ready. Say cancel to stop."))
+
+    def _details_said(self) -> None:
+        """The instructions are being said, from whichever task: the next reminder is a
+        full REMIND_SECS away (_following)."""
+        self._reminded, self._reminders = self._clock(), 0
+
+    def _waits_for_screen(self, status: dict, now: float) -> bool:
+        """The first-boot setup's first "ap_up" says no screen: not announced yet, for up
+        to SCREEN_WAIT_SECS from when it was first read, in case the avatar is only late."""
+        if (status["phase"] != "ap_up" or status.get("screen") or self._in_mode
+                or not self._first_boot):
+            return False
+        if self._screen_wait_from is None:
+            self._screen_wait_from = now
+            logger.info("wifi setup: no screen yet, waiting for it before the details")
+        return now - self._screen_wait_from < SCREEN_WAIT_SECS
+
+    def _screen_came(self, status: dict) -> bool:
+        """An "ap_up" already announced, made again for an avatar that came up or gained
+        what it draws meanwhile (wifi_setup.Setup._ap_up): remembered as what the screen
+        shows now, and True when the screen shows more than it did when the details were
+        last said (a screen where there was none, or a code where there was text only),
+        for the voice to point at it -- once a run, however often an avatar restarts."""
+        last = self._last
+        if status["phase"] != "ap_up" or last.get("phase") != "ap_up" or status == last:
+            return False
+        self._last = status
+        more = bool(status.get("screen")) and (not last.get("screen")
+                                                or bool(status.get("qr") and not last.get("qr")))
+        if not more or self._pointed:
+            return False
+        self._pointed = True
+        return True
 
     def _news(self, status: dict) -> bool:
         """A phase (or failure) not yet announced; remembered as announced."""
@@ -978,9 +1051,12 @@ class WifiSetupVoice(PhraseVoice):
             # The reasons are English msgids from wifi.py / wifi_setup.py.
             lead = (t._("That didn't work: {reason}.").format(reason=t._(self._why)) + " "
                     if status.get("error") and self._why else "")
+            # In setup mode from the first word: a cancel or a stop that cuts this line
+            # (it can be said from a hearing, "repeat", unshielded) leaves the box in it.
+            self._in_mode = True
+            self._details_said()
             # The first time: say what state the box is in (a retry has the reason).
             await self.say((lead or t._("I'm in setup mode.") + " ") + instructions(status, t))
-            self._in_mode = True
         elif phase == "joining":
             await self.say(t._("Got it. I'm joining {network}. Switch your phone back to it.")
                            .format(network=network))
@@ -1136,7 +1212,10 @@ class WifiSetupVoice(PhraseVoice):
         if heard("cancel", text, t):
             await self._shielded(self._cancel())
         elif heard("repeat", text, t) and self._last.get("phase") == "ap_up":
+            self._details_said()
             await self.say(instructions(self._last, t, spelled=True))  # the details, read out
+        elif heard("repeat", text, t) and self._waiting_for_screen():
+            await self._end_screen_wait()
         elif self._in_mode:
             await self.say(t._("I'm in setup mode. Say repeat to hear the details, "
                                "or cancel to leave setup mode."))

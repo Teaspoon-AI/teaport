@@ -1633,6 +1633,43 @@ class Setup:
               qr: str | None = None) -> bool:
         return bool(self.screen and self.screen.show(title, lines, secs, qr=qr))
 
+    def _details_look(self, ssid: str, password: str) -> tuple:
+        """What the avatar there now makes of the setup network's details (_ap_up):
+        whether it draws screens, their code, and every script."""
+        if not self.screen:
+            return False, False, False
+        return (self.screen.draws("screen"), self.screen.fits_qr(wifi_qr(ssid, password)),
+                self.screen.draws("unicode"))
+
+    def _ap_up(self, ssid: str, password: str, url: str) -> tuple[tuple, tuple]:
+        """The setup network's details on the display, then the "ap_up" status: it says
+        whether they got there, and with a code to scan, and the voice points at the
+        screen only then. The code carries the real name, whatever the font can draw --
+        and is sent only to an avatar that draws one that long at a size a phone scans
+        (fits_qr). A name the screen does not draw as it is (folded, it would read wrong)
+        points at the code when there is one. The status carries "unicode" too: the voice
+        works out what the screen shows by the same rule (display.screen_text). Returns
+        what the held screen was made with, (a code, every script), and what the status
+        says the screen shows, (screen, qr, unicode)."""
+        s = self._text()
+        code = wifi_qr(ssid, password)
+        code = code if self.screen and self.screen.fits_qr(code) else None
+        name = s.text(ssid, "your network")
+        if name != ssid and code:
+            name = s.p("screen", "(scan the code)")
+        shown = self._show(s.p("screen", "Setup mode"),
+                           [f"{s.p('screen', 'Network')}  {name}", password_line(password, s),
+                            url], qr=code)
+        told = (shown, shown and code is not None, shown and s.unicode)
+        self._ap_up_status(ssid, password, url, told)
+        return (code is not None, s.unicode), told
+
+    def _ap_up_status(self, ssid: str, password: str, url: str, told: tuple) -> None:
+        screen, qr, unicode = told
+        self.status.set("ap_up", ssid=ssid, password=password, url=url,
+                        address=self.address, error=self.error, screen=screen, qr=qr,
+                        unicode=unicode, time_limit=not self.unlimited)
+
     @staticmethod
     def _alive() -> None:
         """The unit's watchdog (WatchdogSec=): this run's main loop is still turning. A
@@ -1795,28 +1832,27 @@ class Setup:
                     return 1
             self.publish(ssid)
             url = self.page_url(ssid)  # asked again at every (re-)show: avahi can die
-            # On the display first: the status says whether it got there, and with a code
-            # to scan, and the voice points at it only then. The code carries the real
-            # name, whatever the font can draw -- and is sent only to an avatar that
-            # draws one that long at a size a phone scans (fits_qr). A name the screen
-            # does not draw as it is (folded, it would read wrong) points at the code
-            # when there is one. The status carries "unicode" too: the voice works out
-            # what the screen shows by the same rule (display.screen_text).
-            s = self._text()
-            code = wifi_qr(ssid, password)
-            code = code if self.screen and self.screen.fits_qr(code) else None
-            name = s.text(ssid, "your network")
-            if name != ssid and code:
-                name = s.p("screen", "(scan the code)")
-            shown = self._show(s.p("screen", "Setup mode"),
-                               [f"{s.p('screen', 'Network')}  {name}", password_line(password, s),
-                                url], qr=code)
-            self.status.set("ap_up", ssid=ssid, password=password, url=url,
-                            address=self.address, error=self.error, screen=shown,
-                            qr=shown and code is not None, unicode=shown and s.unicode,
-                            time_limit=not self.unlimited)
+            made, told = self._ap_up(ssid, password, url)
             while not self.wake.wait(timeout=1.0):
                 self._alive()
+                # The avatar can come up after the setup network (on a first boot its unit
+                # starts late) or be upgraded: its held screen is re-sent as it was made
+                # (display.Screen), so the details are made again for it -- with the code
+                # it now draws -- and the status says so, for the voice to point at the
+                # screen after all. Only when it draws what the held screen was made
+                # without (`made`: a code, every script): a restart (its features file gone
+                # a moment, then back) gets the held screen at the next refresh. Otherwise
+                # the status alone follows what the held screen shows on it now -- what
+                # it was made with, as far as the avatar draws it -- so after a loss (an
+                # avatar gone, or back without its code) the voice spells the details.
+                screen, fits, unicode = self._details_look(ssid, password)
+                if (fits and not made[0]) or (unicode and not made[1]):
+                    url = self.page_url(ssid)
+                    made, told = self._ap_up(ssid, password, url)
+                elif (now := (screen, screen and fits and made[0],
+                              screen and unicode and made[1])) != told:
+                    told = now
+                    self._ap_up_status(ssid, password, url, told)
                 if time.monotonic() >= self.deadline:
                     self.status.set("timeout")
                     self._put_back()
