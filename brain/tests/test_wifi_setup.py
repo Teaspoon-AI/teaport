@@ -657,13 +657,15 @@ def test_an_avatar_that_comes_up_after_the_setup_network_gets_the_code():
     """On a first boot the avatar can start after the setup network is up: the details
     are made again once it is there -- with the code it draws, decided then -- and the
     status says the screen shows them, for the voice to point at it. A restart after
-    that (its features file gone a moment) changes nothing: the held screen goes to it."""
+    that (its features file gone a moment) is not shown again -- the held screen goes to
+    it -- but the status says what it shows meanwhile: nothing, or no code."""
     sent, feats = [], {}
 
     def send(ev, path):
         sent.append(ev["screen"])
         return True
-    screen = display.Screen("wifi-setup", send=send, features=lambda path: feats)
+    screen = display.Screen("wifi-setup", send=send, features=lambda path: feats,
+                            refresh_secs=60)  # no refresh in this test: only shows
     nm = FakeNM([])
     status = _Recorded(tempdir())
     setup = ws.Setup(nm, status, port=0, minutes=0.1, screen=screen, bind="127.0.0.1")
@@ -680,14 +682,17 @@ def test_an_avatar_that_comes_up_after_the_setup_network_gets_the_code():
     up = {"screen": 1, "qr": 1, "qr_max_bytes": 53}
     feats.update(up)
     ups_reach(2)
-    feats.clear()                                          # a restart
-    time.sleep(1.3)
-    feats.update(up)
+    feats.clear()                                          # a restart: gone a moment,
+    ups_reach(3)
+    feats.update({"screen": 1})                            # back without its QR codes,
+    ups_reach(4)
+    feats.update(up)                                       # and with them again
+    ups_reach(5)
     t.join(15)
-    ups = [s for s in status.history if s["phase"] == "ap_up"]
-    assert (ups[0]["screen"], ups[0]["qr"]) == (False, False)
-    assert len(ups) == 2 and (ups[1]["screen"], ups[1]["qr"]) == (True, True)
+    ups = [(s["screen"], s["qr"]) for s in status.history if s["phase"] == "ap_up"]
+    assert ups == [(False, False), (True, True), (False, False), (True, False), (True, True)]
     shown = [s for s in sent if s.get("lines")]
+    assert len(shown) == 1                                 # shown once, when it came
     assert shown[0]["qr"] == "WIFI:T:WPA;S:teaport-9e35;P:47190352;;"
 
 

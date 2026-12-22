@@ -20,7 +20,7 @@ If the device has no internet connection, put it in setup mode: it opens a tempo
 
 Say "set up Wi-Fi" or "connect to Wi-Fi" at the device. While the device has no internet, either phrase starts setup mode without the agent: the device asks whether to go into setup mode, and after you say yes, it opens its setup network and says that it is in setup mode.
 
-<!-- source: brain/teaport_brain/wifi_voice.py:5-13#039c023d; brain/teaport_brain/wifi_voice.py:725-727,1030#aced4884; brain/teaport_brain/config_schema.toml:150#c71fe78e -->
+<!-- source: brain/teaport_brain/wifi_voice.py:5-13#039c023d; brain/teaport_brain/wifi_voice.py:725-727,1037#aced4884; brain/teaport_brain/config_schema.toml:150#c71fe78e -->
 
 With `TEAPORT_SETUP_ON_FIRST_BOOT` on, a new device does this by itself. When it has never
 been online and still has no internet a minute after it starts, it goes into setup mode
@@ -67,7 +67,7 @@ How each one recovers:
 
 If the device is already online, the phrase is ordinary speech. The agent hears it and can start the same procedure with its Wi-Fi setup tool; ask the agent to run it. If no model is set up yet, there is no agent to ask, so the phrase starts setup mode online too.
 
-<!-- source: brain/teaport_brain/config_schema.toml:1802-1809#389fa64a; brain/teaport_brain/wifi_voice.py:1154-1158#e2d218b7 -->
+<!-- source: brain/teaport_brain/config_schema.toml:1802-1809#389fa64a; brain/teaport_brain/wifi_voice.py:1160-1164#e2d218b7 -->
 
 ## Join the setup network
 
@@ -79,11 +79,11 @@ A device with a screen shows, under the title "Setup mode", the setup network's 
 
 Say "repeat" to hear the network's name, the password, and the address read out. A device without a screen reads them out when setup mode starts. On a new device, the screen can come on a little after the setup network, so the device first waits up to 20 seconds for it; say "repeat" to hear the details without waiting. If the screen comes on later than that, it still shows the details, with the QR code when the screen can draw one, and the device tells you, one time, to look at it. Some phones open the page on their own after they join the setup network; if yours does not, use the address.
 
-<!-- source: brain/teaport_brain/wifi_voice.py:365-413#ee53e5c4; brain/teaport_brain/wifi_voice.py:1187#d902fb7c; brain/teaport_brain/wifi_setup.py:1190-1202#5198d7ad; brain/teaport_brain/wifi_setup.py:1451-1452,1277-1285#9e65e696; brain/teaport_brain/wifi_setup.py:1453-1467#c5eeafb2; brain/teaport_brain/wifi_voice.py:91-100,940-966,1188-1193#561f50e9; brain/teaport_brain/wifi_setup.py:171-173#4b966a03; brain/teaport_brain/wifi_setup.py:22-26#8149162a -->
+<!-- source: brain/teaport_brain/wifi_voice.py:365-413#ee53e5c4; brain/teaport_brain/wifi_voice.py:1193#d902fb7c; brain/teaport_brain/wifi_setup.py:1190-1202#5198d7ad; brain/teaport_brain/wifi_setup.py:1457-1458,1278-1286#9e65e696; brain/teaport_brain/wifi_setup.py:1459-1478#825cfd96; brain/teaport_brain/wifi_voice.py:91-100,941-967,1194-1201#700e02c2; brain/teaport_brain/wifi_setup.py:171-173#4b966a03; brain/teaport_brain/wifi_setup.py:22-26#8149162a -->
 
 If you start setup by voice, the screen shows its words in the language that the device speaks; if you start it another way, in English. After you pick your network on the setup page, the screens that follow are in the page's language. Network names appear as they are written. This depends on fonts for other scripts on the device: a device without them shows the words in English and drops the characters outside ASCII from a network's name, for example "Cafe" for "Café". If that changes the setup network's name and a QR code is on the screen, the screen shows "(scan the code)" in place of the name.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:840-844#ccf7af71; brain/teaport_brain/wifi_setup.py:1033#3f54bcf1; brain/teaport_brain/wifi_setup.py:1297-1301#14cffbaa; brain/teaport_brain/wifi_setup.py:1277-1286#88051941; brain/teaport_brain/display.py:115-128,147-148#f3e8f797; brain/teaport_brain/wifi_setup.py:175-182#f5be084a; brain/teaport_brain/wifi_voice.py:807-812#cebe7db2 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:840-844#ccf7af71; brain/teaport_brain/wifi_setup.py:1033#3f54bcf1; brain/teaport_brain/wifi_setup.py:1303-1307#14cffbaa; brain/teaport_brain/wifi_setup.py:1278-1286#3fac10d1; brain/teaport_brain/display.py:115-128,147-148#f3e8f797; brain/teaport_brain/wifi_setup.py:175-182#f5be084a; brain/teaport_brain/wifi_voice.py:807-812#cebe7db2 -->
 
 The setup network uses WPA2. Its password is the one printed on the paper insert, stored on the device as `WIFI_SETUP_PASSWORD` in `/etc/teaport/wifi-setup.env`. Without that stored password, the device makes a fresh random one for each run: twelve characters in three groups of four, for example `k7mq-x4tn-p9wr`, lowercase letters and digits without look-alikes or sound-alikes (no 0 or o, no 1, l or i, no q). The hyphens are part of the password; type it as the screen shows it. The screen shows it, and the device reads it out, character by character with "dash" between the groups, when it has no screen or you say "repeat". A password for the paper insert should use the same grouped form: `teaport setup-card --new-password` makes one, stores it, and prints what goes on the insert (see [teaport setup-card](/reference/cli/#teaport-setup-card)).
 
@@ -155,7 +155,7 @@ To change the email address after the link, contact Teaspoon AI the same way. Wh
 
 On a device that ships ready to set up, such as a Teaspoon AI device, the setup page has a **Create your login** step under the Wi-Fi password. The login lets you sign in to the device from a computer, with SSH, and run administrator commands with `sudo`. Its username is always `teaport`; you choose only the password. On a Teaspoon AI device, nobody can sign in until you create it. A device that you installed yourself never shows this step.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:37-51#de9e3f82; brain/teaport_brain/wifi_setup.py:433-459#ded1e117; brain/teaport_brain/wifi_setup.py:1409#ad104058 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:37-51#de9e3f82; brain/teaport_brain/wifi_setup.py:433-459#ded1e117; brain/teaport_brain/wifi_setup.py:1415#ad104058 -->
 
 The step is required while the device has no login: the page doesn't connect to your Wi-Fi network until the login is created. If the device can't reach the helper that creates the login, the page shows no step, and the device still connects. If the helper fails because of a problem on the device, not with your password, the page says that you can connect now: from then on, until setup mode ends, you can leave the login fields empty and tap **Connect**. After a failure like that, the settings offer the step later, as [Create your login in the settings](/guides/configuration/#create-your-login-in-the-settings) shows. If the step appears in neither place, see [You can't sign in to the device](/guides/troubleshooting/#you-cant-sign-in-to-the-device).
 
@@ -202,7 +202,7 @@ Signing in to OpenRouter instead of pasting a key does not work in setup mode: n
 
 <!-- source: brain/teaport_brain/wifi_setup.py:386-405#5ec65422 -->
 
-<!-- source: brain/teaport_brain/wifi_setup.py:380-383#85aa669c; brain/teaport_brain/wifi_setup.py:1311-1324#3ae9aa03; brain/teaport_brain/wifi_setup.py:1546-1549#6c905221; brain/teaport_brain/wifi_voice.py:143-154#457019ed; systemd/teaport-wifi-setup.service.in:39-43#ddd3d10e -->
+<!-- source: brain/teaport_brain/wifi_setup.py:380-383#85aa669c; brain/teaport_brain/wifi_setup.py:1317-1330#3ae9aa03; brain/teaport_brain/wifi_setup.py:1557-1560#6c905221; brain/teaport_brain/wifi_voice.py:143-154#457019ed; systemd/teaport-wifi-setup.service.in:39-43#ddd3d10e -->
 
 ## If the device connects
 
@@ -210,7 +210,7 @@ The page tells you that the device is joining your network, so switch your phone
 
 On a device with a microphone kit, the page also tells you the phrase that wakes it, for example "despierta" for Spanish. When setup is about to change the device's language, the page gives the phrase for when the device speaks that language: the device takes the new voice only after it's online, and if it can't, it keeps its language and its phrase. The screen shows it under the network's name, and on a new device, or one whose language setup has set, the device says it too. The phrase follows the device's language; see [Wake words](/guides/local-audio/#wake-words).
 
-<!-- source: brain/teaport_brain/wifi_setup.py:622-625#cf0249a1; brain/teaport_brain/wifi_setup.py:637-664#98ba2347; brain/teaport_brain/wifi_voice.py:1059-1069#13164b7b; brain/teaport_brain/wifi_setup.py:1500-1503#4ed7c166 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:622-625#cf0249a1; brain/teaport_brain/wifi_setup.py:637-664#98ba2347; brain/teaport_brain/wifi_voice.py:1065-1075#13164b7b; brain/teaport_brain/wifi_setup.py:1511-1514#4ed7c166 -->
 
 ## If the join fails
 
@@ -234,7 +234,7 @@ sudo systemctl stop teaport-wifi-setup
 
 The device takes the setup network down, undoes a half-finished join, and restores the previous connection.
 
-<!-- source: systemd/teaport-wifi-setup.service.in:73-75#70ebb3ad; brain/teaport_brain/wifi_setup.py:1389#21bb505f -->
+<!-- source: systemd/teaport-wifi-setup.service.in:73-75#70ebb3ad; brain/teaport_brain/wifi_setup.py:1395#21bb505f -->
 
 ## What's next
 

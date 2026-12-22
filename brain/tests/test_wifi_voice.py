@@ -300,6 +300,90 @@ def test_repeat_while_the_announcement_waits_reads_the_details_at_once(fast, mon
     asyncio.run(run())
 
 
+def test_repeat_after_a_long_scan_is_not_followed_by_a_reminder(fast, monkeypatch):
+    """A scan longer than REMIND_SECS, then "repeat" during the wait: its announcement
+    starts the reminder's clock, as one from the poller does -- the details are not read
+    again half a second later."""
+    monkeypatch.setattr(wv, "_first_boot", lambda: _NewBox)
+    monkeypatch.setattr(wv, "SCREEN_WAIT_SECS", 5.0)
+    monkeypatch.setattr(wv, "REMIND_SECS", 0.3)
+    path = _path()
+
+    async def run():
+        v = Voice(path)
+        assert await v.begin_first_boot()
+        await asyncio.sleep(0.4)                                   # a long scan
+        _write(path, phase="ap_up", screen=False, qr=False, **DETAILS)
+        await asyncio.sleep(0.05)
+        assert v.said == [EN._(wv.WELCOME_TEXT)]
+        assert await v._heard("repeat")
+        await asyncio.sleep(0.1)
+        assert len(v.said) == 2, v.said
+        await v._stop_following()
+    asyncio.run(run())
+
+
+def test_repeat_with_nothing_to_announce_after_all_is_still_answered(fast, monkeypatch):
+    """The wait is on, but the file no longer says ap_up when "repeat" reads it: the
+    answer is the getting-ready line, not silence."""
+    monkeypatch.setattr(wv, "_first_boot", lambda: _NewBox)
+    monkeypatch.setattr(wv, "SCREEN_WAIT_SECS", 5.0)
+    path = _path()
+
+    async def run():
+        v = Voice(path)
+        await _first_boot_up(v, path, screen=False, qr=False)
+        await v._stop_following()                                  # no poller to race
+        _write(path, phase="scanning")
+        assert await v._heard("repeat")
+        assert v.said[-1] == "One moment, I'm getting setup mode ready. Say cancel to stop."
+    asyncio.run(run())
+
+
+def test_a_screen_lost_after_the_announcement_gets_the_details_spelled(fast, monkeypatch):
+    """Announced with the code on screen; then the avatar dies and stays down (the unit
+    says screen false): the reminders spell the details, never "the code on my screen"."""
+    monkeypatch.setattr(wv, "REMIND_SECS", 0.1)
+    path = _path()
+
+    async def run():
+        v = Voice(path)
+        assert await v._heard("set up wifi") and await v._heard("yes")
+        _write(path, phase="ap_up", screen=True, qr=True, **DETAILS)
+        await asyncio.sleep(0.05)
+        assert "the code on my" in v.said[-1]
+        _write(path, phase="ap_up", screen=False, qr=False, **DETAILS)
+        await asyncio.sleep(0.2)
+        assert v.said[-1].startswith("I'm still in setup mode, waiting for you. On your phone")
+        assert "four, seven" in v.said[-1]
+        await v._stop_following()
+    asyncio.run(run())
+
+
+def test_a_cut_announcement_from_repeat_still_counts_as_setup_mode(fast, monkeypatch):
+    """The announcement "repeat" makes is cut (a cancel, a stop): the box is in setup
+    mode from its first word, so leaving says it left setup mode."""
+    monkeypatch.setattr(wv, "_first_boot", lambda: _NewBox)
+    monkeypatch.setattr(wv, "SCREEN_WAIT_SECS", 5.0)
+    path = _path()
+
+    async def run():
+        v = Voice(path)
+        await _first_boot_up(v, path, screen=False, qr=False)
+
+        async def cut(text, *a, **kw):
+            raise asyncio.CancelledError
+        say = v.say
+        v.say = cut
+        with pytest.raises(asyncio.CancelledError):
+            await v._heard("repeat")
+        v.say = say
+        assert v._last.get("phase") == "ap_up" and v._in_mode
+        assert v._put_back_line(cancelled=True).startswith("Okay, I've left setup mode")
+        await v._stop_following()
+    asyncio.run(run())
+
+
 def test_an_error_before_setup_mode_is_a_failure_to_go_into_it(fast):
     """An error before any ap_up (no Wi-Fi device, the network or the page would not
     start): the user never heard "I'm in setup mode", so the box did not leave it. An

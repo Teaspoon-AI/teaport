@@ -1266,14 +1266,15 @@ class Setup:
         return (self.screen.draws("screen"), self.screen.fits_qr(wifi_qr(ssid, password)),
                 self.screen.draws("unicode"))
 
-    def _ap_up(self, ssid: str, password: str, url: str) -> None:
+    def _ap_up(self, ssid: str, password: str, url: str) -> tuple:
         """The setup network's details on the display, then the "ap_up" status: it says
         whether they got there, and with a code to scan, and the voice points at the
         screen only then. The code carries the real name, whatever the font can draw --
         and is sent only to an avatar that draws one that long at a size a phone scans
         (fits_qr). A name the screen does not draw as it is (folded, it would read wrong)
         points at the code when there is one. The status carries "unicode" too: the voice
-        works out what the screen shows by the same rule (display.screen_text)."""
+        works out what the screen shows by the same rule (display.screen_text). Returns
+        what the status says the screen shows: (screen, qr, unicode)."""
         s = self._text()
         code = wifi_qr(ssid, password)
         code = code if self.screen and self.screen.fits_qr(code) else None
@@ -1283,10 +1284,15 @@ class Setup:
         shown = self._show(s.p("screen", "Setup mode"),
                            [f"{s.p('screen', 'Network')}  {name}", password_line(password, s),
                             url], qr=code)
+        told = (shown, shown and code is not None, shown and s.unicode)
+        self._ap_up_status(ssid, password, url, told)
+        return told
+
+    def _ap_up_status(self, ssid: str, password: str, url: str, told: tuple) -> None:
+        screen, qr, unicode = told
         self.status.set("ap_up", ssid=ssid, password=password, url=url,
-                        address=self.address, error=self.error, screen=shown,
-                        qr=shown and code is not None, unicode=shown and s.unicode,
-                        time_limit=not self.unlimited)
+                        address=self.address, error=self.error, screen=screen, qr=qr,
+                        unicode=unicode, time_limit=not self.unlimited)
 
     @staticmethod
     def _alive() -> None:
@@ -1450,8 +1456,8 @@ class Setup:
                     return 1
             self.publish(ssid)
             url = self.page_url(ssid)  # asked again at every (re-)show: avahi can die
-            look = self._details_look(ssid, password)
-            self._ap_up(ssid, password, url)
+            made = self._details_look(ssid, password)  # what the held screen was made for
+            told = self._ap_up(ssid, password, url)
             while not self.wake.wait(timeout=1.0):
                 self._alive()
                 # The avatar can come up after the setup network (on a first boot its unit
@@ -1459,12 +1465,17 @@ class Setup:
                 # (display.Screen), so the details are made again for it -- with the code
                 # it now draws -- and the status says so, for the voice to point at the
                 # screen after all. Only for what it gains: a restart (its features file
-                # gone a moment, then back) gets the held screen at the next refresh.
+                # gone a moment, then back) gets the held screen at the next refresh. A
+                # loss (an avatar gone, or back without its code) is the status's alone,
+                # so the voice spells what the screen no longer shows.
                 found = self._details_look(ssid, password)
-                if any(f and not had for f, had in zip(found, look)):
-                    look = tuple(f or had for f, had in zip(found, look))
+                if any(f and not had for f, had in zip(found, made)):
+                    made = tuple(f or had for f, had in zip(found, made))
                     url = self.page_url(ssid)
-                    self._ap_up(ssid, password, url)
+                    told = self._ap_up(ssid, password, url)
+                elif (now := (found[0], found[0] and found[1], found[0] and found[2])) != told:
+                    told = now  # what the held screen (made for more) shows on it now
+                    self._ap_up_status(ssid, password, url, told)
                 if time.monotonic() >= self.deadline:
                     self.status.set("timeout")
                     self._put_back()

@@ -869,8 +869,8 @@ class WifiSetupVoice(PhraseVoice):
             await self._keep_awake(False)
 
     async def _following(self) -> None:
-        started = reminded = checked = self._clock()
-        reminders = 0
+        started = checked = self._clock()
+        self._reminded, self._reminders = started, 0  # _announce resets them too
         unlimited = False  # this run said it has no time limit (its ap_up's time_limit)
         seen = False  # a status of this run has been read: the unit is up
         while self.state == "running":
@@ -893,18 +893,19 @@ class WifiSetupVoice(PhraseVoice):
                 if self._waits_for_screen(status, now):
                     pass
                 elif self._news(status):
-                    reminded, reminders = now, 0
+                    self._reminded, self._reminders = now, 0
                     await self._announce(status)
                     continue
                 elif self._screen_came(status):
-                    reminded, reminders = now, 0
+                    self._reminded, self._reminders = now, 0
                     await self.say(instructions(status, self.t))
                     continue
                 # Only once setup mode was announced: not while its announcement waits
                 # for a screen (the scan before it can take minutes, wifi.HELPER_SECS).
                 if (status["phase"] == "ap_up" and self._in_mode
-                        and now - reminded >= REMIND_SECS and reminders < REMINDERS):
-                    reminded, reminders = now, reminders + 1
+                        and now - self._reminded >= REMIND_SECS
+                        and self._reminders < REMINDERS):
+                    self._reminded, self._reminders = now, self._reminders + 1
                     t = self.t
                     await self.say(t._("I'm still in setup mode, waiting for you.") + " "
                                    + instructions(status, t))
@@ -1026,9 +1027,14 @@ class WifiSetupVoice(PhraseVoice):
             # The reasons are English msgids from wifi.py / wifi_setup.py.
             lead = (t._("That didn't work: {reason}.").format(reason=t._(self._why)) + " "
                     if status.get("error") and self._why else "")
+            # In setup mode from the first word: a cancel or a stop that cuts this line
+            # (it can be said from a hearing, "repeat", unshielded) leaves the box in it.
+            self._in_mode = True
+            # Its details just said, from whichever task: the next reminder is a full
+            # REMIND_SECS away (_following).
+            self._reminded, self._reminders = self._clock(), 0
             # The first time: say what state the box is in (a retry has the reason).
             await self.say((lead or t._("I'm in setup mode.") + " ") + instructions(status, t))
-            self._in_mode = True
         elif phase == "joining":
             await self.say(t._("Got it. I'm joining {network}. Switch your phone back to it.")
                            .format(network=network))
@@ -1191,6 +1197,8 @@ class WifiSetupVoice(PhraseVoice):
             status = self._read()
             if status is not None and status["phase"] == "ap_up" and self._news(status):
                 await self._announce(status)
+            else:  # nothing to announce after all (the file changed meanwhile)
+                await self.say(t._("One moment, I'm getting setup mode ready. Say cancel to stop."))
         elif self._in_mode:
             await self.say(t._("I'm in setup mode. Say repeat to hear the details, "
                                "or cancel to leave setup mode."))
