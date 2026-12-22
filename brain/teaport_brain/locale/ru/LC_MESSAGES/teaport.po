@@ -514,6 +514,12 @@ msgstr "Код"
 msgid "Continue"
 msgstr "Продолжить"
 
+msgid "Back"
+msgstr "Назад"
+
+msgid "Step {n} of {total}"
+msgstr "Шаг {n} из {total}"
+
 msgid "Enter the code Teaport gave you. It works once."
 msgstr "Введите код, который дал вам Teaport. Он действует один раз."
 
@@ -1148,9 +1154,6 @@ msgstr "Сохранено. Теперь Teaport говорит этим гол�
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "Teaport не может говорить этим голосом."
-
-msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
-msgstr "Когда Teaport перейдёт на язык «{language}», скажите «{phrase}», чтобы поговорить с ним."
 
 msgid "Someone else changed the settings just now. Reload the page and try again."
 msgstr "Кто-то только что изменил настройки. Перезагрузите страницу и попробуйте ещё раз."

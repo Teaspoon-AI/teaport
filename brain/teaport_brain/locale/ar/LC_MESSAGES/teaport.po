@@ -517,6 +517,12 @@ msgstr "الرمز"
 msgid "Continue"
 msgstr "متابعة"
 
+msgid "Back"
+msgstr "رجوع"
+
+msgid "Step {n} of {total}"
+msgstr "الخطوة {n} من {total}"
+
 msgid "Enter the code Teaport gave you. It works once."
 msgstr "أدخل الرمز الذي أعطاك إياه Teaport. يعمل مرة واحدة فقط."
 
@@ -1151,9 +1157,6 @@ msgstr "تم الحفظ. يتحدث Teaport الآن بهذا الصوت (في �
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "لا يستطيع Teaport التحدث بهذا الصوت."
-
-msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
-msgstr "عندما يتحدث Teaport باللغة {language}، قل «{phrase}» للتحدث إليه."
 
 msgid "Someone else changed the settings just now. Reload the page and try again."
 msgstr "غيّر شخص آخر الإعدادات للتو. أعد تحميل الصفحة وحاول مرة أخرى."
