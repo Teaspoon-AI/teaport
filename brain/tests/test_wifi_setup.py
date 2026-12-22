@@ -319,10 +319,11 @@ def test_the_account_step_is_not_on_the_page_of_a_box_on_its_starter_credit():
         assert ("OpenRouter" in page) is shown
     # No OpenRouter endpoint: no step either way, as before.
     assert "account" not in _steps(ws.Setup(None, None, port=0, bind="127.0.0.1").page("", en))
-    # The last page sends the owner to talk to the box, not to an account.
-    joining = ws.render_joining("home", en, wake="wake up")
+    # The last page sends the owner to no account, and names no wake phrase: the room
+    # is awake when setup ends.
+    joining = ws.render_joining("home", en)
     assert "OpenRouter" not in joining and "account" not in joining
-    assert '<p id="wake">To talk to Teaport, say &quot;<strong><bdi>wake up</bdi></strong>&quot;.</p>' in joining
+    assert 'id="wake"' not in joining and "wake up" not in joining
 
 
 def test_starter_credit_is_read_from_the_boxs_own_files(monkeypatch):
