@@ -200,7 +200,7 @@ Replace `DEVICE_NAME` with the device's name, for example `teaport`. `sudo` asks
 
 <!-- source: brain/teaport_brain/wifi_setup.py:1431-1444#805833b3; brain/teaport_brain/wifi_setup.py:984-1005#0a1b70d5; brain/teaport_brain/wifi_setup.py:1512-1527#a5691f6b; brain/teaport_brain/login_apply.py:98-101,122-123#1dd88d3a; brain/teaport_brain/login_apply.py:174-185#020cf4bc; brain/teaport_brain/login_apply.py:309-313#57a7a7ce -->
 
-If the device can't create the login, it doesn't start the join: the setup page opens again on the **Create your login** step, with the reason on that step, and the device stays in setup mode. The page keeps the network that you picked. Type both login passwords and your Wi-Fi password again, paste your AI account key again if you pasted one, and go through the steps to **Connect**:
+If the device can't create the login, it doesn't start the join: the setup page opens again on the **Create your login** step, with the reason on that step, and the device stays in setup mode. The page keeps the network that you picked. Type both login passwords and your Wi-Fi password again, paste your AI account key again if you pasted one, pick your voice again if you chose another one, and go through the steps to **Connect**:
 
 - If the passwords don't match, or the password is too short or too long, or it has a character that isn't allowed: fix the password.
 - If the page says that the device already has a login: the step goes away, and the page opens on its first step with the reason. Go through the steps for the Wi-Fi alone. If you didn't create that login, see [The device already has a login](/guides/troubleshooting/#the-device-already-has-a-login).
