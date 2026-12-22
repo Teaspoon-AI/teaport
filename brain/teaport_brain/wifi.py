@@ -252,9 +252,11 @@ def logo_html() -> str:
     return f'<picture>{dark}<img src="{uris["light"]}" alt="Teaport" width="89" height="50"></picture>'
 
 
-# The setup page's look: the config page's tokens (static/config.html), with system
-# fonts — the box is offline when this page is shown, so no web font can load.
-PAGE_CSS = """
+# The pages' colours and fonts: the config page's tokens (static/config.html), with system
+# fonts -- the box is offline when the setup page is shown, so no web font can load from
+# outside it. Shared by the pairing page's look (PAGE_CSS) and the setup page's
+# (wifi_setup.SETUP_CSS).
+PAGE_TOKENS = """
 :root{--bg:#F1F5F9;--surface:#FFFFFF;--text:#020617;--muted:#475569;--faint:#64748B;
 --border:#E2E8F0;--border-strong:#CBD5E1;--accent:#0891B2;--err-ink:#B91C1C;--err-bg:#FEF2F2;
 --btn-bg:#023176;--btn-fg:#F8FAFC;--radius:8px;
@@ -262,7 +264,23 @@ PAGE_CSS = """
 @media (prefers-color-scheme:dark){:root{--bg:#020617;--surface:#0F172A;--text:#F8FAFC;
 --muted:#CBD5E1;--faint:#94A3B8;--border:#1E293B;--border-strong:#334155;--accent:#22D3EE;
 --err-ink:#FCA5A5;--err-bg:#450A0A;--btn-bg:#F8FAFC;--btn-fg:#023176}}
-body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 var(--sans)}
+"""
+
+# The phone's own fonts, per script (the pages set lang). Last in a page's CSS.
+PAGE_LANG_FONTS = """/* The phone's own fonts, per script: the page sets lang, and a Han character must be
+   drawn in the Japanese, Chinese or Korean form its reader expects (one code point,
+   three glyph styles). Each list names the platform fonts (iOS/macOS, Android = Noto,
+   Windows) before the generic fallback; no web font is shipped (the page is offline). */
+:lang(ja){font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans CJK JP","Noto Sans JP","Yu Gothic UI","Meiryo",var(--sans)}
+:lang(zh){font-family:"PingFang SC","Noto Sans CJK SC","Noto Sans SC","Microsoft YaHei",var(--sans)}
+:lang(ko){font-family:"Apple SD Gothic Neo","Noto Sans CJK KR","Noto Sans KR","Malgun Gothic",var(--sans);word-break:keep-all}
+:lang(ar){font-family:"Geeza Pro","Noto Naskh Arabic","Noto Sans Arabic","Segoe UI",var(--sans)}
+:lang(hi){font-family:"Kohinoor Devanagari","Noto Sans Devanagari","Nirmala UI",var(--sans)}
+"""
+
+# The pairing page's look (pairing.py); the setup page's was this too, until its steps
+# (wifi_setup.SETUP_CSS).
+PAGE_CSS = PAGE_TOKENS + """body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 var(--sans)}
 main{max-width:32rem;margin:0 auto;padding:28px 16px 48px}
 .top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:0 0 18px}
 .logo{margin:0 0 18px}.top .logo{margin:0}.logo img{display:block;height:50px;width:auto}
@@ -299,13 +317,4 @@ border:1px solid var(--border-strong);border-radius:var(--radius)}
 border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--surface);
 color:inherit;font:inherit}.voice button{margin-top:10px;background:var(--surface);
 color:var(--text);border:1px solid var(--border-strong)}
-/* The phone's own fonts, per script: the page sets lang, and a Han character must be
-   drawn in the Japanese, Chinese or Korean form its reader expects (one code point,
-   three glyph styles). Each list names the platform fonts (iOS/macOS, Android = Noto,
-   Windows) before the generic fallback; no web font is shipped (the page is offline). */
-:lang(ja){font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans CJK JP","Noto Sans JP","Yu Gothic UI","Meiryo",var(--sans)}
-:lang(zh){font-family:"PingFang SC","Noto Sans CJK SC","Noto Sans SC","Microsoft YaHei",var(--sans)}
-:lang(ko){font-family:"Apple SD Gothic Neo","Noto Sans CJK KR","Noto Sans KR","Malgun Gothic",var(--sans);word-break:keep-all}
-:lang(ar){font-family:"Geeza Pro","Noto Naskh Arabic","Noto Sans Arabic","Segoe UI",var(--sans)}
-:lang(hi){font-family:"Kohinoor Devanagari","Noto Sans Devanagari","Nirmala UI",var(--sans)}
-"""
+""" + PAGE_LANG_FONTS

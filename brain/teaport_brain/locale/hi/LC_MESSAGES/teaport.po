@@ -506,6 +506,12 @@ msgstr "कोड"
 msgid "Continue"
 msgstr "आगे बढ़ें"
 
+msgid "Back"
+msgstr "वापस"
+
+msgid "Step {n} of {total}"
+msgstr "चरण {total} में से {n}"
+
 msgid "Enter the code Teaport gave you. It works once."
 msgstr "Teaport ने जो कोड दिया है, उसे डालें। यह सिर्फ़ एक बार काम करता है।"
 
@@ -1245,9 +1251,6 @@ msgstr "सहेजा गया। Teaport अब इसी आवाज़ �
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "Teaport इस आवाज़ में नहीं बोल सकता।"
-
-msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
-msgstr "जब Teaport {language} में बोलने लगे, तो उससे बात करने के लिए “{phrase}” बोलें।"
 
 msgid "Someone else changed the settings just now. Reload the page and try again."
 msgstr "अभी-अभी किसी और ने सेटिंग्स बदली हैं। पेज फिर से लोड करें और दोबारा कोशिश करें।"

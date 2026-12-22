@@ -615,6 +615,12 @@ msgstr "코드"
 msgid "Continue"
 msgstr "계속"
 
+msgid "Back"
+msgstr "뒤로"
+
+msgid "Step {n} of {total}"
+msgstr "{total}단계 중 {n}단계"
+
 msgid "Enter the code Teaport gave you. It works once."
 msgstr "Teaport가 알려 준 코드를 입력하세요. 한 번만 쓸 수 있어요."
 
@@ -1249,9 +1255,6 @@ msgstr "저장했습니다. 이제 Teaport가 이 목소리로 말합니다(전�
 
 msgid "That isn't a voice Teaport can speak."
 msgstr "Teaport는 그 목소리로 말할 수 없습니다."
-
-msgid "Once Teaport speaks {language}, say \"{phrase}\" to talk to it."
-msgstr "Teaport가 {language}로 말하게 되면 '{phrase}'라고 말해서 대화하세요."
 
 msgid "Someone else changed the settings just now. Reload the page and try again."
 msgstr "방금 다른 사람이 설정을 바꿨습니다. 페이지를 새로 고친 뒤 다시 시도하세요."

@@ -46,6 +46,14 @@ def _login(tmp_path, **kw):
 # ------------------------------------------------------------------ the setup page
 
 
+def _refused(reply: str, says: str) -> bool:
+    """The page (unescaped) says `says` as a refusal, on the login step. The words alone
+    prove nothing: the page carries them for its own checks, in its steps' data-
+    attributes (wifi_setup.render_page)."""
+    step = reply.split('id="step-login"', 1)[-1].split("</section>", 1)[0]
+    return f'<p class="err" role="alert">{says}</p>' in step
+
+
 def test_the_step_is_on_the_page_only_while_a_login_is_pending():
     page = html.unescape(ws.render_page([], "", EN, login=True))
     assert 'name="login_password"' in page and 'name="login_again"' in page
@@ -96,7 +104,7 @@ def test_while_a_login_is_pending_the_step_is_required(tmp_path):
     page = _Page(login)
     try:
         reply = page.post()
-        assert "Your password needs at least 12 characters." in reply and page.setup.request is None
+        assert _refused(reply, "Your password needs at least 12 characters.") and page.setup.request is None
         assert not tools.changes() and marker.present()
     finally:
         page.close()
@@ -147,7 +155,7 @@ def test_a_password_it_does_not_take_brings_the_page_back_and_no_join(tmp_path, 
     page = _Page(login)
     try:
         reply = page.post(login_password=password, login_again=again)
-        assert says in reply and 'name="login_password"' in reply and page.setup.request is None
+        assert _refused(reply, says) and 'name="login_password"' in reply and page.setup.request is None
         assert password not in reply and not tools.changes()
         reply = page.post(login_password=GOOD, login_again=GOOD)   # fixed: on it goes
         assert "Teaport is joining" in reply and page.setup.request == ("home", "homepass1", False)
@@ -185,7 +193,7 @@ def test_after_a_system_failure_the_step_can_be_skipped_for_this_run(tmp_path):
     try:
         # A password the owner can fix keeps the step required.
         reply = page.post(login_password="short-one", login_again="short-one")
-        assert "Your password needs at least 12 characters." in reply and 'required minlength' in reply
+        assert _refused(reply, "Your password needs at least 12 characters.") and 'required minlength' in reply
         # A failure that is the system's: said, and the fields are no longer required.
         reply = page.post(login_password=GOOD, login_again=GOOD)
         assert ("Teaport couldn't create your login. You can connect now and create it later "
@@ -205,7 +213,7 @@ def test_after_a_system_failure_a_typed_password_is_still_checked_and_tried(tmp_
     try:
         page.post(login_password=GOOD, login_again=GOOD)                 # the failure
         reply = page.post(login_password=GOOD, login_again=GOOD + "x")   # a typo: said
-        assert "The two passwords don't match." in reply and page.setup.request is None
+        assert _refused(reply, "The two passwords don't match.") and page.setup.request is None
         tools.fail.clear()
         reply = page.post(login_password=GOOD, login_again=GOOD)         # works this time
         assert "Your login is ready" in reply and tools.users["teaport"] == GOOD
@@ -424,7 +432,9 @@ def test_a_post_that_is_not_the_pages_own_is_refused(tmp_path, host, headers, re
         if refused:
             assert status == 403 and not tools.changes() and page.setup.request is None
         else:   # through to the form's own checks: a missing network is said, nothing made
-            assert status == 200 and "Pick a network" in html.unescape(body) and not tools.changes()
+            assert status == 200 and not tools.changes()
+            assert ('<p class="err" role="alert">Pick a network, or type its name under Other.</p>'
+                    in html.unescape(body))
     finally:
         page.close()
 

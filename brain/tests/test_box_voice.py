@@ -112,8 +112,14 @@ def test_the_page_says_what_the_box_will_speak_in_the_pages_language():
     assert "英语" not in box_voice.line(zh, box_voice.plan("zh", {}))
     assert box_voice.line(de, box_voice.plan("de", {"TTS_VOICE": "ef_dora"})) == \
         "Teaport spricht Spanisch."
+    # Under the picker, before the steps, where the page has no voice step to say it in...
     page = ws.render_page([], t=de, voice=box_voice.line(de, box_voice.plan("de", {})))
-    assert re.search(r'</div>\n<p class="hint" id="voice-lang">Teaport spricht Englisch', page)
+    assert re.search(r'</h1>\n<p class="hint" id="voice-lang">Teaport spricht Englisch[^<]*</p><div class="prog', page)
+    # ...and in the voice step, under its heading, where there is one: said once.
+    line = box_voice.line(es, box_voice.plan("es", {}))
+    page = ws.render_page([], t=es, voice=line, voices_step=ws.render_voices(es, ["ef_dora"], line=line))
+    assert page.count('id="voice-lang"') == 1
+    assert re.search(r'id="step-voice"[^>]*><div class="voice"><h2>[^<]+</h2><p id="voice-lang">Teaport hablará en español\.</p>', page)
 
 
 # ------------------------------------------------------------------ writing it
@@ -280,7 +286,7 @@ def test_a_spanish_setup_sets_the_spanish_voice_and_tells_the_phrase():
     assert connected["phase"] == "connected"
     assert connected["voice"] == "ef_dora" and connected["wake"] == "despierta"
     assert "Teaport hablará en español." in page
-    assert "Cuando Teaport hable español, di «<strong><bdi>despierta</bdi></strong>»" in joining
+    assert "despierta" not in joining      # the box's voice and screen tell the phrase
     title, lines = shown[-1]
     assert lines[-1] == "Di  despierta" and display.columns(lines[-1]) <= ws.SCREEN_LINE_CHARS
     # Only once online: the "joining" status names no voice.
@@ -289,10 +295,10 @@ def test_a_spanish_setup_sets_the_spanish_voice_and_tells_the_phrase():
 
 def test_the_page_lists_its_languages_voices_and_takes_the_one_picked():
     history, env, _, _, _, page = _setup_run("es", form={"voice": "em_alex"})
-    assert '<select id="voice" name="voice">' in page
-    assert [o.split('"')[1] for o in page.split("<option value=")[1:]
-            if o.split('"')[1].startswith(("ef_", "em_"))] == ["ef_dora", "em_alex", "em_santa"]
-    assert re.search(r'<option value="ef_dora"[^>]* selected>', page)   # the first, preselected
+    assert 'role="radiogroup"' in page
+    assert re.findall(r'<input type="radio" name="voice" value="(\w+)"', page) == ["ef_dora", "em_alex", "em_santa"]
+    assert re.search(r'name="voice" value="ef_dora"[^>]* checked>', page)   # the first, preselected
+    assert page.count(" checked>") == 2    # that voice, and the first network: nothing else
     assert env == "TTS_VOICE=em_alex\n" and history[-1]["voice"] == "em_alex"
 
 
@@ -313,14 +319,14 @@ def test_a_later_setup_from_another_phone_keeps_the_owners_voice():
     assert env == "TTS_VOICE=ef_dora\n" and ran == []
     assert "voice" not in history[-1] and history[-1]["wake"] == "despierta"
     assert "Teaport parlerà in spagnolo." in page
-    assert "«<strong><bdi>despierta</bdi></strong>»" in joining
+    assert "despierta" not in joining
 
 
 def test_a_page_language_with_no_voice_stays_english_and_says_so():
     history, env, joining, ran, shown, page = _setup_run("de")
     assert env == "" and ran == [] and "voice" not in history[-1]
     assert "Teaport spricht Englisch: Diese Sprache gibt es noch nicht als Stimme." in page
-    assert "„<strong><bdi>wake up</bdi></strong>“" in joining     # the page stays German
+    assert "wake up" not in joining and 'lang="de"' in joining     # the page stays German
     assert history[-1]["wake"] == "wake up" and shown[-1][1][-1] == "Sag  wake up"
 
 
@@ -473,13 +479,14 @@ def test_a_failed_write_reports_no_voice_and_keeps_the_old_phrase():
     assert box_voice.adopt(history[-1]) is None and "TTS_VOICE" not in os.environ
 
 
-def test_the_joining_page_tells_the_phrase_as_the_plan_until_the_voice_is_written():
-    """The voice is written once the box is online, after the joining page: there the
-    phrase is said for once the box speaks the language, never as a fact."""
-    _, _, joining, _, _, _ = _setup_run("es")
-    assert "Cuando Teaport hable español, di «<strong><bdi>despierta</bdi></strong>»" in joining
-    _, _, joining, _, _, _ = _setup_run("es", brain_env="TTS_VOICE=ef_dora\n")   # nothing to write
-    assert "Para hablar con Teaport, di «<strong><bdi>despierta</bdi></strong>»." in joining
+def test_the_joining_page_tells_no_wake_phrase():
+    """The owner, 2026-12-21: the room is awake when setup ends, so the page's last screen
+    names no wake phrase, whether the join is to set a voice or not. The box says it
+    (wifi_voice.py) and shows it (say_line) as it connects."""
+    for brain_env in ("", "TTS_VOICE=ef_dora\n"):
+        history, _, joining, _, _, _ = _setup_run("es", brain_env=brain_env)
+        assert "despierta" not in joining and 'id="wake"' not in joining
+        assert history[-1]["wake"] == "despierta"
 
 
 def _room_session(voice=None, by_voice=True):
