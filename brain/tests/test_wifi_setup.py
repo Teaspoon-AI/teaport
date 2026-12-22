@@ -696,6 +696,61 @@ def test_an_avatar_that_comes_up_after_the_setup_network_gets_the_code():
     assert shown[0]["qr"] == "WIFI:T:WPA;S:teaport-9e35;P:47190352;;"
 
 
+def _avatar_steps(steps):
+    """A setup run while the avatar's features go through `steps`, each taken once the
+    unit has written one more ap_up: (the ap_up statuses' (screen, qr, unicode), the
+    details screens sent). No refresh: only shows are sent."""
+    sent, feats = [], {}
+
+    def send(ev, path):
+        sent.append(ev["screen"])
+        return True
+    screen = display.Screen("wifi-setup", send=send, features=lambda path: feats,
+                            refresh_secs=60)
+    status = _Recorded(tempdir())
+    setup = ws.Setup(FakeNM([]), status, port=0, minutes=0.1, screen=screen, bind="127.0.0.1")
+    _no_avahi(setup, None)
+    t = threading.Thread(target=setup.run, args=("teaport-9e35", "47190352"))
+    t.start()
+
+    def ups_reach(n):
+        deadline = time.time() + 5
+        while sum(s["phase"] == "ap_up" for s in list(status.history)) < n and time.time() < deadline:
+            time.sleep(0.02)
+    for n, step in enumerate(steps, 1):
+        ups_reach(n)
+        feats.clear()
+        feats.update(step)
+    ups_reach(len(steps) + 1)
+    t.join(15)
+    return ([(s["screen"], s["qr"], s["unicode"]) for s in status.history if s["phase"] == "ap_up"],
+            [s for s in sent if s.get("lines")])
+
+
+QR = {"qr": 1, "qr_max_bytes": 53}
+
+
+def test_a_code_that_comes_back_after_a_show_without_it_is_shown_again():
+    """Up with the code; back (a restart) with every script but no code: the details are
+    made again, without it; the code back: made again, with it -- never a status saying
+    the code is there when the screen was made without one."""
+    ups, shown = _avatar_steps([{"screen": 1, **QR}, {"screen": 1, "unicode": 1},
+                                {"screen": 1, "unicode": 1, **QR}])
+    assert ups == [(False, False, False), (True, True, False), (True, False, True),
+                   (True, True, True)]
+    assert [("qr" in s) for s in shown] == [True, False, True]
+
+
+def test_every_script_that_comes_back_after_a_show_without_it_is_shown_again():
+    """The same for "unicode": made for it, then again without it (back with the code
+    only), and once it is back the details are made for it again."""
+    ups, shown = _avatar_steps([{"screen": 1, "unicode": 1}, {"screen": 1, **QR},
+                                {"screen": 1, "unicode": 1, **QR}])
+    assert ups == [(False, False, False), (True, False, True), (True, True, False),
+                   (True, True, True)]
+    assert len(shown) == 3
+
+
 def test_the_join_string_escapes_what_it_must():
     assert ws.wifi_qr("teaport-9e35", "47190352") == "WIFI:T:WPA;S:teaport-9e35;P:47190352;;"
     assert ws.wifi_qr('a;b:c,d\\e"f', "p;w") == 'WIFI:T:WPA;S:a\\;b\\:c\\,d\\\\e\\"f;P:p\\;w;;'

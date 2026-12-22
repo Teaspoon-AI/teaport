@@ -384,6 +384,46 @@ def test_a_cut_announcement_from_repeat_still_counts_as_setup_mode(fast, monkeyp
     asyncio.run(run())
 
 
+def test_repeat_in_setup_mode_starts_the_reminder_clock_again(fast, monkeypatch):
+    """The details read out on "repeat" (or given again when the model asks to set up
+    Wi-Fi meanwhile) are not followed by a reminder that reads them again."""
+    monkeypatch.setattr(wv, "REMIND_SECS", 0.3)
+    path = _path()
+
+    async def run():
+        v = Voice(path)
+        await _running(v, path)
+        n = len(v.said)
+        await asyncio.sleep(0.2)
+        assert await v._heard("repeat")
+        await asyncio.sleep(0.2)
+        assert len(v.said) == n + 1                                # no reminder yet
+        await v.begin(by_model=True)
+        assert v.said[-1].startswith("I'm already in setup mode. On your phone")
+        await asyncio.sleep(0.2)
+        assert len(v.said) == n + 2
+        await v._stop_following()
+    asyncio.run(run())
+
+
+def test_asked_to_set_up_wifi_during_the_wait_announces_setup_mode(fast, monkeypatch):
+    """The model asks to set up Wi-Fi while the announcement waits for a screen: not
+    "already in setup mode" (it was never said) -- the wait ends, and it is announced."""
+    monkeypatch.setattr(wv, "_first_boot", lambda: _NewBox)
+    monkeypatch.setattr(wv, "SCREEN_WAIT_SECS", 5.0)
+    path = _path()
+
+    async def run():
+        v = Voice(path)
+        await _first_boot_up(v, path, screen=False, qr=False)
+        await v.begin(by_model=True)
+        assert v.said[-1].startswith("I'm in setup mode. On your phone, join the Wi-Fi network ")
+        await asyncio.sleep(0.1)
+        assert len(v.said) == 2 and not any("already" in said for said in v.said)
+        await v._stop_following()
+    asyncio.run(run())
+
+
 def test_an_error_before_setup_mode_is_a_failure_to_go_into_it(fast):
     """An error before any ap_up (no Wi-Fi device, the network or the page would not
     start): the user never heard "I'm in setup mode", so the box did not leave it. An

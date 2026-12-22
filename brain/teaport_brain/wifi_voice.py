@@ -712,6 +712,11 @@ class WifiSetupVoice(PhraseVoice):
         if self.state == "running":
             self._by_model = self._by_model or by_model  # it asked: it hears the end
             t = self.t
+            if self._waiting_for_screen():
+                await self._end_screen_wait()  # not "already": it was never said
+                return
+            if self._last.get("phase") == "ap_up":
+                self._details_said()
             await self.say(t._("I'm already in setup mode.") + (
                 " " + instructions(self._last, t) if self._last.get("phase") == "ap_up" else ""))
             return
@@ -897,7 +902,7 @@ class WifiSetupVoice(PhraseVoice):
                     await self._announce(status)
                     continue
                 elif self._screen_came(status):
-                    self._reminded, self._reminders = now, 0
+                    self._details_said()
                     await self.say(instructions(status, self.t))
                     continue
                 # Only once setup mode was announced: not while its announcement waits
@@ -937,6 +942,25 @@ class WifiSetupVoice(PhraseVoice):
                                        f"{self._last.get('phase')!r}")
                         await self._lost()
                     return
+
+    def _waiting_for_screen(self) -> bool:
+        """Setup mode is up, its announcement waiting for a screen (_waits_for_screen)."""
+        return self._screen_wait_from is not None and not self._in_mode
+
+    async def _end_screen_wait(self) -> None:
+        """Asked for the details meanwhile ("repeat", "set up Wi-Fi" again): the wait ends,
+        and setup mode is announced with them now -- or, nothing to announce after all
+        (the file changed meanwhile), the getting-ready line."""
+        status = self._read()
+        if status is not None and status["phase"] == "ap_up" and self._news(status):
+            await self._announce(status)
+        else:
+            await self.say(self.t._("One moment, I'm getting setup mode ready. Say cancel to stop."))
+
+    def _details_said(self) -> None:
+        """The instructions are being said, from whichever task: the next reminder is a
+        full REMIND_SECS away (_following)."""
+        self._reminded, self._reminders = self._clock(), 0
 
     def _waits_for_screen(self, status: dict, now: float) -> bool:
         """The first-boot setup's first "ap_up" says no screen: not announced yet, for up
@@ -1030,9 +1054,7 @@ class WifiSetupVoice(PhraseVoice):
             # In setup mode from the first word: a cancel or a stop that cuts this line
             # (it can be said from a hearing, "repeat", unshielded) leaves the box in it.
             self._in_mode = True
-            # Its details just said, from whichever task: the next reminder is a full
-            # REMIND_SECS away (_following).
-            self._reminded, self._reminders = self._clock(), 0
+            self._details_said()
             # The first time: say what state the box is in (a retry has the reason).
             await self.say((lead or t._("I'm in setup mode.") + " ") + instructions(status, t))
         elif phase == "joining":
@@ -1190,15 +1212,10 @@ class WifiSetupVoice(PhraseVoice):
         if heard("cancel", text, t):
             await self._shielded(self._cancel())
         elif heard("repeat", text, t) and self._last.get("phase") == "ap_up":
+            self._details_said()
             await self.say(instructions(self._last, t, spelled=True))  # the details, read out
-        elif heard("repeat", text, t) and self._screen_wait_from is not None and not self._in_mode:
-            # Setup mode is up, its announcement waiting for a screen (_waits_for_screen):
-            # the wait ends, and the details are read out now.
-            status = self._read()
-            if status is not None and status["phase"] == "ap_up" and self._news(status):
-                await self._announce(status)
-            else:  # nothing to announce after all (the file changed meanwhile)
-                await self.say(t._("One moment, I'm getting setup mode ready. Say cancel to stop."))
+        elif heard("repeat", text, t) and self._waiting_for_screen():
+            await self._end_screen_wait()
         elif self._in_mode:
             await self.say(t._("I'm in setup mode. Say repeat to hear the details, "
                                "or cancel to leave setup mode."))
