@@ -2,10 +2,10 @@
 page, the join/rollback/timeout flow against a fake NetworkManager and a real HTTP
 server) and its voice half (wifi_voice.py — the phrase, confirming, speaking the
 details digit by digit, following status.json, repeat and cancel). No radio needed."""
-import re
 import asyncio
 import html
 import json
+import re
 import os
 import subprocess
 import threading
@@ -240,6 +240,21 @@ def test_the_server_says_which_step_each_refusal_is_for():
             assert _opens(page) == step, (form, _opens(page))
             assert f'<p class="err" role="alert">{says}</p>' in _step(page, step), form
             assert page.count('role="alert">' + says) == 1 and setup.request is None, form
+        # A refused post keeps its network picked: the list is steps behind, out of sight,
+        # and a Connect from there must not join the first network instead.
+        def checked(page):
+            return re.findall(r'<input type="radio" name="ssid" value="([^"]*)"[^>]* checked>', page)
+        for form, step in [({"ssid": "cafe", "password": "short"}, "password"),
+                           # (the license is on the box by now: the login is next)
+                           ({"ssid": "cafe", "password": "homepass1",
+                             "login_password": "short-one", "login_again": "short-one"}, "login")]:
+            page = post(**form)
+            assert _opens(page) == step and checked(page) == ["cafe"], (form, checked(page))
+        page = post(ssid="", other=" hiddennet ", password="short")
+        assert _opens(page) == "password" and checked(page) == [""], checked(page)
+        assert 'name="other" placeholder="Network name" aria-label="Network name" value="hiddennet"' in page
+        page = post(ssid="gone", password="short")   # one no longer listed: the first, as before
+        assert checked(page) == ["home"] and 'name="other" placeholder="Network name" aria-label="Network name" value=""' in page
         # A join that failed: said on the network's step, by a later GET (the phone is back).
         setup.failure = ("home", "the password did not work")
         page = html.unescape(urllib.request.urlopen(f"http://127.0.0.1:{setup.port}/?lang=en").read().decode())

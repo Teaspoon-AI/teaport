@@ -526,7 +526,7 @@ back=d.getElementById('back'),next=d.getElementById('next'),go=d.getElementById(
 why=d.getElementById('why'),prog=d.getElementById('prog'),count=d.getElementById('count'),
 bar=d.getElementById('bar'),lang=d.querySelector('.lang'),line=d.getElementById('voice-lang'),
 clip=d.getElementById('clip'),
-cur=0,init,playing=null,plays,nets,fields,i,k;
+cur=0,init,playing=null,plays,nets,fields,i,k,bad=0;
 function name(i){return steps[i].getAttribute('data-step')}
 function said(i,k){return steps[i].getAttribute('data-'+k)}
 function trim(s){return s.replace(/^\s+|\s+$/g,'')}
@@ -585,7 +585,7 @@ e.preventDefault();forward()}});
 form.addEventListener('input',function(){why.hidden=true});
 form.addEventListener('change',function(){why.hidden=true});
 form.addEventListener('submit',function(){back.disabled=true});
-form.addEventListener('invalid',function(e){var k;
+form.addEventListener('invalid',function(e){var k;if(bad)return;bad=1;setTimeout(function(){bad=0},0);
 for(k=0;k<steps.length;k++)if(steps[k].contains(e.target)&&k!=cur)show(k)},true);
 nets=form.querySelectorAll('input[name="ssid"]');
 for(i=0;i<nets.length;i++)nets[i].onchange=other;
@@ -815,31 +815,40 @@ def _bars(signal) -> int:
         return 1
 
 
-def render_networks(networks: list[dict], t: i18n.T) -> str:
-    """The network step's list: the networks in range, the first preselected, then
-    "Other" and the field for a hidden network's name (shown with it, by the script)."""
+def render_networks(networks: list[dict], t: i18n.T, picked: tuple[str, str] = ("", "")) -> str:
+    """The network step's list: the networks in range, then "Other" and the field for a
+    hidden network's name (shown with it, by the script). Preselected: the one `picked`
+    (parse_pick: a refused post's choice, which the page reopens past), else the first."""
+    chosen, typed = picked
+    if chosen and any(n["ssid"] == chosen for n in networks):
+        at = next(i for i, n in enumerate(networks) if n["ssid"] == chosen)
+    elif (typed and not chosen) or not networks:
+        at, chosen = -1, ""
+    else:
+        at, typed = 0, ""
     rows = []
     for i, n in enumerate(networks):
         lock = (html.escape(t._("open")) if n["open"]
                 else '<i class="lock" aria-hidden="true"></i><span class="sr">🔒</span>')
         rows.append(
             f'<label class="opt"><input type="radio" name="ssid" value="{html.escape(n["ssid"], quote=True)}"'
-            f'{" data-open" if n["open"] else ""}{" checked" if i == 0 else ""}>'
+            f'{" data-open" if n["open"] else ""}{" checked" if i == at else ""}>'
             f'<span><bdi>{html.escape(n["ssid"])}</bdi></span>'
             f'<small dir="ltr">{lock}<i class="sig s{_bars(n["signal"])}" aria-hidden="true"></i>'
             f'<span class="sr">{html.escape(str(n["signal"]))}%</span></small></label>')
     name = html.escape(t._("Network name"), quote=True)
     return (("\n".join(rows) or f"<p>{html.escape(t._('No networks found — use Other.'))}</p>")
-            + f'\n<label class="opt"><input type="radio" name="ssid" value=""{"" if networks else " checked"}>'
+            + f'\n<label class="opt"><input type="radio" name="ssid" value=""{" checked" if at < 0 else ""}>'
             f'<span>{html.escape(t._("Other (hidden) network"))}</span></label>'
             f'<div id="otherrow"><input type="text" name="other" placeholder="{name}" aria-label="{name}" '
-            'autocomplete="off" autocapitalize="none" spellcheck="false"></div>')
+            f'value="{html.escape(typed if at < 0 else "", quote=True)}" autocomplete="off" autocapitalize="none" spellcheck="false"></div>')
 
 
 def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
                 account: bool = False, login: bool = False, login_required: bool = True,
                 eula=NO_EULA, eula_accepted: dict | None = None, eula_lost: str | None = None,
-                voice: str = "", voices_step: str = "", error_step: str = STEP_WIFI) -> str:
+                voice: str = "", voices_step: str = "", error_step: str = STEP_WIFI,
+                picked: tuple[str, str] = ("", "")) -> str:
     """The page, in t's language: its steps, each a section of the one form (the section's
     comment). `error` is already in that language, and is shown on the step it concerns,
     `error_step` (one of the STEP_ names; a step not on the page: the first), where the
@@ -852,7 +861,8 @@ def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
     key saying why ("link_lost" or "link_failed"), with whom to ask. `voice`: the line
     saying what the box will speak (box_voice.line), in t's language, shown under the
     picker unless the voice step carries it (render_voices' `line`); `voices_step`: the
-    voice list (render_voices), "" for none."""
+    voice list (render_voices), "" for none. `picked`: the network a refused post chose
+    (render_networks)."""
     t = t or i18n.get(i18n.SOURCE_LANG)
 
     def lic(key):
@@ -883,7 +893,7 @@ def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
                 "network and join yours, and say out loud whether that worked.")
     steps.append((STEP_WIFI, (
         f'<div class="wifi"><h2>{html.escape(t._("Connect to Wi-Fi"))}</h2>'
-        f'<p>{html.escape(intro)}</p>\n' + render_networks(networks, t) + '</div>'),
+        f'<p>{html.escape(intro)}</p>\n' + render_networks(networks, t, picked) + '</div>'),
         _said(pick=t._(PICK_NETWORK))))
     # The network's name over its password is the script's (it knows which is picked);
     # without script this section just follows the list.
@@ -1024,6 +1034,14 @@ def parse_login(body: bytes) -> tuple[owner_login.Secret, owner_login.Secret]:
 PICK_NETWORK = N_("Pick a network, or type its name under Other.")
 PASSWORD_LENGTH = N_("Wi-Fi passwords are 8 to 63 characters.")
 WIFI_PASSWORD_MIN, WIFI_PASSWORD_MAX = 8, 63
+
+
+def parse_pick(body: bytes) -> tuple[str, str]:
+    """The network the posted form chose, as its two fields say it: (the list's radio, ""
+    for Other; the hidden name typed, stripped) -- for a refused post's page to keep
+    (render_networks), since the network step is no longer in sight from the later ones."""
+    form = urllib.parse.parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+    return (form.get("ssid") or [""])[0], (form.get("other") or [""])[0].strip()
 
 
 def parse_form(body: bytes) -> tuple[str, str, bool, str]:
@@ -1399,8 +1417,10 @@ class Setup:
             def _answer(self, body: bytes, ssid: str, error: str):
                 """What this post comes to: (the page it answers with, a function of the
                 reader's language kept for its second tap; whether to join)."""
+                picked = parse_pick(body)
+
                 def page(said, step):
-                    return (lambda t: setup.page(said(t), t, step)), False
+                    return (lambda t: setup.page(said(t), t, step, picked)), False
                 if error:
                     return page(lambda t: t._(error),
                                 STEP_PASSWORD if error == PASSWORD_LENGTH else STEP_WIFI)
@@ -1451,10 +1471,11 @@ class Setup:
         """The joining page, in t's language, with the Settings address."""
         return render_joining(ssid, t, login=login, settings=settings_link())
 
-    def page(self, error: str, t: i18n.T, step: str = STEP_WIFI) -> str:
+    def page(self, error: str, t: i18n.T, step: str = STEP_WIFI,
+             picked: tuple[str, str] = ("", "")) -> str:
         """The setup page as this run offers it, `error` (in t's language) on the step it
         concerns (`step`, one of the STEP_ names: a failed join's is the network's), where
-        the page then opens."""
+        the page then opens; `picked`, the network a refused post chose (parse_pick)."""
         plan = self.voice_plan(t)
         line = box_voice.line(t, plan)
         return render_page(self.networks, error, t, error_step=step,
@@ -1467,7 +1488,7 @@ class Setup:
                            eula=self.license_doc if self.license_offered or (
                                self.license_accepted and self.license_doc is not None) else NO_EULA,
                            eula_accepted=None if self.license_offered else self.license_accepted,
-                           eula_lost=self.license_lost)
+                           eula_lost=self.license_lost, picked=picked)
 
     def accept_license(self, email: str, ticked: bool, sha256: str, owner_use: str = "",
                        replace: bool = False) -> str:

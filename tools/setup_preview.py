@@ -71,8 +71,8 @@ NETWORKS = [
     {"ssid": "The Promised LAN of Milk and Honey 5", "signal": 58, "open": False},
     {"ssid": "カフェ WiFi ゲスト", "signal": 47, "open": False},
     {"ssid": "مقهى النخيل", "signal": 41, "open": True},
-    {"ssid": "DIRECT-9e-HP OfficeJet Pro", "signal": 33, "open": False},
-    {"ssid": "ATT-7fQk2", "signal": 21, "open": False},
+    {"ssid": "DIRECT-Printer-Example", "signal": 33, "open": False},
+    {"ssid": "Neighbor-2G", "signal": 21, "open": False},
 ]
 
 
@@ -132,7 +132,7 @@ class Box:
         # The made-up helpers' state.
         self.license_state = {"pending": "pending", "later": "pending",
                               "replace": "queued"}.get(s["license"], "none")
-        self.license_email = "s*****o@example.com" if s["license"] == "replace" else None
+        self.license_email = "o***r@example.com" if s["license"] == "replace" else None
         self.login_state = "pending" if s["login"] == "pending" else "none"
         # The files the page reads, in this run's HOME.
         self.dir = tempfile.mkdtemp(dir=_HOME.name, prefix="box-")
