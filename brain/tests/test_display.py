@@ -310,5 +310,57 @@ def test_a_screen_left_to_another_sender_is_not_taken_down():
                      "ttl": display.HOLD_TTL_SECS}]
 
 
+# ---- the boot logo ------------------------------------------------------------------------
+
+def _proc(*comms):
+    """A /proc with one process for each of `comms` (and an entry that is not one)."""
+    root = tempdir("teaport-proc-")
+    os.makedirs(os.path.join(root, "self"))
+    for pid, comm in enumerate(comms, start=100):
+        os.makedirs(os.path.join(root, str(pid)))
+        with open(os.path.join(root, str(pid), "comm"), "w") as f:
+            f.write(comm + "\n")
+    return root
+
+
+def _face(features):
+    """A face socket path whose features file holds `features` (a dict, or raw text);
+    None: no file (the face is not running)."""
+    sock = os.path.join(tempdir("teaport-face-"), "face.sock")
+    if features is not None:
+        with open(sock + display.FEATURES_SUFFIX, "w") as f:
+            f.write(features if isinstance(features, str) else json.dumps(features))
+    return sock
+
+
+def test_the_face_says_whether_its_boot_logo_holds_the_panel():
+    """The face's features file decides while the face runs, a logo process or not."""
+    logo = _proc("systemd", "bootlogo")
+    assert display.boot_logo_up(_face({"screen": 1, "boot_logo": True}), proc=_proc())
+    assert not display.boot_logo_up(_face({"screen": 1, "boot_logo": False}), proc=logo)
+    # A face from before the key: taken as no logo, even with the player still running.
+    assert not display.boot_logo_up(_face({"screen": 1}), proc=logo)
+    # Only true is true; a file that is not JSON is no logo.
+    assert not display.boot_logo_up(_face({"boot_logo": 1}), proc=logo)
+    assert not display.boot_logo_up(_face("{not json"), proc=logo)
+
+
+def test_before_the_face_starts_the_logo_process_says_so():
+    """No features file: the initrd's logo plays before the face starts."""
+    sock = _face(None)
+    assert display.boot_logo_up(sock, proc=_proc("systemd", "bootlogo"))
+    assert not display.boot_logo_up(sock, proc=_proc("systemd", "bootlogo-helper", "sshd"))
+    # A box with no panel: no face, no logo.
+    assert not display.boot_logo_up(sock, proc=_proc())
+    assert not display.boot_logo_up(sock, proc=os.path.join(tempdir("teaport-proc-"), "gone"))
+
+
+def test_a_logo_check_that_breaks_says_no_logo(monkeypatch):
+    def broken(path):
+        raise RuntimeError("synthetic")
+    monkeypatch.setattr(display, "_read_features", broken)
+    assert display.boot_logo_up(_face(None), proc=_proc("bootlogo")) is False
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

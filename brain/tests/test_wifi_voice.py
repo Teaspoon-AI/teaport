@@ -245,6 +245,28 @@ def test_a_screen_that_never_comes_gets_the_details_read_and_a_later_one_pointed
     asyncio.run(run())
 
 
+def test_the_wait_for_a_late_screen_counts_from_the_end_of_the_boot_logo(fast, monkeypatch):
+    """The face takes the panel only once its boot logo is stopped: while the logo shows,
+    the SCREEN_WAIT_SECS for a late screen do not count, and the details are not read out
+    over it. Once it is gone, the wait counts from then."""
+    monkeypatch.setattr(wv, "_first_boot", lambda: _NewBox)
+    monkeypatch.setattr(wv, "SCREEN_WAIT_SECS", 0.1)
+    path, logo = _path(), {"up": True}
+
+    async def run():
+        v = Voice(path, logo_up=lambda: logo["up"])
+        await _first_boot_up(v, path, screen=False, qr=False)
+        await asyncio.sleep(0.3)                                   # three waits' worth
+        assert v.said == [EN._(wv.WELCOME_TEXT)], "the details over the logo"
+        logo["up"] = False
+        await asyncio.sleep(0.04)
+        assert len(v.said) == 1, "the wait counted while the logo showed"
+        await asyncio.sleep(0.2)
+        assert "four, seven" in v.said[-1]                         # no screen came: read
+        await v._stop_following()
+    asyncio.run(run())
+
+
 def test_a_setup_the_owner_asked_for_does_not_wait_for_a_screen(fast, monkeypatch):
     """Not a first boot: the avatar, if the box has one, is up long since, so no screen
     means none -- the details are read out at once (_running checks it)."""

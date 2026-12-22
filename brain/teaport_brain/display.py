@@ -64,15 +64,23 @@ FEATURES_MAX_BYTES = 4096
 DATAGRAM_MAX_BYTES = 4096
 
 
-def features(path: str = SOCK) -> dict:
-    """What the avatar on `path` draws beyond its face, from its features file: {} when
-    it is not running, or the file is missing or not a JSON object."""
+def _read_features(path: str) -> dict | None:
+    """The features file on `path`: None when there is none (no avatar running), {} when
+    it cannot be read or is not a JSON object."""
     try:
         with open(path + FEATURES_SUFFIX, "rb") as f:
             found = json.loads(f.read(FEATURES_MAX_BYTES))
+    except FileNotFoundError:
+        return None
     except (OSError, ValueError):
         return {}
     return found if isinstance(found, dict) else {}
+
+
+def features(path: str = SOCK) -> dict:
+    """What the avatar on `path` draws beyond its face, from its features file: {} when
+    it is not running, or the file is missing or not a JSON object."""
+    return _read_features(path) or {}
 
 
 def started(path: str = SOCK):
@@ -89,6 +97,57 @@ def started(path: str = SOCK):
 def supports_screens(path: str = SOCK) -> bool:
     """Whether the avatar on `path` is running and draws screens."""
     return bool(features(path).get("screen"))
+
+
+# --- The boot logo ------------------------------------------------------------------------
+# A box with a panel plays its boot logo from power-on (a process of its own, `bootlogo`,
+# started from the initrd or by teaport-boot-logo.service) until the avatar is ready to
+# take the panel: the avatar stops it once its ready checks pass (the engine, and the
+# brain's /ready). The logo says the box is not ready yet, so nothing the box says by
+# itself in the room plays over it, and nothing said in the room is acted on meanwhile
+# (agent_ready.AgentReady.is_ready, agent_ready.until_boot_logo_down). The avatar's
+# features file says "boot_logo": true while a logo holds the panel and it waits on its
+# checks, false once the logo is stopped or there was none. Before the avatar starts
+# there is no file, and the initrd's logo may already be playing: then the process itself
+# is what says so. An avatar from before the key (none in its file) is taken as no logo.
+# A logo nobody stops ends by itself (the player's own time limit, and the avatar's), so
+# nobody waits on it for ever.
+BOOT_LOGO_COMM = "bootlogo"
+PROC = "/proc"
+
+
+def _process_running(comm: str, proc: str = PROC) -> bool:
+    """Whether a process whose /proc comm is `comm` is running."""
+    want = comm.encode() + b"\n"
+    try:
+        entries = os.scandir(proc)
+    except OSError:
+        return False
+    with entries:
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            try:
+                with open(os.path.join(proc, entry.name, "comm"), "rb") as f:
+                    if f.read(64) == want:
+                        return True
+            except OSError:
+                continue  # gone meanwhile, or not ours to read
+    return False
+
+
+def boot_logo_up(path: str = SOCK, proc: str = PROC) -> bool:
+    """Whether the boot logo holds the panel (above): the avatar's features file says
+    "boot_logo": true; or there is no file (no avatar running) and a `bootlogo` process
+    is. A read of one small file, and a scan of /proc only while no avatar runs. Never
+    raises: a check that cannot tell says no logo."""
+    try:
+        found = _read_features(path)
+        if found is not None:
+            return found.get("boot_logo") is True
+        return _process_running(BOOT_LOGO_COMM, proc)
+    except Exception:  # noqa: BLE001 — never keep the box quiet on a check's own bug
+        return False
 
 
 def fold_ascii(text: str, fallback: str = "your network") -> str:

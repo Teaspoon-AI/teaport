@@ -40,7 +40,7 @@ Each save also writes a timestamped copy of the previous file next to the origin
 
 On a device with a front door, the owner can reach the same page from a phone without the token. Say "open my settings" at the device, or in a Talk conversation. You can also ask it as a question, such as "Can you open my settings?". A sentence that only mentions the settings, such as "How do I open my settings?", or one that goes on after the request, goes to the assistant as usual, which, with a model set up, answers it in words. Said while the assistant is talking, the phrase stops the answer, and the device shows the code and tells you so straight away, at the device and in Talk. The phrase works without the agent and without a model, so it also works before an AI account is set up. A phone call never hears it.
 
-<!-- source: brain/teaport_brain/settings_access.py:16-20#8a2ca8e8; brain/teaport_brain/wifi_voice.py:480-498#c2e5be2a; brain/teaport_brain/agent_session.py:1251-1255#abcad8a7; brain/teaport_brain/wifi_voice.py:291-300#58fd5ac9 -->
+<!-- source: brain/teaport_brain/settings_access.py:16-20#8a2ca8e8; brain/teaport_brain/wifi_voice.py:483-501#c2e5be2a; brain/teaport_brain/agent_session.py:1251-1255#abcad8a7; brain/teaport_brain/wifi_voice.py:294-303#58fd5ac9 -->
 
 When a model is set up, you can also ask in your own words, for example "I need to change my AI key". The model then opens the settings the same way the phrase does, with the same code on the screen. This works in the room and in Talk on a device whose settings site is set up, never on a phone call or through the Discord bridge, and `TEAPORT_TOOL_OPEN_SETTINGS` turns it off.
 
@@ -70,7 +70,7 @@ A device without a microphone can't hear "open my settings". If it has a screen 
 
 Only someone who can see the device's screen can use the code, as with the spoken phrase. While a code can still be used, tapping the button again shows the same code, so nobody else on your network can replace the code that you are typing. The button makes at most three new codes in 10 minutes; after that, the page asks you to try again in a few minutes. A device that joined Wi-Fi through the setup page without a voice also shows a settings code on its screen by itself, a few seconds after it connects.
 
-<!-- source: brain/teaport_brain/settings_access.py:31-45#36020cd7; brain/teaport_brain/first_boot.py:994-1000#0be9d73a -->
+<!-- source: brain/teaport_brain/settings_access.py:31-45#36020cd7; brain/teaport_brain/first_boot.py:1004-1010#0be9d73a -->
 
 If the device is on no network at all and spoken Wi-Fi setup is on, the device asks you to get it online first: a phone cannot reach it yet. A home network without internet is enough. In setup mode the setup page takes the key too, as [Connect the device to Wi-Fi](/guides/wifi-setup/#connect-your-ai-account) shows.
 
