@@ -50,7 +50,7 @@ Unless you set `LOCAL_AUDIO_WAKE_WORDS`, the wake phrase follows the language th
 
 A voice in any other language wakes on "wake up". A phrase also wakes the device when it's said inside a sentence: "despierta" in "está despierta", and 起床了 in "我起床了". When Wi-Fi setup or the settings change the device's language, the new phrase works straight away, with no restart, even while the microphone sleeps. When Wi-Fi setup connects, the device's screen shows the phrase if it can draw it as it is written and it fits on one line, and on a new device, or one whose language setup has set, the device's "connected" line says it too. A phrase you set, or **none**, is never replaced.
 
-<!-- source: brain/teaport_brain/box_voice.py:33-44#fa89fb13; brain/teaport_brain/voices.py:73-78#90ae8133; brain/teaport_brain/gateway_server.py:329-348#504a18f7; brain/teaport_brain/wifi_setup.py:1102-1111#2a12edee; brain/teaport_brain/wifi_voice.py:1095-1105#13164b7b -->
+<!-- source: brain/teaport_brain/box_voice.py:33-44#fa89fb13; brain/teaport_brain/voices.py:73-78#90ae8133; brain/teaport_brain/gateway_server.py:329-348#504a18f7; brain/teaport_brain/wifi_setup.py:1102-1111#2a12edee; brain/teaport_brain/wifi_voice.py:1099-1109#13164b7b -->
 
 Set it to your own phrases, separated by commas, or tick **none** on the configuration page to listen without a wake word. With one or more phrases set, the bridge holds its session asleep: the brain's speech-to-text keeps transcribing the room, in any language the engine hears, but nothing it hears goes anywhere, not the model's context, not the agent, not a caption, not a log, until a transcript contains one of the phrases.
 

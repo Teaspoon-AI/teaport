@@ -258,19 +258,23 @@ def test_the_setup_says_nothing_while_the_boot_logo_shows(box, monkeypatch):
 
 
 def test_a_session_that_ends_while_the_boot_logo_shows_is_not_set_up(box, monkeypatch):
+    """The session ends during the setup's own wait for the logo (after show_face): it
+    says nothing, starts nothing and wakes nothing."""
     from teaport_brain import agent_ready
     monkeypatch.setattr(agent_ready, "LOGO_POLL_S", 0.01)
     session, _ = _room()
-    session.task.has_finished = lambda: bool(looks)
-    looks = []
+    waits = []   # the setup's own looks (until_boot_logo_down), not the driver's
+    session.task.has_finished = lambda: len(waits) >= 2
 
     def logo_up(*a, **k):
-        looks.append(1)
+        if sys._getframe(1).f_code.co_name == "until_boot_logo_down":
+            waits.append(1)
         return True
     monkeypatch.setattr(display, "boot_logo_up", logo_up)
 
     async def run():
         assert not await _run(session, "none")
+        assert len(waits) >= 2, "the session ended before the setup reached its wait"
         assert session.wifi.said == [] and session.wifi.calls == []
         assert session.wake_gate.asleep
     asyncio.run(run())

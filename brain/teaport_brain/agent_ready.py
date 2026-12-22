@@ -356,7 +356,7 @@ async def until_boot_logo_down(why: str, ended=lambda: False, logo_up=None,
     (display.boot_logo_up). True once it is gone (at once when it is not there), False
     when `ended()` meanwhile. Said once in the log when it waits, once when it goes on. A
     sleep between looks, so the event loop runs on and a cancel ends it; no limit of its
-    own: the logo has one (the player's, and the face's)."""
+    own: the player exits at its own limit (up to 15 minutes)."""
     up = logo_up or display.boot_logo_up
     if not up():
         return not ended()

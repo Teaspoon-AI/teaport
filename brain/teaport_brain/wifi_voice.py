@@ -804,6 +804,7 @@ class WifiSetupVoice(PhraseVoice):
         self.state, self._last, self._why = "running", {}, ""
         self._in_mode = False  # set by the first ap_up announcement
         self._screen_wait_from: float | None = None  # _waits_for_screen
+        self._logo_gone = False  # _waits_for_screen saw the boot logo gone: not asked again
         self._pointed = False  # _screen_came: a late screen is pointed at once a run
         # What the status file says before this run: any other content is this run's.
         # By content, not by clock: the clock jumps when the box comes online (NTP).
@@ -977,8 +978,11 @@ class WifiSetupVoice(PhraseVoice):
         if self._screen_wait_from is None:
             logger.info("wifi setup: no screen yet, waiting for it before the details")
             self._screen_wait_from = now
-        elif (self._logo_up or display.boot_logo_up)():
-            self._screen_wait_from = now  # counted from the logo's end
+        elif not self._logo_gone:
+            if (self._logo_up or display.boot_logo_up)():
+                self._screen_wait_from = now  # counted from the logo's end
+            else:
+                self._logo_gone = True  # a look at /proc each poll is not needed any more
         return now - self._screen_wait_from < SCREEN_WAIT_SECS
 
     def _screen_came(self, status: dict) -> bool:

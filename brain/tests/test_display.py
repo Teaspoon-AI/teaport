@@ -333,26 +333,54 @@ def _face(features):
     return sock
 
 
-def test_the_face_says_whether_its_boot_logo_holds_the_panel():
-    """The face's features file decides while the face runs, a logo process or not."""
+def test_the_logo_is_up_while_its_player_runs_unless_the_face_says_it_has_the_panel():
+    """The player alive is the signal; the face's "boot_logo": false refines it."""
     logo = _proc("systemd", "bootlogo")
-    assert display.boot_logo_up(_face({"screen": 1, "boot_logo": True}), proc=_proc())
+    assert display.boot_logo_up(_face({"screen": 1, "boot_logo": True}), proc=logo)
+    # Every face from before the key writes its file at once, before it holds for the
+    # logo: a file without the key leaves it to the player.
+    assert display.boot_logo_up(_face({"screen": 1}), proc=logo)
+    # No file: the face has not started (the initrd's logo plays before it).
+    assert display.boot_logo_up(_face(None), proc=logo)
+    assert display.boot_logo_up(_face("{not json"), proc=logo)
+    # The face has the panel, though a player still runs (not the face's to stop).
     assert not display.boot_logo_up(_face({"screen": 1, "boot_logo": False}), proc=logo)
-    # A face from before the key: taken as no logo, even with the player still running.
-    assert not display.boot_logo_up(_face({"screen": 1}), proc=logo)
-    # Only true is true; a file that is not JSON is no logo.
-    assert not display.boot_logo_up(_face({"boot_logo": 1}), proc=logo)
-    assert not display.boot_logo_up(_face("{not json"), proc=logo)
+    # Only false is false.
+    assert display.boot_logo_up(_face({"boot_logo": 0}), proc=logo)
 
 
-def test_before_the_face_starts_the_logo_process_says_so():
-    """No features file: the initrd's logo plays before the face starts."""
-    sock = _face(None)
-    assert display.boot_logo_up(sock, proc=_proc("systemd", "bootlogo"))
-    assert not display.boot_logo_up(sock, proc=_proc("systemd", "bootlogo-helper", "sshd"))
-    # A box with no panel: no face, no logo.
-    assert not display.boot_logo_up(sock, proc=_proc())
-    assert not display.boot_logo_up(sock, proc=os.path.join(tempdir("teaport-proc-"), "gone"))
+def test_no_player_is_no_logo_whatever_the_file_says():
+    """A "boot_logo": true left by a face killed outright, and never restarted, does not
+    keep the room quiet once the player is gone (it exits at its own limit)."""
+    for comms in ((), ("systemd", "bootlogo-helper", "sshd")):
+        proc = _proc(*comms)
+        assert not display.boot_logo_up(_face({"screen": 1, "boot_logo": True}), proc=proc)
+        assert not display.boot_logo_up(_face(None), proc=proc)   # no panel: no face either
+    gone = os.path.join(tempdir("teaport-proc-"), "gone")
+    assert not display.boot_logo_up(_face({"boot_logo": True}), proc=gone)
+
+
+def test_the_player_found_is_looked_at_alone_until_it_goes():
+    """While the player runs, a look reads its own comm, not all of /proc; once it has
+    gone, the next look scans again (and finds a new one)."""
+    import shutil
+    proc = _proc("systemd", "bootlogo")
+    sock = _face({"screen": 1})
+    assert display.boot_logo_up(sock, proc=proc)
+    os.makedirs(os.path.join(proc, "99"))
+    with open(os.path.join(proc, "99", "comm"), "w") as f:
+        f.write("bootlogo\n")
+    scans = []
+    real = os.scandir
+    try:
+        os.scandir = lambda path=".": (scans.append(path) if path == proc else None) or real(path)
+        assert display.boot_logo_up(sock, proc=proc) and scans == []
+        shutil.rmtree(os.path.join(proc, "101"))          # the first player stops
+        assert display.boot_logo_up(sock, proc=proc) and scans == [proc]   # found 99
+        shutil.rmtree(os.path.join(proc, "99"))
+        assert not display.boot_logo_up(sock, proc=proc)
+    finally:
+        os.scandir = real
 
 
 def test_a_logo_check_that_breaks_says_no_logo(monkeypatch):
