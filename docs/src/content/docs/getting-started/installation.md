@@ -210,7 +210,7 @@ The installer asks you:
    name that endpoint takes: `openai/gpt-oss-120b` for OpenRouter, `gpt-oss-120b` for
    any other endpoint, such as Groq or Cerebras.
 3. **Your Discord server and user IDs, and the bot token.** The installer asks these only
-   when you set `TEAPORT_ENABLE_BRIDGE=1` to add the Discord bridge.
+   when you set `TEAPORT_ENABLE_BRIDGE=1` to add the experimental Discord bridge.
 
 <!-- source: install.sh:109-112,172-174,599-622,798-808,4051-4081,4104-4126#4a83d009 -->
 
@@ -263,7 +263,7 @@ teaport has three optional components. The installer sets up none of them by def
 - **Phone calls.** teaport can take calls on a phone line over SIP (Session Initiation
   Protocol). Phone calls are off by default; `teaport sip configure` turns them on. See
   [Set up phone calls](/guides/phone-calls/).
-- **The Discord bridge.** The bridge joins a Discord voice channel and follows one user
+- **The Discord bridge (experimental).** The bridge joins a Discord voice channel and follows one user
   into the conversation. Turn it on with `TEAPORT_ENABLE_BRIDGE=1` when you install. See
   [Set up the Discord bridge](/guides/discord-bridge/).
 - **A microphone on the device.** A ReSpeaker XVF3800 microphone array on the Jetson hears

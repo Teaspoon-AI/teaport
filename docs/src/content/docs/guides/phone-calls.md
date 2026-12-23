@@ -19,6 +19,7 @@ You need:
 - The gateway program. The installer creates the `teaport-sip` service, but it
   does not build or install the gateway: that is a separate program in its own
   repository, and the service runs `~/teaport-sip/build/teaport-sip`.
+  Devices sold by Teaspoon AI don't include the gateway.
 - Access to the device as the user the teaport services run as.
 
 <!-- source: install.sh:5391-5392#439739d4; cli/teaport:37-39#8d57683f -->

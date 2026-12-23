@@ -57,7 +57,7 @@ Every conversation reaches the brain through one of four front ends:
 
   <!-- source: brain/teaport_brain/sip_server.py:3-25#49ac27be -->
 
-- **The Discord bridge.** A separate process on the host (`teaport-discord-bridge`). Discord voice media is RTP over UDP to per-call servers and the agent sandbox is TCP-only by design, so the bridge owns the media leg alone and pipes the audio to the brain's `/talk` WebSocket. It dials the brain itself and rejoins on your next voice move after a brain restart.
+- **The Discord bridge (experimental).** A separate process on the host (`teaport-discord-bridge`). Discord voice media is RTP over UDP to per-call servers and the agent sandbox is TCP-only by design, so the bridge owns the media leg alone and pipes the audio to the brain's `/talk` WebSocket. It dials the brain itself and rejoins on your next voice move after a brain restart.
 
   <!-- source: systemd/teaport-discord-bridge.service.in:1-10#9f7532ad -->
 

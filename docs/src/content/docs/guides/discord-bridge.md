@@ -1,11 +1,15 @@
 ---
 title: Set up the Discord bridge
-description: Install the optional Discord bridge so teaport joins you in a voice channel on your Discord server.
+description: Install the experimental Discord bridge so teaport joins you in a voice channel on your Discord server.
 ---
 
-The Discord bridge is an optional host service that carries a Discord voice channel into teaport. When the user it follows joins a voice channel on your server, the teaport bot joins the same channel: you talk to the assistant through Discord, and it answers there. The installer adds the bridge only when you ask for it; a plain install leaves no bridge behind.
+The Discord bridge is an experimental, optional host service that carries a Discord voice channel into teaport. When the user it follows joins a voice channel on your server, the teaport bot joins the same channel: you talk to the assistant through Discord, and it answers there. The installer adds the bridge only when you ask for it or when a bot token is already saved on the device; a plain install leaves no bridge behind.
 
 <!-- source: bridge/discord/README.md:1-19#adc3e30a; install.sh:5005-5014#9125a571 -->
+
+:::caution[The Discord bridge is experimental]
+Expect rough edges. Devices sold by Teaspoon AI don't include the bridge.
+:::
 
 ## How the bridge works
 
@@ -13,7 +17,7 @@ Discord carries voice as UDP media, and the brain runs in a sandbox that allows 
 
 <!-- source: bridge/discord/README.md:3-8#1292d453; bridge/discord/index.js:1-12#2bb29166 -->
 
-The brain holds one conversation at a time. When the bot joins, a live dashboard Talk session ends; a live bridge session refuses the dashboard the same way. Joining again replaces the bot's own session. What the assistant can do in your server, such as posting or pinning, comes from the agent's own Discord tools and permissions.
+The brain holds one conversation at a time. While a Talk session or a phone call is live, the brain refuses the bot: it says it is busy, and the bot leaves the channel. A live bridge session refuses a Talk session the same way. Joining again replaces the bot's own session. What the assistant can do in your server, such as posting or pinning, comes from the agent's own Discord tools and permissions.
 
 <!-- source: bridge/discord/README.md:14-28#88c67612 -->
 

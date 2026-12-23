@@ -116,7 +116,7 @@ The installer honors the overrides in this table; the default applies when the v
 | `TEAPORT_LICENSE_FILE` | None | An engine license key file to install, as `--license-file`. |
 | `TEAPORT_LICENSE_MODE` | None | `off`, `warn`, or `on`, exactly: written to `engine.env` as `VOX_LICENSE_MODE`, how strictly the engine checks its license key. Unset, `engine.env` keeps the value it has, and with none the engine uses its build default, `warn`. See [The engine license key](#the-engine-license-key). |
 | `TEAPORT_ALLOW_NON_JETSON` | `0` | `1` skips the Jetson and L4T gate, for development and dry runs. |
-| `TEAPORT_ENABLE_BRIDGE` | `0` | `1` installs the Discord voice bridge and enables its unit. |
+| `TEAPORT_ENABLE_BRIDGE` | `0` | `1` installs the experimental Discord voice bridge and enables its unit. |
 | `TEAPORT_BRIDGE_GUILD_ID`, `TEAPORT_BRIDGE_FOLLOW_USER_ID` | None | The bridge's Discord guild and followed user. |
 | `TEAPORT_BRIDGE_SRC` | None | Install the bridge from this local directory instead of cloning. |
 | `TEAPORT_ENABLE_LOCAL_AUDIO` | `0` | `1` enables the local microphone and speaker bridge, a USB mic array. |
@@ -447,7 +447,7 @@ NemoClaw sandbox recovery at boot. Rendered and enabled only when the install ha
 
 **`teaport-discord-bridge.service`**
 
-The Discord voice bridge. It runs on the host, owns the media leg, and pipes audio to the brain's `/talk` endpoint. The installer renders it when `TEAPORT_ENABLE_BRIDGE=1` or a bot token is already present, and enables it; the unit starts only after the guild, followed user, and token are configured.
+The experimental Discord voice bridge. It runs on the host, owns the media leg, and pipes audio to the brain's `/talk` endpoint. The installer renders it when `TEAPORT_ENABLE_BRIDGE=1` or a bot token is already present, and enables it; the unit starts only after the guild, followed user, and token are configured.
 
 <!-- source: install.sh:5008,5013,5083,5085-5093#fb1ef353; systemd/teaport-discord-bridge.service.in:8#f85a03b3 -->
 
