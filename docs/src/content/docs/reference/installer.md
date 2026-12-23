@@ -363,7 +363,7 @@ A full install creates the paths in this section. `TEAPORT_PREFIX`, `TEAPORT_ETC
 
 **`/opt/teaport/`**
 
-The install root. It holds the engine in `bin/`, the model directories `models/voxtral/` and `models/kokoro/`, the `bridge/` tree, and the brain's Python environment in `brain/`. `manifest.json` there is the release manifest of the last full install, updated with what later `--only` runs installed. Root owns it and everything the installer keeps in it; the services read it as the user that runs them. The one exception is `bridge/`, the Discord bridge's dependencies, which belongs to that user. A symbolic link or a separate mount at `/opt/teaport` or `/var/lib/teaport` is not supported: the installer stops and says so.
+The install root. It holds the engine in `bin/`, the model directories `models/voxtral/` and `models/kokoro/`, the `bridge/` tree, and the brain's Python environment in `brain/`. `manifest.json` there is the release manifest of the last full install, with the engine and model entries of later engine updates and rollbacks. An update of the brain alone doesn't change it. Root owns it and everything the installer keeps in it; the services read it as the user that runs them. The one exception is `bridge/`, the Discord bridge's dependencies, which belongs to that user. A symbolic link or a separate mount at `/opt/teaport` or `/var/lib/teaport` is not supported: the installer stops and says so.
 
 An older installer gave these files to the user that runs the brain. On such a device, the first run of this installer rebuilds `/opt/teaport` and `/var/lib/teaport` as root's, next to the old ones, from what it can check, swaps them in, and removes the old ones:
 
@@ -372,7 +372,7 @@ An older installer gave these files to the user that runs the brain. On such a d
 - The engine's kept rollback copies don't come along; the next engine update keeps a new one.
 - `bridge/`, and anything else of that user's at the top of `/opt/teaport`, moves over as it is and stays theirs. Hidden entries there, whose names start with a dot, don't move over; they go with the old tree.
 
-<!-- source: packaging/install/root_layout.py:3-37#5c63f406; packaging/install/root_layout.py:55-64,207-224#74debc26; install.sh:1585-1589#c4b52465; install.sh:1436-1441#7c4ae7ee; install.sh:329-368#ac60c7e4 -->
+<!-- source: packaging/install/root_layout.py:3-37#5c63f406; packaging/install/root_layout.py:55-64,207-224#74debc26; install.sh:1585-1589#c4b52465; install.sh:1436-1441#7c4ae7ee; install.sh:1365,5846#6717dc2e; install.sh:329-368#ac60c7e4 -->
 
 **`/var/cache/teaport/`**
 
@@ -462,9 +462,9 @@ Smaller system configuration lands outside these trees: a journald drop-in, a sy
 
 The udev rule gives the lights to a system group, `teaport-hw`, and the installer adds the brain's user to it.
 
-With an agent on the device, the installer also writes the front door's configuration, `/etc/caddy/Caddyfile`. Each full run writes the whole file again, so changes you make there don't last. It also sets the `host-name` line in `/etc/avahi/avahi-daemon.conf`, and adds Caddy's package repository: `/etc/apt/sources.list.d/caddy-stable.list` and its key in `/usr/share/keyrings/`. `--install-agent` adds the NodeSource repository the same way, as `nodesource.list`.
+With an agent on the device, the installer also writes the front door's configuration, `/etc/caddy/Caddyfile`. Each full run writes the whole file again, so changes you make there don't last. It also adds Caddy's package repository: `/etc/apt/sources.list.d/caddy-stable.list` and its key in `/usr/share/keyrings/`. When the front door is a `.local` name, it sets the `host-name` line in `/etc/avahi/avahi-daemon.conf`. When `--install-agent` has to install Node.js, it adds the NodeSource repository the same way, as `nodesource.list`.
 
-<!-- source: install.sh:1031,1059,2336,2381,5475-5480#41b1eb60; packaging/wifi-setup/50-teaport-wifi-setup.rules.in:14-19#029e8371; install.sh:2295-2324#1dc549c7; install.sh:5486#b661083e; install.sh:4947-4968#20502ad7; install.sh:4726-4735#915c1b02; install.sh:4910-4932#0862d854; install.sh:2480-2481,2550-2557#1c7805cd -->
+<!-- source: install.sh:1031,1059,2336,2381,5475-5480#41b1eb60; packaging/wifi-setup/50-teaport-wifi-setup.rules.in:14-19#029e8371; install.sh:2295-2324#1dc549c7; install.sh:5486#b661083e; install.sh:4947-4968#20502ad7; install.sh:4726-4735#915c1b02; install.sh:4910-4932#0862d854; install.sh:2480-2481,2527-2530,2550-2557#4017f214; install.sh:4971-4975#6c9d99d0 -->
 
 ## systemd units
 
