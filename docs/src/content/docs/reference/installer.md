@@ -108,6 +108,8 @@ The installer honors the overrides in this table; the default applies when the v
 | `TEAPORT_MANIFEST_UNSIGNED` | `0` | `1` installs from a local manifest, an absolute path or a `file://` URL, that has no signature next to it. It doesn't apply to a URL, and a signature that is there is still checked. |
 | `TEAPORT_PREFIX` | `/opt/teaport` | The install root. The brain package installs only to `/opt/teaport`: an install of it with another value stops. |
 | `TEAPORT_ETC` | `/etc/teaport` | The directory for the non-secret env files. |
+| `TEAPORT_SECRETS_DIR` | `~/.config/teaport` | The secrets directory. |
+| `TEAPORT_STATE` | `/var/lib/teaport` | The state directory. |
 | `TEAPORT_BRAIN_DEB` | None | Install the brain from this `teaport-brain` package file instead of the one the manifest names. |
 | `TEAPORT_PLUGIN_SRC` | None | Install the plugin from this local directory instead of npm. |
 | `TEAPORT_INSTALL_AGENT` | None | `openclaw` does what `--install-agent` does. Any other value stops the installer. |
@@ -115,12 +117,16 @@ The installer honors the overrides in this table; the default applies when the v
 | `TEAPORT_EMAIL`, `TEAPORT_LICENSE_ID` | None | Who accepts the engine license, as `--email` and `--license-id`. |
 | `TEAPORT_LICENSE_FILE` | None | An engine license key file to install, as `--license-file`. |
 | `TEAPORT_LICENSE_MODE` | None | `off`, `warn`, or `on`, exactly: written to `engine.env` as `VOX_LICENSE_MODE`, how strictly the engine checks its license key. Unset, `engine.env` keeps the value it has, and with none the engine uses its build default, `warn`. See [The engine license key](#the-engine-license-key). |
+| `TEAPORT_LLM_BASE_URL` | The endpoint in `brain.env`, else `https://openrouter.ai/api/v1` | The address of your OpenAI-compatible LLM endpoint. Setting it also skips the three LLM questions. See [Preset the LLM answers](#preset-the-llm-answers). |
+| `TEAPORT_LLM_MODEL` | The model in `brain.env` while the endpoint takes the same kind of name, else `openai/gpt-oss-120b` for OpenRouter and `gpt-oss-120b` for any other endpoint | The name of the model that the endpoint serves. |
+| `TEAPORT_LLM_API_KEY` | None: a key saved earlier stays | The key for the endpoint, written to `~/.config/teaport/llm_key`. On a terminal, it counts only together with `TEAPORT_LLM_BASE_URL`. |
 | `TEAPORT_ALLOW_NON_JETSON` | `0` | `1` skips the Jetson and L4T gate, for development and dry runs. |
 | `TEAPORT_ENABLE_BRIDGE` | `0` | `1` installs the Discord voice bridge and enables its unit. |
 | `TEAPORT_BRIDGE_GUILD_ID`, `TEAPORT_BRIDGE_FOLLOW_USER_ID` | None | The bridge's Discord guild and followed user. |
+| `DISCORD_BOT_TOKEN` | None: a token saved earlier stays | The Discord bot token, written to `~/.config/teaport/discord_bot_token`. Setting it also installs the bridge, as `TEAPORT_ENABLE_BRIDGE=1` does. |
 | `TEAPORT_BRIDGE_SRC` | None | Install the bridge from this local directory instead of cloning. |
 | `TEAPORT_ENABLE_LOCAL_AUDIO` | `0` | `1` enables the local microphone and speaker bridge, a USB mic array. |
-| `TEAPORT_LOCAL_AUDIO_DEVICE` | `hw:CARD=Array,DEV=0`, the device in `.env` | The ALSA device for the local audio bridge. |
+| `TEAPORT_LOCAL_AUDIO_DEVICE` | `hw:CARD=Array,DEV=0`, the device in `/etc/teaport/local-audio.env` | The ALSA device for the local audio bridge. |
 | `TEAPORT_ALLOW_STALE_SOURCE` | `0` | `1` installs from a checkout that is behind its upstream. The checkout supplies the units and rules; the brain is the package. |
 | `TEAPORT_USER` | The user who runs the installer | Whose installation it is: the user the units run as. When root runs the installer for another user, that user's part of the work runs as them. |
 | `TEAPORT_WAIT_IDLE_SECS` | `0` | Before `--only brain` or `--only engine` restarts anything, wait up to this many seconds for nobody to be talking to the device, then stop with nothing changed. `teaport update` sets it. |
@@ -129,11 +135,40 @@ The installer honors the overrides in this table; the default applies when the v
 | `TEAPORT_MEMORY_EMBED_MODEL` | `baai/bge-m3` | The OpenRouter embedding model that the installer gives the host OpenClaw's memory search. See [OpenClaw memory search](#openclaw-memory-search). |
 | `TEAPORT_WEB_SEARCH_MODEL` | `perplexity/sonar` | The OpenRouter Perplexity model that the installer gives the host OpenClaw's web search, on the first run and on later runs while the setting is the installer's. See [OpenClaw web search](#openclaw-web-search). |
 | `TEAPORT_AGENT_MODEL` | `deepseek/deepseek-v4.1-flash` | The OpenRouter model that the installer gives the host OpenClaw agent while the agent has no default model of its own. When you set it, it replaces the agent's default whatever it was. See [The OpenClaw agent's model](#the-openclaw-agents-model). |
+| `TEAPORT_BRAIN_PORT` | `7861` | The port the brain listens on. See [Ports and SIP paths](#ports-and-sip-paths), also for the next five variables. |
+| `TEAPORT_ENGINE_PORT` | `8000` | The port the engine listens on. A different port also needs `ENGINE_TTS_URL` in `brain.env`. |
+| `TEAPORT_GATEWAY_PORT` | `18789` | The port of the OpenClaw gateway on the device. The installer sets a host OpenClaw to it, but not a gateway in a NemoClaw sandbox. |
+| `TEAPORT_SETTINGS_PORT` | `8443` | The front door's port for the settings site: a port number other than 443. |
+| `TEAPORT_SIP_GATEWAY` | `~/teaport-sip/build/teaport-sip` | The SIP gateway binary that `teaport-sip.service` runs. |
+| `TEAPORT_SIP_UDS` | `/run/teaport/teaport-sip.sock` | The socket where the SIP gateway and the brain meet. |
+| `TEAPORT_GATEWAY_TOKEN` | The token in `brain.env`, else a new random one | The shared secret that clients of the brain use, written to `brain.env` as `GATEWAY_TOKEN`. A re-run keeps it. |
 | `TEAPORT_HOST` | `teaport.local`; `teaport-ab12.local` when another device already answers to that name | The front door's name, a host name of lowercase ASCII letters, digits, hyphens, and dots. Capitals are lowercased. A re-run keeps the name an earlier run chose, unless another device answers to it or it is not a host name. |
 | `TEAPORT_TLS_CERT`, `TEAPORT_TLS_KEY` | The certificate an earlier run was given, else none | Your own certificate and key for the front door, in place of the device's own. Set both empty to go back to the device's own. See [Use your own certificate](#use-your-own-certificate). |
+| `TEAPORT_CADDY_PKI` | `/var/lib/caddy/.local/share/caddy/pki/authorities/local` | Where Caddy keeps the device's own certificate authority, for a Caddy whose data directory is somewhere else. |
 | `TEAPORT_REGENERATE_CA` | `0` | `1` replaces the device's own certificate authority, on every run where it is set. See [Replace the device's certificate](#replace-the-devices-certificate). |
 
-<!-- source: install.sh:140-146,4460-4511#4e549714; install.sh:140-146,4442-4445,4460-4515#6cb2aadd -->
+<!-- source: install.sh:140-146,4460-4511#4e549714; install.sh:140-146,4442-4445,4460-4515#6cb2aadd; install.sh:164,171#0fee5211; install.sh:4082-4132#bb4ced33; install.sh:4136-4150#5964bcdf; install.sh:2658-2689#fa1674e0; install.sh:5009-5038#7ecc9949 -->
+
+### Preset the LLM answers
+
+On a terminal, the installer asks for the endpoint, the model, and the key unless `TEAPORT_LLM_BASE_URL` is set. Set all three variables together:
+
+- With `TEAPORT_LLM_BASE_URL` set, the installer asks none of the three questions. A model you leave out gets the default in the table. A key you leave out is not asked for: the installer warns, and a key saved earlier stays.
+- With only `TEAPORT_LLM_API_KEY` set, the installer still asks for the key on a terminal, and your answer replaces the variable, an empty answer included.
+
+Without a terminal, the installer asks nothing, and each variable counts by itself.
+
+<!-- source: install.sh:4082-4132#bb4ced33 -->
+
+### Ports and SIP paths
+
+The installer doesn't remember the ports and the two SIP paths. Set them again on every full run; a run without them goes back to the defaults. `--only brain`, which `teaport update` also uses, writes the brain's unit again, so without `TEAPORT_SIP_UDS` it puts the brain's end of the SIP socket back to the default path.
+
+The `teaport` command reads `TEAPORT_BRAIN_PORT`, `TEAPORT_ENGINE_PORT`, `TEAPORT_SIP_GATEWAY`, and `TEAPORT_SIP_UDS` too, with the same defaults. Set them when you run it.
+
+`TEAPORT_ENGINE_PORT` changes the engine's port and the address the brain uses for speech recognition, but not the one for speech synthesis. For a port other than 8000, also set `ENGINE_TTS_URL=ws://127.0.0.1:PORT/v1/tts` in `/etc/teaport/brain.env`, where `PORT` is the engine's port, and restart the brain. The installer keeps that line on later runs.
+
+<!-- source: install.sh:4136-4146#3da460df; install.sh:4184-4186#9eeacdac; install.sh:2171-2172#bf9e61c7; install.sh:4847-4857#a1c6c57c; cli/teaport:27-39#1895e8cb; brain/teaport_brain/config_schema.toml:387-395#963642a6 -->
 
 ## The OpenClaw agent's model
 
@@ -347,15 +382,15 @@ A run downloads the engine files and models that differ from the manifest into `
 
 **`/etc/teaport/`**
 
-The non-secret configuration. The installer writes `engine.env` and `brain.env` here, group-readable with mode 640.
+The non-secret configuration. The installer writes `engine.env` and `brain.env` here, `bridge.env` with the Discord bridge, and `local-audio.env` with the local audio bridge, group-readable with mode 640.
 
-<!-- source: install.sh:163,4209,4810,4847#33a4a431 -->
+<!-- source: install.sh:163,4209,4810,4847#33a4a431; install.sh:5079,5540#c903325f -->
 
 **`~/.config/teaport/`**
 
-The secrets directory, created with mode 700. The installer seeds `persona.md` when it is absent and never overwrites it, and keeps the `openclaw_token`, `openclaw-talk-token` and `discord_bot_token` files at mode 600.
+The secrets directory, created with mode 700. The installer seeds `persona.md` when it is absent and never overwrites it, and keeps the `llm_key`, `openclaw_token`, `openclaw-talk-token` and `discord_bot_token` files at mode 600.
 
-<!-- source: install.sh:170,2810,3202,4084,5035#cec04072; install.sh:4862-4867#a0504365 -->
+<!-- source: install.sh:170,2810,3202,4084,5035#cec04072; install.sh:4862-4867#a0504365; install.sh:4127-4130#59c6680d -->
 
 **`/var/lib/teaport/`**
 
@@ -417,9 +452,11 @@ The owner's login marker, `pending`, and the setup marker for the engine license
 
 <!-- source: brain/teaport_brain/login_apply.py:39-42#71da1c1e; brain/teaport_brain/login_apply.py:102-104#2cb3dff3; packaging/install/root_layout.py:68-71#6fea8d62 -->
 
-Smaller system configuration lands outside these trees: a journald drop-in, a systemd-resolved drop-in, a sysctl drop-in (`/etc/sysctl.d/60-teaport-multihome.conf`) so that Ethernet and Wi-Fi on one subnet each answer ARP only for their own addresses, and the polkit rule that lets the user that runs the brain scan for Wi-Fi networks, and nothing else.
+Smaller system configuration lands outside these trees: a journald drop-in, a systemd-resolved drop-in, a sysctl drop-in (`/etc/sysctl.d/60-teaport-multihome.conf`) so that Ethernet and Wi-Fi on one subnet each answer ARP only for their own addresses, a udev rule (`/etc/udev/rules.d/60-teaport-xvf3800.rules`) that lets the brain's user control the lights of a ReSpeaker XVF3800, `systemd-tmpfiles` entries for the lights and for Wi-Fi setup, and the polkit rule that lets the user that runs the brain scan for Wi-Fi networks, and nothing else.
 
-<!-- source: install.sh:1031,1059,2336,2381,5475-5480#41b1eb60; packaging/wifi-setup/50-teaport-wifi-setup.rules.in:14-19#029e8371 -->
+With an agent on the device, the installer also writes the front door's configuration, `/etc/caddy/Caddyfile`. Each full run writes the whole file again, so changes you make there don't last.
+
+<!-- source: install.sh:1031,1059,2336,2381,5475-5480#41b1eb60; packaging/wifi-setup/50-teaport-wifi-setup.rules.in:14-19#029e8371; install.sh:2295-2324#1dc549c7; install.sh:5486#b661083e; install.sh:4947-4968#20502ad7 -->
 
 ## systemd units
 
@@ -459,7 +496,7 @@ The SIP front end for phone calls. Rendered on every run, never enabled by the i
 
 **`teaport-local-audio.service`**
 
-The local microphone and speaker bridge for a USB mic array, piping audio to the brain's `/talk` endpoint. Rendered on every install but inert until `.env` exists. `TEAPORT_ENABLE_LOCAL_AUDIO=1` seeds that file and enables the unit; a repair without it leaves the enabled state alone, so a bridge the operator disabled stays off.
+The local microphone and speaker bridge for a USB mic array, piping audio to the brain's `/talk` endpoint. Rendered on every install but inert until `/etc/teaport/local-audio.env` exists. `TEAPORT_ENABLE_LOCAL_AUDIO=1` seeds that file and enables the unit; a repair without it leaves the enabled state alone, so a bridge the operator disabled stays off.
 
 <!-- source: install.sh:5417-5421,5522,5541#df1caeef; systemd/teaport-local-audio.service.in:14,18#e3a2bd5b -->
 

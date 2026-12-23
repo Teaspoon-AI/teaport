@@ -228,10 +228,12 @@ For `gpt-oss-120b`, OpenRouter routed to BaseTen is the steadier choice; on Groq
 Every question has an environment variable, so you can also run the installer unattended:
 `TEAPORT_ACCEPT_EULA=<version>` with `TEAPORT_EMAIL` accepts the license,
 naming the version the license names, and `TEAPORT_LLM_BASE_URL`, `TEAPORT_LLM_MODEL`,
-and `TEAPORT_LLM_API_KEY` preset the LLM answers. The flags and variables are in
+and `TEAPORT_LLM_API_KEY` preset the LLM answers. On a terminal, set
+`TEAPORT_LLM_BASE_URL` with the other two: without it, the installer still asks for the
+endpoint and the key. The flags and variables are in
 [Installer reference](/reference/installer/).
 
-<!-- source: install.sh:109-112,172-174,4086-4089#1f7afc52 -->
+<!-- source: install.sh:109-112,172-174,4086-4089#1f7afc52; install.sh:4106-4116#8947abed -->
 
 You can run the installer again at any time. A re-run repairs the existing installation; it
 does not create a second one. It keeps settings that you added to `/etc/teaport/brain.env`
