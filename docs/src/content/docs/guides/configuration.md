@@ -271,7 +271,7 @@ Groq is second, for when BaseTen does not answer. After those two, OpenRouter pi
 1. Open the configuration page as [Change a setting in the configuration page](/guides/configuration/#change-a-setting-in-the-configuration-page) shows.
 2. In the language model section, enter your endpoint in `LLM_BASE_URL`.
 3. Enter the key in `LLM_API_KEY`. Before it saves the key, the page first sends one request with it: for OpenRouter, the key's own record at `/api/v1/key`, and for any other endpoint, its `/models` list. If the endpoint refuses the key or does not answer, the page says why and saves the key only when you choose **Save anyway**. For an OpenRouter key that works, the page also reads the account's credit at `/api/v1/credits`, or, when OpenRouter does not answer that for the key, the key's own record, where an account that has never paid for credit, with a key that has no limit of its own, counts as having none. When the account has no credit, it saves the key and says that the device can't answer until you add credit on OpenRouter. The page writes the key to `~/.config/teaport/llm_key` and drops any `LLM_API_KEY` copy from the env file, so the new key is the one that applies.
-4. Enter the model name in `LLM_MODEL`, or leave it empty for the default, `gpt-oss-120b`.
+4. Enter the model name in `LLM_MODEL`: `openai/gpt-oss-120b` for OpenRouter. Don't leave it empty with OpenRouter: the default, `gpt-oss-120b`, is a name OpenRouter rejects.
 5. Save. The page lists the brain as still running the old values; restart it from the page, or as [Apply the change](/guides/configuration/#apply-the-change) describes.
 
 <!-- source: brain/teaport_brain/config_ui.py:57-62#bb168482; brain/teaport_brain/config_schema.toml:244-263#4b586e90; brain/teaport_brain/ai_account.py:173-183#7532ad3d; brain/teaport_brain/config_ui.py:686-703#3511862a; brain/teaport_brain/ai_account.py:505-540#c7fe96e5 -->
@@ -290,14 +290,21 @@ In a terminal on the device, the command asks for the key without showing it. It
 
 ### In the configuration files
 
-1. On the device, set the endpoint in `/etc/teaport/brain.env`:
+1. On the device, set the endpoint and the model in `/etc/teaport/brain.env`:
 
    ```ini
    # the address of your endpoint
-   LLM_BASE_URL=https://api.groq.com/openai/v1
+   LLM_BASE_URL=https://openrouter.ai/api/v1
+   # the model, by the name the endpoint takes
+   LLM_MODEL=openai/gpt-oss-120b
+   # OpenRouter only: who serves the model
+   LLM_EXTRA_BODY={"provider":{"order":["baseten","groq"],"allow_fallbacks":true,"ignore":["cerebras"]}}
    ```
 
-2. Leave `LLM_MODEL` unset for the default, `gpt-oss-120b`; otherwise set it to the name of the model your endpoint serves.
+2. For another endpoint, set `LLM_MODEL` to the name of the model it serves, and leave out `LLM_EXTRA_BODY`. Don't leave `LLM_MODEL` unset with OpenRouter: the default, `gpt-oss-120b`, is a name OpenRouter rejects.
+
+   <!-- source: brain/teaport_brain/config_schema.toml:254-263#13f1c0f2; brain/teaport_brain/config_schema.toml:302-309#6340934a -->
+
 3. Write the key to the secret file:
 
    ```bash

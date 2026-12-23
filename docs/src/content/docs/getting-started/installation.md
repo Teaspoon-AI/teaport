@@ -10,11 +10,11 @@ This page walks you through installing teaport on a Jetson Orin Nano Dev Kit (8 
 - A **Jetson Orin Nano, NX, or AGX**, flashed with **JetPack 7.2**. JetPack 7.2 ships Linux for Tegra (L4T) R39.2 with CUDA 13.2; the installer accepts L4T R38 or R39. The Orin Nano with 8 GB of memory is the reference device.
 - SSH access or a screen, and a home network.
 - An **agent**: OpenClaw on the device, or NemoClaw, which is NVIDIA's OpenClaw package. The agent gives you the browser interface, the Talk session, and the tools. You can skip the agent, but then nothing can talk to the device. See [Install an agent](#install-an-agent).
-- Your own **large language model (LLM)**. Use a cloud key from OpenRouter, Groq, or Cerebras. See [Configuration](/guides/configuration/).
+- Your own **large language model (LLM)**. Use a cloud key from OpenRouter, the installer's default; for `gpt-oss-120b`, the installer has OpenRouter send requests to BaseTen first. Other OpenAI-compatible endpoints work too; see [Set up the language model](/guides/configuration/#set-up-the-language-model).
 - A **phone or laptop with a browser** on the same network. Its microphone and speaker carry the audio. Nothing to plug in: the device is already powered and on the network.
 - About **15 GB** of free disk space for the engine and its models. The installer warns when it finds less.
 
-<!-- source: install.sh:910-916,921-927,941-942,4086-4126#e7a81f24 -->
+<!-- source: install.sh:910-916,921-927,941-942,4086-4126#e7a81f24; install.sh:4051,4068-4073#2f60885b -->
 
 ## Install JetPack 7.2
 
