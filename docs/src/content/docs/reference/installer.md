@@ -464,7 +464,7 @@ The udev rule gives the lights to a system group, `teaport-hw`, and the installe
 
 With an agent on the device, the installer also writes the front door's configuration, `/etc/caddy/Caddyfile`. Each full run writes the whole file again, so changes you make there don't last. It also adds Caddy's package repository: `/etc/apt/sources.list.d/caddy-stable.list` and its key in `/usr/share/keyrings/`. When the front door is a `.local` name, it sets the `host-name` line in `/etc/avahi/avahi-daemon.conf`. When `--install-agent` has to install Node.js, it adds the NodeSource repository the same way, as `nodesource.list`.
 
-<!-- source: install.sh:1031,1059,2336,2381,5475-5480#41b1eb60; packaging/wifi-setup/50-teaport-wifi-setup.rules.in:14-19#029e8371; install.sh:2295-2324#1dc549c7; install.sh:5486#b661083e; install.sh:4947-4968#20502ad7; install.sh:4726-4735#915c1b02; install.sh:4910-4932#0862d854; install.sh:2480-2481,2527-2530,2550-2557#4017f214; install.sh:4971-4975#6c9d99d0 -->
+<!-- source: install.sh:1031,1059,2336,2381,5475-5480#41b1eb60; packaging/wifi-setup/50-teaport-wifi-setup.rules.in:14-19#029e8371; install.sh:2295-2324#1dc549c7; install.sh:5486#b661083e; install.sh:4947-4968#20502ad7; install.sh:4726-4735#915c1b02; install.sh:4910-4932#0862d854; install.sh:2480-2481,2538-2541,2550-2557#e1edfce4; install.sh:4971-4975#6c9d99d0 -->
 
 ## systemd units
 
