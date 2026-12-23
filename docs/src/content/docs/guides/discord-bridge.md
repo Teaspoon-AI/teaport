@@ -1,11 +1,16 @@
 ---
 title: Set up the Discord bridge
-description: Install the optional Discord bridge so teaport joins you in a voice channel on your Discord server.
+description: Install the experimental Discord bridge so teaport joins you in a voice channel on your Discord server.
 ---
 
-The Discord bridge is an optional host service that carries a Discord voice channel into teaport. When the user it follows joins a voice channel on your server, the teaport bot joins the same channel: you talk to the assistant through Discord, and it answers there. The installer adds the bridge only when you ask for it; a plain install leaves no bridge behind.
+The Discord bridge is an experimental, optional host service that carries a Discord voice channel into teaport. When the user it follows joins a voice channel on your server, the teaport bot joins the same channel: you talk to the assistant through Discord, and it answers there. The installer adds the bridge only when you ask for it; a plain install leaves no bridge behind.
 
 <!-- source: bridge/discord/README.md:1-19#adc3e30a; install.sh:5005-5014#9125a571 -->
+
+:::caution[The Discord bridge is experimental]
+Expect rough edges, and expect the setup to change between releases. A teaport appliance
+doesn't include the bridge at launch; full Discord support is planned for a later release.
+:::
 
 ## How the bridge works
 
