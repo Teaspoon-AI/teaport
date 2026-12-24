@@ -217,7 +217,7 @@ blurb = "Written by `teaport sip configure`; see \"Turn on telephony\" in the ph
 [[groups]]
 id = "bridge"
 title = "Discord bridge"
-summary = "These settings identify the guild and user the bridge follows and configure its voice and its path to the brain."
+summary = "These settings configure the experimental Discord bridge: they identify the guild and user it follows and configure its voice and its path to the brain."
 
 [[groups]]
 id = "local_audio"

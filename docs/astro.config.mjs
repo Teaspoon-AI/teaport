@@ -131,7 +131,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Configure teaport', slug: 'guides/configuration' },
 						{ label: 'Set up phone calls', slug: 'guides/phone-calls' },
-						{ label: 'Set up the Discord bridge', slug: 'guides/discord-bridge' },
+						{ label: 'Set up the Discord bridge', slug: 'guides/discord-bridge', badge: { text: 'Experimental', variant: 'caution' } },
 						{ label: 'Use a microphone on the device', slug: 'guides/local-audio' },
 						{ label: 'Connect the device to Wi-Fi', slug: 'guides/wifi-setup' },
 						{ label: 'Update teaport', slug: 'guides/updating' },

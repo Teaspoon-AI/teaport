@@ -5,7 +5,7 @@ description: Every setting teaport reads, the file it lives in, its default, and
 
 This page lists every setting teaport reads, the file it lives in, and what it does. See [Configure teaport](/guides/configuration/) for the configuration page, the secret files, and how to apply a change.
 
-<!-- source: brain/teaport_brain/config_schema.toml:1-2906#06cb83a4 -->
+<!-- source: brain/teaport_brain/config_schema.toml:1-2906#e1a91bd3 -->
 
 <!-- generated from brain/teaport_brain/config_schema.toml — edit that, then: python -m teaport_brain.config_schema -->
 
@@ -394,7 +394,7 @@ In `~/.config/teaport/teaport-sip.conf`. Written by `teaport sip configure`; see
 
 ## Discord bridge
 
-These settings identify the guild and user the bridge follows and configure its voice and its path to the brain.
+These settings configure the experimental Discord bridge: they identify the guild and user it follows and configure its voice and its path to the brain.
 
 In `/etc/teaport/bridge.env`.
 

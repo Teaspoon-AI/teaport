@@ -121,7 +121,7 @@ The installer honors the overrides in this table; the default applies when the v
 | `TEAPORT_LLM_MODEL` | The model in `brain.env` while the endpoint takes the same kind of name, else `openai/gpt-oss-120b` for OpenRouter and `gpt-oss-120b` for any other endpoint | The name of the model that the endpoint serves. |
 | `TEAPORT_LLM_API_KEY` | None: a key saved earlier stays | The key for the endpoint, written to `~/.config/teaport/llm_key`. On a terminal, it counts only together with `TEAPORT_LLM_BASE_URL`. |
 | `TEAPORT_ALLOW_NON_JETSON` | `0` | `1` skips the Jetson and L4T gate, for development and dry runs. |
-| `TEAPORT_ENABLE_BRIDGE` | `0` | `1` installs the Discord voice bridge and enables its unit. |
+| `TEAPORT_ENABLE_BRIDGE` | `0` | `1` installs the experimental Discord voice bridge and enables its unit. |
 | `TEAPORT_BRIDGE_GUILD_ID`, `TEAPORT_BRIDGE_FOLLOW_USER_ID` | None | The bridge's Discord guild and followed user. |
 | `DISCORD_BOT_TOKEN` | None: a token saved earlier stays | The Discord bot token, written to `~/.config/teaport/discord_bot_token`. Setting it also installs the bridge, as `TEAPORT_ENABLE_BRIDGE=1` does. |
 | `TEAPORT_BRIDGE_SRC` | None | Install the bridge from this local directory instead of cloning. |
@@ -492,7 +492,7 @@ NemoClaw sandbox recovery at boot. Rendered and enabled only when the install ha
 
 **`teaport-discord-bridge.service`**
 
-The Discord voice bridge. It runs on the host, owns the media leg, and pipes audio to the brain's `/talk` endpoint. The installer renders it when `TEAPORT_ENABLE_BRIDGE=1` or a bot token is already present, and enables it; the unit starts only after the guild, followed user, and token are configured.
+The experimental Discord voice bridge. It runs on the host, owns the media leg, and pipes audio to the brain's `/talk` endpoint. The installer renders it when `TEAPORT_ENABLE_BRIDGE=1` or a bot token is already present, and enables it; the unit starts only after the guild, followed user, and token are configured.
 
 <!-- source: install.sh:5008,5013,5083,5085-5093#fb1ef353; systemd/teaport-discord-bridge.service.in:8#f85a03b3 -->
 
