@@ -136,7 +136,7 @@ The installer honors the overrides in this table; the default applies when the v
 | `TEAPORT_WEB_SEARCH_MODEL` | `perplexity/sonar` | The OpenRouter Perplexity model that the installer gives the host OpenClaw's web search, on the first run and on later runs while the setting is the installer's. See [OpenClaw web search](#openclaw-web-search). |
 | `TEAPORT_AGENT_MODEL` | `deepseek/deepseek-v4.1-flash` | The OpenRouter model that the installer gives the host OpenClaw agent while the agent has no default model of its own. When you set it, it replaces the agent's default whatever it was. See [The OpenClaw agent's model](#the-openclaw-agents-model). |
 | `TEAPORT_BRAIN_PORT` | `7861` | The port the brain listens on. See [Ports and SIP paths](#ports-and-sip-paths), also for the next five variables. |
-| `TEAPORT_ENGINE_PORT` | `8000` | The port the engine listens on. A different port also needs `ENGINE_TTS_URL` in `brain.env`. |
+| `TEAPORT_ENGINE_PORT` | `8000` | The port the engine listens on. The installer points the brain at it. |
 | `TEAPORT_GATEWAY_PORT` | `18789` | The port of the OpenClaw gateway on the device. The installer sets a host OpenClaw to it, but not a gateway in a NemoClaw sandbox. |
 | `TEAPORT_SETTINGS_PORT` | `8443` | The front door's port for the settings site: a port number other than 443. |
 | `TEAPORT_SIP_GATEWAY` | `~/teaport-sip/build/teaport-sip` | The SIP gateway binary that `teaport-sip.service` runs. |
@@ -172,9 +172,9 @@ The installer doesn't remember the ports and the two SIP paths. Set them again o
 
 The `teaport` command reads `TEAPORT_BRAIN_PORT`, `TEAPORT_ENGINE_PORT`, `TEAPORT_SIP_GATEWAY`, and `TEAPORT_SIP_UDS` too, with the same defaults.
 
-`TEAPORT_ENGINE_PORT` changes the engine's port and the address the brain uses for speech recognition, but not the one for speech synthesis. For a port other than 8000, also set `ENGINE_TTS_URL=ws://127.0.0.1:PORT/v1/tts` in `/etc/teaport/brain.env`, where `PORT` is the engine's port, and restart the brain. The installer keeps that line on later runs. If a full run puts the engine back on port 8000, remove the line and restart the brain, or the device has no voice.
+`TEAPORT_ENGINE_PORT` sets the engine's port in `engine.env`, and the addresses the brain uses for speech recognition and speech synthesis, `TEAPORT_URL` and `ENGINE_TTS_URL`, in `brain.env`. Each full run writes all three again, over a value you set by hand.
 
-<!-- source: install.sh:4136-4146#3da460df; install.sh:4184-4186#9eeacdac; install.sh:2171-2172#bf9e61c7; install.sh:4847-4857#a1c6c57c; cli/teaport:27-39#1895e8cb; brain/teaport_brain/config_schema.toml:387-395#963642a6; install.sh:4209-4295#47e366b7; packaging/deb/update_apply.py:453-476#9ed43c55; systemd/teaport-brain.service.in:19-26#718eb461; cli/teaport:1803-1810#a20bf6a6 -->
+<!-- source: install.sh:4136-4146#3da460df; install.sh:4184-4186#9eeacdac; install.sh:2171-2172#bf9e61c7; install.sh:4847-4857#a95ece1b; cli/teaport:27-39#1895e8cb; brain/teaport_brain/config_schema.toml:387-395#c1442524; install.sh:4209-4295#47e366b7; packaging/deb/update_apply.py:453-476#9ed43c55; systemd/teaport-brain.service.in:19-26#718eb461; cli/teaport:1803-1810#a20bf6a6 -->
 
 ## The OpenClaw agent's model
 
