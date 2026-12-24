@@ -210,9 +210,9 @@ The installer asks you:
    name that endpoint takes: `openai/gpt-oss-120b` for OpenRouter, `gpt-oss-120b` for
    any other endpoint, such as Groq or Cerebras.
 3. **Your Discord server and user IDs, and the bot token.** The installer asks these only
-   when you set `TEAPORT_ENABLE_BRIDGE=1` to add the experimental Discord bridge.
+   when you add the experimental Discord bridge, with `TEAPORT_ENABLE_BRIDGE=1` or a bot token.
 
-<!-- source: install.sh:109-112,172-174,599-622,798-808,4051-4081,4104-4126#4a83d009 -->
+<!-- source: install.sh:109-112,172-174,599-622,798-808,4051-4081,4104-4126#4a83d009; install.sh:5009-5030#7388edd3 -->
 
 :::caution[OpenRouter needs the full model name]
 OpenRouter names a model with its maker, `openai/gpt-oss-120b`. The bare `gpt-oss-120b`
@@ -228,10 +228,12 @@ For `gpt-oss-120b`, OpenRouter routed to BaseTen is the steadier choice; on Groq
 Every question has an environment variable, so you can also run the installer unattended:
 `TEAPORT_ACCEPT_EULA=<version>` with `TEAPORT_EMAIL` accepts the license,
 naming the version the license names, and `TEAPORT_LLM_BASE_URL`, `TEAPORT_LLM_MODEL`,
-and `TEAPORT_LLM_API_KEY` preset the LLM answers. The flags and variables are in
+and `TEAPORT_LLM_API_KEY` preset the LLM answers. On a terminal, set
+`TEAPORT_LLM_BASE_URL` with the other two: without it, the installer still asks for the
+endpoint and the key. The flags and variables are in
 [Installer reference](/reference/installer/).
 
-<!-- source: install.sh:109-112,172-174,4086-4089#1f7afc52 -->
+<!-- source: install.sh:109-112,172-174,4086-4089#1f7afc52; install.sh:4106-4116#8947abed -->
 
 You can run the installer again at any time. A re-run repairs the existing installation; it
 does not create a second one. It keeps settings that you added to `/etc/teaport/brain.env`
