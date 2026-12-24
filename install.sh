@@ -4848,7 +4848,7 @@ phase_services() {
     "BRAIN_PORT=$BRAIN_PORT" "$(brain_listen)" \
     "${LLM_URL_SEED}LLM_BASE_URL=$LLM_BASE_URL" "${LLM_MODEL_SEED}LLM_MODEL=$LLM_MODEL" \
     "${routing[@]}" \
-    "TEAPORT_URL=ws://127.0.0.1:$ENGINE_PORT/v1/realtime" \
+    "TEAPORT_URL=ws://127.0.0.1:$ENGINE_PORT/v1/realtime" "ENGINE_TTS_URL=ws://127.0.0.1:$ENGINE_PORT/v1/tts" \
     "${agent[@]}" \
     "TEAPORT_PERSONA_FILE=$SECRETS/persona.md" \
     "GATEWAY_TOKEN=$GATEWAY_TOKEN" "MALLOC_ARENA_MAX=2" "HF_HUB_OFFLINE=1" \

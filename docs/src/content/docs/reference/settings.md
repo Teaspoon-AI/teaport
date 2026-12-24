@@ -5,7 +5,7 @@ description: Every setting teaport reads, the file it lives in, its default, and
 
 This page lists every setting teaport reads, the file it lives in, and what it does. See [Configure teaport](/guides/configuration/) for the configuration page, the secret files, and how to apply a change.
 
-<!-- source: brain/teaport_brain/config_schema.toml:1-2906#e1a91bd3 -->
+<!-- source: brain/teaport_brain/config_schema.toml:1-2906#7862ff36 -->
 
 <!-- generated from brain/teaport_brain/config_schema.toml — edit that, then: python -m teaport_brain.config_schema -->
 
@@ -56,7 +56,7 @@ In `/etc/teaport/brain.env`.
 | Setting | Default | Description |
 |---|---|---|
 | `TEAPORT_URL` | `ws://127.0.0.1:8000/v1/realtime` | The engine realtime speech-to-text WebSocket. The installer derives it from ENGINE_PORT. A wrong value is the bot saying "speech recognition isn't available". *Set by the installer.* |
-| `ENGINE_TTS_URL` | `ws://127.0.0.1:8000/v1/tts` | The engine text-to-speech base; the stream URL derives from it. *Set by the installer.* |
+| `ENGINE_TTS_URL` | `ws://127.0.0.1:8000/v1/tts` | The engine text-to-speech base; the stream URL derives from it. The installer derives it from ENGINE_PORT. *Set by the installer.* |
 | `ENGINE_TTS_STREAM_URL` | `<ENGINE_TTS_URL base>/v1/audio/speech/stream` | Only set to override the derivation from ENGINE_TTS_URL. *Set by the installer.* |
 | `TTS_VOICE` | `af_heart` | Kokoro voice id. The voice is the box's language: its first letter picks it (ef_dora speaks Spanish), and the brain's own lines and the model's replies follow it. A per-session choice from OpenClaw wins over this. Wi-Fi setup sets it while neither this nor TTS_LANGUAGE is set: the voice picked on the setup page, from the voices of the page's language (English, Spanish or Italian; the first, af_heart, ef_dora or if_sara, unless another is picked). A page in another language leaves it unset, and the box speaks English. Settings' Voice card changes it (and clears TTS_LANGUAGE), from the next conversation. Nothing else writes it, so a box's first setup sets it and a later one keeps it. |
 | `TTS_LANGUAGE` | — | Kokoro language. A per-session choice from OpenClaw wins over this; unset = the engine default. |

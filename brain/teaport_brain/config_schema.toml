@@ -392,7 +392,7 @@ type = "ws_url"
 default = "ws://127.0.0.1:8000/v1/tts"
 read = "startup"
 tier = "installer"
-help = "The engine text-to-speech base; the stream URL derives from it."
+help = "The engine text-to-speech base; the stream URL derives from it. The installer derives it from ENGINE_PORT."
 
 [[settings]]
 name = "ENGINE_TTS_STREAM_URL"

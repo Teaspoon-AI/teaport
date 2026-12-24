@@ -307,6 +307,21 @@ def test_the_prompts_offer_what_the_box_has_and_a_new_endpoint_s_model():
     assert env["LLM_MODEL"] == "openai/gpt-oss-120b", out
 
 
+def test_both_engine_addresses_follow_the_engine_port():
+    # The brain hears through TEAPORT_URL and speaks through ENGINE_TTS_URL: an install on
+    # another port that wrote only the first left the device without a voice.
+    def urls(env: dict) -> tuple:
+        return env.get("TEAPORT_URL"), env.get("ENGINE_TTS_URL")
+    at = lambda port: (f"ws://127.0.0.1:{port}/v1/realtime", f"ws://127.0.0.1:{port}/v1/tts")
+    env, out = _install()
+    assert urls(env) == at(8000), out
+    moved, out = _install(prelude="ENGINE_PORT=9100\n")
+    assert urls(moved) == at(9100), out
+    # back on the default port, over what the other port's run (or a hand edit) left
+    env, out = _install(brain_env="".join(f"{k}={v}\n" for k, v in moved.items()))
+    assert urls(env) == at(8000), out
+
+
 def test_a_fresh_install_paces_tts():
     env, out = _install()
     assert env["TTS_PACING"] == "lead" and env["TTS_EAGER"] == "low_lead", out
