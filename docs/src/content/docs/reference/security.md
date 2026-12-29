@@ -273,7 +273,7 @@ network the device is on. So a machine on your network that sends its traffic fo
 guards everything there. `/health`, which takes no token, answers the device itself
 only.
 
-<!-- source: brain/teaport_brain/gateway_server.py:95-98#7fde5257; install.sh:4779-4792#623ec6d0; brain/teaport_brain/gateway_server.py:915-926#bdb551ba -->
+<!-- source: brain/teaport_brain/gateway_server.py:95-98#7fde5257; install.sh:4779-4792#623ec6d0; brain/teaport_brain/gateway_server.py:916-927#bdb551ba -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
@@ -282,7 +282,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1178-1194#ea7c84d6; brain/teaport_brain/settings_access.py:309-322#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5078-5081#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1179-1195#ea7c84d6; brain/teaport_brain/settings_access.py:309-322#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5078-5081#6238ca85 -->
 
 ## The settings code without a voice
 

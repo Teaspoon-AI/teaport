@@ -32,6 +32,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -45,7 +46,8 @@ import pinned_pipecat  # noqa: F401,E402  — refuse to pass against the wrong p
 from fake_engine import DEFAULT_TRANSCRIPT, FakeEngine  # noqa: E402
 import fake_sip_gateway  # noqa: E402
 from fake_sip_gateway import (  # noqa: E402
-    BYTES_PER_FRAME, MSG_AUDIO_IN, MSG_AUDIO_OUT, MSG_CONTROL, FakeSipGateway, run_call)
+    BYTES_PER_FRAME, MSG_AUDIO_IN, MSG_AUDIO_OUT, MSG_CONTROL, PLAYOUT_QUEUE_BYTES,
+    FakeSipGateway, run_call)
 from tempdirs import short_tempdir  # noqa: E402
 
 QUESTION_WAV = os.path.join(BRAIN, "test", "question.wav")
@@ -198,7 +200,7 @@ async def test_a_call_is_greeted_transcribed_and_answered():
         s = await run_call(rig.gw, caller="+15551234567", wav=QUESTION_WAV,
                            hangup="done", hangup_after=60, record=rec)
 
-        assert {"type": "hello", "proto": 0, "role": "brain"} in s["controls"], s["controls"]
+        assert {"type": "hello", "proto": 1, "role": "brain"} in s["controls"], s["controls"]
         assert s["greeting_onset"] is not None and s["greeting_onset"] < 8, (
             f"no greeting within 8 s of answer: {s}")
         cue = user_texts(rig.engine)[0]
@@ -311,13 +313,23 @@ class _Client:
             if isinstance(m, dict):
                 out.append(m)
             elif m and m[0] == MSG_AUDIO_IN:
-                assert len(m) == 1 + BYTES_PER_FRAME
+                assert len(m) == 5 + BYTES_PER_FRAME
                 return out
             else:
                 raise AssertionError(f"unexpected datagram {m[:8]!r}")
 
     def send(self, obj):
         self.s.send(bytes([MSG_CONTROL]) + json.dumps(obj).encode())
+
+    def play(self, stream, pcm):
+        self.s.send(struct.pack("<BI", MSG_AUDIO_OUT, stream) + pcm)
+
+    async def control(self, *types):
+        """The next control message of one of `types`, past audio and other controls."""
+        while True:
+            m = await self.recv()
+            if isinstance(m, dict) and m["type"] in types:
+                return m
 
     def close(self):
         self.s.close()
@@ -345,9 +357,7 @@ async def test_the_fake_replays_a_live_call_before_any_audio():
                 ("hello", None, True), ("call.incoming", None, True),
                 ("call.state", "confirmed", True)], got
             b.send({"type": "call.hangup", "call_id": call.call_id})
-            m = await b.recv()
-            while not isinstance(m, dict):
-                m = await b.recv()
+            m = await b.control("call.state")
             assert m == {"type": "call.state", "call_id": call.call_id,
                          "state": "disconnected"}, m
             assert call.ended_by == "brain"
@@ -433,26 +443,76 @@ async def test_the_fake_waits_for_call_answer_without_auto_answer():
         shutil.rmtree(d, ignore_errors=True)
 
 
-async def test_the_fake_flags_what_the_real_gateway_would_mangle():
-    """The gateway plays one datagram as one 20 ms frame and truncates past 2048 B."""
+async def test_the_fake_refuses_what_the_real_gateway_does():
+    """Told as an `error`, and kept as a violation when it is the brain's fault."""
     d = short_tempdir("teaport-fsg-")
     try:
         async with FakeSipGateway(os.path.join(d, "gw.sock")) as gw:
             a = _Client(gw.path)
             assert await gw.wait_brain(2)
             await gw.place_call(ring_s=0)
-            a.s.send(bytes([MSG_AUDIO_OUT]) + bytes(BYTES_PER_FRAME))
-            a.s.send(bytes([MSG_AUDIO_OUT]) + bytes(64000))
-            a.s.send(bytes([0x7f]))
-            a.s.send(bytes([MSG_CONTROL]) + b"{not json")
-            big = {"type": "hello", "pad": "x" * 3000}
-            a.s.send(bytes([MSG_CONTROL]) + json.dumps(big).encode())
-            assert await wait_until(lambda: len(gw.violations) == 5, 2), gw.violations
-            v = gw.violations
-            assert sum("exceeds MAX_FRAME_BYTES" in x for x in v) == 2, v  # audio + control
-            assert sum("unknown tag 0x7f" in x for x in v) == 1, v
-            assert sum("unparseable control" in x for x in v) == 2, v  # bad + truncated
-            assert gw.call.audio_out_frames == 2
+            await a.controls_until_audio()
+            call_id, stream = gw.call.call_id, gw.call.stream
+            for send, code in (
+                    (lambda: a.play(stream, bytes(65536)), "too_long"),
+                    (lambda: a.play(stream, b"\0"), "bad_audio"),
+                    (lambda: a.s.send(bytes([MSG_AUDIO_OUT, 1, 0])), "bad_audio"),
+                    (lambda: a.play(stream + 1, bytes(640)), "wrong_stream"),
+                    (lambda: a.s.send(b"\x11" + bytes(640)), "unknown_frame"),
+                    (lambda: a.s.send(bytes([MSG_CONTROL]) + b"{not json"), "bad_message"),
+                    (lambda: a.send({"type": "hello", "proto": 0}), "wrong_proto"),
+                    (lambda: a.send({"type": "transcript"}), "unknown_type"),
+                    (lambda: a.send({"type": "call.hangup"}), "bad_message"),
+                    (lambda: a.send({"type": "audio.mark", "call_id": call_id}), "bad_message")):
+                before = len(gw.violations)
+                send()
+                e = await a.control("error")
+                assert e["code"] == code, (code, e)
+                assert len(gw.violations) == before + 1, (code, gw.violations)
+            # Not a fault: a control for a call that is not (any more) the active one.
+            before = len(gw.violations)
+            a.send({"type": "audio.clear", "call_id": "gone"})
+            assert (await a.control("error"))["code"] == "no_such_call"
+            assert len(gw.violations) == before, gw.violations
+            assert gw.call.audio_out_frames == 0 and gw.call.active
+            a.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+async def test_the_fake_queues_marks_and_clears_the_playout():
+    """Pieces of any size, faster than they play; a mark once what is before it has
+    played; audio.clear drops the rest at once, and its marks come back `cleared`."""
+    d = short_tempdir("teaport-fsg-")
+    loud = struct.pack("<h", 8000) * 1600   # 100 ms
+    try:
+        async with FakeSipGateway(os.path.join(d, "gw.sock")) as gw:
+            a = _Client(gw.path)
+            assert await gw.wait_brain(2)
+            call = await gw.place_call(ring_s=0)
+            t0 = time.monotonic()
+            for i in range(2):
+                a.play(call.stream, loud)
+            a.send({"type": "audio.mark", "call_id": call.call_id, "name": "said"})
+            for i in range(20):
+                a.play(call.stream, loud)
+            a.send({"type": "audio.mark", "call_id": call.call_id, "name": "more"})
+            m = await a.control("audio.mark")
+            assert (m["name"], m["cleared"]) == ("said", False), m
+            assert 0.1 < time.monotonic() - t0 < 1.5, time.monotonic() - t0
+            a.send({"type": "audio.clear", "call_id": call.call_id})
+            m = await a.control("audio.mark")
+            assert (m["name"], m["cleared"]) == ("more", True), m
+            assert call.cleared > 0
+            heard = call.bot_speech_s
+            await asyncio.sleep(0.2)
+            assert call.bot_speech_s - heard <= 0.021, "still audible after audio.clear"
+            # 60 s fit; what does not is dropped, and said once.
+            for i in range(PLAYOUT_QUEUE_BYTES // 64000 + 3):
+                a.play(call.stream, bytes(64000))
+                await asyncio.sleep(0)
+            assert (await a.control("error"))["code"] == "audio_full"
+            assert call.playout_dropped >= 1
             a.close()
     finally:
         shutil.rmtree(d, ignore_errors=True)

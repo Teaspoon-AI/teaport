@@ -17,6 +17,7 @@
 #
 import asyncio
 import os
+import shutil
 import socket
 import sys
 import tempfile
@@ -27,7 +28,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import pinned_pipecat  # noqa: F401,E402  — refuse to pass against the wrong pipecat
 
+from loguru import logger  # noqa: E402
+
 from teaport_brain import sip_server  # noqa: E402
+from fake_sip_gateway import FakeSipGateway  # noqa: E402
+from tempdirs import short_tempdir  # noqa: E402
 
 
 def _bind_after(path: str, delay_s: float) -> threading.Thread:
@@ -117,7 +122,8 @@ async def test_a_wrong_peer_is_not_retried():
 
 async def _serving(path, connections, fail=False):
     """serve() on `path`, its connections counted by a stub run_connection."""
-    async def run_connection(sock, on_ready=None):
+    async def run_connection(sock, on_ready=None, on_compatible=lambda: None):
+        on_compatible()                                 # its hello named our version
         connections.append(sock)
         if fail:
             raise RuntimeError("a bug in the SIP front-end")
@@ -183,6 +189,40 @@ async def test_a_failing_sip_front_end_is_contained_and_starts_over():
             await asyncio.gather(task, return_exceptions=True)
             sip_server.run_connection, sip_server._SERVE_POLL_S = saved
             srv.close()
+
+
+async def test_a_gateway_of_another_protocol_version_is_refused_until_it_is_updated():
+    """Protocol 0 (teaport-sip before 0.7.0): said once, /health says incompatible, no call
+    is taken, and the gateway that replaces it is connected to."""
+    d = short_tempdir("teaport-old-")
+    path = os.path.join(d, "gw.sock")
+    saved, sip_server._INCOMPATIBLE_POLL_S = sip_server._INCOMPATIBLE_POLL_S, 0.05
+    said = []
+    sink = logger.add(lambda m: said.append(m.record["message"]), level="ERROR")
+    task = None
+    try:
+        async with FakeSipGateway(path, proto=0) as old:
+            task = asyncio.create_task(sip_server.serve(path))
+            for _ in range(200):
+                if old.connects >= 3:
+                    break
+                await asyncio.sleep(0.02)
+            assert old.connects >= 3 and sip_server.status() == "incompatible"
+            assert len(said) == 1 and "speaks socket protocol 0" in said[0], said
+        async with FakeSipGateway(path) as new:
+            for _ in range(400):
+                if sip_server.status() == "connected":
+                    break
+                await asyncio.sleep(0.02)
+            assert sip_server.status() == "connected" and new.connects == 1
+            assert new.violations == [], new.violations
+    finally:
+        logger.remove(sink)
+        sip_server._INCOMPATIBLE_POLL_S = saved
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        shutil.rmtree(d, ignore_errors=True)
 
 
 async def test_an_empty_socket_setting_turns_the_sip_front_end_off():

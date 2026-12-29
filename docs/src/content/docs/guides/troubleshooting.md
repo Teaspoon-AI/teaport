@@ -26,7 +26,7 @@ teaport logs        # what did the brain report?
 `teaport doctor --fix` runs the same checks and restarts a service whose unit
 has stopped. It prints the unit that it restarts.
 
-<!-- source: cli/teaport:6#fcb6da6d; cli/teaport:560-675#c8c415e6 -->
+<!-- source: cli/teaport:6#fcb6da6d; cli/teaport:560-676#6aff04a8 -->
 
 You can run the installer again at any time. It repairs an installation without
 making a second one and keeps the settings that you added yourself.
@@ -204,7 +204,7 @@ also needs up to a minute before the engine port listens.
 3. If the same check fails again, read the log. See
    [Where the logs are](#where-the-logs-are).
 
-<!-- source: cli/teaport:560-675#c8c415e6 -->
+<!-- source: cli/teaport:560-676#6aff04a8 -->
 
 ## The brain does not start without its token
 
@@ -224,7 +224,7 @@ lost after the install, for example by a hand edit or a restored backup.
 Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
 have the same token, and the installer writes it to all of them.
 
-<!-- source: brain/teaport_brain/gateway_server.py:1178-1194#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2247-2256#e0f3e036; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5078-5081#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1179-1195#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2247-2256#e0f3e036; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5078-5081#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -496,12 +496,13 @@ the installation and keeps your settings. You do this one time.
 
 ## Phone calls go unanswered
 
-**Cause** One of three things, and `teaport doctor` names which: the
+**Cause** One of four things, and `teaport doctor` names which: the
 `teaport-sip` gateway is not running; the brain's SIP front-end is not connected
-to it (`TEAPORT_SIP_SOCKET` empty in `/etc/teaport/brain.env`); or the trunk
+to it (`TEAPORT_SIP_SOCKET` empty in `/etc/teaport/brain.env`); the gateway is
+older than version 0.7.0, which this brain can't talk to; or the trunk
 registration is missing, so calls from the provider never arrive.
 
-<!-- source: cli/teaport:560-675#c8c415e6 -->
+<!-- source: cli/teaport:560-676#6aff04a8 -->
 
 **Fix**
 
@@ -512,7 +513,9 @@ registration is missing, so calls from the provider never arrive.
    restart of the brain ends a live Talk session.
 3. Wait ten seconds after a gateway start, and run `teaport doctor` again: the
    registration appears in the journal within approximately ten seconds.
-4. If the trunk is still unregistered, check the account against
+4. If `teaport doctor` says that the gateway and the brain speak different socket
+   protocols, install `teaport-sip` 0.7.0 or later, and run `teaport sip restart`.
+5. If the trunk is still unregistered, check the account against
    [Set up phone calls](/guides/phone-calls/).
 
 ## The speech sounds robotic

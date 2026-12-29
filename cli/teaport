@@ -48,8 +48,8 @@ active()    { local s; s="$(systemctl is-active "$1.service" 2>/dev/null || true
 sip_enabled() { systemctl is-enabled --quiet teaport-sip.service 2>/dev/null; }   # telephony turned on
 # The brain's /health JSON; nothing (and nonzero) when the brain does not answer.
 brain_health() { curl -fsS --max-time 2 "http://127.0.0.1:$BRAIN_PORT/health" 2>/dev/null; }
-# The brain's SIP front-end (it runs inside teaport-brain): off | waiting | connected, from
-# /health; "unknown" when the brain does not answer or predates it.
+# The brain's SIP front-end (it runs inside teaport-brain): off | waiting | connected |
+# incompatible (the gateway speaks another protocol version), from /health; "unknown" when the brain does not answer or predates it.
 brain_sip() {
   brain_health \
     | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("sip") or "unknown")' 2>/dev/null \
@@ -649,6 +649,7 @@ cmd_doctor() {
       while [ "$st" = waiting ] && [ "$tries" -lt 5 ]; do sleep 1; tries=$((tries + 1)); st="$(brain_sip)"; done
       if [ "$st" = connected ]; then ok "the brain's SIP front-end is connected"
       elif [ "$st" = off ]; then failc "the brain's SIP front-end is off (TEAPORT_SIP_SOCKET empty in $ETC/brain.env?) — no brain answers calls"
+      elif [ "$st" = incompatible ]; then failc "the SIP gateway and the brain speak different socket protocols — calls go unanswered; this brain needs teaport-sip 0.7.0 or later ($SIP_GATEWAY)"
       else failc "the brain's SIP front-end is $st, not connected — calls go unanswered"; brainsip=1; fi
     fi
     local reg note; reg="$(sip_last_reg)"

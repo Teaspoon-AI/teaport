@@ -174,7 +174,7 @@ The `teaport` command reads `TEAPORT_BRAIN_PORT`, `TEAPORT_ENGINE_PORT`, `TEAPOR
 
 `TEAPORT_ENGINE_PORT` sets the engine's port in `engine.env`, and the addresses the brain uses for speech recognition and speech synthesis, `TEAPORT_URL` and `ENGINE_TTS_URL`, in `brain.env`. Each full run writes all three again, over a value you set by hand.
 
-<!-- source: install.sh:4136-4146#3da460df; install.sh:4184-4186#9eeacdac; install.sh:2171-2172#bf9e61c7; install.sh:4847-4857#a95ece1b; cli/teaport:27-39#1895e8cb; brain/teaport_brain/config_schema.toml:387-395#c1442524; install.sh:4209-4295#47e366b7; packaging/deb/update_apply.py:453-476#9ed43c55; systemd/teaport-brain.service.in:19-26#718eb461; cli/teaport:1803-1810#a20bf6a6 -->
+<!-- source: install.sh:4136-4146#3da460df; install.sh:4184-4186#9eeacdac; install.sh:2171-2172#bf9e61c7; install.sh:4847-4857#a95ece1b; cli/teaport:27-39#1895e8cb; brain/teaport_brain/config_schema.toml:387-395#c1442524; install.sh:4209-4295#47e366b7; packaging/deb/update_apply.py:453-476#9ed43c55; systemd/teaport-brain.service.in:19-26#718eb461; cli/teaport:1804-1811#a20bf6a6 -->
 
 ## The OpenClaw agent's model
 

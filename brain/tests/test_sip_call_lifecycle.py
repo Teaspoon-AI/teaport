@@ -51,6 +51,7 @@
 # Run: python test_sip_call_lifecycle.py
 #
 import asyncio
+import json
 import os
 import socket
 import sys
@@ -63,7 +64,7 @@ import pinned_pipecat  # noqa: F401,E402  — refuse to pass against the wrong p
 from pipecat.frames.frames import EndFrame  # noqa: E402
 
 from teaport_brain import display, sip_server  # noqa: E402
-from teaport_brain.sip_serializer import encode_control  # noqa: E402
+from teaport_brain.sip_serializer import SipProtocolSerializer, encode_control  # noqa: E402
 from teaport_brain.sip_transport import SipConnection  # noqa: E402
 from tempdirs import short_tempdir  # noqa: E402
 
@@ -216,6 +217,7 @@ class _Harness:
         self.run_task = None
         self._pending = []
         self._rang = set()   # calls that rang here (built at call.incoming)
+        self._streams = {}   # call id -> its stream number, once announced
         # (was_on_the_event_loop_thread,) per reclaim, newest last.
         self.reclaims = []
         # Control messages the brain sent the gateway, in order (call.hangup, ...).
@@ -296,6 +298,11 @@ class _Harness:
         # gateway answered it, or replays one answered long ago).
         if state == "confirmed" and call_id not in self._rang:
             self._pending.append(call_id)
+            if call_id not in self._streams:
+                # The gateway always names a call first: replayed, for one this brain did
+                # not see ring.
+                await self.send_raw({"type": "call.incoming", "call_id": call_id,
+                                     "from": "", "to": "", "replay": True})
         msg = {"type": "call.state", "call_id": call_id, "state": state}
         if replay:
             msg["replay"] = True
@@ -310,6 +317,9 @@ class _Harness:
         if ringing and msg.get("call_id") not in self._rang:
             self._rang.add(msg.get("call_id"))
             self._pending.append(msg.get("call_id"))
+        if msg.get("type") == "call.incoming":
+            stream = self._streams.setdefault(msg.get("call_id"), len(self._streams) + 1)
+            msg = {"stream": stream, **msg}
         self.peer.send(encode_control(msg))
 
     async def stop(self):
@@ -581,6 +591,56 @@ async def test_a_replay_during_setup_waits_for_the_live_confirmed():
         await h.stop()
 
 
+async def test_a_call_with_no_stream_number_is_hung_up():
+    """No gateway of protocol 1 does this; one that did would leave the caller on a line
+    that carries nothing either way."""
+    h = _Harness()
+    try:
+        await h.start()
+        await h.send_raw({"type": "call.incoming", "call_id": "A", "stream": None,
+                          "from": "", "to": "", "replay": True})
+        await h.send_raw({"type": "call.state", "call_id": "A", "state": "confirmed"})
+        loop = asyncio.get_running_loop()
+        got = json.loads((await asyncio.wait_for(loop.sock_recv(h.peer, 4096), 3))[1:])
+        assert got == {"type": "call.hangup", "call_id": "A"}, got
+        assert _FakeSession.built == [], _FakeSession.built
+    finally:
+        await h.stop()
+
+
+class _Sink:
+    def __init__(self, stream):
+        self.stream, self.heard = stream, []
+
+    async def push_audio_frame(self, frame):
+        self.heard.append(bytes(frame.audio))
+
+
+async def test_a_call_hears_only_its_own_stream():
+    """The last audio of a call can arrive after the next one's call.incoming."""
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    a.setblocking(False)
+    conn = SipConnection(a, SipProtocolSerializer())
+    conn.set_audio_sink(sink := _Sink(8))
+    run = asyncio.create_task(conn.run())
+    try:
+        b.send(encode_control({"type": "hello", "proto": 1}))
+        for call_id, stream in (("old", 7), ("new", 8)):
+            b.send(encode_control({"type": "call.incoming", "call_id": call_id,
+                                   "stream": stream}))
+        b.send(encode_control({"type": "call.state", "call_id": "old",
+                               "state": "disconnected"}))
+        b.send(b"\x20\x07\0\0\0old!")
+        b.send(b"\x20\x08\0\0\0new!")
+        assert await wait_until(lambda: sink.heard), "the call's own audio never arrived"
+        assert sink.heard == [b"new!"], sink.heard
+        assert (conn.stream_of("old"), conn.stream_of("new")) == (None, 8)
+    finally:
+        b.close()
+        await asyncio.wait_for(run, 3)
+        conn.close()
+
+
 async def test_only_a_json_true_marks_a_replay():
     """`replay` counts only as the JSON literal true. A gateway bug or a hand-rolled
     test client sending "true", 1 or "false" must not flip a live call into the
@@ -591,6 +651,8 @@ async def test_only_a_json_true_marks_a_replay():
         for i, val in enumerate(["true", 1, "false", "yes"]):
             cid = f"X{i}"
             h._pending.append(cid)
+            await h.send_raw({"type": "call.incoming", "call_id": cid, "from": "", "to": "",
+                              "replay": True})
             await h.send_raw({"type": "call.state", "call_id": cid, "state": "confirmed",
                               "replay": val})
             assert await wait_until(lambda: cid in _FakeSession.greeted), f"{cid} never built"

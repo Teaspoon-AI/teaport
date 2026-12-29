@@ -5,26 +5,27 @@
 # Stands in for the C++ gateway (Teaspoon-AI/teaport-sip) on its brain-facing side
 # only. It binds the AF_UNIX SOCK_SEQPACKET socket the brain's SIP front-end
 # connects to (TEAPORT_SIP_SOCKET) and
-# speaks protocol v0 as teaport-sip/docs/PROTOCOL.md and src/gateway.cpp define it;
+# speaks protocol 1 as teaport-sip/docs/PROTOCOL.md and src/gateway.cpp define it;
 # it never touches SIP, RTP or a registrar, so a call can be placed at the brain
 # while the real line stays registered somewhere else.
 #
 # What it does the way the gateway does it:
 #   * hello first on every connection, with "replay": true (an older gateway's hello,
 #     without it, is --no-replay);
-#   * an inbound call as call.incoming {call_id, from, to}, then call.state incoming
+#   * an inbound call as call.incoming {call_id, stream, from, to}, then call.state incoming
 #     (ringing), connecting (200 OK sent) and confirmed (ACK, media up). With
 #     auto_answer off it answers the INVITE 180 Ringing at once (call.state early, as
 #     teaport-sip >= 0.6.0 does) and waits there for the brain's call.answer;
 #   * one call at a time: a call placed while one rings or is up is turned away (486
 #     Busy Here) without a word to the brain, and the call in progress is untouched;
-#   * call.answer and call.hangup act on the call only when their call_id is its id
-#     (another call's is ignored); one with no call_id is acted on, as the gateway
-#     does, but flagged: this brain always sends it;
+#   * call.answer, call.hangup, audio.clear and audio.mark act on the call only when
+#     their call_id is its id; whatever is not acted on gets an `error`, and one that is
+#     the brain's fault (not a call that has just ended) is flagged;
 #   * media at 50 frames/s on its own clock, both ways: one 640-byte audio_in per
 #     20 ms (the caller's WAV, then silence, as RTP keeps coming on a quiet line), and
-#     one frame popped per 20 ms from a bounded ~1 s playout queue that drops the
-#     oldest, which is what the caller hears and what gets recorded;
+#     20 ms popped per tick from a playout queue of up to 60 s that takes pieces of any
+#     size, which is what the caller hears and what gets recorded. Audio carries the
+#     call's stream number both ways, and what comes for another stream is dropped;
 #   * call.hangup from the brain hangs up the active call, reported back as a live
 #     call.state disconnected; a caller hangup is the same disconnected;
 #   * a brain that goes away leaves the call up (the caller hears silence, their
@@ -67,6 +68,7 @@ import logging
 import math
 import os
 import socket
+import struct
 import sys
 import time
 import uuid
@@ -75,9 +77,10 @@ from collections import deque
 
 # Wire contract (teaport-sip/src/ipc/protocol.h). Restated, not imported: see above.
 MSG_CONTROL = 0x01
-MSG_AUDIO_IN = 0x10   # gateway -> brain, caller audio
-MSG_AUDIO_OUT = 0x11  # brain -> gateway, playout
-PROTO_VERSION = 0
+MSG_AUDIO_IN = 0x20   # gateway -> brain: stream (uint32 LE), caller audio
+MSG_AUDIO_OUT = 0x21  # brain -> gateway: stream (uint32 LE), playout
+PROTO_VERSION = 1
+STREAM_BYTES = 4
 SAMPLE_RATE = 16000
 CHANNELS = 1
 PTIME_MS = 20
@@ -85,12 +88,12 @@ BYTES_PER_FRAME = 640  # 20 ms of S16LE mono at 16 kHz
 FRAME_S = PTIME_MS / 1000.0
 SILENCE = bytes(BYTES_PER_FRAME)
 
-# The gateway reads with a MAX_FRAME_BYTES buffer and silently truncates anything
-# longer; we read more so an oversize datagram is SEEN and reported.
-MAX_FRAME_BYTES = 2048
-_RECV_BYTES = 65536
-# Bounded playout queue, oldest dropped (PROTOCOL.md: "bounded ~1 s queues").
-PLAYOUT_QUEUE_FRAMES = 50
+# The longest frame the gateway takes; one byte more is read, so a longer one is seen.
+MAX_FRAME_BYTES = 65536
+# Playout queue: a piece that does not fit is dropped (PROTOCOL.md: "up to 60 seconds").
+PLAYOUT_QUEUE_BYTES = 60 * 50 * BYTES_PER_FRAME
+MAX_MARKS = 100
+MAX_MARK_BYTES = 64
 # A played frame louder than this (int16 RMS, about -50 dBFS) is the bot talking.
 SPEECH_RMS = 100.0
 # Bot speech separated by less than this is one stretch of talk (word gaps, commas).
@@ -217,9 +220,11 @@ class Call:
     clock: tick n is n * 20 ms, so they line up with sample n * 320 of the recordings.
     """
 
-    def __init__(self, gw: "FakeSipGateway", call_id: str, from_uri: str, to_uri: str):
+    def __init__(self, gw: "FakeSipGateway", call_id: str, from_uri: str, to_uri: str,
+                 stream: int = 1):
         self.gw = gw
         self.call_id = call_id
+        self.stream = stream           # every call has another one
         self.from_uri = from_uri
         self.to_uri = to_uri
         self.state = ""                # the last call.state sent: the replay record
@@ -232,14 +237,17 @@ class Call:
         self.caller_track = bytearray()  # what went to the brain, tick by tick
         self.bot_track = bytearray()     # what the caller heard, tick by tick
         self.audio_out_frames = 0      # audio_out datagrams taken for this call
-        self.playout_dropped = 0       # dropped by the bounded queue (brain ran ahead)
+        self.playout_dropped = 0       # datagrams the full queue would not take
+        self.cleared = 0               # bytes dropped by audio.clear
         self.bot_onsets: list[float] = []  # starts of each stretch of bot talk
         self.last_bot_speech: float | None = None  # last tick the bot was audible
         self.wav_end: float | None = None  # when the last queued caller audio went out
         self._caller = bytearray()
         self._caller_done = asyncio.Event()
         self._caller_done.set()
-        self._playout: deque = deque()
+        self._playout = bytearray()
+        self._played = 0               # bytes played or cleared, of this call
+        self._marks: deque = deque()   # (the byte count it follows, name)
         self._media_task: asyncio.Task | None = None
 
     # -- clock ---------------------------------------------------------------------
@@ -292,9 +300,13 @@ class Call:
             else:
                 frame = SILENCE
             self.caller_track += frame
-            self.gw._send_audio_in(frame)
-            out = self._playout.popleft() if self._playout else SILENCE
+            self.gw._send_audio_in(frame, self.stream)
+            out = bytes(self._playout[:BYTES_PER_FRAME])
+            del self._playout[:BYTES_PER_FRAME]
+            self._played += len(out)
+            out = out.ljust(BYTES_PER_FRAME, b"\0")
             self.bot_track += out
+            await self._marks_reached()
             if frame_rms(out) > SPEECH_RMS:
                 if self.last_bot_speech is None or self.t - self.last_bot_speech >= SPURT_GAP_S:
                     self.bot_onsets.append(self.t)
@@ -308,17 +320,27 @@ class Call:
                 next_t, delay = time.monotonic(), 0.0
             await asyncio.sleep(max(0.0, delay))
 
-    def _playout_push(self, pcm: bytes):
-        self.audio_out_frames += 1
-        self._playout.append(pcm)
-        while len(self._playout) > PLAYOUT_QUEUE_FRAMES:
-            self._playout.popleft()
+    def _playout_push(self, pcm: bytes) -> bool:
+        if len(self._playout) + len(pcm) > PLAYOUT_QUEUE_BYTES:
             self.playout_dropped += 1
+            return False
+        self.audio_out_frames += 1
+        self._playout += pcm
+        return True
 
     def _flush_playout(self) -> int:
+        """Drop what is unplayed; the bytes it was. Marks in it are the caller's to answer."""
         n = len(self._playout)
         self._playout.clear()
+        self._played += n
         return n
+
+    async def _marks_reached(self, cleared: bool = False):
+        """Tell the brain of the marks played up to (`cleared`: of every one)."""
+        while self._marks and (cleared or self._marks[0][0] <= self._played):
+            _, name = self._marks.popleft()
+            await self.gw._send_live({"type": "audio.mark", "call_id": self.call_id,
+                                      "name": name, "cleared": cleared})
 
     # -- what a test or the CLI drives ------------------------------------------------
 
@@ -373,21 +395,23 @@ class Call:
 # --- the gateway ------------------------------------------------------------------
 
 class FakeSipGateway:
-    """The gateway's brain-facing side: a SEQPACKET listener and protocol v0.
+    """The gateway's brain-facing side: a SEQPACKET listener and protocol 1.
 
     `auto_answer` and `replay` are the gateway's own switches (teaport-sip.conf
-    auto_answer=, and a gateway from before teaport-sip#3 for replay=False).
+    auto_answer=, and a gateway from before teaport-sip#3 for replay=False); `proto` is
+    the version its hello names, for one from before 0.7.0.
     Everything that happens is kept for assertions: `controls` (brain -> gateway
     control messages), `sent` (gateway -> brain control messages, with the
     connection number), `violations` (anything the real gateway would mis-handle)."""
 
     def __init__(self, path: str, *, auto_answer: bool = True, replay: bool = True,
-                 allow_live_path: bool = False):
+                 allow_live_path: bool = False, proto: int = PROTO_VERSION):
         self.path = path
+        self.proto = proto
         self.auto_answer = auto_answer
         self.replay = replay
         self.allow_live_path = allow_live_path
-        self.call: Call | None = None   # the active call (protocol v0: one)
+        self.call: Call | None = None   # the active call (one at a time)
         self.calls: list[Call] = []
         self.controls: list[tuple[float, dict]] = []
         self.sent: list[tuple[int, dict]] = []
@@ -396,7 +420,9 @@ class FakeSipGateway:
         self.connects = 0
         self.brain_connected = asyncio.Event()
         self.brain_gone = asyncio.Event()
-        self.stray_audio_out = 0          # audio_out with no call up
+        self.stray_audio_out = 0          # audio_out for a stream that is no call's now
+        self._told_wrong_stream: int | None = None   # wrong_stream is said once a stream
+        self._told_full = False           # audio_full is said once, until some fits
         self.audio_in_dropped = 0         # caller frames the socket would not take
         self._t0 = time.monotonic()
         self._listener: socket.socket | None = None
@@ -490,7 +516,7 @@ class FakeSipGateway:
         `confirmed` not, and `ended_by` saying who. A call placed while another rings
         or is up is turned away (486): it comes back ended, `busy`, by the gateway."""
         c = Call(self, call_id or f"{uuid.uuid4().hex[:16]}@{DEFAULT_HOST}",
-                 _sip_uri(caller), _sip_uri(to))
+                 _sip_uri(caller), _sip_uri(to), stream=len(self.calls) + 1)
         if self.call is not None and not self.call.ended.is_set():
             c.busy, c.ended_by = True, "gateway"
             c.ended.set()
@@ -503,7 +529,7 @@ class FakeSipGateway:
         self._event(f"INVITE from {c.from_uri} (call {c.call_id})")
         async with self._ctl_lock:
             await self._send_live({"type": "call.incoming", "call_id": c.call_id,
-                                   "from": c.from_uri, "to": c.to_uri})
+                                   "stream": c.stream, "from": c.from_uri, "to": c.to_uri})
         await self._set_state(c, "incoming")
         if self.auto_answer:
             await asyncio.sleep(ring_s)
@@ -571,7 +597,8 @@ class FakeSipGateway:
             if c is not None and not c.ended.is_set():
                 self._event(f"brain {n} gone mid-call ({c.call_id}, state={c.state}); the "
                             f"call stays up and is replayed to the next brain; flushed "
-                            f"{c._flush_playout()} playout frames")
+                            f"{c._flush_playout()} bytes of playout")
+                c._marks.clear()
             else:
                 self._event(f"brain {n} gone")
             try:
@@ -585,7 +612,9 @@ class FakeSipGateway:
             c = self.call
             if c is not None:
                 c._flush_playout()   # start the new brain clean
-            hello = {"type": "hello", "proto": PROTO_VERSION, "role": "gateway",
+                c._marks.clear()
+            self._told_wrong_stream, self._told_full = None, False
+            hello = {"type": "hello", "proto": self.proto, "role": "gateway",
                      "codec": "s16le", "rate": SAMPLE_RATE, "channels": CHANNELS,
                      "ptime_ms": PTIME_MS}
             frames = [hello]
@@ -593,7 +622,7 @@ class FakeSipGateway:
                 hello["replay"] = True
                 if c is not None and not c.ended.is_set():
                     frames.append({"type": "call.incoming", "call_id": c.call_id,
-                                   "from": c.from_uri, "to": c.to_uri, "replay": True})
+                                   "stream": c.stream, "from": c.from_uri, "to": c.to_uri, "replay": True})
                     if c.state:
                         frames.append({"type": "call.state", "call_id": c.call_id,
                                        "state": c.state, "replay": True})
@@ -615,47 +644,54 @@ class FakeSipGateway:
         loop = asyncio.get_running_loop()
         while True:
             try:
-                data = await loop.sock_recv(conn, _RECV_BYTES)
+                data = await loop.sock_recv(conn, MAX_FRAME_BYTES + 1)
             except (ConnectionError, OSError):
                 return
             if not data:
                 return
-            oversize = len(data) > MAX_FRAME_BYTES
-            if oversize:
-                # The gateway's recv buffer is MAX_FRAME_BYTES: it gets the head of this
-                # datagram and the rest is gone. Said once here, then handled as it would be.
-                self._violation(f"{len(data)} B datagram (tag 0x{data[0]:02x}) exceeds "
-                                f"MAX_FRAME_BYTES ({MAX_FRAME_BYTES}); the gateway truncates it")
-                data = data[:MAX_FRAME_BYTES]
             tag, payload = data[0], data[1:]
-            if tag == MSG_AUDIO_OUT:
-                self._on_audio_out(payload, flagged=oversize)
+            if len(data) > MAX_FRAME_BYTES:
+                await self._refuse("too_long", f"datagram (tag 0x{tag:02x}) over "
+                                               f"{MAX_FRAME_BYTES} bytes")
+            elif tag == MSG_AUDIO_OUT:
+                await self._on_audio_out(payload)
             elif tag == MSG_CONTROL:
                 await self._on_control(payload)
             else:
-                self._violation(f"datagram with unknown tag 0x{tag:02x} ({len(payload)} B)")
+                await self._refuse("unknown_frame", f"datagram with unknown tag 0x{tag:02x} "
+                                                    f"({len(payload)} B)")
 
-    def _on_audio_out(self, pcm: bytes, flagged: bool = False):
-        if len(pcm) != BYTES_PER_FRAME:
-            # The gateway plays each datagram as one 20 ms frame: anything else is lost
-            # or mistimed on a real line.
-            if not flagged:
-                self._violation(f"audio_out of {len(pcm)} B (want {BYTES_PER_FRAME})")
-            pcm = pcm[:BYTES_PER_FRAME].ljust(BYTES_PER_FRAME, b"\0")
-        c = self.call
-        if c is None or not c.active:
-            self.stray_audio_out += 1
+    async def _on_audio_out(self, payload: bytes):
+        """Queued for the call its stream names, from call.incoming on (it plays once the
+        media is up)."""
+        if len(payload) < STREAM_BYTES or (len(payload) - STREAM_BYTES) % 2:
+            await self._refuse("bad_audio", f"audio_out of {len(payload)} B after the tag")
             return
-        c._playout_push(pcm)
+        stream, = struct.unpack_from("<I", payload)
+        c = self.call
+        if c is None or c.ended.is_set() or stream != c.stream:
+            self.stray_audio_out += 1
+            if stream != self._told_wrong_stream:
+                self._told_wrong_stream = stream
+                # Normal when a call has just ended, a fault while it never was one.
+                await self._refuse("wrong_stream", f"audio_out for stream {stream}",
+                                   fault=all(x.stream != stream for x in self.calls))
+            return
+        self._told_wrong_stream = None
+        if c._playout_push(payload[STREAM_BYTES:]):
+            self._told_full = False
+        elif not self._told_full:
+            self._told_full = True
+            await self._refuse("audio_full", "more than 60 s of audio waiting")
 
     async def _on_control(self, payload: bytes):
         try:
             msg = json.loads(payload.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
-            self._violation(f"unparseable control ({len(payload)} B)")
+            await self._refuse("bad_message", f"unparseable control ({len(payload)} B)")
             return
         if not isinstance(msg, dict) or not isinstance(msg.get("type"), str):
-            self._violation(f"control with no type: {msg!r}")
+            await self._refuse("bad_message", f"control with no type: {msg!r}")
             return
         c = self.call
         t = c.t if c is not None else 0.0
@@ -663,24 +699,42 @@ class FakeSipGateway:
         self._event(f"<- brain {json.dumps(msg, ensure_ascii=False)}")
         mtype = msg["type"]
         if mtype == "hello":
-            pass  # the brain's ack; nothing required
-        elif mtype in ("call.answer", "call.hangup"):
-            if "call_id" not in msg:
-                self._violation(f"{mtype} without a call_id: the gateway acts on whatever "
-                                "call is active")
-            elif c is None or msg["call_id"] != c.call_id:
-                self._event(f"{mtype} for call {msg['call_id']}, which is not the active "
-                            "call: ignored")
-                return
-            if c is None or c.ended.is_set():
-                pass
+            if msg.get("proto") != self.proto:
+                await self._refuse("wrong_proto", f"the brain speaks {msg.get('proto')!r}")
+        elif mtype in ("call.answer", "call.hangup", "audio.clear", "audio.mark"):
+            if not isinstance(msg.get("call_id"), str):
+                await self._refuse("bad_message", f"{mtype} without a call_id")
+            elif c is None or c.ended.is_set() or msg["call_id"] != c.call_id:
+                await self._refuse("no_such_call", f"{mtype} for call {msg['call_id']}, which "
+                                                   "is not the active call", fault=False)
             elif mtype == "call.answer":
                 if c.state in ("incoming", "early"):
                     c.answered.set()
-            else:
+            elif mtype == "call.hangup":
                 await self._hangup(c, "brain")
+            elif mtype == "audio.clear":
+                c.cleared += c._flush_playout()
+                await c._marks_reached(cleared=True)
+            else:
+                name = msg.get("name")
+                if not isinstance(name, str) or not 1 <= len(name.encode()) <= MAX_MARK_BYTES:
+                    await self._refuse("bad_message", f"audio.mark named {name!r}")
+                elif len(c._marks) >= MAX_MARKS:
+                    await self._refuse("too_many_marks", f"{MAX_MARKS} marks waiting")
+                else:
+                    c._marks.append((c._played + len(c._playout), name))
+                    await c._marks_reached()
         else:
-            self._event(f"unhandled control type: {mtype}")
+            await self._refuse("unknown_type", f"control type {mtype!r}")
+
+    async def _refuse(self, code: str, what: str, fault: bool = True):
+        """Something the brain sent is not acted on: it is told so, and it is a violation
+        unless it can happen to a brain that does nothing wrong (`fault` False)."""
+        if fault:
+            self._violation(f"{code}: {what}")
+        else:
+            self._event(f"{code}: {what}")
+        await self._send_live({"type": "error", "code": code, "message": what})
 
     async def _send_control(self, conn: socket.socket, msg: dict, n: int):
         data = bytes([MSG_CONTROL]) + json.dumps(msg, ensure_ascii=False).encode("utf-8")
@@ -701,12 +755,12 @@ class FakeSipGateway:
         except OSError as e:
             self._event(f"send failed ({e!r}): {msg}")
 
-    def _send_audio_in(self, frame: bytes):
+    def _send_audio_in(self, frame: bytes, stream: int):
         conn = self._conn
         if conn is None:
             return
         try:
-            conn.send(bytes([MSG_AUDIO_IN]) + frame)
+            conn.send(struct.pack("<BI", MSG_AUDIO_IN, stream) + frame)
         except BlockingIOError:
             self.audio_in_dropped += 1   # a stalled brain: drop, never block the clock
         except OSError:

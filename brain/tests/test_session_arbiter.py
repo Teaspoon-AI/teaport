@@ -462,7 +462,8 @@ async def test_sip_end_to_end_a_call_during_an_awake_room_hears_busy_and_is_hung
         except BlockingIOError:
             pass
         frames = [d for d in audio if d[:1] == bytes([MSG_AUDIO_OUT])]
-        assert frames and all(len(d) == 1 + BYTES_PER_FRAME for d in frames)
+        assert frames and all(len(d) == 5 + BYTES_PER_FRAME for d in frames)
+        assert {d[1:5] for d in frames} == {b"\x01\0\0\0"}   # the call's stream
         # Answered, so told it is an AI first (ai_disclosure.py), as every call is.
         lines = [key[2] for key in arb._BUSY_PCM]
         assert lines == ["You're speaking with an AI assistant. "

@@ -6,8 +6,8 @@
 # SEQUENTIAL calls on ONE persistent socket connection.
 #
 # It keeps the SEQPACKET socket OPEN across --calls N: for each call it sends
-# call.incoming -> call.state confirmed, streams a spoken question WAV as 0x10
-# audio.in, collects the brain's 0x11 audio.out, then sends call.state disconnected
+# call.incoming -> call.state confirmed, streams a spoken question WAV as 0x20
+# audio.in, collects the brain's 0x21 audio.out, then sends call.state disconnected
 # and pauses. It only sends hello ONCE (the connection is persistent). The socket is
 # closed after the LAST call.
 #
@@ -32,16 +32,18 @@ import asyncio
 import json
 import os
 import socket
+import struct
 import time
 import wave
 
 TAG_CONTROL = 0x01
-TAG_AUDIO_IN = 0x10   # gateway -> brain
-TAG_AUDIO_OUT = 0x11  # brain -> gateway
+TAG_AUDIO_IN = 0x20   # gateway -> brain: stream (uint32 LE), audio
+TAG_AUDIO_OUT = 0x21  # brain -> gateway: stream (uint32 LE), audio
+STREAM_BYTES = 4
 BYTES_PER_FRAME = 640
 FRAME_SECS = 0.02
 WIRE_RATE = 16000
-MAX_FRAME_BYTES = 2048
+MAX_FRAME_BYTES = 65536
 
 LIVE_SOCKET = "/run/teaport/teaport-sip.sock"  # NEVER bind this — it's the real gateway
 
@@ -63,12 +65,12 @@ async def send_control(loop, conn, msg: dict):
     print(f"[gw->brain] control {msg}")
 
 
-async def send_audio(loop, conn, pcm640: bytes):
-    await loop.sock_sendall(conn, bytes([TAG_AUDIO_IN]) + pcm640)
+async def send_audio(loop, conn, stream: int, pcm640: bytes):
+    await loop.sock_sendall(conn, struct.pack("<BI", TAG_AUDIO_IN, stream) + pcm640)
 
 
 async def recorder(loop, conn, state: dict):
-    """Receive datagrams from the brain: record 0x11 audio.out into the CURRENT
+    """Receive datagrams from the brain: record 0x21 audio.out into the CURRENT
     call's buffer, log 0x01 control. Runs for the whole connection lifetime."""
     while not state["stop"]:
         try:
@@ -83,8 +85,8 @@ async def recorder(loop, conn, state: dict):
         tag, payload = data[0], data[1:]
         if tag == TAG_AUDIO_OUT:
             cur = state["cur"]
-            if cur is not None:
-                cur["audio"].extend(payload)
+            if cur is not None and payload[:STREAM_BYTES] == struct.pack("<I", cur["stream"]):
+                cur["audio"].extend(payload[STREAM_BYTES:])
                 cur["frames"] += 1
                 cur["last_audio_t"] = time.monotonic()
             else:
@@ -101,12 +103,13 @@ async def recorder(loop, conn, state: dict):
 async def run_one_call(loop, conn, state, question, call_idx, args):
     """Drive a single call end-to-end on the already-open connection."""
     call_id = f"fakecall-{call_idx:04d}"
-    call = {"audio": bytearray(), "frames": 0, "last_audio_t": 0.0, "id": call_id}
+    call = {"audio": bytearray(), "frames": 0, "last_audio_t": 0.0, "id": call_id,
+            "stream": call_idx}
     state["cur"] = call
     print(f"\n===== CALL {call_idx} ({call_id}) =====")
 
     await send_control(loop, conn, {"type": "call.incoming", "call_id": call_id,
-                                    "from": "sip:tester@fake", "to": "sip:100v@fake"})
+                                    "stream": call_idx, "from": "sip:tester@fake", "to": "sip:100v@fake"})
     await send_control(loop, conn, {"type": "call.state", "call_id": call_id,
                                     "state": "confirmed"})
 
@@ -123,7 +126,7 @@ async def run_one_call(loop, conn, state, question, call_idx, args):
         chunk = question[i:i + BYTES_PER_FRAME]
         if len(chunk) < BYTES_PER_FRAME:
             chunk = chunk + b"\x00" * (BYTES_PER_FRAME - len(chunk))
-        await send_audio(loop, conn, chunk)
+        await send_audio(loop, conn, call_idx, chunk)
         next_t += FRAME_SECS
         await asyncio.sleep(max(0.0, next_t - time.monotonic()))
     print("question sent — waiting for the reply...")
@@ -185,7 +188,7 @@ async def serve(args):
     rec_task = asyncio.create_task(recorder(loop, conn, state))
 
     # hello ONCE — the connection is persistent across all calls.
-    await send_control(loop, conn, {"type": "hello", "proto": 0, "role": "gateway",
+    await send_control(loop, conn, {"type": "hello", "proto": 1, "role": "gateway",
                                     "codec": "s16le", "rate": WIRE_RATE,
                                     "channels": 1, "ptime_ms": 20})
 

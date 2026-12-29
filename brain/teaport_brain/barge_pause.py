@@ -133,7 +133,7 @@
 # the pause point stays in pipecat's MediaSender queue, in order. Both transports send
 # at real time, one frame ahead of playout at most, so what is downstream of the brain
 # is only what was just written: about one 20 ms frame in the SIP gateway's playout
-# queue (audible within ~40 ms; protocol v0 has no pause or flush, and needs none), and
+# queue (audible within ~40 ms; the protocol has no pause, and needs none), and
 # on /talk up to two 40 ms blocks plus the client's own jitter margin -- the room bridge's
 # 120 ms card lead, a browser's playout buffer. No client is told: it plays what it
 # has, then what it plays when no audio comes (the bridge pads with silence), and goes

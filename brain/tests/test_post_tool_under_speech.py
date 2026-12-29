@@ -165,7 +165,8 @@ class Rig:
         self.wire = None
         if front_end == "sip":
             self.wire = _Wire()
-            transport = SipGatewayTransport(self.wire.connection, make_sip_params())
+            transport = SipGatewayTransport(self.wire.connection,
+                                            make_sip_params(self.wire.serializer))
             session = build_agent_session(transport, reply_hold_enabled=True,
                                           front_end="sip")
         else:

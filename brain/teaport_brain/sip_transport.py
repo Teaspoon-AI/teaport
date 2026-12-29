@@ -10,8 +10,8 @@
 #     receive loop for the whole process, dispatches call-control events (hello /
 #     call.incoming / call.state / dtmf) to the server's handlers, routes inbound
 #     caller audio (audio.in) to the CURRENTLY-ACTIVE call's input transport (a
-#     settable sink; None between calls -> audio is dropped), and exposes send() for
-#     audio.out. It lives until the gateway hangs up (socket EOF) or the process ends.
+#     settable sink; None between calls -> audio is dropped, and so is audio of another
+#     call's stream), and exposes send() for audio.out. It lives until the gateway hangs up (socket EOF) or the process ends.
 #
 #   * SipGatewayTransport — PER CALL. Lightweight: built when a call is confirmed and
 #     torn down when it disconnects. Its INPUT registers itself as the connection's
@@ -29,14 +29,15 @@
 #      control datagrams; SipConnection peels them (via the serializer) and dispatches
 #      to call-control EVENT HANDLERS (on_call_state, ...) that the server registers —
 #      mirroring how gateway_server registers on_client_*.
-#   2. Playout pacing. The gateway owns the RTP clock and drops frames oldest-first if
-#      its ~1 s queue overruns, so the output side paces at ~REAL TIME (one 20 ms frame
-#      per 20 ms). pipecat's BaseOutputTransport does NO pacing of its own — MediaSender
+#   2. Playout pacing. The gateway owns the RTP clock and queues up to 60 s of what it is
+#      sent, but the output side still paces at ~REAL TIME (one 20 ms frame per 20 ms): a
+#      playout pause (barge_pause.py) and the heard-grounding both rest on nearly nothing
+#      waiting in the gateway (see _write_audio_sleep). pipecat's BaseOutputTransport does NO pacing of its own — MediaSender
 #      hands write_audio_frame whatever the audio queue yields, as fast as it yields it
 #      (base_output.py:896-923 at the pin) — so every transport that writes to a socket
 #      itself hand-rolls a send clock (the WebRTC ones let their SDK pace instead), and
 #      so do we (see _write_audio_sleep). Without it the whole utterance goes out in a
-#      burst and the gateway drops the tail.
+#      burst.
 #      pipecat 1.8.0 changed what a slow write COSTS. 1.7.0 already bounded one write —
 #      _send_silence wrapped its own call in asyncio.wait_for(timeout=secs + 1), i.e.
 #      3 s for our 2 s of silence — and a timeout there was a logged warning and nothing
@@ -67,7 +68,6 @@ from pipecat.frames.frames import (
     ClientConnectedFrame,
     EndFrame,
     Frame,
-    InputAudioRawFrame,
     InterruptionFrame,
     OutputTransportMessageFrame,
     OutputTransportMessageUrgentFrame,
@@ -84,9 +84,12 @@ from teaport_brain.playout_pause import PausablePlayout
 from teaport_brain.sip_serializer import (
     BYTES_PER_FRAME,
     PIPELINE_SAMPLE_RATE,
+    PROTO_VERSION,
     SipControlFrame,
+    SipInputAudioFrame,
     SipProtocolSerializer,
     encode_control,
+    valid_stream,
 )
 
 
@@ -94,10 +97,10 @@ class SipGatewayParams(TransportParams):
     """TransportParams plus the SIP wire serializer. The base TransportParams has
     no serializer field (that lives on the WebSocket params), so we add it here."""
 
-    serializer: FrameSerializer | None = None
+    serializer: SipProtocolSerializer | None = None
 
-# Largest datagram we will read (1 tag + 640 audio, or small JSON). Matches
-# teaport-sip/src/ipc/protocol.h MAX_FRAME_BYTES; recv() truncates beyond this.
+# Largest datagram we will read: the gateway never sends a longer one (its
+# docs/PROTOCOL.md, "Framing"); recv() truncates beyond this.
 MAX_FRAME_BYTES = 2048
 
 # Default gateway socket path (the LIVE appliance gateway). It lives in the systemd
@@ -162,7 +165,7 @@ class SipConnection(BaseObject):
       - on_client_connected(connection)              socket is up (once, at start)
       - on_client_disconnected(connection)           gateway hung up / socket EOF
       - on_hello(connection, msg)                    gateway hello {proto,rate,...}
-      - on_call_incoming(connection, msg)            {call_id, from, to[, replay]}
+      - on_call_incoming(connection, msg)            {call_id, stream, from, to[, replay]}
       - on_call_state(connection, call_id, state, replay)
                                                      state transition; `replay` is True
                                                      when the gateway is re-describing a
@@ -178,7 +181,12 @@ class SipConnection(BaseObject):
     the teardown could race ahead of the build and orphan the pipeline.
 
     Inbound caller audio (audio.in) is routed to the current call's input transport
-    via a settable sink; between calls the sink is None and the audio is dropped.
+    via a settable sink; between calls the sink is None and the audio is dropped. So is
+    audio whose stream number is not the sink's: the last of a call can arrive after the
+    next one's call.incoming.
+
+    A gateway that speaks another protocol version cannot be talked to at all (its audio
+    frames are others), so its hello ends run(), with `unsupported_proto` saying which.
     """
 
     def __init__(self, sock: socket.socket, serializer: FrameSerializer):
@@ -188,6 +196,10 @@ class SipConnection(BaseObject):
         self._connected = True
         self._closing = False
         self._hello_acked = False
+        # The gateway's `proto` when it is not ours (see the class docstring), else None.
+        self.unsupported_proto: str | None = None
+        # The stream number of each call the gateway has announced and not yet ended.
+        self._streams: dict[str, int] = {}
         # One writer at a time on this fd — see send(). Concurrent sock_sendall calls
         # strand each other; audio and control both go out through here.
         self._send_lock = asyncio.Lock()
@@ -209,6 +221,10 @@ class SipConnection(BaseObject):
     @property
     def current_sink(self):
         return self._audio_sink
+
+    def stream_of(self, call_id) -> int | None:
+        """The stream number of a call in progress, from its call.incoming."""
+        return self._streams.get(call_id)
 
     # ---- socket status + send ----------------------------------------------
 
@@ -294,11 +310,13 @@ class SipConnection(BaseObject):
                     continue
                 if isinstance(frame, SipControlFrame):
                     await self._handle_control(frame.control or {})
-                elif isinstance(frame, InputAudioRawFrame):
+                    if self.unsupported_proto is not None:
+                        break
+                elif isinstance(frame, SipInputAudioFrame):
                     sink = self._audio_sink
-                    if sink is not None:
+                    if sink is not None and frame.stream == sink.stream:
                         await sink.push_audio_frame(frame)
-                    # else: no active call -> drop the caller's audio.
+                    # else: no active call, or not its audio -> drop it.
                 else:
                     logger.debug(f"{self}: dropping non-audio/control frame {frame}")
         except asyncio.CancelledError:
@@ -309,22 +327,34 @@ class SipConnection(BaseObject):
     async def _handle_control(self, msg: dict):
         mtype = msg.get("type")
         if mtype == "hello":
-            # Optional brain->gateway ack (harmless; the live gateway ignores it).
+            # Ours back: a gateway of another version logs that it is talking to us.
             if not self._hello_acked:
                 self._hello_acked = True
-                await self.send(
-                    encode_control({"type": "hello", "proto": 0, "role": "brain"})
-                )
+                await self.send(encode_control(
+                    {"type": "hello", "proto": PROTO_VERSION, "role": "brain"}))
             await self._call_event_handler("on_hello", msg)
+            if msg.get("proto") != PROTO_VERSION:
+                self.unsupported_proto = repr(msg.get("proto"))
         elif mtype == "call.incoming":
+            call_id, stream = msg.get("call_id"), msg.get("stream")
+            if isinstance(call_id, str) and valid_stream(stream):
+                self._streams[call_id] = cast(int, stream)
             await self._call_event_handler("on_call_incoming", msg)
         elif mtype == "call.state":
             # `replay` is strictly the JSON literal true: a gateway that predates the
             # reconnect replay never sends it, and anything else is a live event.
             await self._call_event_handler("on_call_state", msg.get("call_id"),
                                            msg.get("state"), msg.get("replay") is True)
+            if msg.get("state") == "disconnected":
+                self._streams.pop(msg.get("call_id"), None)
         elif mtype == "dtmf":
             await self._call_event_handler("on_dtmf", msg.get("call_id"), msg.get("digit"))
+        elif mtype == "error":
+            # Something we sent was not acted on; the call goes on. Ordinary as a call
+            # ends (we had not heard yet), a fault of ours otherwise.
+            late = msg.get("code") in ("no_such_call", "wrong_stream")
+            logger.log("DEBUG" if late else "WARNING",
+                       f"gateway error {msg.get('code')!r}: {msg.get('message')!r}")
         else:
             logger.debug(f"{self}: ignoring control type {mtype!r}")
 
@@ -342,6 +372,11 @@ class SipGatewayInputTransport(BaseInputTransport):
         self._connection = connection
         self._params: SipGatewayParams = params  # the base types it TransportParams; ours carries the serializer
         self._started = False
+
+    @property
+    def stream(self) -> int | None:
+        """The stream number of this transport's call: whose audio it takes."""
+        return self._params.serializer.stream if self._params.serializer else None
 
     async def start(self, frame: StartFrame):
         await super().start(frame)
@@ -417,10 +452,9 @@ class SipGatewayOutputTransport(PausablePlayout, BaseOutputTransport):
         #     sample_rate * 2 * audio_out_end_silence_secs bytes, i.e. 64000 B here with
         #     the default 2 s (base_transport.py:75). Every graceful teardown hits this.
         #   * _write_dtmf_audio (base_output.py:303-316) — one whole 16000 B tone.
-        # Without the loop below either becomes a single 64001-byte datagram, and
-        # nothing raises to tell us: measured on this box, SO_SNDBUF is 212992 and
-        # SEQPACKET send() happily returns 64001 — the gateway's MAX_FRAME_BYTES-sized
-        # recv then TRUNCATES it to 2048 and 62 KB of playout vanishes silently.
+        # Without the loop below either becomes a single datagram the pause cannot stop
+        # in, seconds of audio ahead of the send clock -- and one over 65,536 bytes (a
+        # longer audio_out_end_silence_secs) the gateway drops whole.
         self._audio_send_buffer = bytearray()
         self._started = False
         # The playout pause (barge_pause.BargeInPauser) is PausablePlayout's: the write
@@ -444,10 +478,9 @@ class SipGatewayOutputTransport(PausablePlayout, BaseOutputTransport):
         # setup.audio_out_sample_rate and got the TASK's 24000 instead of this
         # transport's 16000. Mirrors fastapi.py:448-461.
         #
-        # The INPUT transport deliberately does not do this too: SIP shares ONE
-        # SipProtocolSerializer between both directions and the connection (sip_server
-        # builds it once), so setting it up twice would be setting up the same object
-        # twice. pipecat's transports each own their instance, which is why fastapi
+        # The INPUT transport deliberately does not do this too: both directions of a
+        # call share ONE SipProtocolSerializer (sip_server builds it per call), so
+        # setting it up twice would be setting up the same object twice. pipecat's transports each own their instance, which is why fastapi
         # calls it on both sides.
         if self._params.serializer:
             await self._params.serializer.setup(setup)
@@ -480,10 +513,9 @@ class SipGatewayOutputTransport(PausablePlayout, BaseOutputTransport):
         if isinstance(frame, InterruptionFrame):
             # Barge-in. Drop any partially buffered playout so stale PCM isn't replayed
             # (the media sender already dropped its queued chunks), reset the clock, and
-            # OFFER the interruption to the serializer — the hook pipecat's Twilio
-            # serializer uses for {"event":"clear"} and fastapi.py:508-515 wires up.
-            # Protocol v0 has no playout flush, so it serializes to None today; wiring
-            # it now means a v1 flush control needs no change on this side.
+            # hand the interruption to the serializer, which makes it an audio.clear — the
+            # hook pipecat's Twilio serializer uses for {"event":"clear"} and
+            # fastapi.py:508-515 wires up.
             self._audio_send_buffer.clear()
             await self._write_frame(frame)
             self._next_send_time = 0.0
@@ -499,20 +531,18 @@ class SipGatewayOutputTransport(PausablePlayout, BaseOutputTransport):
 
         Audio used to call encode_audio() directly and skip the serializer entirely,
         which left SipProtocolSerializer.serialize's audio and InterruptionFrame
-        branches unreachable while still LOOKING authoritative — so a protocol v1 that
-        retagged audio or added a real flush would have changed the serializer, watched
-        control adopt v1, and silently kept emitting v0 audio. There is no performance
+        branches unreachable while still LOOKING authoritative. There is no performance
         case for the shortcut either: one extra frame object and coroutine per 20 ms is
         nothing beside the sleep and the sendall it sits next to.
 
-        The serializer must return bytes here (protocol v0 is binary-only); a str would
+        The serializer must return bytes here (the protocol is binary-only); a str would
         only surface as a per-datagram send warning."""
         if self._connection.is_closing or not self._connection.is_connected:
             return
         if not self._params.serializer:
             return
         try:
-            # Protocol v0 is binary-only (above): the serializer's declared str|bytes
+            # The protocol is binary-only (above): the serializer's declared str|bytes
             # is a bytes here -- a str would only surface as a send warning.
             datagram = cast(bytes, await self._params.serializer.serialize(frame))
         except Exception as e:  # noqa: BLE001 — one bad frame must not kill the call
@@ -537,9 +567,9 @@ class SipGatewayOutputTransport(PausablePlayout, BaseOutputTransport):
                 return False
             chunk = bytes(self._audio_send_buffer[:BYTES_PER_FRAME])
             del self._audio_send_buffer[:BYTES_PER_FRAME]
-            # Cut BEFORE tagging: the 0x11 tag is per datagram, so pipecat's own
+            # Cut BEFORE tagging: the tag and stream are per datagram, so pipecat's own
             # fixed_audio_packet_size trick (chunk the SERIALIZED payload,
-            # fastapi.py:578-587) would slice our tag off every frame but the first.
+            # fastapi.py:578-587) would slice them off every frame but the first.
             # Re-wrap in the class we were handed, as base_output.py:610-618 does, so the
             # serializer sees the same frame type the pipeline produced.
             await self._write_frame(type(frame)(
@@ -554,9 +584,11 @@ class SipGatewayOutputTransport(PausablePlayout, BaseOutputTransport):
         One frame ahead at most, and barge_pause.py depends on it: after the first two
         go back to back, each datagram goes out in its own 20 ms slot, so the gateway's
         playout queue never holds more than about one frame beyond the one playing, and
-        a playout pause is audible within ~40 ms with no pause control at the gateway. A send clock that kept a burst lead in the gateway's
-        queue (the SIP stutter fix that was held off) would play that lead through
-        every pause, and would need a gateway-side pause/flush to keep it tight."""
+        a playout pause is audible within ~40 ms with no pause control at the gateway.
+        The gateway would queue a burst (up to 60 s), but it has no pause: a send clock
+        that kept a lead there (the SIP stutter fix that was held off) would play that
+        lead through every pause. audio.clear is no way out, since what it drops is gone
+        and a pause has to resume from that sample."""
         now = time.monotonic()
         sleep_duration = max(0.0, self._next_send_time - now)
         await asyncio.sleep(sleep_duration)
@@ -603,7 +635,8 @@ def make_sip_params(serializer: SipProtocolSerializer | None = None) -> SipGatew
 
     `serializer` covers the WHOLE brain->gateway wire format — audio, control and
     interruptions all reach it via SipGatewayOutputTransport._write_frame — so
-    substituting one here really does swap the protocol."""
+    substituting one here really does swap the protocol. It also says whose call this is
+    (its stream and call_id): one made without them hears and says nothing."""
     return SipGatewayParams(
         audio_in_enabled=True,
         audio_out_enabled=True,
