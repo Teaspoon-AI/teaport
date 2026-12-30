@@ -488,7 +488,7 @@ async def test_the_session_builds_the_gate_above_the_aggregator_only_when_asked(
             barge_pause.JUDGE = on
             wire = _Wire()
             session = build_agent_session(
-                SipGatewayTransport(wire.connection, make_sip_params()))
+                SipGatewayTransport(wire.connection, make_sip_params(wire.serializer)))
             gate, start = above_aggregator(session)
             if on:
                 assert isinstance(gate, BargeInJudgeGate), gate

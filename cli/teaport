@@ -48,8 +48,8 @@ active()    { local s; s="$(systemctl is-active "$1.service" 2>/dev/null || true
 sip_enabled() { systemctl is-enabled --quiet teaport-sip.service 2>/dev/null; }   # telephony turned on
 # The brain's /health JSON; nothing (and nonzero) when the brain does not answer.
 brain_health() { curl -fsS --max-time 2 "http://127.0.0.1:$BRAIN_PORT/health" 2>/dev/null; }
-# The brain's SIP front-end (it runs inside teaport-brain): off | waiting | connected, from
-# /health; "unknown" when the brain does not answer or predates it.
+# The brain's SIP front-end (it runs inside teaport-brain): off | waiting | connected |
+# incompatible (the gateway speaks another protocol version), from /health; "unknown" when the brain does not answer or predates it.
 brain_sip() {
   brain_health \
     | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("sip") or "unknown")' 2>/dev/null \
@@ -645,10 +645,18 @@ cmd_doctor() {
       # "waiting" right after a gateway (re)start is the brain's 2 s look for the socket,
       # not a fault: give it a few seconds before calling it one (and before --fix
       # restarts the brain over it).
-      local tries=0
-      while [ "$st" = waiting ] && [ "$tries" -lt 5 ]; do sleep 1; tries=$((tries + 1)); st="$(brain_sip)"; done
+      # "incompatible" is looked at again every 5 s: right after the gateway was updated,
+      # it may be the old one's. Each has its own seconds, as one can follow the other.
+      local waited=0 refused=0
+      while :; do
+        if [ "$st" = waiting ] && [ "$waited" -lt 5 ]; then waited=$((waited + 1))
+        elif [ "$st" = incompatible ] && [ "$refused" -lt 8 ]; then refused=$((refused + 1))
+        else break; fi
+        sleep 1; st="$(brain_sip)"
+      done
       if [ "$st" = connected ]; then ok "the brain's SIP front-end is connected"
       elif [ "$st" = off ]; then failc "the brain's SIP front-end is off (TEAPORT_SIP_SOCKET empty in $ETC/brain.env?) — no brain answers calls"
+      elif [ "$st" = incompatible ]; then failc "the SIP gateway and the brain speak different socket protocols — no call is served until the older one is updated (this brain needs protocol 1: teaport-sip 0.7.0 or later, at $SIP_GATEWAY)"
       else failc "the brain's SIP front-end is $st, not connected — calls go unanswered"; brainsip=1; fi
     fi
     local reg note; reg="$(sip_last_reg)"
@@ -1133,6 +1141,13 @@ sip_keep_say() {
 # teaport-sip#10 took an unknown option for a missing config and STARTED on its built-in
 # defaults (:5060, answering every call).
 sip_gateway_knows() { [ -x "$SIP_GATEWAY" ] && LC_ALL=C grep -qaF -e "$1" -- "$SIP_GATEWAY" 2>/dev/null; }
+
+# sip_proto_warn — said when the gateway binary is one this brain cannot talk to: built
+# before socket protocol 1 (teaport-sip 0.7.0), so without its audio.clear.
+sip_proto_warn() {
+  [ -x "$SIP_GATEWAY" ] && ! sip_gateway_knows audio.clear || return 0
+  printf '%s %s is older than teaport-sip 0.7.0, and this brain cannot talk to it: no call is served until it is updated\n' "$(c "$YEL" 'warning:')" "$SIP_GATEWAY"
+}
 
 # sip_conf_check <conf> — the gateway's own verdict (--check-config: the checks a start
 # runs, exiting 0 or 78, EX_CONFIG, where a start would refuse the conf: teaport-sip
@@ -1817,6 +1832,7 @@ sip_go_live() {
   printf 'installed %s%s (%s)\n' "${src:+$src -> }" "$SIP_CONF" "$(stat -L -c '%U:%G mode %a' "$SIP_CONF")"
   sip_turn_on
   printf '%s — telephony is on. Check: teaport sip status\n' "$(c "$GREEN" 'SIP enabled')"
+  sip_proto_warn
   sip_wait_registered 20 || true
 }
 

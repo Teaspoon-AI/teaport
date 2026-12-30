@@ -8,9 +8,7 @@
 #   1. write_audio_frame used to call encode_audio() directly instead of going through
 #      params.serializer, which made SipProtocolSerializer.serialize's OutputAudioRawFrame
 #      and InterruptionFrame branches unreachable — while still reading as the normative
-#      description of the wire. A protocol v1 that retagged audio or added a real playout
-#      flush would have been written in the serializer, watched control adopt v1, and
-#      silently kept emitting v0 audio from the transport. So: every brain->gateway frame
+#      description of the wire. So: every brain->gateway frame
 #      now leaves through _write_frame, and test 1 asserts the serializer SAW each one.
 #
 #   2. `_audio_send_buffer` was called a second copy of pipecat's framing that "can only
@@ -19,9 +17,9 @@
 #      MediaSender._send_silence (base_output.py:885-894) builds ONE OutputAudioRawFrame
 #      of sample_rate*2*audio_out_end_silence_secs bytes — 64000 B at our 16 kHz with the
 #      default 2 s — and writes it in one call, and _write_dtmf_audio
-#      (base_output.py:303-316) does the same with a whole 16000 B tone. Nothing raises if
-#      we forward that as one datagram: SEQPACKET accepts 64001 bytes and the gateway's
-#      2048-byte recv truncates it, losing 62 KB of playout in silence. Test 1 pins the
+#      (base_output.py:303-316) does the same with a whole 16000 B tone. Forwarded
+#      as one datagram, that is seconds of audio ahead of the send clock, which a playout
+#      pause cannot stop in, and past 65,536 bytes the gateway drops it whole. Test 1 pins the
 #      unchunked frame arriving, so if a future pipecat DOES pre-chunk it, this fails and
 #      tells us the buffer may finally be deletable.
 #
@@ -43,8 +41,10 @@
 # Run: python test_sip_output_framing.py
 #
 import asyncio
+import json
 import os
 import socket
+import struct
 import sys
 import time
 
@@ -65,6 +65,7 @@ from pipecat.tests.utils import run_test  # noqa: E402
 from teaport_brain.sip_serializer import (  # noqa: E402
     BYTES_PER_FRAME,
     MSG_AUDIO_OUT,
+    MSG_CONTROL,
     PIPELINE_SAMPLE_RATE,
     SipProtocolSerializer,
 )
@@ -83,6 +84,10 @@ from teaport_brain.sip_transport import (  # noqa: E402
 # start-latency-sensitive, so there is no accuracy to trade away.
 _START_TIMEOUT_S = 20.0
 
+# The call these transports are of.
+STREAM, CALL_ID = 0x01020304, "call-1"
+HEADER = struct.pack("<BI", MSG_AUDIO_OUT, STREAM)
+
 
 class _RecordingSerializer(SipProtocolSerializer):
     """The real serializer plus a log of every frame the transport handed it. The log
@@ -90,7 +95,7 @@ class _RecordingSerializer(SipProtocolSerializer):
     transport encoded this itself and the serializer was never consulted"."""
 
     def __init__(self):
-        super().__init__()
+        super().__init__(stream=STREAM, call_id=CALL_ID)
         self.seen = []
         self.setups = []
 
@@ -227,11 +232,11 @@ async def test_every_audio_datagram_is_built_by_the_serializer():
     assert len(wire.datagrams) == expected, (
         f"{len(wire.datagrams)} datagrams for {sum(handed)} bytes, expected {expected}")
     for i, d in enumerate(wire.datagrams):
-        assert d[0] == MSG_AUDIO_OUT, f"datagram {i} tagged 0x{d[0]:02x}, not audio.out"
-        assert len(d) == 1 + BYTES_PER_FRAME, (
-            f"datagram {i} is {len(d)} bytes; the gateway reads one datagram as one "
-            f"20 ms RTP frame, and its recv truncates anything oversized")
-    assert wire.datagrams[0][1:] == speech[:BYTES_PER_FRAME]
+        assert d[:5] == HEADER, f"datagram {i} starts {d[:5].hex()}, not audio.out + stream"
+        assert len(d) == len(HEADER) + BYTES_PER_FRAME, (
+            f"datagram {i} is {len(d)} bytes, not one 20 ms frame: a playout pause stops "
+            f"between two datagrams, and holds only at that size")
+    assert wire.datagrams[0][5:] == speech[:BYTES_PER_FRAME]
 
     # FrameSerializer.setup takes a FrameProcessorSetup since 1.8.0, and every pipecat
     # serializer now reads fields off it. Neither of ours overrides setup, so the
@@ -253,23 +258,22 @@ async def test_every_audio_datagram_is_built_by_the_serializer():
         f"what left its OutputAudioRawFrame branch dead")
     assert all(len(f.audio) == BYTES_PER_FRAME for f in audio)
 
-    # Pacing: the gateway owns the RTP clock and drops oldest-first on a ~1 s queue, so
-    # this must be ~1x realtime. Both bounds matter — the lower one catches the clock
+    # Pacing: the gateway owns the RTP clock and queues what comes early, where a playout
+    # pause cannot hold it, so this must be ~1x realtime. Both bounds matter — the lower one catches the clock
     # being "simplified" away, the upper one catches an interval that is off by the 2x
     # the old comment wrongly attributed to pipecat's (chunk_bytes/rate)/2.
     realtime = expected * (BYTES_PER_FRAME / 2) / PIPELINE_SAMPLE_RATE
     assert elapsed >= realtime * 0.8, (
         f"{expected} frames ({realtime:.2f}s of audio) went out in {elapsed:.2f}s — "
-        f"too fast; the gateway's bounded queue would drop the tail")
+        f"too fast; a playout pause could not stop what waits in the gateway")
     assert elapsed < realtime + 1.5, (
         f"{expected} frames ({realtime:.2f}s of audio) took {elapsed:.2f}s — the send "
         f"clock is slower than realtime")
 
 
-async def test_barge_in_reaches_the_serializer_and_drops_the_partial_frame():
-    """The InterruptionFrame branch is live, not decorative. Protocol v0 serializes it
-    to None so nothing goes on the wire today — the assertion that matters is that the
-    serializer was ASKED, because that is the whole hook a v1 flush hangs on."""
+async def test_barge_in_clears_the_gateway_and_drops_the_partial_frame():
+    """An interruption tells the gateway to drop what it has not played, for this call,
+    and the transport drops its own part-frame."""
     wire = _Wire()
     wire.start()
     out = wire.build_output(end_silence_secs=0)   # the silence is test 1's business
@@ -282,15 +286,28 @@ async def test_barge_in_reaches_the_serializer_and_drops_the_partial_frame():
     await wire.stop()
 
     assert any(isinstance(f, InterruptionFrame) for f in wire.serializer.seen), (
-        "the interruption never reached the serializer, so a protocol-v1 playout flush "
-        "would have to be wired into the transport as well as the serializer — see "
-        "fastapi.py:501-506 for the shape this mirrors")
+        "the interruption never reached the serializer")
     assert bytes(out._audio_send_buffer) == b"", (
         "stale PCM survived the barge-in; the next utterance would be prefixed with it "
         "and every frame after that misaligned by half a frame")
-    assert wire.datagrams == [], (
-        f"protocol v0 has no playout-flush control, so a barge-in must put nothing on "
-        f"the wire, but {len(wire.datagrams)} datagram(s) went out")
+    assert [(d[0], json.loads(d[1:])) for d in wire.datagrams] == [
+        (MSG_CONTROL, {"type": "audio.clear", "call_id": CALL_ID})], wire.datagrams
+
+
+async def test_the_wire_format_byte_for_byte():
+    """The datagrams as docs/PROTOCOL.md of teaport-sip has them, written out here."""
+    call = SipProtocolSerializer(stream=7, call_id="c")
+    audio = OutputAudioRawFrame(b"\x01\x02", sample_rate=16000, num_channels=1)
+    assert await call.serialize(audio) == b"\x21\x07\x00\x00\x00\x01\x02"
+    got = await call.deserialize(b"\x20\xff\x00\x00\x80\x03\x04")
+    assert (got.stream, got.audio, got.sample_rate) == (0x800000FF, b"\x03\x04", 16000), got
+    # No whole stream number, half a sample, and protocol 0's audio: dropped, not raised.
+    for bad in (b"\x20", b"\x20\x01\x00\x00", b"\x20\x01\x00\x00\x00\x05", b"\x10\x03\x04"):
+        assert await call.deserialize(bad) is None, bad
+    # The connection's own has no call to speak for.
+    nobody = SipProtocolSerializer()
+    assert await nobody.serialize(audio) is None
+    assert await nobody.serialize(InterruptionFrame()) is None
 
 
 def main():

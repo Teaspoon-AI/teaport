@@ -5,14 +5,14 @@ description: Check a device against its release manifest, install the update wit
 
 The `teaport update --check` command compares the device with the release manifest and names the parts that differ; it changes nothing. `teaport update` installs a new brain, engine, or model by itself, through the installer's narrower paths: `install.sh --only brain` installs the brain package alone, and `install.sh --only engine` updates the engine alone. You can run those yourself too. A change to anything else takes a full installer run. That includes moving OpenClaw's tokens out of `openclaw.json`: a device installed before the installer did that keeps them there as text until one full run, as the user that runs OpenClaw (see [OpenClaw's tokens](/reference/installer/#openclaws-tokens)). `install.sh --rollback brain` and `install.sh --rollback engine` put the previous one back.
 
-<!-- source: cli/teaport:690-700#1d13aff3; install.sh:9-13#3bf0e543; install.sh:5914,5945#409780d8 -->
+<!-- source: cli/teaport:698-708#1d13aff3; install.sh:9-13#3bf0e543; install.sh:5926,5957#409780d8 -->
 
 ## Before you begin
 
 - An SSH connection to the device: every command on this page runs on it.
 - A device with teaport installed. `teaport update --check` reads `/opt/teaport/manifest.json`, the manifest the installer wrote, and exits with an error if the file is missing.
 
-<!-- source: brain/teaport_brain/updates.py:86-97,566-567#c715a888; install.sh:1587,5846#cb7eb1ce -->
+<!-- source: brain/teaport_brain/updates.py:86-97,566-567#c715a888; install.sh:1587,5858#cb7eb1ce -->
 
 ## Check for updates
 
@@ -43,7 +43,7 @@ To install what the check found:
 
 The update runs as the `teaport-update` service, and the command prints its output until it ends. The user that runs the brain can start that service without a password; anyone else is asked for an administrator's password. To install without the question, for example from a script, run `teaport update --yes`.
 
-<!-- source: cli/teaport:785-838#cdc96203 -->
+<!-- source: cli/teaport:793-846#cdc96203 -->
 
 The service reads the release manifest of the device's channel, and its signature, from the download server. It installs nothing unless the signature verifies, as [The signed release manifest](#the-signed-release-manifest) describes. The service fetches the installer of the release, at the release tag that the manifest names, and only when that tag is still at the commit the manifest names. It never runs an installer from a branch, from a tag that was moved, or from before `teaport update` existed. When the engine or the models changed, it runs `install.sh --only engine`; when the brain changed, it then runs `install.sh --only brain`. Each run downloads first. An update never goes back: when the channel you pick names an older brain or an older engine than the device has, `teaport update` installs nothing from it, and `teaport update --check` says so. To go back on purpose, use `install.sh --rollback`. Before it swaps in the new engine or brain, it waits until nobody is talking to the device: no phone call, no Talk session, and no conversation with the device's microphone. After an hour of conversation, the run stops before the swap and keeps what it downloaded, so the next try is quick. Each run puts the previous engine or brain back by itself if the new one doesn't come back healthy, as the next sections describe.
 
@@ -67,7 +67,7 @@ teaport update --status
 
 The command prints `running`, `done`, `failed`, or `interrupted`, for a run that a power cut stopped, with the step and the reason. The full output is in `/var/lib/teaport-update/log` and in `journalctl -u teaport-update`.
 
-<!-- source: cli/teaport:701-702,764-783#8393ae64; packaging/deb/update_apply.py:48-53#22b253f7 -->
+<!-- source: cli/teaport:709-710,772-791#8393ae64; packaging/deb/update_apply.py:48-53#22b253f7 -->
 
 ### Update only the brain
 
@@ -104,6 +104,8 @@ The `teaport-brain` unit waits for the brain to report that it is serving, so a 
 <!-- source: systemd/teaport-brain.service.in:12-17#78e8f1b4; install.sh:2189-2268#309a5ec8; install.sh:2188-2267#599472ac -->
 
 A Talk session in progress ends at the restart. A phone call stays connected at the gateway, and the brain rejoins it with a short notice that it lost the connection.
+
+If you use phone calls, update the `teaport-sip` gateway to version 0.7.0 or later first. The brain can't talk to an earlier gateway, and calls get no answer or silence until you update it. The run warns you when it finds an earlier one.
 
 <!-- source: install.sh:1947#38ebb95b; brain/teaport_brain/sip_server.py:45-52#9213415f -->
 
@@ -153,7 +155,7 @@ The engine takes about a minute to load its models after a restart, and a Talk s
 
 The run asks you to accept the engine license only when its version differs from the one you accepted. It installs no system packages: it checks that `espeak-ng`, `libopenblas.so.0`, and `libcudnn.so.9` are present, and stops when one is missing. Nothing else changes: no brain build and no other unit.
 
-<!-- source: install.sh:54-55,5816-5822#d2f3ce52 -->
+<!-- source: install.sh:54-55,5828-5834#d2f3ce52 -->
 
 If a drop-in changes the engine's unit, for example one that a manual deployment left in `/run`, the run names it and leaves it in place. Remove it if you don't need it, and then run `sudo systemctl daemon-reload`.
 
@@ -183,7 +185,7 @@ To put the previous brain package back, run the rollback on its own:
 
 The run installs the newest other package kept in `/var/cache/teaport`, restarts the brain, and checks it comes back. The `teaport` command and the root helpers come with the package, so they go back together with the brain. The package that the run replaces stays kept, so running the rollback again undoes it.
 
-<!-- source: install.sh:5774-5794#a43d31fd -->
+<!-- source: install.sh:5786-5806#a43d31fd -->
 
 The installer rolls back two components, `brain` and `engine`, and `--only` and `--rollback` do not combine in one run.
 
@@ -205,11 +207,11 @@ To put the previous engine back, run the rollback on its own:
 
 The run takes the newest engine kept in `engine.rollback/` in the install root and makes it the live engine again, with the unit it ran under and any model it kept. It keeps the live engine there first, moves the kept files back, restarts the engine, and checks that it comes back. To undo the rollback, run it again.
 
-<!-- source: install.sh:13,57-58,1349-1369,5868-5907#c2118019 -->
+<!-- source: install.sh:13,57-58,1349-1369,5880-5919#c2118019 -->
 
 The engine-only update rolls back on its own when the engine fails its check. A rollback doesn't: if the engine doesn't come back, the run stops and says so. A full run doesn't roll back either; use the rollback by hand there.
 
-<!-- source: install.sh:52,58-59,1569,5870-5871,5903#a9536167 -->
+<!-- source: install.sh:52,58-59,1569,5882-5883,5915#a9536167 -->
 
 ## Choose a release channel
 

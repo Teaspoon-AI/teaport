@@ -886,7 +886,8 @@ app.include_router(pairing.router)
 
 def health_body() -> dict:
     # "sip": the SIP front-end's state (sip_server.status): off, waiting for a gateway,
-    # or connected to one. `teaport sip status` and `teaport doctor` read it.
+    # connected to one, or incompatible (one of another protocol version). `teaport sip
+    # status` and `teaport doctor` read it.
     # "tts_pacing": TTS_PACING as set and as run, which differ when the value is not a
     # pacing ("invalid") or this pipecat lacks what "lead" needs ("missing"; issue
     # #138); engine_tts.pacing_status has the fields. `teaport doctor` warns on that,

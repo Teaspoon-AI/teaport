@@ -33,7 +33,7 @@ The heard-grounding ledger records what you actually heard, the endpointing poli
 
 One process serves every front end: the `/talk` WebSocket and the phone line live in `teaport-brain`. Each session still gets a pipeline of its own, so one session's failure ends that session only.
 
-<!-- source: systemd/teaport-brain.service.in:1-2#4ed91011; brain/teaport_brain/sip_server.py:16-23#ee15f50c; brain/teaport_brain/agent_session.py:1174-1177#47320b66 -->
+<!-- source: systemd/teaport-brain.service.in:1-2#4ed91011; brain/teaport_brain/sip_server.py:16-23#45cbb8b5; brain/teaport_brain/agent_session.py:1174-1177#47320b66 -->
 
 ## The plugin
 
@@ -55,7 +55,7 @@ Every conversation reaches the brain through one of four front ends:
 
 - **The phone line.** The SIP front end (`sip_server.py`) runs in the brain's process and event loop and connects to the `teaport-sip` gateway over a UNIX domain socket whenever the gateway is up. Each call gets a pipeline built fresh, and tearing it down at hangup frees the engine's single STT slot.
 
-  <!-- source: brain/teaport_brain/sip_server.py:3-25#49ac27be -->
+  <!-- source: brain/teaport_brain/sip_server.py:3-25#ad606eb1 -->
 
 - **The Discord bridge (experimental).** A separate process on the host (`teaport-discord-bridge`). Discord voice media is RTP over UDP to per-call servers and the agent sandbox is TCP-only by design, so the bridge owns the media leg alone and pipes the audio to the brain's `/talk` WebSocket. It dials the brain itself and rejoins on your next voice move after a brain restart.
 

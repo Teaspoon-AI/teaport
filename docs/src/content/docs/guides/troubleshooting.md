@@ -26,7 +26,7 @@ teaport logs        # what did the brain report?
 `teaport doctor --fix` runs the same checks and restarts a service whose unit
 has stopped. It prints the unit that it restarts.
 
-<!-- source: cli/teaport:6#fcb6da6d; cli/teaport:560-675#c8c415e6 -->
+<!-- source: cli/teaport:6#fcb6da6d; cli/teaport:560-683#117c8a63 -->
 
 You can run the installer again at any time. It repairs an installation without
 making a second one and keeps the settings that you added yourself.
@@ -204,7 +204,7 @@ also needs up to a minute before the engine port listens.
 3. If the same check fails again, read the log. See
    [Where the logs are](#where-the-logs-are).
 
-<!-- source: cli/teaport:560-675#c8c415e6 -->
+<!-- source: cli/teaport:560-683#117c8a63 -->
 
 ## The brain does not start without its token
 
@@ -224,7 +224,7 @@ lost after the install, for example by a hand edit or a restored backup.
 Don't add a token to `brain.env` by hand. The agent's plugin and the Discord bridge must
 have the same token, and the installer writes it to all of them.
 
-<!-- source: brain/teaport_brain/gateway_server.py:1178-1194#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2247-2256#e0f3e036; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5078-5081#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1179-1195#ea7c84d6; cli/teaport:216-223#3cd7ce00; cli/teaport:596-599#bbfe2984; systemd/teaport-brain.service.in:28-32#6b7a11a0; brain/teaport_brain/config_schema.toml:2247-2256#e0f3e036; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5078-5081#6238ca85 -->
 
 ## The browser cannot open `https://teaport.local`
 
@@ -286,7 +286,7 @@ The dashboard shows no error.
    `openclaw dashboard` does not help here: the gateway's token is a reference to
    that file, and the command leaves it out of the address it prints.
 
-<!-- source: install.sh:5683-5695#ccc86a68 -->
+<!-- source: install.sh:5694-5706#ccc86a68 -->
 
 :::caution[The token must follow a `#`]
 A `#` makes a fragment, and the browser keeps a fragment. A `?` makes a query:
@@ -496,12 +496,13 @@ the installation and keeps your settings. You do this one time.
 
 ## Phone calls go unanswered
 
-**Cause** One of three things, and `teaport doctor` names which: the
+**Cause** One of four things, and `teaport doctor` names which: the
 `teaport-sip` gateway is not running; the brain's SIP front-end is not connected
-to it (`TEAPORT_SIP_SOCKET` empty in `/etc/teaport/brain.env`); or the trunk
+to it (`TEAPORT_SIP_SOCKET` empty in `/etc/teaport/brain.env`); the gateway is
+older than version 0.7.0, which this brain can't talk to; or the trunk
 registration is missing, so calls from the provider never arrive.
 
-<!-- source: cli/teaport:560-675#c8c415e6 -->
+<!-- source: cli/teaport:560-683#117c8a63 -->
 
 **Fix**
 
@@ -512,7 +513,9 @@ registration is missing, so calls from the provider never arrive.
    restart of the brain ends a live Talk session.
 3. Wait ten seconds after a gateway start, and run `teaport doctor` again: the
    registration appears in the journal within approximately ten seconds.
-4. If the trunk is still unregistered, check the account against
+4. If `teaport doctor` says that the gateway and the brain speak different socket
+   protocols, install `teaport-sip` 0.7.0 or later, and run `teaport sip restart`.
+5. If the trunk is still unregistered, check the account against
    [Set up phone calls](/guides/phone-calls/).
 
 ## The speech sounds robotic
@@ -559,7 +562,7 @@ read Chinese through the Mandarin dictionary,
 speak without tones. The other voices are not affected. The installer's checks
 report `running WITHOUT the Mandarin dict`.
 
-<!-- source: install.sh:1693-1698#5b5b2217; install.sh:5577-5580#3dd0b60f -->
+<!-- source: install.sh:1693-1698#5b5b2217; install.sh:5588-5591#3dd0b60f -->
 
 **Fix**
 
@@ -589,7 +592,7 @@ when `engine.env` sets `VOX_TTS_WATERMARK=0`. If `engine.env` sets
 watermark, and the installer's checks report `running WITHOUT the AI
 watermark`.
 
-<!-- source: install.sh:1533-1535,4394-4398,5584-5586,1703-1705#41f37ed9 -->
+<!-- source: install.sh:1533-1535,4394-4398,5595-5597,1703-1705#41f37ed9 -->
 
 **Fix**
 
@@ -644,7 +647,7 @@ reads any value other than `off`, `warn`, or `on` as `on`.
    sudo systemctl restart teaport-engine
    ```
 
-<!-- source: install.sh:5856-5866#f16ef6c7; brain/teaport_brain/license_key.py:802-849#9b57e143 -->
+<!-- source: install.sh:5868-5878#f16ef6c7; brain/teaport_brain/license_key.py:802-849#9b57e143 -->
 
 ## The installer can't get a license key
 

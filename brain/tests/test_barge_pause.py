@@ -58,7 +58,8 @@ from teaport_brain.sip_serializer import BYTES_PER_FRAME, PIPELINE_SAMPLE_RATE  
 from teaport_brain.transcript_ledger import TranscriptLedger  # noqa: E402
 from teaport_brain.tts_text import CAPTION_LEAD_SECS  # noqa: E402
 
-from test_sip_output_framing import _Wire  # noqa: E402
+from teaport_brain.sip_serializer import MSG_AUDIO_OUT  # noqa: E402
+from test_sip_output_framing import HEADER, _Wire  # noqa: E402
 
 SR = PIPELINE_SAMPLE_RATE          # 16 kHz in and out: no resampling, so bytes compare
 CHUNK_S = 0.2
@@ -79,11 +80,12 @@ SPEECH = b"".join(_pcm(i) for i in range(N_CHUNKS))
 
 
 class _TimedWire(_Wire):
-    """The gateway end, with when each datagram arrived."""
+    """The gateway end, with when each audio datagram arrived (controls kept apart)."""
 
     def __init__(self):
         super().__init__()
         self.times = []
+        self.controls = []
 
     async def _drain_loop(self):
         loop = asyncio.get_running_loop()
@@ -91,11 +93,14 @@ class _TimedWire(_Wire):
             data = await loop.sock_recv(self.gw_sock, 4096)
             if not data:
                 return
+            if data[0] != MSG_AUDIO_OUT:
+                self.controls.append(data)
+                continue
             self.datagrams.append(data)
             self.times.append(time.monotonic())
 
     def payload(self):
-        return b"".join(d[1:] for d in self.datagrams)
+        return b"".join(d[len(HEADER):] for d in self.datagrams)
 
     def gaps(self, at_least=0.1):
         return [(self.times[i - 1], self.times[i]) for i in range(1, len(self.times))
@@ -1303,7 +1308,7 @@ async def test_the_session_s_judge_says_its_words_to_the_pauser():
     saved, bp.JUDGE = bp.JUDGE, True
     wire = _Wire()
     try:
-        session = build_agent_session(SipGatewayTransport(wire.connection, make_sip_params()))
+        session = build_agent_session(SipGatewayTransport(wire.connection, make_sip_params(wire.serializer)))
         pauser = session.ledger._output.previous
         gate, q = None, session.tts
         while q is not None and gate is None:
@@ -1540,7 +1545,7 @@ async def test_the_session_builds_the_pauser_only_where_playout_can_pause():
     from test_service_unusable import _Transport
 
     wire = _Wire()
-    session = build_agent_session(SipGatewayTransport(wire.connection, make_sip_params()),
+    session = build_agent_session(SipGatewayTransport(wire.connection, make_sip_params(wire.serializer)),
                                   reply_hold_enabled=True)
     out = session.ledger._output
     pauser = out.previous
@@ -1588,7 +1593,7 @@ async def test_the_judge_s_session_asks_for_the_report_its_heard_out_wait_needs(
             wire = _Wire()
             try:
                 session = build_agent_session(
-                    SipGatewayTransport(wire.connection, make_sip_params()))
+                    SipGatewayTransport(wire.connection, make_sip_params(wire.serializer)))
                 assert isinstance(session.ledger._output.previous, BargeInPauser)
                 assert session.stt.transcription_progress is judge, (
                     judge, session.stt.transcription_progress)
@@ -1614,7 +1619,7 @@ async def test_the_sip_session_wires_a_sliced_barge_in_s_hold_and_close_to_the_p
     saved = stt_mod.TURN_TEXT
     stt_mod.TURN_TEXT = "slice"
     try:
-        session = build_agent_session(SipGatewayTransport(wire.connection, make_sip_params()))
+        session = build_agent_session(SipGatewayTransport(wire.connection, make_sip_params(wire.serializer)))
     finally:
         stt_mod.TURN_TEXT = saved
     try:

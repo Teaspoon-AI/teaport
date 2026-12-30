@@ -20,7 +20,7 @@
 # STT/LLM/TTS/context), run as a background task; on call.state=disconnected we cancel
 # that task, tearing the per-call transport down — which frees the engine's single STT
 # slot and recycles all per-call state (the next caller builds fresh, so no context
-# reset is needed). Single active call in protocol v0: a new call cancels any running
+# reset is needed). One call at a time, as the gateway has it: a new call cancels any running
 # call first. If the gateway socket closes (EOF), we cancel any running call and look
 # for it again.
 #
@@ -116,10 +116,13 @@ from teaport_brain.services import make_tts
 from teaport_brain.sip_serializer import (
     BYTES_PER_FRAME,
     PIPELINE_SAMPLE_RATE,
+    PROTO_VERSION,
+    SipControlFrame,
     SipProtocolSerializer,
     encode_audio,
 )
 from teaport_brain.sip_transport import (
+    MAX_FRAME_BYTES,
     SipConnection,
     SipGatewayTransport,
     connect_seqpacket,
@@ -131,8 +134,8 @@ from teaport_brain.sip_transport import (
 # Telephony has no client-side echo cancellation (unlike the OpenClaw Talk client
 # the WS path relies on), so the bot's own audio echoes back down the line and
 # retriggers the VAD/STT (the bot fights itself → rough conversation). This gate
-# DROPS caller audio while the bot is speaking, plus a tail covering the gateway's
-# bounded (~1 s) playout backlog. It was NEVER the real fix — that's an echo canceller
+# DROPS caller audio while the bot is speaking, plus a tail covering what is
+# still on its way to the caller and its echo back. It was NEVER the real fix — that's an echo canceller
 # in the teaport-sip bridge (pjmedia AEC), keeping the brain transport-agnostic — and
 # as of 2026-09-09 that canceller exists and runs WebRTC on both boxes, so the gate is
 # now the fallback for a bridge whose AEC would not initialise, not the default.
@@ -262,8 +265,12 @@ class HalfDuplexInputGate(FrameProcessor):
 # Empty: no SIP front-end at all (the row's `empty = "off"`; unset is the default socket).
 SIP_SOCKET = cast(str, setting("TEAPORT_SIP_SOCKET"))  # a path row: str (config_schema.toml)
 _SERVE_POLL_S = 2.0
+# And how long before it tries a gateway of another protocol version again (it may have
+# been updated since).
+_INCOMPATIBLE_POLL_S = 5.0
 # What serve() is doing, for /health (and so `teaport sip status` / doctor): "off" (not
-# running, or TEAPORT_SIP_SOCKET empty), "waiting" (no gateway to talk to) or "connected".
+# running, or TEAPORT_SIP_SOCKET empty), "waiting" (no gateway to talk to), "connected" or
+# "incompatible" (the gateway there speaks another protocol version: no call is served).
 _state = "off"
 
 
@@ -339,16 +346,17 @@ async def answer_busy(connection, holder_kind: str, call_id) -> None:
 
     # Answered, so told it is an AI first (ai_disclosure.py), as every call is.
     line, pcm = await arb.busy_line_audio(holder_kind, disclose=True)
+    stream = connection.stream_of(call_id)
     logger.info(f"call {call_id} refused ({holder_kind} conversation has the box) — "
                 "saying it is busy, then hanging up")
-    if pcm:
+    if pcm and stream is not None:
         wire = soxr.resample(np.frombuffer(pcm, dtype=np.int16), 24000, PIPELINE_SAMPLE_RATE)
         data = wire.astype("<i2").tobytes()
         loop = asyncio.get_running_loop()
         start = loop.time()
         for n, i in enumerate(range(0, len(data) - BYTES_PER_FRAME + 1, BYTES_PER_FRAME)):
-            await connection.send(encode_audio(data[i:i + BYTES_PER_FRAME]))
-            # Real time: the gateway's playout queue is about a second deep.
+            await connection.send(encode_audio(stream, data[i:i + BYTES_PER_FRAME]))
+            # Real time, so a hangup meanwhile leaves nothing queued.
             await asyncio.sleep(max(0.0, start + (n + 1) * 0.02 - loop.time()))
         await asyncio.sleep(0.3)  # the gateway's own backlog plays out
     await connection.send_control({"type": "call.hangup", "call_id": call_id})
@@ -477,11 +485,34 @@ async def serve(sock_path: str = SIP_SOCKET) -> None:
         _state = "off"
 
 
+class IncompatibleGateway(RuntimeError):
+    """The gateway speaks another version of the socket protocol."""
+
+
+async def _still_incompatible(sock) -> bool:
+    """Whether the gateway on `sock` (closed here) still names another protocol version in
+    its hello: a quiet look, for one that was refused before. No hello is no answer, and
+    left to a proper connection."""
+    try:
+        data = await asyncio.wait_for(
+            asyncio.get_running_loop().sock_recv(sock, MAX_FRAME_BYTES), 2.0)
+        frame = await SipProtocolSerializer().deserialize(data)
+    except (asyncio.TimeoutError, OSError):
+        return False
+    finally:
+        sock.close()
+    hello = frame.control if isinstance(frame, SipControlFrame) else None
+    return bool(hello) and hello.get("type") == "hello" and hello.get("proto") != PROTO_VERSION
+
+
 async def _serve(sock_path: str, said_absent: bool) -> None:
     global _state
+    incompatible = False   # the gateway last met speaks another protocol version
     while True:
-        _state = "waiting"
+        if not incompatible:
+            _state = "waiting"
         if not os.path.exists(sock_path):
+            incompatible, _state = False, "waiting"
             if not said_absent:
                 logger.info(f"SIP front-end: no gateway socket at {sock_path} (telephony off, "
                             f"or the gateway is starting) — looking every {_SERVE_POLL_S:g} s")
@@ -495,16 +526,33 @@ async def _serve(sock_path: str, said_absent: bool) -> None:
             await asyncio.sleep(60.0)
             continue
         except (FileNotFoundError, ConnectionRefusedError, socket.timeout, OSError) as e:
+            incompatible, _state = False, "waiting"
             logger.debug(f"SIP front-end: gateway not accepting yet ({e!r})")
             await asyncio.sleep(_SERVE_POLL_S)
             continue
         said_absent = False
-        _state = "connected"
+        if incompatible:
+            # Said when it was met; looked at again until it has been updated.
+            if await _still_incompatible(sock):
+                await asyncio.sleep(_INCOMPATIBLE_POLL_S)
+            else:
+                incompatible = False
+            continue
+
+        def compatible():
+            global _state
+            _state = "connected"
+
         logger.info(f"SIP front-end: connected to the gateway at {sock_path}")
         try:
-            await run_connection(sock)
+            await run_connection(sock, on_compatible=compatible)
         except asyncio.CancelledError:
             raise
+        except IncompatibleGateway as e:
+            incompatible, _state = True, "incompatible"
+            logger.error(f"SIP front-end: {e}")
+            await asyncio.sleep(_INCOMPATIBLE_POLL_S)
+            continue
         except Exception:  # noqa: BLE001 — contained: Talk goes on, SIP starts over
             logger.exception("SIP front-end failed — reconnecting; the Talk front-end is unaffected")
         await asyncio.sleep(_SERVE_POLL_S)
@@ -535,27 +583,22 @@ def half_duplex_line() -> str:
     return line
 
 
-async def run_connection(sock, on_ready=None):
+async def run_connection(sock, on_ready=None, on_compatible=None):
     """Serve one gateway connection until the gateway goes away: control, audio, and a
-    fresh pipeline per call. Every call ends with it."""
+    fresh pipeline per call. Every call ends with it. `on_compatible` is called once the
+    gateway's hello names our protocol version; another one raises IncompatibleGateway."""
 
-    # The serializer is shared: the persistent connection uses it to DESERIALIZE
-    # inbound datagrams; the per-call output transport uses it (via params) to
-    # SERIALIZE everything going the other way — control, audio, and interruptions.
-    # (Audio used to bypass it and call encode_audio() directly, which left the wire
-    # format defined in two places and the serializer's audio and InterruptionFrame
-    # branches unreachable; the transport now routes all three through it.)
-    # SipProtocolSerializer is stateless, so one instance is safe for both directions.
-    serializer = SipProtocolSerializer()
-    params = make_sip_params(serializer)
-    connection = SipConnection(sock, serializer)
+    # This serializer only DESERIALIZES, for the persistent connection. Each call's
+    # transport has its own to SERIALIZE everything going the other way — control, audio
+    # and interruptions — with the call's stream number and call_id in it (_bring_up).
+    connection = SipConnection(sock, SipProtocolSerializer())
 
     logger.info(half_duplex_line())
     if STT_MAKEUP_DB:
         logger.info(f"STT makeup gain: +{STT_MAKEUP_DB:g} dB on the caller signal into the "
                     "transcriber, recovering quiet speech over the bot -- see stt.py")
 
-    # Single active call in protocol v0. Holds (call_id, session, runner_task,
+    # One active call, as the gateway has it. Holds (call_id, session, runner_task,
     # transport) for the currently-running per-call pipeline, or None between calls.
     # The call_id is load-bearing: without it a `disconnected` cannot tell whether it
     # is about the pipeline we are actually running (see on_call_state).
@@ -683,11 +726,15 @@ async def run_connection(sock, on_ready=None):
         # progress to a brain that (re)connects; one that predates that leaves a brain
         # restarted mid-call with no session for the call. Logged so whoever decides
         # whether this unit may restart alone can see which kind is running.
+        if msg.get("proto") != PROTO_VERSION:
+            return   # not served: run_connection says so
         logger.info(f"gateway hello: proto={msg.get('proto')} rate={msg.get('rate')} "
                     f"ch={msg.get('channels')} ptime={msg.get('ptime_ms')}ms "
                     + ("replay=yes (a call in progress survives a brain restart)"
                        if msg.get("replay") is True else
                        "replay=no (older gateway: a brain restart strands a call in progress)"))
+        if on_compatible is not None:
+            on_compatible()
 
     @connection.event_handler("on_call_incoming")
     async def on_call_incoming(_connection, msg):
@@ -707,7 +754,7 @@ async def run_connection(sock, on_ready=None):
         current = active["call"]
         if (current is not None and current[0] != call_id
                 and rings.get(current[0]) is not None and rings[current[0]].answered.is_set()):
-            # A second INVITE over a call that is up (protocol v0 carries one). A gateway
+            # A second INVITE over a call that is up (the protocol carries one). A gateway
             # since teaport-sip 0.6.0 turns it away itself (486) and never says so; an
             # older one passes it on, and then: the call in progress goes on, and this
             # one rings unanswered until its caller gives up -- its `disconnected` puts
@@ -847,6 +894,15 @@ async def run_connection(sock, on_ready=None):
             await asyncio.wait(set(teardowns))
         # Before anything takes the engine: the session arbiter makes way for the call
         # (asking a live conversation first), or refuses it.
+        stream = connection.stream_of(call_id)
+        if stream is None:
+            # Its call.incoming never came, or had no stream number, which this gateway
+            # does not do: nothing could be heard or said, so no silent call.
+            logger.error(f"call {call_id}: the gateway gave no stream number for it — "
+                         "hanging up")
+            CALL_FACE.end(call_id)
+            await connection.send_control({"type": "call.hangup", "call_id": call_id})
+            return
         refusal = await presence.start(call_id, caller=ring.caller, answered=ring.answered)
         if refusal is not None:
             # No session is built for it. Building one (models, the STT connect) on this
@@ -871,7 +927,8 @@ async def run_connection(sock, on_ready=None):
         if ring.answered.is_set():
             # Answered already (by the gateway): on the face, the box is on the phone.
             CALL_FACE.active(call_id)
-        transport = SipGatewayTransport(connection, params)
+        transport = SipGatewayTransport(
+            connection, make_sip_params(SipProtocolSerializer(stream=stream, call_id=call_id)))
         # Same shared brain as the OpenClaw path, minus barge-in when HALF_DUPLEX is on
         # (the input gate is the ONE SIP-specific processor). No cancel_on_idle_timeout
         # override: a per-call pipeline uses PipelineWorker's default, exactly like the
@@ -1094,7 +1151,7 @@ async def run_connection(sock, on_ready=None):
     async def start_call(call_id, caller, *, answered: bool, resumed: bool = False):
         """A call to bring up: ringing (answered=False, it waits for our call.answer) or
         already answered by the gateway."""
-        # Single active call in v0: evict any running pipeline (and any bring-up still in
+        # One active call: evict any running pipeline (and any bring-up still in
         # flight) first, so the STT slot is free before ours connects.
         await cancel_setup("superseded by a new call")
         # No reclaim on THIS teardown: the bring-up below starts on the same event loop
@@ -1141,6 +1198,11 @@ async def run_connection(sock, on_ready=None):
         CALL_FACE.end()  # the line itself is gone (or this brain is stopping)
         connection.close()
     logger.info("SIP connection closed")
+    if connection.unsupported_proto is not None:
+        raise IncompatibleGateway(
+            f"the gateway speaks socket protocol {connection.unsupported_proto}, and this "
+            f"brain {PROTO_VERSION} (teaport-sip 0.7.0 and later): no call is served until "
+            "the older of the two is updated")
 
 
 def main():
