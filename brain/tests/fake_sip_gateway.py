@@ -423,6 +423,7 @@ class FakeSipGateway:
         self.stray_audio_out = 0          # audio_out for a stream that is no call's now
         self._told_wrong_stream: int | None = None   # wrong_stream is said once a stream
         self._told_full = False           # audio_full is said once, until some fits
+        self._told_unknown_frame = False  # unknown_frame is said once a connection
         self.audio_in_dropped = 0         # caller frames the socket would not take
         self._t0 = time.monotonic()
         self._listener: socket.socket | None = None
@@ -614,6 +615,7 @@ class FakeSipGateway:
                 c._flush_playout()   # start the new brain clean
                 c._marks.clear()
             self._told_wrong_stream, self._told_full = None, False
+            self._told_unknown_frame = False
             hello = {"type": "hello", "proto": self.proto, "role": "gateway",
                      "codec": "s16le", "rate": SAMPLE_RATE, "channels": CHANNELS,
                      "ptime_ms": PTIME_MS}
@@ -657,7 +659,8 @@ class FakeSipGateway:
                 await self._on_audio_out(payload)
             elif tag == MSG_CONTROL:
                 await self._on_control(payload)
-            else:
+            elif not self._told_unknown_frame:
+                self._told_unknown_frame = True
                 await self._refuse("unknown_frame", f"datagram with unknown tag 0x{tag:02x} "
                                                     f"({len(payload)} B)")
 
@@ -677,7 +680,6 @@ class FakeSipGateway:
                 await self._refuse("wrong_stream", f"audio_out for stream {stream}",
                                    fault=all(x.stream != stream for x in self.calls))
             return
-        self._told_wrong_stream = None
         if c._playout_push(payload[STREAM_BYTES:]):
             self._told_full = False
         elif not self._told_full:
@@ -690,8 +692,11 @@ class FakeSipGateway:
         except (UnicodeDecodeError, ValueError):
             await self._refuse("bad_message", f"unparseable control ({len(payload)} B)")
             return
-        if not isinstance(msg, dict) or not isinstance(msg.get("type"), str):
-            await self._refuse("bad_message", f"control with no type: {msg!r}")
+        if not isinstance(msg, dict):
+            await self._refuse("bad_message", f"not a JSON object: {msg!r}")
+            return
+        if not isinstance(msg.get("type"), str):
+            await self._refuse("unknown_type", f"control with no type: {msg!r}")
             return
         c = self.call
         t = c.t if c is not None else 0.0
@@ -706,7 +711,9 @@ class FakeSipGateway:
                 await self._refuse("bad_message", f"{mtype} without a call_id")
             elif c is None or c.ended.is_set() or msg["call_id"] != c.call_id:
                 await self._refuse("no_such_call", f"{mtype} for call {msg['call_id']}, which "
-                                                   "is not the active call", fault=False)
+                                                   "is not the active call",
+                                   # Normal when it has just ended, a fault if it never was.
+                                   fault=all(x.call_id != msg["call_id"] for x in self.calls))
             elif mtype == "call.answer":
                 if c.state in ("incoming", "early"):
                     c.answered.set()

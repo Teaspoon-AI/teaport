@@ -295,7 +295,7 @@ class SipConnection(BaseObject):
         try:
             await self._receive_messages()
         finally:
-            if not self._closing:
+            if not self._closing and self.unsupported_proto is None:   # else we leave
                 await self._call_event_handler("on_client_disconnected")
 
     async def _receive_messages(self):

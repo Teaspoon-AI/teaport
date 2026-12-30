@@ -61,6 +61,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import pinned_pipecat  # noqa: F401,E402  — refuse to pass against the wrong pipecat
 
+from loguru import logger  # noqa: E402
 from pipecat.frames.frames import EndFrame  # noqa: E402
 
 from teaport_brain import display, sip_server  # noqa: E402
@@ -636,6 +637,30 @@ async def test_a_call_hears_only_its_own_stream():
         assert sink.heard == [b"new!"], sink.heard
         assert (conn.stream_of("old"), conn.stream_of("new")) == (None, 8)
     finally:
+        b.close()
+        await asyncio.wait_for(run, 3)
+        conn.close()
+
+
+async def test_a_gateway_error_is_logged_and_the_call_goes_on():
+    """As a warning when the fault is ours, quietly when a call has only just ended."""
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    a.setblocking(False)
+    conn = SipConnection(a, SipProtocolSerializer())
+    said = []
+    sink = logger.add(lambda m: said.append((m.record["level"].name, m.record["message"])),
+                      level="DEBUG")
+    run = asyncio.create_task(conn.run())
+    try:
+        for code in ("bad_message", "no_such_call", "wrong_stream"):
+            b.send(encode_control({"type": "error", "code": code, "message": "why"}))
+        assert await wait_until(lambda: len([x for x in said if "gateway error" in x[1]]) == 3), said
+        got = [(level, text.split("'")[1]) for level, text in said if "gateway error" in text]
+        assert got == [("WARNING", "bad_message"), ("DEBUG", "no_such_call"),
+                       ("DEBUG", "wrong_stream")], got
+        assert not run.done(), "an error ended the connection"
+    finally:
+        logger.remove(sink)
         b.close()
         await asyncio.wait_for(run, 3)
         conn.close()

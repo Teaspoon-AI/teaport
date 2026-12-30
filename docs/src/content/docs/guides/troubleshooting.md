@@ -26,7 +26,7 @@ teaport logs        # what did the brain report?
 `teaport doctor --fix` runs the same checks and restarts a service whose unit
 has stopped. It prints the unit that it restarts.
 
-<!-- source: cli/teaport:6#fcb6da6d; cli/teaport:560-676#6aff04a8 -->
+<!-- source: cli/teaport:6#fcb6da6d; cli/teaport:560-678#8d4521fa -->
 
 You can run the installer again at any time. It repairs an installation without
 making a second one and keeps the settings that you added yourself.
@@ -204,7 +204,7 @@ also needs up to a minute before the engine port listens.
 3. If the same check fails again, read the log. See
    [Where the logs are](#where-the-logs-are).
 
-<!-- source: cli/teaport:560-676#6aff04a8 -->
+<!-- source: cli/teaport:560-678#8d4521fa -->
 
 ## The brain does not start without its token
 
@@ -286,7 +286,7 @@ The dashboard shows no error.
    `openclaw dashboard` does not help here: the gateway's token is a reference to
    that file, and the command leaves it out of the address it prints.
 
-<!-- source: install.sh:5683-5695#ccc86a68 -->
+<!-- source: install.sh:5694-5706#ccc86a68 -->
 
 :::caution[The token must follow a `#`]
 A `#` makes a fragment, and the browser keeps a fragment. A `?` makes a query:
@@ -502,7 +502,7 @@ to it (`TEAPORT_SIP_SOCKET` empty in `/etc/teaport/brain.env`); the gateway is
 older than version 0.7.0, which this brain can't talk to; or the trunk
 registration is missing, so calls from the provider never arrive.
 
-<!-- source: cli/teaport:560-676#6aff04a8 -->
+<!-- source: cli/teaport:560-678#8d4521fa -->
 
 **Fix**
 
@@ -562,7 +562,7 @@ read Chinese through the Mandarin dictionary,
 speak without tones. The other voices are not affected. The installer's checks
 report `running WITHOUT the Mandarin dict`.
 
-<!-- source: install.sh:1693-1698#5b5b2217; install.sh:5577-5580#3dd0b60f -->
+<!-- source: install.sh:1693-1698#5b5b2217; install.sh:5588-5591#3dd0b60f -->
 
 **Fix**
 
@@ -592,7 +592,7 @@ when `engine.env` sets `VOX_TTS_WATERMARK=0`. If `engine.env` sets
 watermark, and the installer's checks report `running WITHOUT the AI
 watermark`.
 
-<!-- source: install.sh:1533-1535,4394-4398,5584-5586,1703-1705#41f37ed9 -->
+<!-- source: install.sh:1533-1535,4394-4398,5595-5597,1703-1705#41f37ed9 -->
 
 **Fix**
 
@@ -647,7 +647,7 @@ reads any value other than `off`, `warn`, or `on` as `on`.
    sudo systemctl restart teaport-engine
    ```
 
-<!-- source: install.sh:5856-5866#f16ef6c7; brain/teaport_brain/license_key.py:802-849#9b57e143 -->
+<!-- source: install.sh:5868-5878#f16ef6c7; brain/teaport_brain/license_key.py:802-849#9b57e143 -->
 
 ## The installer can't get a license key
 

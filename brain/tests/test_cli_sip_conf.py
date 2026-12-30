@@ -1272,6 +1272,24 @@ def test_a_check_with_no_verdict_is_not_a_refusal():
     assert rc == 0 and "TURN_ON" in out and "s3cret" in conf.read_text(), out
 
 
+def test_a_gateway_older_than_this_brain_s_protocol_is_said():
+    """The CLI's and the installer's: only an old binary is, and it is only a warning."""
+    root = pathlib.Path(__file__).resolve().parents[2]
+    text = (root / "install.sh").read_text()
+    fn = text[text.index("sip_proto_warn() {"):]
+    fn = "installer_" + fn[:fn.index("\n}\n") + 3]
+    d = _secrets()
+    gw = d / "gw"
+    for body, said in (("call.hangup", 2), ("call.hangup audio.clear", 0)):
+        gw.write_text(body)
+        gw.chmod(0o755)
+        steps = (f"SIP_GATEWAY={gw}; TEAPORT_SIP_GATEWAY={gw}; RUN_HOME={d}; warn() {{ echo \"$*\"; }}; "
+                 "systemctl() { :; }; sip_proto_warn; installer_sip_proto_warn; echo END")
+        rc, out = _run(d, steps, "\n" + fn)
+        assert rc == 0 and out.rstrip().endswith("END"), out
+        assert out.count("older than teaport-sip 0.7.0") == said, (body, out)
+
+
 def main():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

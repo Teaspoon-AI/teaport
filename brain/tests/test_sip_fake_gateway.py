@@ -214,6 +214,8 @@ async def test_a_call_is_greeted_transcribed_and_answered():
         assert s["reply_end"] is not None, f"the answer never finished: {s}"
         assert s["ended_by"] == "caller", s
         assert s["violations"] == [] and s["playout_dropped"] == 0, s
+        # The caller's turn is an interruption, told to the gateway for this call.
+        assert {"type": "audio.clear", "call_id": s["call_id"]} in s["controls"], s["controls"]
         assert os.path.getsize(rec) > 44 + 16000 * 2, "nothing recorded"
         assert await wait_until(lambda: rig.engine.stt_active == 0), (
             "the engine's STT slot is still held after the hangup")
@@ -469,12 +471,16 @@ async def test_the_fake_refuses_what_the_real_gateway_does():
                 e = await a.control("error")
                 assert e["code"] == code, (code, e)
                 assert len(gw.violations) == before + 1, (code, gw.violations)
-            # Not a fault: a control for a call that is not (any more) the active one.
-            before = len(gw.violations)
-            a.send({"type": "audio.clear", "call_id": "gone"})
-            assert (await a.control("error"))["code"] == "no_such_call"
-            assert len(gw.violations) == before, gw.violations
             assert gw.call.audio_out_frames == 0 and gw.call.active
+            # A control for a call that never was is a fault; for one that has ended, not.
+            before = len(gw.violations)
+            a.send({"type": "audio.clear", "call_id": "never"})
+            assert (await a.control("error"))["code"] == "no_such_call"
+            assert len(gw.violations) == before + 1, gw.violations
+            await gw.call.hangup()
+            a.send({"type": "audio.clear", "call_id": call_id})
+            assert (await a.control("error"))["code"] == "no_such_call"
+            assert len(gw.violations) == before + 1, gw.violations
             a.close()
     finally:
         shutil.rmtree(d, ignore_errors=True)

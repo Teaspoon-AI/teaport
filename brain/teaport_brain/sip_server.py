@@ -117,10 +117,12 @@ from teaport_brain.sip_serializer import (
     BYTES_PER_FRAME,
     PIPELINE_SAMPLE_RATE,
     PROTO_VERSION,
+    SipControlFrame,
     SipProtocolSerializer,
     encode_audio,
 )
 from teaport_brain.sip_transport import (
+    MAX_FRAME_BYTES,
     SipConnection,
     SipGatewayTransport,
     connect_seqpacket,
@@ -132,8 +134,8 @@ from teaport_brain.sip_transport import (
 # Telephony has no client-side echo cancellation (unlike the OpenClaw Talk client
 # the WS path relies on), so the bot's own audio echoes back down the line and
 # retriggers the VAD/STT (the bot fights itself → rough conversation). This gate
-# DROPS caller audio while the bot is speaking, plus a tail covering the gateway's
-# bounded (~1 s) playout backlog. It was NEVER the real fix — that's an echo canceller
+# DROPS caller audio while the bot is speaking, plus a tail covering what is
+# still on its way to the caller and its echo back. It was NEVER the real fix — that's an echo canceller
 # in the teaport-sip bridge (pjmedia AEC), keeping the brain transport-agnostic — and
 # as of 2026-09-09 that canceller exists and runs WebRTC on both boxes, so the gate is
 # now the fallback for a bridge whose AEC would not initialise, not the default.
@@ -265,10 +267,10 @@ SIP_SOCKET = cast(str, setting("TEAPORT_SIP_SOCKET"))  # a path row: str (config
 _SERVE_POLL_S = 2.0
 # And how long before it tries a gateway of another protocol version again (it may have
 # been updated since).
-_INCOMPATIBLE_POLL_S = 10.0
+_INCOMPATIBLE_POLL_S = 5.0
 # What serve() is doing, for /health (and so `teaport sip status` / doctor): "off" (not
 # running, or TEAPORT_SIP_SOCKET empty), "waiting" (no gateway to talk to), "connected" or
-# "incompatible" (the gateway there speaks another protocol version: no call is answered).
+# "incompatible" (the gateway there speaks another protocol version: no call is served).
 _state = "off"
 
 
@@ -487,14 +489,30 @@ class IncompatibleGateway(RuntimeError):
     """The gateway speaks another version of the socket protocol."""
 
 
+async def _still_incompatible(sock) -> bool:
+    """Whether the gateway on `sock` (closed here) still names another protocol version in
+    its hello: a quiet look, for one that was refused before. No hello is no answer, and
+    left to a proper connection."""
+    try:
+        data = await asyncio.wait_for(
+            asyncio.get_running_loop().sock_recv(sock, MAX_FRAME_BYTES), 2.0)
+        frame = await SipProtocolSerializer().deserialize(data)
+    except (asyncio.TimeoutError, OSError):
+        return False
+    finally:
+        sock.close()
+    hello = frame.control if isinstance(frame, SipControlFrame) else None
+    return bool(hello) and hello.get("type") == "hello" and hello.get("proto") != PROTO_VERSION
+
+
 async def _serve(sock_path: str, said_absent: bool) -> None:
     global _state
-    incompatible = ""   # what was last said about a gateway of another version
+    incompatible = False   # the gateway last met speaks another protocol version
     while True:
         if not incompatible:
             _state = "waiting"
         if not os.path.exists(sock_path):
-            incompatible, _state = "", "waiting"
+            incompatible, _state = False, "waiting"
             if not said_absent:
                 logger.info(f"SIP front-end: no gateway socket at {sock_path} (telephony off, "
                             f"or the gateway is starting) — looking every {_SERVE_POLL_S:g} s")
@@ -508,15 +526,22 @@ async def _serve(sock_path: str, said_absent: bool) -> None:
             await asyncio.sleep(60.0)
             continue
         except (FileNotFoundError, ConnectionRefusedError, socket.timeout, OSError) as e:
+            incompatible, _state = False, "waiting"
             logger.debug(f"SIP front-end: gateway not accepting yet ({e!r})")
             await asyncio.sleep(_SERVE_POLL_S)
             continue
         said_absent = False
+        if incompatible:
+            # Said when it was met; looked at again until it has been updated.
+            if await _still_incompatible(sock):
+                await asyncio.sleep(_INCOMPATIBLE_POLL_S)
+            else:
+                incompatible = False
+            continue
 
         def compatible():
-            nonlocal incompatible
             global _state
-            incompatible, _state = "", "connected"
+            _state = "connected"
 
         logger.info(f"SIP front-end: connected to the gateway at {sock_path}")
         try:
@@ -524,10 +549,8 @@ async def _serve(sock_path: str, said_absent: bool) -> None:
         except asyncio.CancelledError:
             raise
         except IncompatibleGateway as e:
-            _state = "incompatible"
-            if str(e) != incompatible:   # once, not on every look
-                incompatible = str(e)
-                logger.error(f"SIP front-end: {e}")
+            incompatible, _state = True, "incompatible"
+            logger.error(f"SIP front-end: {e}")
             await asyncio.sleep(_INCOMPATIBLE_POLL_S)
             continue
         except Exception:  # noqa: BLE001 — contained: Talk goes on, SIP starts over
@@ -703,12 +726,14 @@ async def run_connection(sock, on_ready=None, on_compatible=None):
         # progress to a brain that (re)connects; one that predates that leaves a brain
         # restarted mid-call with no session for the call. Logged so whoever decides
         # whether this unit may restart alone can see which kind is running.
+        if msg.get("proto") != PROTO_VERSION:
+            return   # not served: run_connection says so
         logger.info(f"gateway hello: proto={msg.get('proto')} rate={msg.get('rate')} "
                     f"ch={msg.get('channels')} ptime={msg.get('ptime_ms')}ms "
                     + ("replay=yes (a call in progress survives a brain restart)"
                        if msg.get("replay") is True else
                        "replay=no (older gateway: a brain restart strands a call in progress)"))
-        if msg.get("proto") == PROTO_VERSION and on_compatible is not None:
+        if on_compatible is not None:
             on_compatible()
 
     @connection.event_handler("on_call_incoming")
@@ -1176,8 +1201,8 @@ async def run_connection(sock, on_ready=None, on_compatible=None):
     if connection.unsupported_proto is not None:
         raise IncompatibleGateway(
             f"the gateway speaks socket protocol {connection.unsupported_proto}, and this "
-            f"brain {PROTO_VERSION} (teaport-sip 0.7.0 and later): calls are not answered "
-            "until both are of the same version")
+            f"brain {PROTO_VERSION} (teaport-sip 0.7.0 and later): no call is served until "
+            "the older of the two is updated")
 
 
 def main():

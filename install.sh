@@ -5388,6 +5388,16 @@ PY
 }
 sudo_python() { if [ "$(id -u)" = 0 ]; then python3 -I "$@"; else sudo python3 -I "$@"; fi; }
 
+# A gateway built before teaport-sip 0.7.0 speaks an older socket protocol, which this
+# brain refuses: said where a brain is installed on a box whose phone line is on. Read off
+# the binary (0.7.0 is the first to know audio.clear), as the CLI's sip_gateway_knows does.
+sip_proto_warn() {
+  local gw="${TEAPORT_SIP_GATEWAY:-$RUN_HOME/teaport-sip/build/teaport-sip}"
+  systemctl is-enabled --quiet teaport-sip.service 2>/dev/null && [ -r "$gw" ] || return 0
+  LC_ALL=C grep -qaF audio.clear -- "$gw" 2>/dev/null \
+    || warn "$gw is older than teaport-sip 0.7.0, and this brain cannot talk to it: phone calls are not served until it is updated"
+}
+
 # teaport-sip telephony (opt-in). The GPL C++ gateway (separate teaport-sip repo, NOT
 # built or installed here — the binary is expected at $HOME/teaport-sip/build/teaport-sip).
 # The calls themselves are teaport-brain's: its SIP front-end connects to the gateway's
@@ -5408,6 +5418,7 @@ phase_sip() {
   # state alone, so repairing never silently turns telephony off.
   if systemctl is-active --quiet teaport-sip.service 2>/dev/null; then
     log "sip telephony: on — the restarted brain reconnects to the running gateway"
+    sip_proto_warn
   else
     log "sip telephony: unit installed but inert — run 'teaport sip configure' (or --conf FILE for an existing gateway .conf) to register a SIP trunk and start it"
   fi
@@ -5741,6 +5752,7 @@ main_brain_only() {
     warn "logs may not be rotated or capped on this box yet (no logrotate, or no record of journald taking $JOURNAL_DROPIN): run install.sh without --only once"
   fi
   check_brain_source
+  sip_proto_warn     # before the swap: there is still time to stop
   brain_deb_fetch
   wait_for_idle
   # Before the swap, never after: the new brain is the phone line's front-end itself, and

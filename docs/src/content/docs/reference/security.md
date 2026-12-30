@@ -320,9 +320,9 @@ with its own tools; what the file keeps out is the copy in `openclaw.json` and i
 backups, which go into the agent's context whenever it reads its configuration. Any
 credential that the check finds as text is a warning.
 
-<!-- source: install.sh:3349-3367#8abe2de9; install.sh:5592-5648#610250f0 -->
+<!-- source: install.sh:3349-3367#8abe2de9; install.sh:5603-5659#610250f0 -->
 
-<!-- source: install.sh:2730-2738,2714-2719,2820-2827,5589#748f0346 -->
+<!-- source: install.sh:2730-2738,2714-2719,2820-2827,5600#748f0346 -->
 
 ## Related
 

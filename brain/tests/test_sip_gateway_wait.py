@@ -16,6 +16,7 @@
 # Run: python test_sip_gateway_wait.py
 #
 import asyncio
+import json
 import os
 import shutil
 import socket
@@ -197,24 +198,37 @@ async def test_a_gateway_of_another_protocol_version_is_refused_until_it_is_upda
     d = short_tempdir("teaport-old-")
     path = os.path.join(d, "gw.sock")
     saved, sip_server._INCOMPATIBLE_POLL_S = sip_server._INCOMPATIBLE_POLL_S, 0.05
-    said = []
-    sink = logger.add(lambda m: said.append(m.record["message"]), level="ERROR")
+    said, lines = [], []
+    sink = logger.add(lambda m: (said if m.record["level"].name == "ERROR"
+                                 else lines).append(m.record["message"]), level="INFO")
     task = None
     try:
         async with FakeSipGateway(path, proto=0) as old:
             task = asyncio.create_task(sip_server.serve(path))
             for _ in range(200):
-                if old.connects >= 3:
+                if old.connects >= 5:
+                    break
+                await asyncio.sleep(0.005)
+            assert old.connects >= 5 and sip_server.status() == "incompatible"
+            assert len(said) == 1 and "speaks socket protocol 0" in said[0], said
+            # The looks after the first say nothing, and the first does not blame the gateway
+            # for a connection we ended, or promise a replay.
+            assert sum("front-end ready" in x for x in lines) == 1, lines
+            assert not any("hung up" in x or "gateway hello" in x for x in lines), lines
+            # Killed, its socket left behind: nothing is there any more.
+            old._listener.close()
+            old._conn.close() if old._conn is not None else None
+            for _ in range(200):
+                if sip_server.status() == "waiting":
                     break
                 await asyncio.sleep(0.02)
-            assert old.connects >= 3 and sip_server.status() == "incompatible"
-            assert len(said) == 1 and "speaks socket protocol 0" in said[0], said
+            assert sip_server.status() == "waiting", sip_server.status()
         async with FakeSipGateway(path) as new:
             for _ in range(400):
                 if sip_server.status() == "connected":
                     break
                 await asyncio.sleep(0.02)
-            assert sip_server.status() == "connected" and new.connects == 1
+            assert sip_server.status() == "connected"
             assert new.violations == [], new.violations
     finally:
         logger.remove(sink)
@@ -223,6 +237,33 @@ async def test_a_gateway_of_another_protocol_version_is_refused_until_it_is_upda
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         shutil.rmtree(d, ignore_errors=True)
+
+
+async def test_connected_is_said_at_the_hello_not_at_the_connect():
+    """Until the hello names our protocol version, the gateway may be one we cannot serve."""
+    d = short_tempdir("teaport-hello-")
+    path = os.path.join(d, "gw.sock")
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    srv.bind(path)
+    srv.listen(1)
+    task = asyncio.create_task(sip_server.serve(path))
+    conn = None
+    try:
+        conn, _ = await asyncio.wait_for(asyncio.to_thread(srv.accept), 10)
+        await asyncio.sleep(0.3)
+        assert sip_server.status() == "waiting", sip_server.status()
+        conn.send(b"\x01" + json.dumps({"type": "hello", "proto": 1, "replay": True}).encode())
+        for _ in range(200):
+            if sip_server.status() == "connected":
+                break
+            await asyncio.sleep(0.02)
+        assert sip_server.status() == "connected", sip_server.status()
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if conn is not None:
+            conn.close()
+        srv.close()
 
 
 async def test_an_empty_socket_setting_turns_the_sip_front_end_off():
