@@ -645,10 +645,15 @@ cmd_doctor() {
       # "waiting" right after a gateway (re)start is the brain's 2 s look for the socket,
       # not a fault: give it a few seconds before calling it one (and before --fix
       # restarts the brain over it).
-      local tries=0
       # "incompatible" is looked at again every 5 s: right after the gateway was updated,
-      # it may be the old one's.
-      while { [ "$st" = waiting ] && [ "$tries" -lt 5 ]; } || { [ "$st" = incompatible ] && [ "$tries" -lt 8 ]; }; do sleep 1; tries=$((tries + 1)); st="$(brain_sip)"; done
+      # it may be the old one's. Each has its own seconds, as one can follow the other.
+      local waited=0 refused=0
+      while :; do
+        if [ "$st" = waiting ] && [ "$waited" -lt 5 ]; then waited=$((waited + 1))
+        elif [ "$st" = incompatible ] && [ "$refused" -lt 8 ]; then refused=$((refused + 1))
+        else break; fi
+        sleep 1; st="$(brain_sip)"
+      done
       if [ "$st" = connected ]; then ok "the brain's SIP front-end is connected"
       elif [ "$st" = off ]; then failc "the brain's SIP front-end is off (TEAPORT_SIP_SOCKET empty in $ETC/brain.env?) — no brain answers calls"
       elif [ "$st" = incompatible ]; then failc "the SIP gateway and the brain speak different socket protocols — no call is served until the older one is updated (this brain needs protocol 1: teaport-sip 0.7.0 or later, at $SIP_GATEWAY)"

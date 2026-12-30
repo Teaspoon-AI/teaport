@@ -12,7 +12,7 @@ and the release manifest, and it reads the layout the installer creates: `/opt/t
 The `teaport-brain` package installs the command at `/usr/bin/teaport`. Run `teaport` with no arguments, or `teaport help`, to print the
 command summary. An unknown command or option prints an error and exits 1.
 
-<!-- source: install.sh:1975#9d1a0148; cli/teaport:43,2097-2111#c36cc6ea -->
+<!-- source: install.sh:1975#9d1a0148; cli/teaport:43,2102-2116#c36cc6ea -->
 
 The paths and ports in this reference are the defaults that the command reads at startup.
 `TEAPORT_PREFIX`, `TEAPORT_ETC`, `TEAPORT_SECRETS_DIR`,
@@ -76,7 +76,7 @@ sandbox. It fails when `brain.env` has no `GATEWAY_TOKEN`, because the brain doe
 without one, and warns when the brain's port answers beyond the device. Each check prints
 one line: a check mark for pass, `!` for warning, and a cross for failure.
 
-<!-- source: cli/teaport:560-676#b6842e77; cli/teaport:216-244#51509d7d; cli/teaport:69-116,490-497#cf26bf6b; cli/teaport:480-488#771f562c -->
+<!-- source: cli/teaport:560-681#885dccd1; cli/teaport:216-244#51509d7d; cli/teaport:69-116,490-497#cf26bf6b; cli/teaport:480-488#771f562c -->
 
 The license key check fails a `VOX_LICENSE_MODE` in `engine.env` that isn't `off`, `warn`, or `on`, because the engine reads any other value as `on` and then doesn't start without a valid key. It also fails when `license.json` isn't root's with mode 640, or 600, or the link secret isn't root's with mode 600, and when the engine refused to start for want of a valid key. Without a valid key, it warns under `warn` and fails under `on`. It warns when the last renewal was refused, when the engine refused a new key and the device kept the key it holds, when the engine license changed and needs your acceptance again, and when `license.json` is a symbolic link, which the device never renews.
 
@@ -88,13 +88,13 @@ Option:
 | --- | --- |
 | `--fix` | Restarts what failed: a service that is not active, the SIP gateway when it is down or has not registered, and the brain when its SIP front-end is not connected. |
 
-<!-- source: cli/teaport:602,663-668#b03ef28b -->
+<!-- source: cli/teaport:602,668-673#b03ef28b -->
 
 The final line is `doctor: all good` when every check passed, otherwise
 `doctor: issues above`. The command exits 0 in the first case and 1 in the second; a warning
 does not change the exit status.
 
-<!-- source: cli/teaport:564-565,677-678#4c8069a5 -->
+<!-- source: cli/teaport:564-565,682-683#4c8069a5 -->
 
 Example:
 
@@ -131,7 +131,7 @@ device has, or no brain package at all, offers nothing: the check says so, and
 | `--yes` | Installs without asking. Without it, the command asks first, and when it isn't run in a terminal it stops and names this option. |
 | `--status` | Prints how the last update went. It changes nothing. |
 
-<!-- source: cli/teaport:788-841#cdc96203; brain/teaport_brain/updates.py:538-577#8078c9b0 -->
+<!-- source: cli/teaport:793-846#cdc96203; brain/teaport_brain/updates.py:538-577#8078c9b0 -->
 
 Without `--channel`, the command uses the `TEAPORT_UPDATE_CHANNEL` setting in
 `/etc/teaport/brain.env`. When that is empty, it uses the channel the installed manifest
@@ -158,7 +158,7 @@ device's own channel, so `--channel` goes with `--check` only. It exits 0 when t
 is installed or there is nothing it installs, and 1 when the update fails.
 [Update teaport](/guides/updating/#apply-an-update) has the details.
 
-<!-- source: cli/teaport:693-703,725-766,788-841#7cef04d8; brain/teaport_brain/updates.py:67-72,326-331#7903fe49 -->
+<!-- source: cli/teaport:698-708,730-771,793-846#7cef04d8; brain/teaport_brain/updates.py:67-72,326-331#7903fe49 -->
 
 Press Ctrl+C to stop following: the update goes on. `teaport update --status` prints the
 last run's state, `running`, `done`, `failed`, or `interrupted` for a run that a power cut
@@ -166,7 +166,7 @@ stopped, with the step it is on and its message. The full output is in
 `/var/lib/teaport-update/log`, which the user that runs the brain can read, and in
 `journalctl -u teaport-update`.
 
-<!-- source: cli/teaport:704-705,767-786#8393ae64 -->
+<!-- source: cli/teaport:709-710,772-791#8393ae64 -->
 
 The brain also does the check by itself every day (the `TEAPORT_UPDATE_CHECK_SECS`
 setting; `0` turns it off), and `teaport status` shows the result on a `release` line, or
@@ -203,7 +203,7 @@ The command runs under the brain's own Python environment, so it reads the same 
 open-source licenses page that the configuration page links to (see [Open-source licenses](/reference/licenses/)). A package's text is the
 license files in its `.dist-info` directory. A file longer than 256 KB is cut.
 
-<!-- source: cli/teaport:843-851#b0c7a666; brain/teaport_brain/licenses.py:34,43-50#8b2f47ba -->
+<!-- source: cli/teaport:848-856#b0c7a666; brain/teaport_brain/licenses.py:34,43-50#8b2f47ba -->
 
 The command exits with 0 when it shows something. It exits with 1, and says why, when the
 brain has no package of that name, or when `--notices` finds no document. A brain installed from
@@ -225,7 +225,7 @@ the provider accepts it, the same way the setup page saves one: in the brain's k
 on a device whose OpenClaw reads the device key, in OpenClaw's key file too, which OpenClaw
 then reads again.
 
-<!-- source: cli/teaport:871-891#591dde97; brain/teaport_brain/provision.py:146-195#4e21552e -->
+<!-- source: cli/teaport:876-896#591dde97; brain/teaport_brain/provision.py:146-195#4e21552e -->
 
 The command runs with the brain's environment: the settings in `/etc/teaport/brain.env`,
 your user's home directory from the system's user database, and systemd's default `PATH`.
@@ -234,7 +234,7 @@ reads that copy first, so the command saves nothing and tells you to remove the 
 command as the user the brain runs as, not as root. A running brain uses the new key from
 the next conversation, without a restart.
 
-<!-- source: brain/teaport_brain/provision.py:74-79,101-114#37151763; cli/teaport:853-869#7e82c962 -->
+<!-- source: brain/teaport_brain/provision.py:74-79,101-114#37151763; cli/teaport:858-874#7e82c962 -->
 
 | Option | Description |
 | --- | --- |
@@ -258,7 +258,7 @@ takes effect when the check ends, after at most about 10 seconds, or 16 with `--
 With `--starter`, exit 2 can also mean that the key was saved but couldn't be marked as the
 trial key. In each of these cases, running the command again finishes the job.
 
-<!-- source: brain/teaport_brain/provision.py:48-53,83-87,240-299#585dfe1b; cli/teaport:43,861-869#95298e84 -->
+<!-- source: brain/teaport_brain/provision.py:48-53,83-87,240-299#585dfe1b; cli/teaport:43,866-874#95298e84 -->
 
 Example, with the key in a file:
 
@@ -281,7 +281,7 @@ card, and with 1 when it prints none: no password is fixed, setup mode doesn't a
 fixed one, the device has no Wi-Fi, or `--new-password` couldn't install the new
 file. Stopped by a signal, it prints no card and exits with another nonzero status.
 
-<!-- source: cli/teaport:893-939#8760cc59; brain/teaport_brain/provision.py:213-235#2bf0bf62; brain/teaport_brain/wifi_setup.py:265-280#73a41f3c -->
+<!-- source: cli/teaport:898-944#8760cc59; brain/teaport_brain/provision.py:213-235#2bf0bf62; brain/teaport_brain/wifi_setup.py:265-280#73a41f3c -->
 
 The card has no login for the device. On a device that ships ready to set up, the owner
 creates the login during setup, on the Wi-Fi setup page or in the settings, as
@@ -294,7 +294,7 @@ creates the login during setup, on the Wi-Fi setup page or in the settings, as
 | `--new-password` | Makes a new password, in the same format as the ones setup mode makes, and fixes it in `wifi-setup.env`. The command keeps the file's other setup settings and comments, installs the file owned by root and readable by the group of the user who runs the command (mode 640, like the installer's other settings files), and prints the card only after the file is in place. It uses `sudo`. If the file holds a line that isn't a setup setting (`WIFI_SETUP_...`) or a comment, or a carriage return, the command changes nothing and exits 1; fix the file by hand. |
 | `--json` | Prints the name, the password, and the QR code text as one JSON object. |
 
-<!-- source: brain/teaport_brain/provision.py:200-210#f749e8ed; brain/teaport_brain/wifi_setup.py:289-301#67817dfa; cli/teaport:893-939#8760cc59 -->
+<!-- source: brain/teaport_brain/provision.py:200-210#f749e8ed; brain/teaport_brain/wifi_setup.py:289-301#67817dfa; cli/teaport:898-944#8760cc59 -->
 
 Example:
 
@@ -323,11 +323,11 @@ unchanged, so `-f`, `-n LINES`, and `--since` work directly. With no further arg
 passes `-b`, so a bare `teaport logs` shows this boot's entries instead of the whole
 journal.
 
-<!-- source: cli/teaport:942-956#ec2c88d8 -->
+<!-- source: cli/teaport:947-961#ec2c88d8 -->
 
 The command exits with the exit status of `journalctl`.
 
-<!-- source: cli/teaport:956#2240fe1f -->
+<!-- source: cli/teaport:961#2240fe1f -->
 
 Example:
 
@@ -340,7 +340,7 @@ teaport logs engine -f
 `teaport sip` controls the opt-in telephony: phone calls over SIP. Telephony is off on a
 fresh install; `teaport sip configure` turns it on and `teaport sip disable` turns it off.
 
-<!-- source: cli/teaport:2078-2091#41b599bf -->
+<!-- source: cli/teaport:2083-2096#41b599bf -->
 
 The wizard writes the gateway configuration to `~/.config/teaport/teaport-sip.conf`. The
 gateway binary is `~/teaport-sip/build/teaport-sip`, and the gateway and the brain's SIP
@@ -352,7 +352,7 @@ front-end meet on the `/run/teaport/teaport-sip.sock` socket.
 The subcommands are `configure`, `status`, `aec`, `restart`, and `disable`. For a walk
 through of the setup, see [Set up phone calls](/guides/phone-calls/).
 
-<!-- source: cli/teaport:2071-2094#f2927b40 -->
+<!-- source: cli/teaport:2076-2099#f2927b40 -->
 
 ### teaport sip configure
 
@@ -368,13 +368,13 @@ host. A re-run keeps the settings of the installed configuration that it does no
 anything: if the registration fails, the configuration is not written and the units are
 left as they were.
 
-<!-- source: cli/teaport:1834-1901#135300db -->
+<!-- source: cli/teaport:1839-1906#135300db -->
 
 On success it writes the configuration with mode 600, enables and restarts the gateway, and
 prints `SIP enabled — telephony is on. Check: teaport sip status`. It then waits up to
 20 seconds for the first registration; a missing registration does not fail the command.
 
-<!-- source: cli/teaport:1827-1831,1900#e6147b34 -->
+<!-- source: cli/teaport:1832-1836,1905#e6147b34 -->
 
 With `--conf FILE` it adopts an existing gateway configuration instead of asking. The file
 must be readable and must set `id_uri`, `registrar_uri`, `username`, and `password`. The
@@ -382,7 +382,7 @@ must be readable and must set `id_uri`, `registrar_uri`, `username`, and `passwo
 services need, each change prints a note, and the result is test-registered exactly like
 the wizard.
 
-<!-- source: cli/teaport:1916-1926,1948-1968#db00ef74 -->
+<!-- source: cli/teaport:1921-1931,1953-1973#db00ef74 -->
 
 | Option | Description |
 | --- | --- |
@@ -395,14 +395,14 @@ the wizard.
 | `--conf FILE` | Adopt this gateway configuration instead of running the wizard. |
 | `-h`, `--help` | Print the usage. |
 
-<!-- source: cli/teaport:1835-1854,1862-1879#a33788a9 -->
+<!-- source: cli/teaport:1840-1859,1867-1884#a33788a9 -->
 
 The command exits 1 and leaves the installed configuration, if any, unchanged when a flag
 is unknown, an argument is missing, a check refuses the install, the gateway can't finish
 its check of the configuration, the test registration fails, or the configuration file
 changes while the test runs.
 
-<!-- source: cli/teaport:1821-1826,1849,1870-1896#b5fa4053 -->
+<!-- source: cli/teaport:1826-1831,1854,1875-1901#b5fa4053 -->
 
 Example:
 
@@ -426,7 +426,7 @@ this run's registration outcome. Without a configuration it prints `config` as `
 with the configure command, and it still reports the gateway's registration attempt from
 the journal. It takes no options.
 
-<!-- source: cli/teaport:2028-2055#e661c53b -->
+<!-- source: cli/teaport:2033-2060#e661c53b -->
 
 Example:
 
@@ -446,12 +446,12 @@ rewrite the `aec` key in place, print the old and new value, and restart the gat
 reads the setting at startup. The restart preconditions are checked before the file is
 touched.
 
-<!-- source: cli/teaport:2001-2025#2fb69cec -->
+<!-- source: cli/teaport:2006-2030#2fb69cec -->
 
 The command exits 1 when the argument is none of the accepted values, the telephony
 preconditions fail, or the rewrite fails; a failed rewrite leaves `aec` as it was.
 
-<!-- source: cli/teaport:1988-1992,2016,2020-2022#8a3e62a5 -->
+<!-- source: cli/teaport:1993-1997,2021,2025-2027#8a3e62a5 -->
 
 Example:
 
@@ -471,7 +471,7 @@ front-end reconnects to the gateway on its own; the brain service, and any Talk 
 is not touched. The command then waits up to 20 seconds for a fresh registration, and a
 missing one does not fail it. It takes no options.
 
-<!-- source: cli/teaport:1982-1999,2089#3bec60db -->
+<!-- source: cli/teaport:1987-2004,2094#3bec60db -->
 
 Example:
 
@@ -490,17 +490,17 @@ Stops and disables the `teaport-sip` service and prints
 configuration is kept and the command says where. Afterwards, `teaport status` and
 `teaport doctor` report telephony as off by choice.
 
-<!-- source: cli/teaport:624-625,2058-2067#2f9df694 -->
+<!-- source: cli/teaport:624-625,2063-2072#2f9df694 -->
 
 | Option | Description |
 | --- | --- |
 | `--purge` | Also deletes the configuration file and prints its path. |
 
-<!-- source: cli/teaport:2059,2062-2063#15f03923 -->
+<!-- source: cli/teaport:2064,2067-2068#15f03923 -->
 
 A failing `systemctl` call does not fail the command.
 
-<!-- source: cli/teaport:2060#adf95939 -->
+<!-- source: cli/teaport:2065#adf95939 -->
 
 Example:
 
