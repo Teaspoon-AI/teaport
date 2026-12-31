@@ -1115,6 +1115,45 @@ msgstr "사업 용도"
 msgid "Choose whether Teaport is for personal use or for a business."
 msgstr "Teaport를 개인 용도로 쓸지 사업 용도로 쓸지 선택해 주세요."
 
+msgid "Read the license and terms"
+msgstr "라이선스 및 약관 읽기"
+
+msgid "Teaport comes with the Teaport Engine License and the Teaport Commercial License Terms. Read both, then accept them to finish setting up Teaport."
+msgstr "Teaport에는 Teaport Engine License와 Teaport Commercial License Terms가 함께 제공돼요. 둘 다 읽고 동의하면 Teaport 설정이 끝나요."
+
+msgid "Teaport Engine License"
+msgstr "Teaport Engine License"
+
+msgid "Teaport Commercial License Terms"
+msgstr "Teaport Commercial License Terms"
+
+msgid "If you don't want to accept them, you can return a Teaport you bought from Teaspoon AI within 21 days after delivery for a full refund."
+msgstr "동의하지 않으려면, Teaspoon AI에서 구매한 Teaport를 배송일로부터 21일 이내에 반품하고 전액 환불받을 수 있어요."
+
+msgid "I accept the Teaport Engine License and the Commercial License Terms."
+msgstr "Teaport Engine License와 Commercial License Terms에 동의합니다."
+
+msgid "For a business, Teaspoon AI records the company and who accepted the terms for it."
+msgstr "사업 용도인 경우, Teaspoon AI는 회사와 회사를 대신해 약관에 동의한 사람을 기록해요."
+
+msgid "Company name"
+msgstr "회사 이름"
+
+msgid "Your name"
+msgstr "이름"
+
+msgid "Your role"
+msgstr "직책"
+
+msgid "I'm authorized to accept these terms for this company."
+msgstr "저는 이 회사를 대신해 이 약관에 동의할 권한이 있습니다."
+
+msgid "Tick the box to confirm you're authorized to accept the terms for this company."
+msgstr "이 회사를 대신해 약관에 동의할 권한이 있음을 확인하려면 상자에 체크해 주세요."
+
+msgid "Enter the company's name, your name and your role."
+msgstr "회사 이름, 이름, 직책을 입력해 주세요."
+
 msgid "Teaport is busy recording an acceptance. Try again in a moment."
 msgstr "Teaport가 동의를 기록하는 중이에요. 잠시 후 다시 시도해 주세요."
 

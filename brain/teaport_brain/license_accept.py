@@ -79,11 +79,16 @@
 #           NOT_OFFERED (no marker: a box no provisioning marked, or a setup that finished);
 #           the accepted email masked (mask(): o***@e***.com), and whether accept with
 #           replace may still replace it;
-#   text    {version, sha256, text}: the license to accept now, only while the marker is
-#           there: from the channel's manifest (the installed one when offline) and the text
-#           kept on the box, or downloaded and checked against the manifest's SHA-256;
-#   accept  {email, eula_sha256, owner_use, replace} -> {ok, state}: RECORDED, or QUEUED
-#           (offline);
+#   text    {version, sha256, text, terms}: the license to accept now, only while the marker
+#           is there: from the channel's manifest (the installed one when offline) and the
+#           text kept on the box, or downloaded and checked against the manifest's SHA-256;
+#           `terms`, the Teaport Commercial License Terms the manifest names beside it
+#           (engine.terms, {version, sha256, text}, the same way), accepted with it, or None;
+#   accept  {email, eula_sha256, owner_use, replace, terms_sha256, organization, signer_name,
+#           signer_role} -> {ok, state}: RECORDED, or QUEUED (offline). With terms, the
+#           page's terms_sha256 must be theirs, and a business owner names the company, and
+#           the name and role of who accepts for it (all three; a personal owner none): the
+#           queue, the request and the record carry them (migrations/0007);
 #   flush   {} -> {ok, state}: a queued acceptance sent, if there is one (while the marker
 #           is there).
 # One send at a time (LOCK_NAME, an flock in the state directory): accept and the timer's
@@ -160,10 +165,17 @@ ACCEPTANCE_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 # status's answers.
 PENDING, QUEUED, RECORDED, NOT_OFFERED = "pending", "queued", "recorded", "not_offered"
 # Why a request was refused, as codes; owner_license.py turns them into the words people see.
-REFUSED, ACCEPTED, EMAIL_BAD, CHANGED, UNAVAILABLE, DROPPED, FAILED, USE, BUSY = (
-    "refused", "accepted", "email", "changed", "unavailable", "dropped", "failed", "use", "busy")
+REFUSED, ACCEPTED, EMAIL_BAD, CHANGED, UNAVAILABLE, DROPPED, FAILED, USE, BUSY, BUSINESS = (
+    "refused", "accepted", "email", "changed", "unavailable", "dropped", "failed", "use", "busy",
+    "business")
+# A business owner's acceptance of the Commercial License Terms names the company, and the
+# person who accepts them for it and their role (migrations/0007): each at most this many
+# UTF-16 code units once trimmed, the license server's own limits (worker/src/index.js
+# accept(), BUSINESS), so the page refuses what the server would.
+BUSINESS_FIELDS = {"organization": 120, "signer_name": 80, "signer_role": 80}
 # What each verb takes: nothing else, an acceptance id least of all.
-FIELDS = {"status": set(), "text": set(), "accept": {"email", "eula_sha256", "owner_use", "replace"},
+FIELDS = {"status": set(), "text": set(),
+          "accept": {"email", "eula_sha256", "owner_use", "replace", "terms_sha256", *BUSINESS_FIELDS},
           "flush": set()}
 
 
@@ -275,6 +287,10 @@ class Box:
 
     def text_path(self, version: str) -> str:
         return os.path.join(self.state_dir, f"EULA-v{version}.txt")
+
+    def terms_path(self, version: str) -> str:
+        """The Commercial License Terms' text, kept as install.sh keeps it (terms_keep_text)."""
+        return os.path.join(self.state_dir, f"Terms-v{version}.txt")
 
     def run_uid(self) -> int | None:
         return self._run_uid() if callable(self._run_uid) else self._run_uid
@@ -401,20 +417,34 @@ def installer(box: Box) -> str:
     return "setup:unknown"
 
 
-def _eula_of(manifest: dict) -> dict | None:
-    """{channel, version, url, sha256} of a manifest's license; None when it has no released
-    license, or names a license server other than API or a text off ORIGIN."""
-    e = (manifest.get("engine") or {}).get("eula") if isinstance(manifest.get("engine"), dict) else None
-    api = (manifest.get("access") or {}).get("api") if isinstance(manifest.get("access"), dict) else None
-    if not isinstance(e, dict) or not isinstance(api, str) or api.rstrip("/") != API:
-        return None   # another license server, whoever wrote the manifest: no license here
-    version, url, sha = e.get("version"), e.get("url"), e.get("sha256")
+def _doc_of(d) -> dict | None:
+    """{version, url, sha256} of a manifest's document entry (engine.eula, engine.terms), when
+    it is a released one with its text on ORIGIN; else None."""
+    if not isinstance(d, dict):
+        return None
+    version, url, sha = d.get("version"), d.get("url"), d.get("sha256")
     if not (isinstance(version, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,32}", version)
             and isinstance(url, str) and url.startswith(ORIGIN + "/") and "TODO" not in url
             and isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)):
         return None
+    return {"version": version, "url": url, "sha256": sha}
+
+
+def _eula_of(manifest: dict) -> dict | None:
+    """{channel, version, url, sha256, terms} of a manifest's license; None when it has no
+    released license, or names a license server other than API or a text off ORIGIN. `terms`:
+    the Teaport Commercial License Terms the setup shows with it ({version, url, sha256},
+    engine.terms), or None when the manifest names none (a release from before them: the
+    step is the license alone, as it was)."""
+    engine = manifest.get("engine") if isinstance(manifest.get("engine"), dict) else {}
+    api = (manifest.get("access") or {}).get("api") if isinstance(manifest.get("access"), dict) else None
+    if not isinstance(api, str) or api.rstrip("/") != API:
+        return None   # another license server, whoever wrote the manifest: no license here
+    eula = _doc_of(engine.get("eula"))
+    if eula is None:
+        return None
     channel = manifest.get("channel") if manifest.get("channel") in CHANNELS else "stable"
-    return {"channel": channel, "version": version, "url": url, "sha256": sha}
+    return {"channel": channel, **eula, "terms": _doc_of(engine.get("terms"))}
 
 
 def current(box: Box) -> dict | None:
@@ -435,26 +465,36 @@ def current(box: Box) -> dict | None:
     return _eula_of(installed)
 
 
-def license_text(box: Box, eula: dict) -> str | None:
-    """The text of `eula`, checked against its SHA-256: the copy on the box, else downloaded
-    and kept there (0644, as install.sh keeps it); None when neither can be had."""
-    path = box.text_path(eula["version"])
+def _doc_text(box: Box, doc: dict, path: str) -> str | None:
+    """The text of `doc` ({url, sha256}), checked against its SHA-256: the copy at `path`,
+    else downloaded and kept there (0644, as install.sh keeps it); None when neither can be
+    had."""
     try:
         with open(path, "rb") as f:
             data = f.read(MAX_TEXT + 1)
     except OSError:
         data = None
-    if data is None or hashlib.sha256(data).hexdigest() != eula["sha256"]:
-        if box.quick():
+    if data is None or hashlib.sha256(data).hexdigest() != doc["sha256"]:
+        if box.quick() or not doc.get("url"):
             return None
-        status, data = box.net(eula["url"], limit=MAX_TEXT)
-        if status != 200 or hashlib.sha256(data).hexdigest() != eula["sha256"]:
+        status, data = box.net(doc["url"], limit=MAX_TEXT)
+        if status != 200 or hashlib.sha256(data).hexdigest() != doc["sha256"]:
             return None
         write_file(path, data, 0o644)
     try:
         return data.decode("utf-8")
     except ValueError:
         return None
+
+
+def license_text(box: Box, eula: dict) -> str | None:
+    """The license's text (_doc_text), as EULA-v<version>.txt."""
+    return _doc_text(box, eula, box.text_path(eula["version"]))
+
+
+def terms_text(box: Box, terms: dict) -> str | None:
+    """The Commercial License Terms' text (_doc_text), as Terms-v<version>.txt."""
+    return _doc_text(box, terms, box.terms_path(terms["version"]))
 
 
 def _shown(box: Box, sha256) -> dict | None:
@@ -481,7 +521,31 @@ def _shown(box: Box, sha256) -> dict | None:
             continue
         data = _read_text(os.path.join(box.state_dir, name))
         if data is not None and hashlib.sha256(data.encode("utf-8")).hexdigest() == sha256:
-            return {"channel": channel, "version": m.group(1), "url": None, "sha256": sha256}
+            # A copy alone says nothing of the terms that went with it: the page's (_shown_terms)
+            return {"channel": channel, "version": m.group(1), "url": None, "sha256": sha256, "terms": None}
+    return None
+
+
+def _shown_terms(box: Box, sha256) -> dict | None:
+    """Offline, the Commercial License Terms the page showed, by the SHA-256 it names, as
+    _shown finds the license: the installed manifest's, or a copy kept on the box
+    (Terms-v<version>.txt) with that SHA-256. None for neither."""
+    if not (isinstance(sha256, str) and re.fullmatch(r"[0-9a-f]{64}", sha256)):
+        return None
+    terms = (_eula_of(_read_json(box.installed_manifest) or {}) or {}).get("terms")
+    if terms and terms["sha256"] == sha256 and terms_text(box, terms) is not None:
+        return terms
+    try:
+        names = sorted(os.listdir(box.state_dir))
+    except OSError:
+        return None
+    for name in names:
+        m = re.fullmatch(r"Terms-v([A-Za-z0-9._-]{1,32})\.txt", name)
+        if not m:
+            continue
+        data = _read_text(os.path.join(box.state_dir, name))
+        if data is not None and hashlib.sha256(data.encode("utf-8")).hexdigest() == sha256:
+            return {"version": m.group(1), "url": None, "sha256": sha256}
     return None
 
 
@@ -533,6 +597,35 @@ def mask(email) -> str | None:
     if len(local) == 2:
         return f"{local[0]}*@{domain}"
     return f"{local[0]}{'*' * (len(local) - 2)}{local[-1]}@{domain}"
+
+
+# What a company, a name or a role may not hold (the license server's NAME_BAD, beside its
+# text() rule, CONTROL): any control character (Cc, C1 too), a line or paragraph separator, the
+# bidirectional marks, embeddings, overrides and isolates. ZWNJ and ZWJ stay: names need them.
+NAME_BAD = re.compile("[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069"
+                      "\u200e\u200f\u061c]")
+
+
+# What JavaScript's String.prototype.trim() takes off (its WhiteSpace and LineTerminator),
+# which is not str.strip()'s: that also strips U+0085 and U+001C-U+001F, which the license
+# server then refuses as control characters.
+JS_BLANK = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+
+def js_trim(value: str) -> str:
+    """`value` trimmed as the license server trims it (JS_BLANK)."""
+    return value.strip(JS_BLANK)
+
+
+def valid_field(value, limit: int) -> bool:
+    """A company, a person's name or a role the license server takes: text, not blank, with
+    nothing NAME_BAD refuses, and at most `limit` UTF-16 code units once trimmed as it trims
+    (js_trim; JavaScript counts a string's length in those units)."""
+    if not isinstance(value, str):
+        return False
+    v = js_trim(value)
+    return (bool(v) and not NAME_BAD.search(v)
+            and len(v.encode("utf-16-le", "surrogatepass")) // 2 <= limit)
 
 
 def linked(box: Box, aid: str) -> bool:
@@ -617,6 +710,10 @@ def send(box: Box) -> str:
     body = {"channel": q.get("channel"), "eula_version": q.get("version"), "eula_sha256": q.get("sha256"),
             "email": q.get("email"), "use": "personal", "owner_use": q.get("owner_use"),
             "device_id": q.get("device_id") or None, "method": "tty", "installer": q.get("installer")}
+    # The Commercial License Terms shown with the license, and a business owner's company, name
+    # and role: only those the queue holds (an acceptance from before the terms holds none, and
+    # is sent as it was).
+    body.update(_terms_fields(q))
     # The queue's own id, the same at every send of it: a send whose answer was lost (the
     # caller killed mid-POST, the network) and is sent again records no second row.
     if isinstance(q.get("request_id"), str):
@@ -632,7 +729,7 @@ def send(box: Box) -> str:
                "date": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(box.now())),
                "method": "setup", "acceptance_id": aid, "recorded_with": API,
                "email": q["email"], "use": "personal", "owner_use": q.get("owner_use"),
-               "channel": q["channel"]}
+               "channel": q["channel"], **_terms_fields(q)}
         # The record first, then the queue: a cut between the two leaves both, and the next
         # flush sends the queue again, which its request_id makes the same acceptance.
         write_file(box.record, (json.dumps(rec) + "\n").encode(), 0o600)
@@ -644,6 +741,11 @@ def send(box: Box) -> str:
     return QUEUED
 
 
+def _terms_fields(q: dict) -> dict:
+    """The queue's terms and business fields that are set, as POST /api/accept names them."""
+    return {k: q[k] for k in ("terms_version", "terms_sha256", *BUSINESS_FIELDS) if isinstance(q.get(k), str)}
+
+
 def text(box: Box) -> dict:
     if not open_to(box):
         raise Refused("setup is finished on this box: the license is accepted through it no more", NOT_OFFERED)
@@ -651,7 +753,15 @@ def text(box: Box) -> dict:
     body = license_text(box, eula) if eula else None
     if not eula or body is None:
         raise Refused("the license text is not on this box, and it cannot be fetched now", UNAVAILABLE)
-    return {"version": eula["version"], "sha256": eula["sha256"], "text": body}
+    # The Commercial License Terms its manifest names, shown and accepted with it: both or
+    # neither (a step that shows the license alone, for terms it names but cannot show,
+    # would take an acceptance the license server then refuses).
+    terms = eula.get("terms")
+    terms_body = terms_text(box, terms) if terms else None
+    if terms and terms_body is None:
+        raise Refused("the terms' text is not on this box, and it cannot be fetched now", UNAVAILABLE)
+    return {"version": eula["version"], "sha256": eula["sha256"], "text": body,
+            "terms": {"version": terms["version"], "sha256": terms["sha256"], "text": terms_body} if terms else None}
 
 
 def accept(box: Box, req: dict) -> dict:
@@ -674,15 +784,22 @@ def accept(box: Box, req: dict) -> dict:
         if req.get("owner_use") not in OWNER_USES:
             raise Refused("owner_use: personal or business", USE)
         # Offline, the copy the page showed (by its SHA-256): no manifest to fetch (#558).
-        eula = (_shown(box, req.get("eula_sha256")) if box.quick() else None) or current(box)
+        shown = _shown(box, req.get("eula_sha256")) if box.quick() else None
+        eula = shown or current(box)
         if not eula or license_text(box, eula) is None:
             raise Refused("the license text is not on this box, and it cannot be fetched now", UNAVAILABLE)
         if req.get("eula_sha256") != eula["sha256"]:
             raise Refused("the license shown is not the current one: read it again", CHANGED)
+        terms = _accepted_terms(box, eula, req, offline_copy=shown is not None)
         q = {"email": email.strip(), "channel": eula["channel"], "version": eula["version"],
              "sha256": eula["sha256"], "owner_use": req["owner_use"], "device_id": device_id(box),
              "installer": installer(box), "request_id": box.token(),
              "queued_at": int(box.now())}
+        if terms:
+            q.update({"terms_version": terms["version"], "terms_sha256": terms["sha256"]})
+            q.update(_business(req))
+        elif any(req.get(k) for k in BUSINESS_FIELDS):
+            raise Refused("a company, a name and a role go only with the terms", BUSINESS)
         # Replaced (checked above): the queue takes its place, and the record stays until the
         # new one is recorded (send() writes it over then): a send that fails, waits or is
         # dropped leaves the box's receipt as it was, which install.sh and `teaport update`
@@ -699,6 +816,51 @@ def accept(box: Box, req: dict) -> dict:
     if got == DROPPED:
         return {"ok": False, "why": DROPPED}
     return {"ok": True, "state": got}
+
+
+def _accepted_terms(box: Box, eula: dict, req: dict, offline_copy: bool) -> dict | None:
+    """The Commercial License Terms accepted with `eula`: the ones its manifest names (the
+    page showed them: text), by the SHA-256 the page names, else None when it names none.
+    Offline, from a kept copy of the license (`offline_copy`, no manifest that names terms),
+    the copy of the terms the page names, if any (_shown_terms). Refused when the page's
+    terms are not the ones to accept (CHANGED) or not on the box (UNAVAILABLE)."""
+    sent = req.get("terms_sha256")
+    if sent is not None and not isinstance(sent, str):
+        raise Refused("terms_sha256 is the SHA-256 of the terms shown")
+    want = eula.get("terms")
+    if offline_copy and want is None and eula.get("url") is None:
+        # A kept copy of the license: which terms went with it, only the page can say
+        if not sent:
+            return None
+        found = _shown_terms(box, sent)
+        if found is None:
+            raise Refused("the terms' text is not on this box", UNAVAILABLE)
+        return found
+    if want is None:
+        if sent:
+            raise Refused("the terms shown are not the current ones: read them again", CHANGED)
+        return None
+    if sent != want["sha256"]:
+        raise Refused("the terms shown are not the current ones: read them again", CHANGED)
+    if terms_text(box, want) is None:
+        raise Refused("the terms' text is not on this box, and it cannot be fetched now", UNAVAILABLE)
+    return want
+
+
+def _business(req: dict) -> dict:
+    """A business owner's company, name and role, trimmed (BUSINESS when one is missing or one
+    the license server would refuse); {} for a personal owner, who names no one (a personal
+    owner's request that names any is refused too: the page sends none)."""
+    if req["owner_use"] != "business":
+        if any(req.get(k) for k in BUSINESS_FIELDS):
+            raise Refused("a company, a name and a role go only with a business", BUSINESS)
+        return {}
+    out = {}
+    for k, limit in BUSINESS_FIELDS.items():
+        if not valid_field(req.get(k), limit):
+            raise Refused("a business names the company, and the name and role of who accepts for it", BUSINESS)
+        out[k] = js_trim(req[k])
+    return out
 
 
 def flush(box: Box) -> dict:

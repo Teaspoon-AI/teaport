@@ -23,7 +23,7 @@ sudo systemctl disable --now teaport-local-audio
 
 A bridge you disabled stays off when the installer runs again without the flag.
 
-<!-- source: install.sh:123-124,5430-5433#22836ff1; systemd/teaport-local-audio.service.in:6-7,18#65fb5796 -->
+<!-- source: install.sh:123-124,5452-5455#22836ff1; systemd/teaport-local-audio.service.in:6-7,18#65fb5796 -->
 
 ## Talk to the agent
 
@@ -50,7 +50,7 @@ Unless you set `LOCAL_AUDIO_WAKE_WORDS`, the wake phrase follows the language th
 
 A voice in any other language wakes on "wake up". A phrase also wakes the device when it's said inside a sentence: "despierta" in "está despierta", and 起床了 in "我起床了". When Wi-Fi setup or the settings change the device's language, the new phrase works straight away, with no restart, even while the microphone sleeps. When Wi-Fi setup connects, the device's screen shows the phrase if it can draw it as it is written and it fits on one line, and on a new device, or one whose language setup has set, the device's "connected" line says it too. A phrase you set, or **none**, is never replaced.
 
-<!-- source: brain/teaport_brain/box_voice.py:33-44#fa89fb13; brain/teaport_brain/voices.py:73-78#90ae8133; brain/teaport_brain/gateway_server.py:329-348#504a18f7; brain/teaport_brain/wifi_setup.py:1102-1111#2a12edee; brain/teaport_brain/wifi_voice.py:1099-1109#13164b7b -->
+<!-- source: brain/teaport_brain/box_voice.py:33-44#fa89fb13; brain/teaport_brain/voices.py:73-78#90ae8133; brain/teaport_brain/gateway_server.py:329-348#504a18f7; brain/teaport_brain/wifi_setup.py:1156-1165#2a12edee; brain/teaport_brain/wifi_voice.py:1099-1109#13164b7b -->
 
 Set it to your own phrases, separated by commas, or tick **none** on the configuration page to listen without a wake word. With one or more phrases set, the bridge holds its session asleep: the brain's speech-to-text keeps transcribing the room, in any language the engine hears, but nothing it hears goes anywhere, not the model's context, not the agent, not a caption, not a log, until a transcript contains one of the phrases.
 
@@ -87,7 +87,7 @@ person, the agent says it's an AI.
 
 On an XVF3800, the LED ring shows phone-call state: breathing red while a call rings, solid red while you are on it, and back to the ring's normal look after. The installer sets up the permissions this needs, a udev rule and the `teaport-hw` group, and a setting turns the behavior off.
 
-<!-- source: brain/teaport_brain/xvf_led.py:3-8#57bcea8d; install.sh:2281-2292#d37a478f; brain/teaport_brain/config_schema.toml:1903-1915#44d773d1 -->
+<!-- source: brain/teaport_brain/xvf_led.py:3-8#57bcea8d; install.sh:2303-2314#d37a478f; brain/teaport_brain/config_schema.toml:1903-1915#44d773d1 -->
 
 ## Talk over the device
 

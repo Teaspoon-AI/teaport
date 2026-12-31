@@ -699,15 +699,36 @@ print(json.dumps(d))' "$(mget channel 2>/dev/null || echo stable)" "$2" "$3" "$4
 # box's owner, who accepts it there (teaport#465), and the setup page has no internet. Best
 # effort: without it, the owner reads it in Settings once the box is online.
 eula_keep_text() {
+  doc_keep_text "$1" "$2" "EULA-v$3.txt" "the engine license's text"
+}
+
+# terms_keep_text — beside the license, the Teaport Commercial License Terms the manifest names
+# (engine.terms.{version,url,sha256}), kept the same way as $STATE/Terms-v<version>.txt: the
+# setup page shows both, and the owner accepts them together (license_accept.py). A manifest
+# from before the terms names none: nothing to keep. Best effort, as the license's text.
+terms_keep_text() {
+  local ver url sha
+  ver="$(mget engine.terms.version 2>/dev/null || echo "")"
+  url="$(mget engine.terms.url 2>/dev/null || echo "")"
+  sha="$(mget engine.terms.sha256 2>/dev/null || echo "")"
+  [[ "$ver" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || return 0
+  doc_keep_text "$url" "$sha" "Terms-v$ver.txt" "the commercial license terms' text"
+}
+
+# doc_keep_text <url> <sha256> <file> <what> — <url>'s body, checked against <sha256>, as
+# $STATE/<file> (0644); a copy already there with that hash is kept. Only from the download
+# host (license_accept.py's ORIGIN: the box trusts no copy from elsewhere either).
+doc_keep_text() {
   [ "$DRY_RUN" != 1 ] || return 0
   if [[ -z "$1" || "$1" == *TODO* || -z "$2" || "$2" == TODO ]]; then return 0; fi
-  [ -e "$STATE/EULA-v$3.txt" ] && echo "$2  $STATE/EULA-v$3.txt" | sha256sum -c --status && return 0
+  [[ "$1" == "https://$DOWNLOAD_HOST/"* ]] || { warn "not keeping $4 from $1: not the download host"; return 0; }
+  [ -e "$STATE/$3" ] && echo "$2  $STATE/$3" | sha256sum -c --status && return 0
   local txt; txt="$(mktemp)"
   if curl -q -fsSL --retry 3 -o "$txt" "$1" && echo "$2  $txt" | sha256sum -c --status; then
     own_dir "$STATE"
-    SUDO install -m 0644 "$txt" "$STATE/EULA-v$3.txt"
+    SUDO install -m 0644 "$txt" "$STATE/$3"
   else
-    warn "could not keep the engine license's text for the owner's setup ($1): they read it in Settings once the box is online"
+    warn "could not keep $4 for the owner's setup ($1): they read it in Settings once the box is online"
   fi
   rm -f "$txt"
 }
@@ -743,6 +764,7 @@ eula_gate() {
         EULA_API="$api" EULA_ID="$mid" EULA_FACTORY=factory
         log "factory install: the engine's files download under Teaspoon AI's record for this box (its owner accepts engine license v$ver later)"
         eula_keep_text "$url" "$sha" "$ver"
+        terms_keep_text
         return
       fi
     fi

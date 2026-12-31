@@ -1006,6 +1006,45 @@ msgstr "Uma empresa"
 msgid "Choose whether Teaport is for personal use or for a business."
 msgstr "Escolha se o Teaport é para uso pessoal ou para uma empresa."
 
+msgid "Read the license and terms"
+msgstr "Leia a licença e os termos"
+
+msgid "Teaport comes with the Teaport Engine License and the Teaport Commercial License Terms. Read both, then accept them to finish setting up Teaport."
+msgstr "O Teaport vem com a Teaport Engine License e os Teaport Commercial License Terms. Leia os dois e aceite-os para terminar de configurar o Teaport."
+
+msgid "Teaport Engine License"
+msgstr "Teaport Engine License"
+
+msgid "Teaport Commercial License Terms"
+msgstr "Teaport Commercial License Terms"
+
+msgid "If you don't want to accept them, you can return a Teaport you bought from Teaspoon AI within 21 days after delivery for a full refund."
+msgstr "Se não quiser aceitá-los, você pode devolver um Teaport comprado da Teaspoon AI em até 21 dias após a entrega e receber o reembolso total."
+
+msgid "I accept the Teaport Engine License and the Commercial License Terms."
+msgstr "Aceito a Teaport Engine License e os Commercial License Terms."
+
+msgid "For a business, Teaspoon AI records the company and who accepted the terms for it."
+msgstr "No caso de uma empresa, a Teaspoon AI registra a empresa e quem aceitou os termos em nome dela."
+
+msgid "Company name"
+msgstr "Nome da empresa"
+
+msgid "Your name"
+msgstr "Seu nome"
+
+msgid "Your role"
+msgstr "Seu cargo"
+
+msgid "I'm authorized to accept these terms for this company."
+msgstr "Tenho autorização para aceitar estes termos em nome desta empresa."
+
+msgid "Tick the box to confirm you're authorized to accept the terms for this company."
+msgstr "Marque a caixa para confirmar que você tem autorização para aceitar os termos em nome desta empresa."
+
+msgid "Enter the company's name, your name and your role."
+msgstr "Digite o nome da empresa, seu nome e seu cargo."
+
 msgid "Teaport is busy recording an acceptance. Try again in a moment."
 msgstr "O Teaport está registrando uma aceitação. Tente de novo daqui a pouco."
 

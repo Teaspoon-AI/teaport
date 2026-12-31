@@ -1017,6 +1017,45 @@ msgstr "نشاط تجاري"
 msgid "Choose whether Teaport is for personal use or for a business."
 msgstr "اختر ما إذا كان Teaport للاستخدام الشخصي أو لنشاط تجاري."
 
+msgid "Read the license and terms"
+msgstr "اقرأ الترخيص والشروط"
+
+msgid "Teaport comes with the Teaport Engine License and the Teaport Commercial License Terms. Read both, then accept them to finish setting up Teaport."
+msgstr "يأتي Teaport مع ترخيص Teaport Engine License وشروط Teaport Commercial License Terms. اقرأهما ثم وافق عليهما لإكمال إعداد Teaport."
+
+msgid "Teaport Engine License"
+msgstr "Teaport Engine License"
+
+msgid "Teaport Commercial License Terms"
+msgstr "Teaport Commercial License Terms"
+
+msgid "If you don't want to accept them, you can return a Teaport you bought from Teaspoon AI within 21 days after delivery for a full refund."
+msgstr "إذا كنت لا تريد الموافقة عليهما، يمكنك إرجاع جهاز Teaport اشتريته من Teaspoon AI خلال 21 يومًا من التسليم واسترداد المبلغ كاملًا."
+
+msgid "I accept the Teaport Engine License and the Commercial License Terms."
+msgstr "أوافق على ترخيص Teaport Engine License وشروط Commercial License Terms."
+
+msgid "For a business, Teaspoon AI records the company and who accepted the terms for it."
+msgstr "في حالة النشاط التجاري، تسجّل Teaspoon AI اسم الشركة ومن وافق على الشروط نيابةً عنها."
+
+msgid "Company name"
+msgstr "اسم الشركة"
+
+msgid "Your name"
+msgstr "اسمك"
+
+msgid "Your role"
+msgstr "منصبك"
+
+msgid "I'm authorized to accept these terms for this company."
+msgstr "أنا مخوّل بالموافقة على هذه الشروط نيابةً عن هذه الشركة."
+
+msgid "Tick the box to confirm you're authorized to accept the terms for this company."
+msgstr "ضع علامة في المربع لتأكيد أنك مخوّل بالموافقة على الشروط نيابةً عن هذه الشركة."
+
+msgid "Enter the company's name, your name and your role."
+msgstr "أدخل اسم الشركة واسمك ومنصبك."
+
 msgid "Teaport is busy recording an acceptance. Try again in a moment."
 msgstr "يسجّل Teaport موافقة الآن. حاول مرة أخرى بعد قليل."
 

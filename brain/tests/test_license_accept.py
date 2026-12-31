@@ -48,9 +48,17 @@ REQUEST_ID = "Req_0123456789abcdefghijk"   # the queue's own id (send())
 RUN_UID, ADMIN_UID = 1001, 1002
 
 
-def manifest(version="2.0", sha=SHA, channel="stable"):
-    return {"channel": channel, "access": {"api": API},
-            "engine": {"eula": {"version": version, "url": "https://get.teaspoon.tech/eula/l.txt", "sha256": sha}}}
+TERMS_TEXT = "Teaport Commercial License Terms\nVersion 1.0\n"
+TERMS_SHA = hashlib.sha256(TERMS_TEXT.encode()).hexdigest()
+TERMS = {"version": "1.0", "url": "https://get.teaspoon.tech/terms/t.txt", "sha256": TERMS_SHA}
+
+
+def manifest(version="2.0", sha=SHA, channel="stable", terms=None):
+    m = {"channel": channel, "access": {"api": API},
+         "engine": {"eula": {"version": version, "url": "https://get.teaspoon.tech/eula/l.txt", "sha256": sha}}}
+    if terms:
+        m["engine"]["terms"] = dict(terms)   # its own: a test may change it
+    return m
 
 
 class Server:
@@ -69,6 +77,8 @@ class Server:
             return 200, json.dumps(self.manifest).encode()
         if url.endswith("/eula/l.txt"):
             return 200, self.text
+        if url.endswith("/terms/t.txt"):
+            return 200, TERMS_TEXT.encode()
         if url == f"{API}/accept":
             status, answer = self.accept
             return status, json.dumps(answer).encode()
@@ -585,7 +595,7 @@ def test_the_appliance_serial_hash_is_the_stations(tmp_path):
 def test_the_text_accepted_is_the_one_shown(tmp_path):
     box, server = _box(tmp_path)
     doc = la.handle(box, "text", {})
-    assert doc == {"version": "2.0", "sha256": SHA, "text": TEXT}
+    assert doc == {"version": "2.0", "sha256": SHA, "text": TEXT, "terms": None}
     with pytest.raises(la.Refused) as e:
         _accept(box, sha="0" * 64)
     assert e.value.why == la.CHANGED and server.posts() == [] and not os.path.exists(box.queue)
@@ -878,3 +888,163 @@ def test_the_record_is_the_receipt_install_sh_reads():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
+
+
+# ------------------------------------------------------------------ the Commercial License Terms
+
+def _terms_box(tmp_path, **kw):
+    """A box whose manifests (installed and the channel's) name the terms beside the license."""
+    box, server = _box(tmp_path, installed=manifest(terms=TERMS), **kw)
+    server.manifest = manifest(terms=TERMS)
+    return box, server
+
+
+BIZ = {"organization": "  Acme Widgets S.r.l. ", "signer_name": "Ada Rossi", "signer_role": "Director"}
+
+
+def _accept_terms(box, owner_use="personal", terms_sha=TERMS_SHA, **extra):
+    return la.handle(box, "accept", {"email": EMAIL, "eula_sha256": SHA, "owner_use": owner_use,
+                                     "terms_sha256": terms_sha, **extra})
+
+
+def test_the_text_comes_with_the_terms_the_manifest_names_and_keeps_them(tmp_path):
+    box, server = _terms_box(tmp_path)
+    doc = la.handle(box, "text", {})
+    assert doc["terms"] == {"version": "1.0", "sha256": TERMS_SHA, "text": TERMS_TEXT}
+    assert pathlib.Path(box.terms_path("1.0")).read_text() == TERMS_TEXT and _mode(box.terms_path("1.0")) == 0o644
+    # Terms it names but cannot show: no step that shows the license alone.
+    pathlib.Path(box.terms_path("1.0")).unlink()
+    server.manifest["engine"]["terms"]["sha256"] = "0" * 64
+    with pytest.raises(la.Refused) as e:
+        la.handle(box, "text", {})
+    assert e.value.why == la.UNAVAILABLE
+
+
+def test_a_home_owner_accepts_both_and_names_no_one(tmp_path):
+    box, server = _terms_box(tmp_path)
+    assert _accept_terms(box) == {"ok": True, "state": la.RECORDED}
+    [body] = server.posts()
+    assert (body["terms_version"], body["terms_sha256"]) == ("1.0", TERMS_SHA)
+    assert not set(body) & set(la.BUSINESS_FIELDS)
+    rec = json.loads(pathlib.Path(box.record).read_text())
+    assert (rec["terms_version"], rec["terms_sha256"]) == ("1.0", TERMS_SHA)
+    assert not set(rec) & set(la.BUSINESS_FIELDS)
+
+
+TERMS_FIXTURE = ROOT / "worker/test/fixtures/setup-accept-terms.json"
+
+
+def test_a_business_sends_the_company_and_who_accepts_for_it_as_the_workers_tests_send(tmp_path):
+    box, server = _terms_box(tmp_path)
+    _accept_terms(box, owner_use="business", **BIZ)
+    [body] = server.posts()
+    assert body == json.loads(TERMS_FIXTURE.read_text()), "regenerate the fixture from send()'s body"
+    assert body["organization"] == "Acme Widgets S.r.l."   # trimmed
+    rec = json.loads(pathlib.Path(box.record).read_text())
+    assert {k: rec[k] for k in la.BUSINESS_FIELDS} == {"organization": "Acme Widgets S.r.l.",
+                                                       "signer_name": "Ada Rossi", "signer_role": "Director"}
+
+
+@pytest.mark.parametrize("bad", [
+    {"organization": None}, {"signer_name": ""}, {"signer_role": "   "}, {"signer_name": 7},
+    {"organization": "x" * 121}, {"signer_name": "y" * 81}, {"signer_role": "\U0001F600" * 41},
+    {"signer_name": "Ada\nRossi"}, {"signer_name": "Bob\u202e rotceriD"}, {"signer_role": "CEO\u0085"},
+])
+def test_a_business_must_name_the_company_the_person_and_the_role(tmp_path, bad):
+    box, server = _terms_box(tmp_path)
+    with pytest.raises(la.Refused) as e:
+        _accept_terms(box, owner_use="business", **{**BIZ, **bad})
+    assert e.value.why == la.BUSINESS and server.posts() == [] and not os.path.exists(box.queue)
+
+
+def test_names_at_the_limits_and_with_a_joiner_are_names():
+    assert la.valid_field("x" * 120, 120) and la.valid_field("é" * 80, 80)
+    assert la.valid_field("\U0001F600" * 40, 80) and not la.valid_field("\U0001F600" * 41, 80)
+    # Trimmed as JavaScript trims: U+0085 is no blank there, and a control character
+    assert not la.valid_field("CEO\u0085", 80) and la.valid_field("\u3000CEO\u00a0", 80)
+    assert la.valid_field("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", 80)
+
+
+def test_the_business_fields_go_only_with_a_business_and_the_terms(tmp_path):
+    box, server = _terms_box(tmp_path)
+    with pytest.raises(la.Refused) as e:
+        _accept_terms(box, owner_use="personal", **BIZ)
+    assert e.value.why == la.BUSINESS
+    box2, server2 = _box(tmp_path / "b")   # a manifest with no terms
+    with pytest.raises(la.Refused) as e:
+        la.handle(box2, "accept", {"email": EMAIL, "eula_sha256": SHA, "owner_use": "business", **BIZ})
+    assert e.value.why == la.BUSINESS
+    assert server.posts() == [] and server2.posts() == []
+
+
+@pytest.mark.parametrize("sent", [None, "0" * 64])
+def test_the_terms_accepted_are_the_ones_shown(tmp_path, sent):
+    box, server = _terms_box(tmp_path)
+    with pytest.raises(la.Refused) as e:
+        _accept_terms(box, terms_sha=sent)
+    assert e.value.why == la.CHANGED and server.posts() == []
+
+
+def test_terms_named_for_a_release_that_has_none_are_refused(tmp_path):
+    box, server = _box(tmp_path)
+    with pytest.raises(la.Refused) as e:
+        _accept_terms(box)
+    assert e.value.why == la.CHANGED and server.posts() == []
+
+
+def test_without_terms_in_the_manifest_the_step_is_as_it_was(tmp_path):
+    box, server = _box(tmp_path)
+    _accept(box, owner_use="business")
+    [body] = server.posts()
+    assert not {"terms_version", "terms_sha256", *la.BUSINESS_FIELDS} & set(body)
+
+
+def test_offline_the_queue_holds_the_terms_and_names_and_the_flush_sends_them(tmp_path):
+    box, server = _terms_box(tmp_path)
+    _offline(box, server)
+    box._offline = None
+    box._connectivity = lambda: "none"
+    assert _accept_terms(box, owner_use="business", **BIZ) == {"ok": True, "state": la.QUEUED}
+    q = json.loads(pathlib.Path(box.queue).read_text())
+    assert (q["terms_version"], q["terms_sha256"], q["signer_name"]) == ("1.0", TERMS_SHA, "Ada Rossi")
+    assert _mode(box.queue) == 0o600 and server.posts() == []
+    server.online = True
+    box._offline = None
+    box._connectivity = lambda: "full"
+    assert la.handle(box, "flush", {})["state"] == la.RECORDED
+    [body] = server.posts()
+    assert body == json.loads(TERMS_FIXTURE.read_text())
+
+
+def test_offline_from_kept_copies_the_page_names_the_terms(tmp_path):
+    # The installed manifest is from before the terms; the page showed copies kept on the box.
+    box, server = _box(tmp_path)
+    la.handle(box, "text", {})
+    pathlib.Path(box.terms_path("1.0")).write_text(TERMS_TEXT)
+    server.online = False
+    box._offline = None
+    box._connectivity = lambda: "none"
+    # The installed manifest moved on since (another license): the copy kept is what was shown.
+    pathlib.Path(box.installed_manifest).write_text(json.dumps(manifest(version="2.1", sha="1" * 64)))
+    assert _accept_terms(box)["state"] == la.QUEUED
+    q = json.loads(pathlib.Path(box.queue).read_text())
+    assert (q["version"], q["terms_version"], q["terms_sha256"]) == ("2.0", "1.0", TERMS_SHA)
+    # A copy of terms that is not on the box: nothing to accept.
+    pathlib.Path(box.queue).unlink()
+    with pytest.raises(la.Refused) as e:
+        _accept_terms(box, terms_sha="2" * 64)
+    assert e.value.why == la.UNAVAILABLE
+
+
+def test_a_queue_for_terms_that_changed_meanwhile_is_dropped_and_the_step_offered_again(tmp_path):
+    box, server = _terms_box(tmp_path)
+    _offline(box, server)
+    box._offline = None
+    box._connectivity = lambda: "none"
+    _accept_terms(box)
+    server.online = True
+    server.accept = (409, {"error": "terms_changed", "terms_version": "1.1", "terms_sha256": "f" * 64})
+    box._offline = None
+    box._connectivity = lambda: "full"
+    assert la.handle(box, "flush", {}) == {"ok": False, "state": la.DROPPED, "sent": True, "why": la.DROPPED}
+    assert not os.path.exists(box.queue) and la.handle(box, "status", {})["state"] == la.PENDING
