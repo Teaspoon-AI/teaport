@@ -1501,7 +1501,7 @@ class Owed:
                 return True
             return not reply.calls and not self._open(reply) and len(terms_of(said, "")) < 2
         if rec.failure:
-            return not said
+            return not said and not reply.calls and not fresh_telling
         return not fresh_telling and rec.tells(text)
 
     def _cut_by_caller(self, rec: Record, mark: int) -> None:
@@ -1555,10 +1555,11 @@ class Owed:
 
         Else ("Stop."): stop talking, not "don't tell me". Only what they stopped is
         kept back, a record whose telling they cut, however early (_stopped,
-        _may_have_told; CutStaysQuiet), whichever of the hold and its verdicts comes first (_cut_by_caller). A consult that lands asks
-        its run, and an owed record they did not stop keeps its re-offer
-        (UntoldAfterStop): taken as a wait, a "Stop." to one reply kept every pending
-        answer from them for as long as they said nothing (ow_stopWaits).
+        _may_have_told; CutStaysQuiet), whichever of the hold and its verdicts comes first
+        (_cut_by_caller). A consult that lands asks its run, and an owed record they did
+        not stop keeps its re-offer (UntoldAfterStop): taken as a wait, a "Stop." to one
+        reply kept every pending answer from them for as long as they said nothing
+        (ow_stopWaits).
 
         The records stay owed (OwedResolvesOrWaits); their next turn arms every re-offer
         again and carries the note."""

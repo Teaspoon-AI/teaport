@@ -256,11 +256,11 @@ def test_which_bare_stops_ask_to_wait():
     waits = ["Wait.", "Okay, wait.", "Hold on a second.", "Hold.", "Pause.", "Stop, wait.",
              "Stop a second.", "Just a sec, stop.", "Espera.", "Aspetta un attimo.",
              "Attendez.", "Подожди.", "等一下。", "잠깐만요.", "ちょっと待って。",
-             "Hang on.", "Espérame.", "Aguanta.", "Aspettami.", "Un istante.",
+             "Hang on.", "Hang tight.", "Not now.", "Later.", "Espérame.", "Aguanta.", "Aspettami.", "Un istante.",
              "Deux secondes.", "रुको।", "रुकिए।", "請等一下。", "等下。", "停等一下。",
              "ちょっと待ってね。", "待ってくれ。", "少々お待ちください。", "Подождите."]
     stops = ["Stop.", "Okay okay, stop!", "Stop, please.", "Enough.", "Quiet.", "Shhh.",
-             "Shush.", "No, stop.", "Basta.", "Arrête.", "停。", "止めて。", "멈춰."]
+             "Shush.", "No, stop.", "Basta.", "Arrête.", "Hang up.", "停。", "止めて。", "멈춰."]
     for t in waits:
         assert asks_to_wait(t), t
     for t in stops:

@@ -1450,6 +1450,32 @@ async def test_a_stop_to_a_reply_about_something_else_keeps_the_reoffer():
         assert gate.asked == [(["call-hn"], "reoffer")], (heard, text, audio, gate.asked)
 
 
+async def test_an_unheard_line_or_fresh_answer_stops_no_failure():
+    """A failure's reply is the failure judge's to read, which is not asked with nothing
+    heard: such a cut is taken as a telling, but not a line before a call, nor the telling
+    of a fresh answer. "Stop." over those leaves the failure's re-offer armed."""
+    for fresh in (False, True):
+        msgs = round_msgs() if fresh else None
+        b, _, gate = book(msgs=msgs, answer_tools=ANSWERS, judge=FakeJudge(False),
+                          failure_judge=FakeFailureJudge(False), reoffer_quiet_s=0.05)
+        b.land(CAL_REQ, None, "call-cal", failure="timeout")
+        gate.asked.clear()
+        r = Reply(owed.POST if fresh else "commit")
+        b.noted(r, ("call-cal",), msgs)
+        if fresh:
+            assert r.fresh == ("call-ws",)
+        else:
+            r.calls = 1
+        b.caller_turn()
+        b.settle(r, "", cut=True, audio=True, text=TOY if fresh else "Let me check that.")
+        await judged(b)
+        b.caller_held(wait=False)
+        gate.quiet = 1.0
+        await asyncio.sleep(0.4)
+        assert b.record("call-cal").cut_at is None, fresh
+        assert any("call-cal" in keys for keys, _ in gate.asked), (fresh, gate.asked)
+
+
 async def test_a_wait_and_a_stop_held_in_one_turn_are_a_wait():
     """Two commits of one open turn, both held: whichever comes last, they asked to wait.
     Their next turn ends it, and a "Stop." there is a stop."""

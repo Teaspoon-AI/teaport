@@ -878,14 +878,16 @@ _STOP_FILLERS = ("okay", "ok", "no", "oh", "um", "uh", "er", "hmm", "hey", "sorr
 # What makes a bare stop a WAIT (asks_to_wait): the words, in the languages the box
 # speaks, that ask it to hold on rather than to be quiet -- TEAPORT_STOP_WORDS' own "wait",
 # "hold (on)" and "pause", what an owner's list may add in their language, and the time
-# people name around any of them ("Stop a second."). Every other stop entry -- "stop",
+# people name around any of them ("Stop a second."). "Not now." and "Later.", if an owner
+# adds them, are waits too: whoever says one does not want the result now. Every other stop entry -- "stop",
 # "enough", "quiet", "shh", and an owner's word not known here -- is a STOP: it is what the
 # setting's words are for (they end a reply), and the two mistakes are not alike. A wait
 # read as a stop tells a pending answer into the quiet; a stop read as a wait keeps it
 # from them for as long as they say nothing, with no sign that it is there.
 _WAIT_WORDS = (
-    "wait", "waiting", "hold", "hang", "pause", "moment", "moments", "minute",       # en
-    "minutes", "second", "seconds", "sec", "secs",
+    "wait", "waiting", "hold", "hang on", "hang tight", "pause", "moment",           # en
+    "moments", "minute", "minutes", "second", "seconds", "sec", "secs",
+    "not now", "later",
     "espera", "espere", "esperen", "espérame", "espéreme", "espérate", "espérese",   # es
     "esperame", "espereme", "esperate", "esperese", "aguanta", "aguante", "aguarda",
     "momento", "momentito", "minuto", "minutos", "minutito", "segundo", "segundos",
@@ -904,7 +906,10 @@ _WAIT_WORDS = (
 
 # The same, as the start or the middle of a word: where the script has no spaces, one run
 # of it is one "word" (word_tokens: "ちょっと待ってね", "請等一下"), and where the word takes
-# endings ("подождите", "잠깐만요", "रुकिए") they are not all listed.
+# endings ("подождите", "잠깐만요", "रुकिए") they are not all listed. A stem does not read a
+# negation: "别等了", "もう待たなくていい" and "기다리지 마" ("don't wait") are waits here, if an
+# owner adds one. Accepted: they are rare as stop words, and nothing is lost, only kept
+# until the caller speaks.
 _WAIT_STEMS = ("待", "等", "稍候",                                                    # ja zh
                "잠깐", "잠시", "기다",                                                # ko
                "रुक", "ठहर",                                                          # hi

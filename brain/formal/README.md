@@ -530,7 +530,7 @@ mechanism. Counterexample lengths vary with TLC's worker count.
 | `ow_failure_noVerdict` | `NOVERDICT` on a failure: the judge gives no verdict in time, and the second telling nobody could confirm ends the record | ✗ `ClosedOnEvidence` | the run is cut before what happened; the caller's reply is about something else and plays through, no verdict: the second on the count, closed unheard (13 steps). The accepted cost, as an answer's: the note stops, the tool result stays |
 | `ow_failure_noVerdict_rest` | `NOVERDICT` on a failure, with partial and silent runs and `MENTION`: `RetellOnce`, `BoundedTellings` and every other property but the ones a missing verdict leaves stale meanwhile -- `NoStaleNote`, `NoRunAfterHeard` and `NoRepeatRecital` (heard, and owed until the second), `NoNoteAfterDecline` (a cut reply nobody judged has no words read) | holds | 2,575,208 states |
 | `ow_failure_ptOwes` | `PTOWES` on a failure: an explicit OWED on a full telling is believed, and nothing bounds it | ✗ `RetellOnce` | the run tells it and plays through, judged OWED; the caller's turn tells it again, OWED; the re-offer a third time (15 steps). Measured: 0/22 and 0/84 false OWED. Counted as a missing verdict is, an OWED would close a failure on two vague replies the judge read rightly |
-| `ow_failure_ptOwes_rest` | `PTOWES` on a failure: what a false OWED cannot break -- `ClosedOnEvidence`, the note, the door, `OneReoffer`, `DeclinedOnEvidence`. `BoundedTellings`, the stale-note properties and `NoNoteAfterDecline` fall with `RetellOnce` | holds | 4,900,538 states |
+| `ow_failure_ptOwes_rest` | `PTOWES` on a failure: what a false OWED cannot break -- `ClosedOnEvidence`, the note, the door, `OneReoffer`, `DeclinedOnEvidence`. `BoundedTellings`, the stale-note properties and `NoNoteAfterDecline` fall with `RetellOnce`; `CutStaysQuiet` is not claimed (a telling the judge took for none is re-offered after a "Stop.") | holds | 4,900,538 states |
 | `ow_failNotAbout` | a failure record with no terms (`owed.py` 9349e35 until the formal audit's C1): a telling that names nothing of the request is about it only when it is the record's own run | ✗ `NoStaleNote` | the failure lands mid-turn; the caller's reply tells it in its own words ("a billing problem, want me to open your settings?") and plays through; the record stays owed, and the lull's re-offer says NOT heard (11 steps) |
 | `ow_failure_runOnly` | a failure closed only by an uncut run (`RUNCLOSE = "terms"`, the code before Fable's review) | ✗ `NoRepeatRecital` | the landing run tells it and is cut after its last word (or the caller's own turn tells it in full); it stays owed, and the lull's re-offer tells it again (11 steps) |
 | `ow_flaky` | `FLAKY` | ✗ `NoRedundantLookup` | the caller's turn carries the note, and the model looks it up again anyway |
@@ -782,10 +782,19 @@ to nothing heard ("So, as") cannot be told from a telling, and is taken as one: 
 then waits for their next turn, which carries the note. A reply that had not begun to play
 stopped no telling.
 
+Unheard means nothing was *charted* as heard. On a line with no per-word times that is
+every cut, so the caller may have heard plenty of a telling that counts toward nothing.
+And a failure's reply is told from others only by the failure judge, which is not asked
+when nothing is charted: a complete reply plainly about something else, cut there, is
+taken as a telling of the failure, and the failure waits for their next turn (declared; a
+line before a call and a fresh answer's telling are known by position and are not). The
+model does not show it: its "early" is any such reply, cut too soon to say.
+
 The kind is read from the held words (`barge_pause.asks_to_wait`): one word of waiting in
-them makes a wait, in the languages the box speaks. An owner's own stop word that is not
-known as one ("Not now.") is a stop, the milder mistake: a wait read as a stop tells an answer into the
-quiet, a stop read as a wait hides one.
+them makes a wait, in the languages the box speaks, "Not now." and "Later." among them if
+an owner adds them. An owner's own stop word that is not known as one is a stop, the
+milder mistake: a wait read as a stop tells an answer into the quiet, a stop read as a
+wait hides one. A negated wait in a language matched by its stem ("别等了") reads as a wait.
 
 Which turns are held -- words that are only a stop, in a turn that cut a reply, never
 while the incoming-call question is open -- is `barge_pause.py`'s, and is not modelled:
