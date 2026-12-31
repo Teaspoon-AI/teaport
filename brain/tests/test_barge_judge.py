@@ -1,6 +1,7 @@
 #
-# Barge-in judge (barge_pause.BargeInJudgeGate, #224): words over a paused reply are
-# shown to a one-word judge before they start the turn. CONTINUE drops them and the
+# Barge-in judge (barge_pause.BargeInJudgeGate, #224): words over a reply -- paused for
+# their sound, or by the words themselves -- are shown to a one-word judge before they
+# start the turn. CONTINUE drops them and the
 # reply resumes as it does for a cough; STOP, ANSWER or no verdict lets them on as they
 # came, and the turn starts as it always did, that much later.
 #
@@ -29,6 +30,10 @@ from pipecat.frames.frames import (  # noqa: E402
     InterruptionFrame,
     TranscriptionFrame,
     TTSAudioRawFrame,
+    TTSSpeakFrame,
+    TTSStartedFrame,
+    TTSStoppedFrame,
+    TTSTextFrame,
     UserStartedSpeakingFrame,
 )
 from pipecat.pipeline.pipeline import Pipeline  # noqa: E402
@@ -51,13 +56,16 @@ from teaport_brain.endpointing import SegmentDoneFrame, SpeechHeardFrame  # noqa
 from teaport_brain.stt import FinalTranscriptionFrame  # noqa: E402
 
 from test_barge_pause import (  # noqa: E402
+    N_CHUNKS,
     RESUME_S,
+    SR,
     STARTUP_S,
     WORDS,
     Rig,
     Tap,
     _at,
     _pauser_rig,
+    _pcm,
 )
 
 WAIT_S = 0.3
@@ -88,12 +96,12 @@ class _Judge:
 class GateRig:
     """top -> gate -> bottom, the start strategy fed the bot's state by hand."""
 
-    def __init__(self, judge, *, paused=True, min_words=1, wait=WAIT_S):
+    def __init__(self, judge, *, paused=True, min_words=1, wait=WAIT_S, pause=None):
         self.strategy = PauseAwareMinWordsStrategy(min_words=min_words)
         self.holds = []
         self.judge = judge
         self.gate = BargeInJudgeGate(self.strategy, judge, hold_resume=self.holds.append,
-                                     wait_secs=wait)
+                                     pause=pause, wait_secs=wait)
         self.top, self.bottom = Tap(), Tap()
         self.task = PipelineWorker(Pipeline([self.top, self.gate, self.bottom]),
                                  cancel_on_idle_timeout=False)
@@ -290,17 +298,186 @@ async def test_a_failing_judge_lets_the_words_on():
         assert rig.out() == [("final", "Right.")], rig.out()
 
 
-async def test_stop_words_and_words_over_an_unpaused_bot_are_not_judged():
+class _Pause:
+    """The pauser's pause_for_words, scripted: `can` pause or not; asked how often."""
+
+    def __init__(self, can=True):
+        self.can, self.asked = can, 0
+
+    async def __call__(self):
+        self.asked += 1
+        return self.can
+
+
+async def test_stop_words_and_words_nothing_pauses_for_are_not_judged():
     judge = _Judge({})
-    async with GateRig(judge) as rig:
-        await rig.task.queue_frame(final("Stop."))
+    for paused in (True, False):
+        pause = _Pause()
+        async with GateRig(judge, paused=paused, pause=pause) as rig:
+            await rig.task.queue_frame(final("Stop."))
+            await asyncio.sleep(0.05)
+            assert rig.out() == [("final", "Stop.")], "a stop word must not wait on the judge"
+            assert pause.asked == 0
+    # The reply's last half second, the unpausable call question: the pauser declines.
+    pause = _Pause(can=False)
+    async with GateRig(judge, paused=False, pause=pause) as rig:
+        await rig.task.queue_frame(final("Yes."))
         await asyncio.sleep(0.05)
-        assert rig.out() == [("final", "Stop.")], "a stop word must not wait on the judge"
-    async with GateRig(judge, paused=False) as rig:
+        assert rig.out() == [("final", "Yes.")] and pause.asked == 1 and rig.holds == []
+    # An open turn's words are its own, and a silent bot has nothing to pause.
+    pause = _Pause()
+    async with GateRig(judge, paused=False, pause=pause) as rig:
+        await rig.task.queue_frame(UserStartedSpeakingFrame(), FrameDirection.UPSTREAM)
+        await asyncio.sleep(0.05)
         await rig.task.queue_frame(final("Okay."))
         await asyncio.sleep(0.05)
-        assert rig.out() == [("final", "Okay.")]
+        assert rig.out() == [("final", "Okay.")] and pause.asked == 0
+    async with GateRig(judge, paused=False, pause=pause) as rig:
+        await rig.strategy.process_frame(BotStoppedSpeakingFrame())
+        await rig.task.queue_frame(final("Okay."))
+        await asyncio.sleep(0.05)
+        assert rig.out() == [("final", "Okay.")] and pause.asked == 0
     assert judge.asked == []
+
+
+async def test_words_held_before_the_pauses_notice_comes_stay_held():
+    # The transport's notice of the pause climbs the pipeline after the words asked for it:
+    # until it has, the strategy says "not paused". More words then are not words over a
+    # finished reply, and an earlier pause's resume, still on its way up, is not this one's.
+    judge = _Judge({"Okay": CONTINUE, "Okay sure": CONTINUE}, delay=0.15)
+    async with GateRig(judge, paused=False, pause=_Pause(), wait=0.6) as rig:
+        await rig.task.queue_frame(interim("Okay"))
+        await asyncio.sleep(0.03)
+        await rig.task.queue_frame(PlayoutPauseFrame(paused=False), FrameDirection.UPSTREAM)
+        await asyncio.sleep(0.03)
+        await rig.task.queue_frame(interim("Okay sure"))
+        await asyncio.sleep(0.4)
+        assert rig.out() == [] and judge.asked == ["Okay", "Okay sure"], (
+            rig.out(), judge.asked)
+        assert rig.holds == [True, False], rig.holds
+    # Its own resume (the cap's), after its own notice, does let them on.
+    judge = _Judge({"Okay": CONTINUE}, delay=0.25)
+    async with GateRig(judge, paused=False, pause=_Pause(), wait=0.6) as rig:
+        await rig.task.queue_frame(interim("Okay"))
+        await asyncio.sleep(0.03)
+        for paused in (True, False):
+            await rig.task.queue_frame(PlayoutPauseFrame(paused=paused),
+                                       FrameDirection.UPSTREAM)
+        await asyncio.sleep(0.05)
+        assert rig.out() == [("interim", "Okay")] and rig.holds == [True, False], rig.out()
+
+
+class _Aggregator(FrameProcessor):
+    """The user aggregator's part here, in its order: a frame goes on first, then the
+    strategy reads it; a turn it starts interrupts."""
+
+    def __init__(self, strategy):
+        super().__init__()
+        self.strategy, self.turns = strategy, 0
+        strategy.add_event_handler("on_user_turn_started", self._started)
+
+    async def _started(self, *_a, **_k):
+        self.turns += 1
+        await self.strategy.handle_user_turn_started()
+        await self.broadcast_interruption()
+
+    async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
+        await self.push_frame(frame, direction)
+        await self.strategy.process_frame(frame)
+
+
+class SessionRig(Rig):
+    """Rig with the judge's gate and the start strategy above its pauser, wired as a
+    session is: words in at the top, one reply playing on the real SIP output."""
+
+    def __init__(self, judge):
+        super().__init__()
+        p = self.pauser
+        self.strategy = PauseAwareMinWordsStrategy(
+            min_words=1, on_final_without_turn=p.on_final_without_turn,
+            on_speech_heard=p.on_speech_heard)
+        self.gate = BargeInJudgeGate(
+            self.strategy, judge, pause=p.pause_for_words,
+            hold_resume=lambda on: p.hold_resume(on, words=True))
+        self.agg = _Aggregator(self.strategy)
+        self.task = PipelineWorker(
+            Pipeline([self.top, self.gate, self.agg, p, self.out, self.bottom]),
+            observers=[self.ledger], cancel_on_idle_timeout=False)
+
+
+async def test_a_backchannel_over_a_playing_reply_pauses_it_and_it_carries_on():
+    # Words no onset nor VAD start came for: they used to cut the reply, unjudged.
+    judge = _Judge({"Mm-hmm.": CONTINUE})
+    async with SessionRig(judge) as rig:
+        await rig.speak()
+        await _at(rig, 0.4)
+        assert not rig.pauser.paused
+        await rig.task.queue_frame(final("Mm-hmm."))
+        await asyncio.sleep(0.03)
+        assert rig.pauser.paused and rig.out.playout_paused, "the words must pause it"
+        await asyncio.sleep(0.05 + barge_pause._FINAL_GRACE_S + 0.1)
+        assert not rig.out.playout_paused, "resumed a grace after the close"
+        assert judge.asked == ["Mm-hmm."] and rig.agg.turns == 0, (judge.asked, rig.agg.turns)
+        assert (rig.pauser.pauses, rig.pauser.resumes, rig.pauser.cancels) == (1, 1, 0)
+
+
+async def test_an_interim_alone_carries_on_too():
+    judge = _Judge({"Mm-hmm": CONTINUE})
+    async with SessionRig(judge) as rig:
+        await rig.speak()
+        await _at(rig, 0.4)
+        await rig.task.queue_frame(interim("Mm-hmm"))
+        await asyncio.sleep(0.05 + RESUME_S + 0.15)
+        assert rig.pauser.pauses == 1 and not rig.out.playout_paused and rig.agg.turns == 0
+
+
+async def test_a_question_over_a_playing_reply_still_takes_the_turn():
+    judge = _Judge({"Which one?": ANSWER}, delay=0.1)
+    async with SessionRig(judge) as rig:
+        await rig.speak()
+        await _at(rig, 0.4)
+        await rig.task.queue_frame(final("Which one?"))
+        await asyncio.sleep(0.05)
+        assert rig.pauser.paused and rig.agg.turns == 0, "paused while it is judged"
+        await asyncio.sleep(0.2)
+        assert rig.agg.turns == 1 and rig.pauser.cancels == 1
+        assert not rig.pauser.paused and not rig.out.playout_paused
+
+
+async def test_words_after_the_noword_limit_are_judged_and_the_noise_does_not_hold_the_pause():
+    # Two pauses with no words stood the pauser down, and the sound (a TV) goes on: its
+    # source never falls quiet. The words lift the limit and pause the reply; carried on
+    # over, it resumes on the window, not at the cap.
+    for words in (interim("Right"), final("Right")):
+        judge = _Judge({"Right": CONTINUE})
+        async with SessionRig(judge) as rig:
+            await rig.speak()
+            await _at(rig, 0.2)
+            rig.pauser._noisy, rig.pauser._noisy_at = True, time.monotonic()
+            await rig.pauser.on_onset(True)
+            assert not rig.pauser.paused and rig.pauser.skipped_noisy == 1
+            await rig.task.queue_frame(words)
+            await asyncio.sleep(0.03)
+            assert rig.pauser.paused and not rig.pauser._noisy
+            await asyncio.sleep(0.05 + RESUME_S + 0.15)
+            assert not rig.out.playout_paused and rig.agg.turns == 0, "held by the noise"
+
+
+async def test_words_in_the_last_half_second_or_over_an_unpausable_line_go_straight_on():
+    for held_off in (False, True):
+        judge = _Judge({})
+        async with SessionRig(judge) as rig:
+            await rig.speak()
+            if held_off:
+                rig.pauser.hold_off(True)
+            else:
+                while rig.out.playout_tail_secs() > 0.4:
+                    await asyncio.sleep(0.01)
+            await rig.task.queue_frame(final("Yes."))
+            await asyncio.sleep(0.1)
+            assert rig.agg.turns == 1 and judge.asked == [] and rig.pauser.pauses == 0, (
+                held_off, rig.agg.turns, judge.asked)
 
 
 async def test_words_under_the_guard_are_not_judged():
@@ -442,14 +619,107 @@ async def test_a_word_the_engine_returns_after_the_quiet_window_is_still_judged(
             await prun
 
 
+FILLER = "Looking up the opening hours."
+
+
+async def _speak_filler(rig, words=FILLER.split()):
+    """A line said while a tool runs, as engine_tts hands it on (append_to_context off)."""
+    started = TTSStartedFrame(context_id="f1")
+    started.append_to_context = False
+    frames = [TTSSpeakFrame(FILLER, append_to_context=False), started]
+    for w in words:
+        f = TTSTextFrame(w, aggregated_by="word", context_id="f1")
+        f.append_to_context = False
+        frames.append(f)
+    frames += [TTSAudioRawFrame(_pcm(i), SR, 1, context_id="f1") for i in range(N_CHUNKS)]
+    await rig.task.queue_frames(frames + [TTSStoppedFrame(context_id="f1")])
+    while not rig.wire.times:
+        await asyncio.sleep(0.002)
+    rig.t0 = rig.wire.times[0]
+
+
+async def test_the_ledger_reads_a_filler_and_not_the_reply_queued_behind_it():
+    async with Rig() as rig:
+        assert rig.ledger.playing_line() is None, "nothing is playing"
+        await _speak_filler(rig)
+        await rig.speak()                       # queued: the filler plays first
+        await _at(rig, 0.65)
+        for paused in (False, True):
+            if paused:
+                await rig.pauser.on_onset(True)
+                await asyncio.sleep(0.05)
+            line, heard = rig.ledger.playing_line()
+            assert line == FILLER, (paused, line)
+            assert FILLER.startswith(heard) and 0 < len(heard) < len(FILLER), heard
+        await rig.task.queue_frame(InterruptionFrame())
+        await asyncio.sleep(0.05)
+        assert rig.ledger.playing_line() is None, "cut"
+
+
+async def test_the_ledger_has_no_line_for_a_filler_whose_words_it_never_saw():
+    async with Rig() as rig:
+        await _speak_filler(rig, words=())
+        await _at(rig, 0.4)
+        assert rig.ledger.playing_line() is None
+
+
+async def test_an_okay_over_a_filler_is_judged_and_starts_no_turn():
+    # The turn it would start cancels the tool the filler speaks for. The session's own
+    # judge, over the rig's ledger: it had no verdict over a filler, and let the word on.
+    for verdict, turns in ((CONTINUE, 0), (ANSWER, 1)):
+        asked = []
+
+        async def judge_barge(_asked, reply, heard, said, _verdict=verdict):
+            asked.append((reply, heard, said))
+            return _verdict
+
+        async def judge(said):
+            return await session_judge(said)
+
+        async with SessionRig(judge) as rig:
+            session_judge = _the_sessions_judge(rig.ledger, judge_barge)
+            await _speak_filler(rig)
+            await _at(rig, 0.5)
+            await rig.pauser.on_onset(True)     # paused for its sound, as shipped
+            await asyncio.sleep(0.05)
+            await rig.task.queue_frame(final("Okay."))
+            await asyncio.sleep(0.1)
+            assert rig.agg.turns == turns, (verdict, rig.agg.turns)
+            assert [(r, s) for r, _, s in asked] == [(FILLER, "Okay.")], asked
+            assert FILLER.startswith(asked[0][1])
+
+
+def _the_sessions_judge(ledger, judge_barge):
+    """build_agent_session's own judge, its ledger and its model's request replaced."""
+    from pipecat.processors.aggregators.llm_response_universal import LLMUserAggregator
+    from teaport_brain.agent_session import build_agent_session
+    from teaport_brain.sip_transport import SipGatewayTransport, make_sip_params
+    from test_sip_output_framing import _Wire
+    import test_service_unusable  # noqa: F401 -- the LLM env a session needs to build
+    wire = _Wire()
+    p = build_agent_session(
+        SipGatewayTransport(wire.connection, make_sip_params(wire.serializer))).tts
+    while not isinstance(p, LLMUserAggregator):
+        p = p.previous
+    judge = p.previous._judge
+    cells = dict(zip(judge.__code__.co_freevars, judge.__closure__))
+    cells["llm"].cell_contents.judge_barge = judge_barge
+    cells["ledger"].cell_contents = ledger
+    wire.connection.close()
+    wire.gw_sock.close()
+    return judge
+
+
 async def test_the_ledger_reads_the_paused_reply_and_what_was_heard():
     async with Rig() as rig:
         await rig.speak()
         await _at(rig, 0.65)
-        assert rig.ledger.paused_reply() is None, "nothing is paused"
+        # Not paused, or its notice not here yet: what is playing now.
+        reply, heard = rig.ledger.playing_line()
+        assert reply == " ".join(WORDS) and 2 <= len(heard.split()) <= 4, heard
         await rig.pauser.on_onset(True)
         await asyncio.sleep(0.05)
-        reply, heard = rig.ledger.paused_reply()
+        reply, heard = rig.ledger.playing_line()
         assert reply == " ".join(WORDS)
         n = len(heard.split())
         assert heard.split() == WORDS[:n] and 2 <= n <= 4, heard
@@ -493,6 +763,7 @@ async def test_the_session_builds_the_gate_above_the_aggregator_only_when_asked(
             if on:
                 assert isinstance(gate, BargeInJudgeGate), gate
                 assert gate._strategy is start, "it must ask the session's own strategy"
+                assert gate._pause.__func__ is barge_pause.BargeInPauser.pause_for_words
             else:
                 assert not isinstance(gate, BargeInJudgeGate), gate
             wire.connection.close()

@@ -199,6 +199,32 @@
 (*                       cap; the code's alternative, _past_pause, is on    *)
 (*                       feat/judge-single-words).                          *)
 (*                                                                          *)
+(* Words over a line that is NOT paused (the 2026-12-31 audit). The pause    *)
+(* can be missing when the words come: they tripped neither the VAD nor the *)
+(* onset test, or the pauser had stood down after pauses with no words in   *)
+(* them (barge_pause.py, _MAX_NOWORD_PAUSES).                                *)
+(*                                                                          *)
+(* UNPAUSED = "off"    -- the model before that audit: a speech start over  *)
+(*                        the bot always pauses it (near the end apart), and *)
+(*                        words over an unpaused reply cut it.              *)
+(* UNPAUSED = "cuts"   -- the same code with the stand-down in the model: a *)
+(*                        speech start may pause nothing. One "mm-hmm" then  *)
+(*                        cuts the reply with no judge asked.               *)
+(* UNPAUSED = "pauses" -- as shipped: the judge's gate has the pauser pause *)
+(*                        for the words themselves (pause_for_words), and    *)
+(*                        they are judged as any over a paused reply are.    *)
+(*                        Not in the last half second: words there are an    *)
+(*                        answer to the reply.                               *)
+(*                                                                          *)
+(* The line the box says while a tool runs ("Looking up X."): a filler, in  *)
+(* no chart of the ledger's and no context.                                 *)
+(*                                                                          *)
+(* FILLER = "unjudged" -- before that audit: the judge was shown the ledger's *)
+(*                        paused REPLY, a filler is none, so the gate had no *)
+(*                        verdict and let the words on: an "Okay." cancelled *)
+(*                        the tool it acknowledged.                          *)
+(* FILLER = "judged"   -- as shipped: the judge is shown the filler's words. *)
+(*                                                                          *)
 (* The pause and judge rows run MODE = "retryOnQuiet", SPEC = "off" and     *)
 (* EARLY_FINAL = FALSE, the environment the pause rows were first written   *)
 (* in: there no commit ever finds the reply gate armed, so retryOnQuiet and *)
@@ -281,11 +307,13 @@ CONSTANTS MaxTurns,        \* bound on turns opened, to keep the state space fin
           CALLS,           \* a call overtaken by its own cancel (see the header)
           POSTTOOL,        \* the answer to a tool's result, under the caller's speech (#17)
           JUDGE,           \* the barge-in judge's gate (#224, see the header)
-          REPORT           \* "asked": a session with the judge asks the engine for its
+          REPORT,          \* "asked": a session with the judge asks the engine for its
                            \* transcription report (audit A2, as shipped); "notAsked":
                            \* only the speculative reply asked for it, so a session with
                            \* the judge and segment turn text declined the watch and the
                            \* pause resumed on its window (before A2)
+          UNPAUSED,        \* words over an audible line that is not paused (see the header)
+          FILLER           \* words over the line said while a tool runs (see the header)
 
 VARIABLES
     \* --- pipecat's UserTurnController ---
@@ -422,6 +450,13 @@ VARIABLES
                      \* a turn on it, unjudged
 judgeVars == <<judging, grown, stopHeld, resumedUnder, resumeOverWords, unheard,
                unjudged>>
+VARIABLES
+    \* --- the judge's reach (UNPAUSED, FILLER). Only `Interject` moves these ---
+    cutUnasked,      \* monitor: words cut a playing reply the gate could have paused for
+                     \* them, the judge not asked
+    toolUnasked      \* monitor: words over the line said while a tool runs started the
+                     \* turn that cancels it, the judge not asked
+reachVars == <<cutUnasked, toolUnasked>>
 
 NearEndRule  == PAUSE \notin {"off", "asWritten"}
 Counterfact  == PAUSE \notin {"off", "asWritten", "aOnly"}
@@ -433,7 +468,7 @@ CommitMayOvertake == FENCE \in {"none", "timed"}
 SnapshotMayOvertake == FENCE \in {"none", "commitOnly"}
 vars == <<userTurn, userSpeaking, watchdog, botSpeaking, inference,
           stopInFlight, owed, turns, spec, specGen, specWords, gen, missedBargeIn, staleReply,
-          holdVars, pauseVars, fenceVars, toolVars, postVars, judgeVars>>
+          holdVars, pauseVars, fenceVars, toolVars, postVars, judgeVars, reachVars>>
 
 Gated == HOLD /= "none"
 \* FollowupGate's designs for the answer after a tool (#17, POSTTOOL).
@@ -503,6 +538,7 @@ Init ==
     /\ ansLost = FALSE /\ skipLost = FALSE /\ gstale = FALSE
     /\ judging = FALSE /\ grown = FALSE /\ stopHeld = FALSE /\ resumedUnder = FALSE
     /\ resumeOverWords = FALSE /\ unheard = FALSE /\ unjudged = FALSE
+    /\ cutUnasked = FALSE /\ toolUnasked = FALSE
 
 \* Caller speech while the bot is audible pauses playout -- not, with the near-end
 \* rule, when the reply is fully synthesized and in its last half second. The pause
@@ -513,8 +549,11 @@ TakePause ==
     /\ pausedP' = TRUE
     /\ tailKnown' = (Counterfact /\ synthDone)
     /\ UNCHANGED <<left, synthDone, wouldEnd, stopHeard, answerLost>>
+\* The pauser may have stood down after pauses with no words in them: a speech start
+\* then pauses nothing, whatever trips it (UNPAUSED).
 PauseOnSpeech ==
-    IF MayPause THEN TakePause ELSE UNCHANGED pauseVars
+    \/ MayPause /\ TakePause
+    \/ (~MayPause \/ UNPAUSED /= "off") /\ UNCHANGED pauseVars
 
 \* The caller starts speaking: the gate holds an armed reply (the VAD start, or the
 \* faster onset test -- one event here), and the speech counts as a resumption if
@@ -670,6 +709,14 @@ CutLands ==
 \* are not judged: `StopWord` starts the turn on its own.
 JudgeWindow == botSpeaking /\ pausedP /\ ~(tailKnown /\ wouldEnd)
 Judged == JUDGE /= "off" /\ JudgeWindow
+\* The line playing is the one said while a tool runs, its call not yet settled.
+FillerLine == botSpeaking /\ tool \in {"transit", "ctxRunning"} /\ answer /= "playing"
+\* The judge has a line to be shown (else the gate has no verdict and lets the words on
+\* at once: agent_session._judge_barge).
+HasLine == FILLER = "judged" \/ ~FillerLine
+\* The gate pauses the reply for the words that came over it (BargeInPauser.
+\* pause_for_words): where a speech start could have, stood down or not.
+PausesForWords == JUDGE /= "off" /\ UNPAUSED = "pauses" /\ MayPause /\ cut = "none"
 \* The pauser waits for the STT to have heard the caller's speech out before a quiet
 \* resume (#275): as shipped, and in the shipped gate's rejected variants.
 \* An over-approximation: the wait is the pauser's own (barge_pause.py HEARD OUT), not
@@ -720,11 +767,22 @@ Interject ==
               /\ UNCHANGED fenceVars
               /\ UNCHANGED postVars
               /\ UNCHANGED judgeVars
-         ELSE IF (judging /\ JudgeWindow) \/ (~judging /\ Judged)
+         ELSE IF (judging /\ JudgeWindow) \/ (~judging /\ Judged /\ HasLine)
          THEN \* The gate holds them (more words of the held speech, or the first).
               /\ judging' = TRUE /\ grown' = judging
               /\ UNCHANGED <<stopHeld, resumedUnder, resumeOverWords, unheard, unjudged>>
               /\ HeldWords
+         ELSE IF ~judging /\ PausesForWords /\ HasLine
+         THEN \* No pause under them: the gate has the reply paused for them, and holds
+              \* them. Speech still going on is heard out like any over a pause.
+              /\ judging' = TRUE /\ grown' = FALSE
+              /\ unheard' = (unheard \/ userSpeaking)
+              /\ UNCHANGED <<stopHeld, resumedUnder, resumeOverWords, unjudged>>
+              /\ TakePause
+              /\ UNCHANGED <<userTurn, botSpeaking, inference, turns, spec, missedBargeIn>>
+              /\ UNCHANGED holdVars
+              /\ UNCHANGED fenceVars
+              /\ UNCHANGED postVars
          ELSE IF judging
          THEN \* The reply would be over by now: everything held goes on.
               /\ StartTurn
@@ -738,6 +796,12 @@ Interject ==
                                            /\ ~pausedP))
               /\ UNCHANGED <<judging, grown, stopHeld, resumedUnder, resumeOverWords,
                              unheard>>
+    \* A turn these words opened with the judge on and never asked, over a line it could
+    \* have been asked about: paused with its rest still to play, or playing and pausable.
+    /\ LET unasked == /\ JUDGE /= "off" /\ ~judging /\ ~userTurn /\ userTurn'
+                      /\ (JudgeWindow \/ MayPause)
+       IN  /\ cutUnasked' = (cutUnasked \/ (unasked /\ ~pausedP))
+           /\ toolUnasked' = (toolUnasked \/ (unasked /\ FillerLine))
     /\ watchdog' = FALSE
     /\ UNCHANGED <<userSpeaking, stopInFlight, owed, specGen, specWords, gen, staleReply>>
     /\ UNCHANGED toolVars
@@ -1774,8 +1838,8 @@ ForceStop ==
     /\ UNCHANGED pauseVars
     /\ UNCHANGED judgeVars
 
-Next ==
-    \/ VadStart \/ Resume \/ Interject \/ OneWord \/ StopWord \/ CutLands
+Others ==
+    \/ VadStart \/ Resume \/ OneWord \/ StopWord \/ CutLands
     \/ Wordless \/ ToolDone \/ BotStop
     \/ PushAnswer \/ ReleaseA \/ GateQuiet \/ CapA \/ AnswerStart \/ TtsCap
     \/ VadStop \/ Inference \/ InferenceUnderSpeech \/ Finalize \/ BotStart \/ Arm \/ ForceStop
@@ -1783,6 +1847,7 @@ Next ==
     \/ ToolCall \/ CallLands \/ LateLands
     \/ Progress \/ SynthDone \/ TailElapsed \/ ResumeP \/ PauseCap
     \/ JudgeContinue \/ JudgeLetOn \/ HeardOut
+Next == Interject \/ (Others /\ UNCHANGED reachVars)
 
 Spec == Init /\ [][Next]_vars
 
@@ -1884,6 +1949,15 @@ NoJudging == ~judging
 \* a turn on the reply after it resumed, past the gate.
 NoUnjudgedWords == ~unjudged
 
+\* The 2026-12-31 audit (the owner's rule: words over a reply that is not paused pause it
+\* and are judged). No words cut a playing reply without the judge being asked -- but in
+\* its last half second, where a word is an answer to it. (Stop words are `StopWord`.)
+NoUnaskedCut == ~cutUnasked
+
+\* ...and an acknowledgement of "Looking up X." never cancels the lookup unasked: words
+\* over the line said while a tool runs go to the judge as any over a reply do.
+NoUnaskedToolCancel == ~toolUnasked
+
 TypeOK ==
     /\ userTurn \in BOOLEAN /\ userSpeaking \in BOOLEAN /\ watchdog \in BOOLEAN
     /\ botSpeaking \in BOOLEAN /\ inference \in BOOLEAN /\ stopInFlight \in BOOLEAN
@@ -1932,4 +2006,6 @@ TypeOK ==
     /\ unheard \in BOOLEAN /\ unjudged \in BOOLEAN
     /\ (JUDGE = "off" => ~judging)
     /\ ((grown \/ stopHeld \/ resumedUnder) => judging)
+    /\ UNPAUSED \in {"off", "cuts", "pauses"} /\ FILLER \in {"judged", "unjudged"}
+    /\ cutUnasked \in BOOLEAN /\ toolUnasked \in BOOLEAN
 =============================================================================
