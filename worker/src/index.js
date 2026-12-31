@@ -311,6 +311,12 @@ async function body(request) {
 }
 
 const CONTROL = /[\u0000-\u001f\u007f]/;
+// What a company, a person's name or a role may not hold, beyond text()'s: any control
+// character (Unicode Cc, C1 too), a line or paragraph separator, and the bidirectional
+// embeddings, overrides and isolates, which would show the text as other than it is
+// recorded. Other format characters stay (ZWNJ and ZWJ, which Persian and Indic names need).
+const NAME_BAD = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/u;
+
 function text(v, max) {
   if (typeof v !== "string") return null;
   const t = v.trim();
@@ -419,8 +425,8 @@ async function accept(request, env, now) {
   // A business owner's acceptance of the terms names the company, and the person who accepted
   // them for it and their role: all three, and only then (a personal owner's names no one).
   let business = null;
-  // At most these many characters each (a box sends them as JSON's \u escapes, up to 12 bytes
-  // a character: with the rest, within MAX_BODY).
+  // At most these many UTF-16 code units each (a box sends them as JSON's \u escapes, 6 bytes
+  // a unit: with the rest, within MAX_BODY).
   const BUSINESS = { organization: 120, signer_name: 80, signer_role: 80 };
   if (Object.keys(BUSINESS).some((k) => present(b[k]))) {
     if (ownerUse !== "business" || !terms) {
@@ -431,7 +437,7 @@ async function accept(request, env, now) {
     business = {};
     for (const [k, max] of Object.entries(BUSINESS)) {
       const v = text(b[k], max);
-      if (!v) {
+      if (!v || NAME_BAD.test(v)) {
         return fail(400, "bad_request", `${k}: a business owner's acceptance of the terms names the company, and the person's name and role (${k} at most ${max} characters)`);
       }
       business[k] = v;

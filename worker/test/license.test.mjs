@@ -1247,12 +1247,15 @@ test("a business setup with the terms must name the company, the person and the 
   const t = { terms_version: "1.0", terms_sha256: TERMS.sha256 };
   for (const bad of [{ organization: undefined }, { signer_name: "" }, { signer_role: "   " }, { signer_name: 7 },
                      { organization: "x".repeat(121) }, { signer_name: "y".repeat(81) }, { signer_role: "z".repeat(81) },
-                     { signer_name: "Ada\nRossi" }]) {
+                     { signer_name: "Ada\nRossi" }, { signer_name: "Bob\u202e rotceriD" }, { signer_role: "CEO\u0085" },
+                     { organization: "Acme\u2028Inc" }, { organization: "Acme\u2067" }, { signer_name: "\u200fAda" }]) {
     await err(await call("POST", "/api/accept", { body: { ...ACCEPT_SETUP(), ...BIZ, ...t, ...bad } }), 400, "bad_request");
   }
   // At the limits, recorded.
   assert.ok(await accepted({ ...SETUP, ...BIZ, ...t, organization: "x".repeat(120), signer_name: "é".repeat(80), signer_role: "z".repeat(80) }));
-  assert.equal(env.DB.db.prepare("SELECT count(*) AS n FROM acceptances").get().n, before + 1);
+  // A name that needs a zero-width non-joiner (Persian) is a name.
+  assert.ok(await accepted({ ...SETUP, ...BIZ, ...t, signer_name: "می\u200cخواهم" }));
+  assert.equal(env.DB.db.prepare("SELECT count(*) AS n FROM acceptances").get().n, before + 2);
 });
 
 test("the business fields go only with owner_use business and the terms", async () => {

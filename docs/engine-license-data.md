@@ -54,7 +54,7 @@ account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/a
 | `terms_version` | Only for an acceptance from a box's setup that showed the Teaport Commercial License Terms (migrations/0007): the version of the terms accepted with the license, such as `1.0`. Empty otherwise (an installer's acceptance, or a box's setup from before the terms). | No |
 | `terms_sha256` | With `terms_version`: SHA-256 of the exact terms text accepted. The server only takes the current one, the channel manifest's `engine.terms`. | No |
 | `organization` | Only for a business owner's acceptance of the terms (`owner_use` `business`, with the terms): the company name the owner typed. Not verified. At most 120 characters. | Yes, with the rest (it identifies the person's employer) |
-| `signer_name` | With `organization`: the name of the person who accepted the terms for the company, as typed. At most 80 characters. Not the `name` column, which stays empty. | **Yes** |
+| `signer_name` | With `organization`: the name of the person who accepted the terms for the company, as typed (no control or text-direction characters). At most 80 characters. Not the `name` column, which stays empty. | **Yes** |
 | `signer_role` | With `organization`: that person's role, as typed, such as `Director`. At most 80 characters. | Yes, with the rest |
 
 ## What a download row holds
