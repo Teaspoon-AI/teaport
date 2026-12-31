@@ -75,23 +75,75 @@ def _set_msg_text(m, text):
         m["content"] = text
 
 
-def _clean_prefix(heard: str) -> str:
-    """Round the heard prefix back to the last COMPLETE clause / list item.
+# The most heard words _clean_prefix drops: a list item said this far is unfinished, a
+# longer run of words is something the caller heard being said.
+_MAX_ITEM_WORDS = 3
+_CLOSERS = "\"'\u201d\u2019\u00bb)]"
+_QUESTION_ENDS = "?\uff1f\u061f"                        # and the full-width and Arabic ones
+_SENTENCE_ENDS = ".!\u3002\uff01\u0964\u06d4" + _QUESTION_ENDS   # 。！ and the danda, the Urdu stop
+
+
+_TITLES = ("prof", "dott", "sig", "sra", "srta", "mrs", "capt")     # longer ones, or lower-cased
+
+
+def _is_question(rest: str) -> bool:
+    """Whether the sentence cut off, of which `rest` is what was not heard, ends in a
+    question mark. A full stop ends it only as a word's last character ("$3.50" and
+    "example.com" go on), and not before a word in lower case ("7 p.m. tonight?",
+    "delete... everything?"), nor after dots, an abbreviation with a full stop inside
+    ("7 p.m. Friday?"), a title or a short capitalised word ("Dr. Ruiz?"). Taking a
+    sentence for a question keeps up to _MAX_ITEM_WORDS words of a list; an abbreviation
+    this does not know loses a question as many."""
+    words = rest.split()
+    for i, word in enumerate(words):
+        inner = next((c for c in word if c in _SENTENCE_ENDS and c not in ".!?"), "")
+        end = inner or (word.rstrip(_CLOSERS) or word)[-1]      # inner: a spaceless script's
+        if end in _QUESTION_ENDS:
+            return True
+        if end == ".":
+            name = word.strip("\"'(.")
+            after = words[i + 1].lstrip("\"'([\u201c\u2018\u00ab\u00bf\u00a1") if words[i + 1:] else ""
+            abbreviated = ("." in name and not any(c.isdigit() for c in name)
+                           or name.lower() in _TITLES
+                           or len(name) <= 3 and name.istitle())
+            if after and (after[0].islower() or word.endswith("..") or abbreviated):
+                continue
+        if end in _SENTENCE_ENDS:
+            return False
+    return False
+
+
+def _clean_prefix(heard: str, rest: str = "") -> str:
+    """What the model is left remembering of a cut reply: the words the caller heard, less
+    the unfinished item of a list.
 
     A playout cut can land mid-item ("…aged parmesan, cold-pressed" out of
     "cold-pressed olive oil"). Answering "cold-pressed" is worse than answering
-    the last item the user fully heard, so if the prefix ends mid-item (its last
-    word isn't punctuated) we drop back to the last word that ended a clause or
-    list item. Prose with no delimiters keeps the whole word-prefix.
+    the last item the user fully heard, so in a list -- two commas or more in the
+    sentence so far -- a last item of at most _MAX_ITEM_WORDS words is dropped. Not when
+    the sentence is a question ("Got it, Ana, shall I book"): the caller's words are as
+    likely its answer.
+
+    Nothing else is. Rounded back to the last , . ; : however far back it was, a "yes"
+    over "Okay, do you want me to delete the whole" left the model remembering only
+    "Okay", and the caller answering nothing (the 2026-12-31 audit). `rest`: what they
+    did not hear; with nothing in it to say, the reply was heard whole and stays so.
+    formal/HeardPrefix.tla checks the rule.
     """
     words = (heard or "").strip().split()
-    if not words:
-        return ""
-    if words[-1][-1] not in ",.;:":
-        for i in range(len(words) - 1, -1, -1):
-            if words[i][-1] in ",.;:":
-                words = words[: i + 1]
-                break
+    if not has_speech(rest):
+        return " ".join(words)
+    if _is_question(rest):
+        return " ".join(words).rstrip(" ,;:.").strip()
+    commas = []                     # of the sentence so far: where its items end
+    for i, word in enumerate(words):
+        end = (word.rstrip(_CLOSERS) or word)[-1]
+        if end in _SENTENCE_ENDS:
+            commas = []
+        elif end in ",;:":
+            commas.append(i)
+    if len(commas) > 1 and 0 < len(words) - 1 - commas[-1] <= _MAX_ITEM_WORDS:
+        words = words[: commas[-1] + 1]
     return " ".join(words).rstrip(" ,;:.").strip()
 
 
@@ -439,7 +491,7 @@ class HeardContextCorrector(FrameProcessor):
         """Reconcile the cut turn's message (`anchor`, from _resolve) to the heard
         prefix: overwrite it, remove it if nothing was heard, or insert the prefix
         after a tool result if pipecat committed none. Tool results are kept."""
-        heard = _clean_prefix(u.heard_text)
+        heard = _clean_prefix(u.heard_text, u.unheard_tail())
         msgs = self._context.get_messages()
         if anchor is not None and anchor.get("role") == "assistant" and msg_text(anchor).strip():
             # A spoken message was committed (possibly partial TTS text).

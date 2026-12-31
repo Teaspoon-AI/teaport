@@ -2573,6 +2573,48 @@ reply's misclaim above, and its fix found the corrector's positional anchor
 - **Scale.** One reply and one filler is 3.5k states; two replies 405k, about 40 s with
   two workers (2026-11-05).
 
+## `HeardPrefix.tla` — what the model is left remembering of a cut reply
+
+`LedgerPlayout.tla` checks that a cut reply's heard prefix lands on its own message. What
+is written there is `heard_context._clean_prefix`'s, and nothing checked it until the
+2026-12-31 audit: it rounded the heard text back to the last `, . ; :`, however far back.
+Cut at "Okay, do you want me to delete the whole", the context kept "Okay", and the
+caller's "yes" answered nothing. `?` and `!` were no endings, so a question heard to its
+last word was trimmed too. (The model has "!" as a full stop, which the old rule did not.)
+
+The rounding is for lists: "fresh basil, aged parmesan, cold-pressed" is better answered
+from its last whole item. So it stays for a list (two commas in the sentence so far) whose
+unfinished item is at most three words, unless the sentence cut is a question: "Got it,
+Ana, shall I book" keeps the question. Nothing else is dropped.
+
+The rule is a function, not a protocol: each initial state is a reply (its words, by what
+ends them) and how much of it was heard, and TLC checks every one up to seven words.
+
+| Row | Rule | Verdict |
+|---|---|---|
+| `hp_shipped` | `listItem`, as shipped | every property holds (146k cases) |
+| `hp_lastDelimiter` | before the audit | FAILS `KeepsWhatWasHeard` |
+| `hp_lastDelimiter_whole` | the same | FAILS `WholeReplyKept` |
+| `hp_anyList` | the first draft: a question's words dropped too | FAILS `QuestionKept` |
+| `hp_none` | a mutant: no rounding | FAILS `NoHalfItem` |
+
+Regression: `test_heard_truncate.py::test_a_cut_question_is_remembered`.
+
+### Known limits of this model
+
+- Whether two commas make a list is a guess. One comma does not, so a list cut inside its
+  second item keeps the half item ("fresh basil, aged"), which the old rule dropped. Two
+  that are no list lose up to three heard words ("Friday, January 8, at 7:30" loses "at
+  7:30"). `NoHalfItem` takes the rule's own reading, so it cannot show either.
+- Where a sentence ends is given here. In the code it is read off the words: "Dr." in the
+  heard part ends one (a list with it is rounded less often); in the unheard part a full
+  stop does not count before a lower-case word or after a known kind of abbreviation ("7
+  p.m. Friday?" is a question). One it does not know loses up to three words of a question.
+- A cut whose heard text cannot be aligned with the reply ("five dollars" for "$5") has no
+  known rest, so its question is not recognised: up to three words are lost.
+- A script written without spaces is one word here, so its prefix is never rounded.
+- The heard text itself is the ledger's; `LedgerPlayout.tla` has its limits.
+
 ## `UserTurn.tla` — whether the user can interrupt the bot at all
 
 Every other model here takes barge-in as a **free environment action**. `Ledger.tla:378`

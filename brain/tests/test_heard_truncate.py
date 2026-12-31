@@ -150,6 +150,57 @@ def test_midword_rounds_to_complete_item():
     print("  PASS mid-word -> rounded to last complete item ('aged parmesan')")
 
 
+def _kept(full, heard):
+    out = run([U(full, heard)],
+              [{"role": "system", "content": "s"}, {"role": "user", "content": "q"},
+               {"role": "assistant", "content": full}, {"role": "user", "content": "yes"}])
+    return out[2]["content"]
+
+
+def test_a_cut_question_is_remembered():
+    """What the caller heard stays, however far back the last comma: before the
+    2026-12-31 audit each of these was left as its first word (formal/HeardPrefix.tla,
+    hp_lastDelimiter)."""
+    ask = "Okay, do you want me to delete the whole calendar?"
+    for full, heard, kept in [
+        (ask, "Okay, do you want me to delete the whole", "Okay, do you want me to delete the whole"),
+        (ask, "Okay, do you", "Okay, do you"),              # one comma is no list
+        (ask, ask, ask),                                    # cut, but heard to its last word
+        ("Sure, it is booked for seven! Do you need parking?",
+         "Sure, it is booked for seven! Do you", "Sure, it is booked for seven! Do you"),
+        ("Basil, mint, and \u201csage.\u201d Shall I add them now?",
+         "Basil, mint, and \u201csage.\u201d Shall I", "Basil, mint, and \u201csage.\u201d Shall I"),
+        # a long run after a list's last comma was heard being said
+        ("Red, green, and then a much longer thing, too.",
+         "Red, green, and then a much longer", "Red, green, and then a much longer"),
+        # a question after two commas is no list; an ellipsis is a comma to the TTS
+        ("Got it, Ana, shall I book the table for two?",
+         "Got it, Ana, shall I book", "Got it, Ana, shall I book"),
+        ("Hmm... okay... should I delete it all?",
+         "Hmm, okay, should I delete", "Hmm, okay, should I delete"),
+        ("Vale, Ana, \u00bfquieres que borre todo?",
+         "Vale, Ana, \u00bfquieres que", "Vale, Ana, \u00bfquieres que"),
+        *((f"Got it, Ana, shall I do {rest}", "Got it, Ana, shall I do", "Got it, Ana, shall I do")
+          for rest in ("it for 7 p.m.?", "it at 7 p.m. tonight?", "the $3.50 one?", "it at 7:30?",
+                       "it with Dr. Ruiz now?", "example.com?", "it for 7 p.m. Friday?",
+                       "it at 9 a.m. Tuesday, January 5?", "it with Prof. Ruiz now?", "it... Ana?", "that... or everything?",
+                       "\u201cthat\u201d?")),
+        *((f"Basil, mint, fresh {rest}", "Basil, mint, fresh", "Basil, mint")
+          for rest in ("sage. Is that all?", "sage! Is that all?", "sage, at 3.50. Is that all?",
+                       "sage. \u00bfEs todo?", "sage")),
+        # ...but the question must be the sentence that was cut
+        ("Basil, mint, fresh sage. Shall I add them?", "Basil, mint, fresh", "Basil, mint"),
+        # nothing left to say aloud: heard whole
+        ("Milk, eggs, bread \U0001f60a", "Milk, eggs, bread", "Milk, eggs, bread"),
+        # a sentence heard to its end, whatever its script's full stop
+        ("\u0920\u0940\u0915 \u0939\u0948, \u0905\u0928\u093e, \u0939\u094b \u0917\u092f\u093e\u0964 \u0915\u094d\u092f\u093e \u0914\u0930\u0964",
+         "\u0920\u0940\u0915 \u0939\u0948, \u0905\u0928\u093e, \u0939\u094b \u0917\u092f\u093e\u0964 \u0915\u094d\u092f\u093e",
+         "\u0920\u0940\u0915 \u0939\u0948, \u0905\u0928\u093e, \u0939\u094b \u0917\u092f\u093e\u0964 \u0915\u094d\u092f\u093e"),
+    ]:
+        assert _kept(full, heard) == kept, (heard, _kept(full, heard))
+    print("  PASS a cut question -> what was heard of it is kept")
+
+
 def test_a_settled_reply_is_never_removed():
     """The cut turn committed nothing, so the walk must not reach back a turn.
 
@@ -194,6 +245,7 @@ if __name__ == "__main__":
                test_multi_fragment_trigger, test_prose_overwrite,
                test_nothing_heard_removes, test_note_mode_additive,
                test_fully_heard_untouched, test_midword_rounds_to_complete_item,
+               test_a_cut_question_is_remembered,
                test_no_bot_turn_safe, test_a_settled_reply_is_never_removed]:
         fn()
     print("ALL PASS")
