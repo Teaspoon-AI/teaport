@@ -315,7 +315,7 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 // character (Unicode Cc, C1 too), a line or paragraph separator, and the bidirectional
 // embeddings, overrides and isolates, which would show the text as other than it is
 // recorded. Other format characters stay (ZWNJ and ZWJ, which Persian and Indic names need).
-const NAME_BAD = /[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/u;
+const NAME_BAD = /[\p{Cc}\p{Cs}\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/u;   // Cs: a lone surrogate
 
 function text(v, max) {
   if (typeof v !== "string") return null;

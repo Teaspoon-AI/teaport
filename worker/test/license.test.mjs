@@ -1248,7 +1248,8 @@ test("a business setup with the terms must name the company, the person and the 
   for (const bad of [{ organization: undefined }, { signer_name: "" }, { signer_role: "   " }, { signer_name: 7 },
                      { organization: "x".repeat(121) }, { signer_name: "y".repeat(81) }, { signer_role: "z".repeat(81) },
                      { signer_name: "Ada\nRossi" }, { signer_name: "Bob\u202e rotceriD" }, { signer_role: "CEO\u0085" },
-                     { organization: "Acme\u2028Inc" }, { organization: "Acme\u2067" }, { signer_name: "\u200fAda" }]) {
+                     { organization: "Acme\u2028Inc" }, { organization: "Acme\u2067" }, { signer_name: "\u200fAda" },
+                     { signer_name: "Ada\ud800" }]) {
     await err(await call("POST", "/api/accept", { body: { ...ACCEPT_SETUP(), ...BIZ, ...t, ...bad } }), 400, "bad_request");
   }
   // At the limits, recorded.
