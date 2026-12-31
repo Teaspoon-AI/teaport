@@ -21,7 +21,7 @@
       "_note": "The Teaport Commercial License Terms, which a Teaport box's first-time setup shows beside engine.eula and the owner accepts with it (teaport license_accept.py; the license server records their version and sha256, worker migrations/0007). Read with Engine License 2.0. A factory install keeps the text as Terms-v<version>.txt for an offline setup. Older installers and brains ignore this entry.",
       "version": "1.0",
       "url": "https://get.teaspoon.tech/eula/teaport-commercial-terms-1.0.txt",
-      "sha256": "TODO"
+      "sha256": "b7d826bf7f6967d534935d23d3480decc2f52827b5d80390b98b9a427a48503b"
     },
     "assets": {
       "l4t38-cu13": {
