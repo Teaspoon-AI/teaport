@@ -625,6 +625,7 @@ def valid_field(value, limit: int) -> bool:
         return False
     v = js_trim(value)
     return (bool(v) and not NAME_BAD.search(v)
+            and not any(unicodedata.category(c) == "Cs" for c in v)   # a lone surrogate (from JSON)
             and len(v.encode("utf-16-le", "surrogatepass")) // 2 <= limit)
 
 
@@ -829,8 +830,12 @@ def _accepted_terms(box: Box, eula: dict, req: dict, offline_copy: bool) -> dict
         raise Refused("terms_sha256 is the SHA-256 of the terms shown")
     want = eula.get("terms")
     if offline_copy and want is None and eula.get("url") is None:
-        # A kept copy of the license: which terms went with it, only the page can say
+        # A kept copy of the license: which terms went with it, only the page can say. A box
+        # that keeps a copy of any terms showed them with it (text() shows both or neither),
+        # so an acceptance that names none is not of what was shown.
         if not sent:
+            if _kept_terms(box):
+                raise Refused("the terms shown were not accepted: read them again", CHANGED)
             return None
         found = _shown_terms(box, sent)
         if found is None:
@@ -841,10 +846,24 @@ def _accepted_terms(box: Box, eula: dict, req: dict, offline_copy: bool) -> dict
             raise Refused("the terms shown are not the current ones: read them again", CHANGED)
         return None
     if sent != want["sha256"]:
-        raise Refused("the terms shown are not the current ones: read them again", CHANGED)
+        # Offline, the page may have shown newer terms than the installed manifest's, fetched
+        # while it was online: those, when their copy is on the box (the license server says
+        # whether they are still the current ones when the queue is sent).
+        found = _shown_terms(box, sent) if box.quick() and isinstance(sent, str) else None
+        if found is None:
+            raise Refused("the terms shown are not the current ones: read them again", CHANGED)
+        return found
     if terms_text(box, want) is None:
         raise Refused("the terms' text is not on this box, and it cannot be fetched now", UNAVAILABLE)
     return want
+
+
+def _kept_terms(box: Box) -> bool:
+    """A copy of some Commercial License Terms is kept on the box (Terms-v<version>.txt)."""
+    try:
+        return any(re.fullmatch(r"Terms-v[A-Za-z0-9._-]{1,32}\.txt", n) for n in os.listdir(box.state_dir))
+    except OSError:
+        return False
 
 
 def _business(req: dict) -> dict:

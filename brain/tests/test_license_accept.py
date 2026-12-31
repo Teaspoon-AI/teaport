@@ -962,6 +962,7 @@ def test_names_at_the_limits_and_with_a_joiner_are_names():
     assert la.valid_field("\U0001F600" * 40, 80) and not la.valid_field("\U0001F600" * 41, 80)
     # Trimmed as JavaScript trims: U+0085 is no blank there, and a control character
     assert not la.valid_field("CEO\u0085", 80) and la.valid_field("\u3000CEO\u00a0", 80)
+    assert not la.valid_field("Ada\ud800", 80)   # a lone surrogate, as JSON can carry
     assert la.valid_field("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", 80)
 
 
@@ -1029,11 +1030,37 @@ def test_offline_from_kept_copies_the_page_names_the_terms(tmp_path):
     assert _accept_terms(box)["state"] == la.QUEUED
     q = json.loads(pathlib.Path(box.queue).read_text())
     assert (q["version"], q["terms_version"], q["terms_sha256"]) == ("2.0", "1.0", TERMS_SHA)
-    # A copy of terms that is not on the box: nothing to accept.
+    # Terms kept on the box, and an acceptance naming none: not of what the page showed.
     pathlib.Path(box.queue).unlink()
+    with pytest.raises(la.Refused) as e:
+        la.handle(box, "accept", {"email": EMAIL, "eula_sha256": SHA, "owner_use": "personal"})
+    assert e.value.why == la.CHANGED and not os.path.exists(box.queue)
+    # A copy of terms that is not on the box: nothing to accept.
     with pytest.raises(la.Refused) as e:
         _accept_terms(box, terms_sha="2" * 64)
     assert e.value.why == la.UNAVAILABLE
+
+
+def test_offline_newer_terms_the_page_showed_are_the_ones_accepted(tmp_path):
+    # Installed: the license and older terms. The page, online, showed the channel's newer ones.
+    newer = TERMS_TEXT + "Section 9 changed.\n"
+    newer_sha = hashlib.sha256(newer.encode()).hexdigest()
+    old_terms = {**TERMS, "version": "0.9", "sha256": "a" * 64}
+    box, server = _box(tmp_path, installed=manifest(terms=old_terms))
+    server.manifest = manifest(terms=TERMS)
+    la.handle(box, "text", {})
+    pathlib.Path(box.terms_path("1.1")).write_text(newer)   # kept by the page's online text()
+    server.online = False
+    box._offline = None
+    box._connectivity = lambda: "none"
+    assert _accept_terms(box, terms_sha=newer_sha)["state"] == la.QUEUED
+    q = json.loads(pathlib.Path(box.queue).read_text())
+    assert (q["terms_version"], q["terms_sha256"]) == ("1.1", newer_sha)
+    # Terms that are on the box nowhere: still refused.
+    pathlib.Path(box.queue).unlink()
+    with pytest.raises(la.Refused) as e:
+        _accept_terms(box, terms_sha="b" * 64)
+    assert e.value.why == la.CHANGED
 
 
 def test_a_queue_for_terms_that_changed_meanwhile_is_dropped_and_the_step_offered_again(tmp_path):
