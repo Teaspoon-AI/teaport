@@ -10,12 +10,16 @@
 // brain package stay public in teaport-get.
 //
 //   POST /api/accept   {channel, eula_version, eula_sha256, email, use, license_id,
-//                       device_id, method, installer, owner_use, request_id}
+//                       device_id, method, installer, owner_use, request_id,
+//                       terms_version, terms_sha256, organization, signer_name, signer_role}
 //                      -> {acceptance_id, token, expires_at}. The license version and
 //                      sha256 must be the current ones: the channel's manifest's
 //                      engine.eula, read from teaport-get. The acceptance is recorded with
 //                      the installer's revision and the request's IP address, country and
-//                      user agent.
+//                      user agent. A box's setup (owner_use) may also send the Commercial
+//                      License Terms it showed, which must be the manifest's engine.terms
+//                      (409 terms_changed otherwise), and, for a business owner, the
+//                      company and the name and role of the person accepting (all three).
 //   POST /api/token    {acceptance_id} -> {token, expires_at}: a later run on the same box
 //                      (a repair, `teaport update`) gets a new token from its receipt.
 //                      409 eula_changed when the license changed since: the installer asks
@@ -130,7 +134,7 @@ const REQUEST_ID = /^[A-Za-z0-9_-]{22,64}$/;
 // again; more is a leaked secret minting them.
 export const MAKER_PER_BOX_DAY = 10;
 
-const manifests = new Map();   // channel -> {at, eula: {version, sha256}}
+const manifests = new Map();   // channel -> {at, eula: {version, sha256}, terms: {version, sha256}}
 
 export function resetCache() { manifests.clear(); resetSigners(); }
 
@@ -245,23 +249,33 @@ async function issue(env, acceptance, channel, eula, now) {
 // The channel's current license {version, sha256}, from manifest/<channel>.json in
 // teaport-get (what install.sh reads), cached for a minute. null: no such manifest, or
 // one without a released license.
-async function currentEula(env, channel, nowMs) {
+// The channel's manifest's license and terms, as {eula, terms}: engine.eula, the Teaport
+// Engine License every acceptance is of, and engine.terms, the Teaport Commercial License
+// Terms a box's setup shows beside it (migrations/0007). Each {version, sha256}, or null when
+// the manifest names none (or no manifest).
+async function currentDocs(env, channel, nowMs) {
   const hit = manifests.get(channel);
-  if (hit && nowMs - hit.at < MANIFEST_TTL_MS) return hit.eula;
+  if (hit && nowMs - hit.at < MANIFEST_TTL_MS) return hit;
   const obj = await env.PUBLIC.get(`manifest/${channel}.json`);
-  let eula = null;
+  const doc = (d) => (d && typeof d.version === "string" && /^[0-9a-f]{64}$/.test(d.sha256 ?? "")
+    ? { version: d.version, sha256: d.sha256 } : null);
+  let eula = null, terms = null;
   if (obj) {
     try {
-      const e = (await obj.json())?.engine?.eula;
-      if (e && typeof e.version === "string" && /^[0-9a-f]{64}$/.test(e.sha256 ?? "")) {
-        eula = { version: e.version, sha256: e.sha256 };
-      }
+      const engine = (await obj.json())?.engine;
+      eula = doc(engine?.eula);
+      terms = doc(engine?.terms);
     } catch {
-      eula = null;
+      eula = terms = null;
     }
   }
-  manifests.set(channel, { at: nowMs, eula });
-  return eula;
+  const entry = { at: nowMs, eula, terms };
+  manifests.set(channel, entry);
+  return entry;
+}
+
+async function currentEula(env, channel, nowMs) {
+  return (await currentDocs(env, channel, nowMs)).eula;
 }
 
 // --- /api ----------------------------------------------------------------------------------
@@ -301,6 +315,11 @@ function text(v, max) {
   if (typeof v !== "string") return null;
   const t = v.trim();
   return t && t.length <= max && !CONTROL.test(t) ? t : null;
+}
+
+// A field the request sets: anything but absent or null.
+function present(v) {
+  return v !== undefined && v !== null;
 }
 
 function channelOf(v) {
@@ -378,6 +397,46 @@ async function accept(request, env, now) {
     }
     ownerUse = b.owner_use;
   }
+  // The Teaport Commercial License Terms a box's setup showed beside the license, and accepted
+  // with it (migrations/0007): only from a setup (with owner_use), and only the current ones,
+  // the channel's manifest's engine.terms, as for the license. A setup from before the terms
+  // sends neither and is recorded as before. The terms are recorded, never checked again: a
+  // later version of them asks no one to accept again (their section 9.1), so /api/token and
+  // renewals look only at the license.
+  let terms = null;
+  if (present(b.terms_version) || present(b.terms_sha256)) {
+    if (ownerUse === null) {
+      return fail(400, "bad_request", "terms_version, terms_sha256: only a box's setup sends them, with owner_use");
+    }
+    const cur = (await currentDocs(env, channel, now * 1000)).terms;
+    if (!cur || b.terms_version !== cur.version || b.terms_sha256 !== cur.sha256) {
+      return fail(409, "terms_changed", cur ? `the current terms are version ${cur.version}: read and accept those`
+                                             : `the ${channel} channel has no published terms`,
+                  {}, { terms_version: cur?.version ?? null, terms_sha256: cur?.sha256 ?? null });
+    }
+    terms = cur;
+  }
+  // A business owner's acceptance of the terms names the company, and the person who accepted
+  // them for it and their role: all three, and only then (a personal owner's names no one).
+  let business = null;
+  // At most these many characters each (a box sends them as JSON's \u escapes, up to 12 bytes
+  // a character: with the rest, within MAX_BODY).
+  const BUSINESS = { organization: 120, signer_name: 80, signer_role: 80 };
+  if (Object.keys(BUSINESS).some((k) => present(b[k]))) {
+    if (ownerUse !== "business" || !terms) {
+      return fail(400, "bad_request", "organization, signer_name, signer_role: only with owner_use business and the terms");
+    }
+  }
+  if (ownerUse === "business" && terms) {
+    business = {};
+    for (const [k, max] of Object.entries(BUSINESS)) {
+      const v = text(b[k], max);
+      if (!v) {
+        return fail(400, "bad_request", `${k}: a business owner's acceptance of the terms names the company, and the person's name and role (${k} at most ${max} characters)`);
+      }
+      business[k] = v;
+    }
+  }
   // The sender's own id for this acceptance (migrations/0006), so a request sent again after
   // its answer was lost (a box's setup, killed mid-POST, asks again) records no second row:
   // the same id answers again, with the acceptance it recorded the first time.
@@ -391,9 +450,13 @@ async function accept(request, env, now) {
 
   const id = randomId();
   const c = client(request);
-  // The columns of migrations/0006 only when they are set: an installer's acceptance (neither)
-  // is written as by the Worker before it, so it works against a schema without 0006.
-  const extra = [["owner_use", ownerUse], ["request_id", requestId]].filter(([, v]) => v !== null);
+  // The columns of migrations/0006 and 0007 only when they are set: an installer's acceptance
+  // (none of them) is written as by the Worker before them, so it works against a schema
+  // without them, and a box's setup from before the terms against one without 0007.
+  const extra = [["owner_use", ownerUse], ["request_id", requestId],
+                 ["terms_version", terms?.version ?? null], ["terms_sha256", terms?.sha256 ?? null],
+                 ["organization", business?.organization ?? null], ["signer_name", business?.signer_name ?? null],
+                 ["signer_role", business?.signer_role ?? null]].filter(([, v]) => v !== null);
   await env.DB.prepare(
     `INSERT ${requestId ? "OR IGNORE " : ""}INTO acceptances (id, created_at, channel, eula_version, eula_sha256, name, email, use_type,
        license_id, device_id, method, installer, ip, country, user_agent, last_token_at${extra.map(([k]) => `, ${k}`).join("")})
@@ -404,9 +467,13 @@ async function accept(request, env, now) {
     // This request's row, or the one it recorded before (OR IGNORE: the unique index): the
     // same acceptance only if it is the same request again, else the id is someone else's.
     const row = await env.DB.prepare(
-      "SELECT id, channel, eula_sha256, email, owner_use FROM acceptances WHERE request_id = ?1").bind(requestId).first();
+      "SELECT * FROM acceptances WHERE request_id = ?1").bind(requestId).first();
+    // `*`: the columns of migrations/0007 when the schema has them (absent, they are no one's)
+    const same = (k, v) => (row[k] ?? null) === v;
     if (!row || row.channel !== channel || row.eula_sha256 !== eula.sha256 || row.email !== email
-        || row.owner_use !== ownerUse) {
+        || row.owner_use !== ownerUse || !same("terms_sha256", terms?.sha256 ?? null)
+        || !same("organization", business?.organization ?? null) || !same("signer_name", business?.signer_name ?? null)
+        || !same("signer_role", business?.signer_role ?? null)) {
       return fail(409, "request_id_reused", "request_id: another acceptance was recorded under this id");
     }
     return json(200, { acceptance_id: row.id, ...(await issue(env, row.id, channel, eula, now)) });
