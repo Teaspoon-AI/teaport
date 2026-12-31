@@ -68,6 +68,7 @@ class Server:
     def __init__(self, online=True, accept=(200, {"acceptance_id": AID, "token": "tok", "expires_at": "x"})):
         self.online, self.accept, self.calls = online, accept, []
         self.manifest, self.text = manifest(), TEXT.encode()
+        self.terms_text = TERMS_TEXT.encode()
 
     def __call__(self, url, body=None, limit=la.MAX_MANIFEST):
         self.calls.append((url, body))
@@ -78,7 +79,7 @@ class Server:
         if url.endswith("/eula/l.txt"):
             return 200, self.text
         if url.endswith("/terms/t.txt"):
-            return 200, TERMS_TEXT.encode()
+            return 200, self.terms_text
         if url == f"{API}/accept":
             status, answer = self.accept
             return status, json.dumps(answer).encode()
@@ -1047,9 +1048,10 @@ def test_offline_newer_terms_the_page_showed_are_the_ones_accepted(tmp_path):
     newer_sha = hashlib.sha256(newer.encode()).hexdigest()
     old_terms = {**TERMS, "version": "0.9", "sha256": "a" * 64}
     box, server = _box(tmp_path, installed=manifest(terms=old_terms))
-    server.manifest = manifest(terms=TERMS)
-    la.handle(box, "text", {})
-    pathlib.Path(box.terms_path("1.1")).write_text(newer)   # kept by the page's online text()
+    server.manifest = manifest(terms={**TERMS, "version": "1.1", "sha256": newer_sha})
+    server.terms_text = newer.encode()
+    assert la.handle(box, "text", {})["terms"]["sha256"] == newer_sha   # the page, online, shows them
+    assert pathlib.Path(box.terms_path("1.1")).read_text() == newer      # and keeps their copy
     server.online = False
     box._offline = None
     box._connectivity = lambda: "none"
