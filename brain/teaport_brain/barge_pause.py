@@ -813,7 +813,9 @@ def is_stop_utterance(text: str, stop_words=STOP_WORDS) -> bool:
 # filler people put around them ("Okay, wait.", "No, wait.", "Hold on a second.",
 # "Stop, please."), and which cut a reply, is HELD at its commit: no message, no model
 # run (PauseAwareMinWordsStrategy.hold_bare_stop; endpointing.CutReplyFence.holds). The
-# box stays silent and listening, and the caller's next words are a turn as any other.
+# reply stays stopped and nothing answers the stop; the caller's next words are a turn as
+# any other. After a "wait" the box says nothing until then; after a "Stop." an answer
+# still owed to them can be told (below: which kind of stop it was).
 #
 #   * Whole turns only: the commit's words, every segment of the turn. "Wait, what time
 #     is it?" is a turn; so is "Okay, wait." followed, in the same turn, by the question.
@@ -854,17 +856,68 @@ def is_stop_utterance(text: str, stop_words=STOP_WORDS) -> bool:
 # on them stands down), and the cut reply stays in the context as the ledger says it
 # was heard (heard_context, at the next request). What the owed book holds stays as it
 # is: nothing was rendered or played, so nothing is told or heard, and a decline check
-# the cut made due reads the caller's next words, not these. Its re-offer at a lull,
-# armed by the turn's start, is disarmed (Owed.caller_waits): "they asked you to wait,
-# don't push it", which the re-offer could only read in words no longer there; nothing
-# arms it and no consult that lands asks its run until the caller's next turn, which
-# arms it again (formal/Owed.tla Hold, QuietWhileWaiting). On SIP, a reply the turn
-# dropped before any of it played leaves the reply hold's TurnMerge asked for, so the
-# caller's next words join the question they cut short, as a continuation does; no
-# re-ask, since nothing commits until they speak.
+# the cut made due reads the caller's next words, not these. The book is told which kind
+# of stop it was (Owed.caller_held), read from the held words, which nothing after this
+# has (asks_to_wait):
+#   * a WAIT ("Okay, wait.", "Hold on a second.", "Stop, wait."): they asked the box to
+#     wait. Its re-offer at a lull, armed by the turn's start, is disarmed; nothing arms
+#     it and no consult that lands asks its run until the caller's next turn, which arms
+#     it again (formal/Owed.tla Hold, QuietWhileWaiting);
+#   * a STOP ("Stop.", "Enough.", "Shh."): stop talking, not "don't tell me" (the user's
+#     ruling, 2026-12-31: a lookup that landed after a "Stop." to something else was
+#     never told). The telling it cut is not started again until their next turn; an
+#     answer that lands, or one they did not stop, is told as ever (UntoldAfterStop,
+#     CutStaysQuiet).
+# On SIP, a reply the turn dropped before any of it played leaves the reply hold's
+# TurnMerge asked for, so the caller's next words join the question they cut short, as a
+# continuation does; no re-ask, since nothing commits until they speak.
 _STOP_FILLERS = ("okay", "ok", "no", "oh", "um", "uh", "er", "hmm", "hey", "sorry",
                  "just", "please", "a second", "a sec", "a moment", "a minute",
                  "one second", "one sec", "one moment")
+
+# What makes a bare stop a WAIT (asks_to_wait): the words, in the languages the box
+# speaks, that ask it to hold on rather than to be quiet -- TEAPORT_STOP_WORDS' own "wait",
+# "hold (on)" and "pause", what an owner's list may add in their language, and the time
+# people name around any of them ("Stop a second."). Every other stop entry -- "stop",
+# "enough", "quiet", "shh", and an owner's word not known here -- is a STOP: it is what the
+# setting's words are for (they end a reply), and the two mistakes are not alike. A wait
+# read as a stop tells a pending answer into the quiet; a stop read as a wait keeps it
+# from them for as long as they say nothing, with no sign that it is there.
+_WAIT_WORDS = (
+    "wait", "waiting", "hold", "hang", "pause", "moment", "moments", "minute",       # en
+    "minutes", "second", "seconds", "sec", "secs",
+    "espera", "espere", "esperen", "espérame", "espéreme", "espérate", "espérese",   # es
+    "esperame", "espereme", "esperate", "esperese", "aguanta", "aguante", "aguarda",
+    "momento", "momentito", "minuto", "minutos", "minutito", "segundo", "segundos",
+    "segundito", "instante", "pausa",
+    "aspetta", "aspetti", "aspettate", "aspettami", "aspettatemi", "attendi",        # it
+    "attenda", "attimo", "attimino", "istante", "momentino", "secondo", "secondi",
+    "minuti",
+    "attends", "attendez", "patiente", "patientez", "instant", "instants",           # fr
+    "seconde", "secondes",
+    "warte", "warten", "wart", "augenblick", "sekunde", "sekunden",                  # de
+    "peraí", "aguarde",                                                              # pt
+    "wacht", "wachten", "momentje", "minuutje", "secondje",                          # nl
+    "минуту", "минутку", "секунду", "секундочку", "момент", "пауза",                 # ru
+    "इंतज़ार", "मिनट", "सेकंड",                                                          # hi
+    "لحظة", "دقيقة", "ثانية")                                                        # ar
+
+# The same, as the start or the middle of a word: where the script has no spaces, one run
+# of it is one "word" (word_tokens: "ちょっと待ってね", "請等一下"), and where the word takes
+# endings ("подождите", "잠깐만요", "रुकिए") they are not all listed.
+_WAIT_STEMS = ("待", "等", "稍候",                                                    # ja zh
+               "잠깐", "잠시", "기다",                                                # ko
+               "रुक", "ठहर",                                                          # hi
+               "подожд", "погод",                                                     # ru
+               "انتظر")                                                               # ar
+
+
+def asks_to_wait(text: str) -> bool:
+    """Which kind of bare stop `text` is (is_bare_stop, A BARE STOP): True for a wait
+    ("Okay, wait.", "Hold on a second.", "Stop, wait."), False for a stop ("Stop.",
+    "Okay, enough.", "Shhh.")."""
+    return (has_stop_word(text, _WAIT_WORDS)
+            or any(stem in tok for tok in _tokens(text) for stem in _WAIT_STEMS))
 
 
 def is_bare_stop(text: str, stop_words=STOP_WORDS) -> bool:
@@ -1073,9 +1126,10 @@ class PauseAwareMinWordsStrategy(MinWordsUserTurnStartStrategy):
         self._turn_asked = False
         self._answered = False
         # speculate.Speculator, where the session has one: a held turn's speculation
-        # stands down (agent_session). () -> None: told of each hold (owed.Owed.caller_waits).
+        # stands down (agent_session). (wait) -> None: told of each hold, and whether its words
+        # ask the box to wait or only to stop talking (asks_to_wait; owed.Owed.caller_held).
         self.speculator: Speculator | None = None
-        self.on_held: Callable[[], None] | None = None
+        self.on_held: Callable[[bool], None] | None = None
         # () -> bool: hold nothing now -- the incoming-call question is open, and its
         # answer is the model's to pass on (call_prompt.CallPrompt.pending; agent_session).
         self.never_holds: Callable[[], bool] | None = None
@@ -1200,12 +1254,14 @@ class PauseAwareMinWordsStrategy(MinWordsUserTurnStartStrategy):
         self._held, self._turn_words = True, False
         self._reply_due = self._tail_open = False
         # info: the live measure, beside the cuts. Only quoted() words.
+        wait = asks_to_wait(text)
         logger.info(f"{self}: {quoted(text.strip())} is only a stop -- the cut reply stays "
-                    "cut, nothing is asked, and the box listens (BARE STOP)")
+                    "cut, nothing is asked, and the box listens (BARE STOP, "
+                    f"{'a wait' if wait else 'stop talking'})")
         if self.speculator is not None:
             await self.speculator.cancel("bare-stop")
         if self.on_held is not None:
-            self.on_held()
+            self.on_held(wait)
         if self.taken_words is not None:
             await self.taken_words.took(text, "held: only a stop, which nothing answers")
         return True

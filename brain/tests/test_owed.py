@@ -1279,7 +1279,7 @@ async def test_a_verdict_still_to_come_at_the_sessions_end_errs_owed():
 
 
 async def test_a_held_stop_disarms_the_reoffer_until_their_next_turn():
-    """barge_pause.py A BARE STOP -> Owed.caller_waits: "Okay, wait." asks nothing, so no
+    """barge_pause.py A BARE STOP -> Owed.caller_held: "Okay, wait." asks nothing, so no
     request carries the note, and the re-offer its turn armed is disarmed -- they asked
     the box to wait. The record stays owed (OwedResolvesOrWaits); their next turn arms
     the re-offer again (TurnRearms) and its request carries the note."""
@@ -1288,7 +1288,7 @@ async def test_a_held_stop_disarms_the_reoffer_until_their_next_turn():
     gate.asked.clear()                        # its run waits at the door: the turn drops it
     rec = b.record("call-hn")
     b.caller_turn()
-    b.caller_waits()
+    b.caller_held(wait=True)
     gate.quiet = 1.0
     await asyncio.sleep(0.3)
     assert gate.asked == [] and rec.state == OWED and not rec.missed, (gate.asked, rec)
@@ -1307,7 +1307,7 @@ async def test_a_consult_that_lands_while_the_caller_waits_asks_no_run():
     nothing now: no run, nothing armed, until their next turn."""
     b, ctx, gate = book(reoffer_quiet_s=0.05)
     b.caller_turn()
-    b.caller_waits()
+    b.caller_held(wait=True)
     b.land(HN_REQ, HN_RAW, "call-hn")
     rec = b.record("call-hn")
     gate.quiet = 1.0
@@ -1333,7 +1333,7 @@ async def test_a_cut_answer_made_after_the_hold_is_not_reoffered_over_the_wait()
         if not late:
             release.set()
             await judged(b)
-        b.caller_waits()
+        b.caller_held(wait=True)
         release.set()
         await judged(b)
         rec = b.record("call-ws")
@@ -1344,6 +1344,170 @@ async def test_a_cut_answer_made_after_the_hold_is_not_reoffered_over_the_wait()
         b.caller_turn()
         await asyncio.sleep(0.3)
         assert gate.asked == [(["call-ws"], "reoffer")], (late, gate.asked)
+
+
+async def test_a_consult_that_lands_after_a_bare_stop_is_told():
+    """ow_stopWaits (the user's ruling, 2026-12-31): "Stop." means "stop talking", not
+    "don't tell me". A consult that lands after one asks its run at once, as ever; it was
+    taken as a wait, and said nothing until they spoke. One that landed inside the held
+    turn, or was waiting at the door when it started, keeps its re-offer."""
+    b, _, gate = book(reoffer_quiet_s=0.05)
+    b.caller_turn()
+    b.caller_held(wait=False)
+    b.land(HN_REQ, HN_RAW, "call-hn")
+    assert gate.asked == [(["call-hn"], "run")], gate.asked
+    for inside in (True, False):
+        b, _, gate = book(reoffer_quiet_s=0.05)
+        if inside:
+            b.caller_turn()
+            gate.caller_request_pending = True
+        b.land(HN_REQ, HN_RAW, "call-hn")
+        gate.caller_request_pending = False
+        if not inside:
+            b.caller_turn()                   # its run dropped at the door, never begun
+        gate.asked.clear()
+        b.caller_held(wait=False)
+        gate.quiet = 1.0
+        await asyncio.sleep(0.3)
+        assert gate.asked == [(["call-hn"], "reoffer")], (inside, gate.asked)
+
+
+async def test_the_telling_a_stop_cut_is_not_started_again_until_they_speak():
+    """CutStaysQuiet: the record whose telling "Stop." cut is not re-offered ten seconds
+    later, whatever could be made out of what they heard (`heard` None: no per-word
+    times); another owed answer they did not stop still is. Their next turn arms it."""
+    for heard in ("Tesla Roadster is", None):
+        b, ctx, gate = book(judge=FakeJudge(False), gist=FakeGist(True), reoffer_quiet_s=0.05)
+        b.land(HN_REQ, HN_RAW, "call-hn")
+        b.land(CAL_REQ, None, "call-cal", failure="timeout")
+        gate.asked.clear()
+        r = noted_reply(b, "run")
+        b.caller_turn()
+        b.settle(r, heard, cut=True, audio=True, text=TELLING,
+                 rest=_unheard(TELLING, heard) if heard else None)
+        await judged(b)
+        b.caller_held(wait=False)
+        gate.quiet = 1.0
+        await asyncio.sleep(0.3)
+        assert b.record("call-hn").state == OWED
+        assert gate.asked == [(["call-cal"], "reoffer")], (heard, gate.asked)
+        b.caller_turn()
+        await asyncio.sleep(0.3)
+        assert gate.asked[1:] == [(["call-hn"], "reoffer")], (heard, gate.asked)
+
+
+async def test_a_telling_in_a_callers_reply_stopped_early_is_not_started_again():
+    """ow_stopCounted: the caller's own reply was telling it, and "Stop." came before a
+    word was charted heard, or with no per-word times, or over its lead-in with the stream
+    still open. It is what they stopped; nothing was heard, so it counts toward nothing and
+    closes nothing. Their next turn arms the re-offer."""
+    cases = [(None, "Tesla Roadster is", TELLING), (None, None, TELLING), (None, "", TELLING),
+             (None, "So, as", None), (None, "", None),
+             ("timeout", None, "The lookup timed out."), ("timeout", "", "The lookup timed out."),
+             ("timeout", "So, as", None), ("timeout", "The lookup", "The lookup timed out.")]
+    for kind in ("commit", "run"):
+        for failure, heard, text in cases:
+            case = (kind, failure, heard, text)
+            b, ctx, gate = book(judge=FakeJudge(False), failure_judge=FakeFailureJudge(False),
+                                gist=FakeGist(True), reoffer_quiet_s=0.05)
+            b.land(HN_REQ, None if failure else HN_RAW, "call-hn", failure=failure)
+            gate.asked.clear()
+            ctx.add_message({"role": "user", "content": "Did you find it?"})
+            r = noted_reply(b, kind)
+            b.caller_turn()
+            b.settle(r, heard, cut=True, audio=True, text=text,
+                     rest=_unheard(text, heard) if heard and text else None)
+            await judged(b)
+            b.caller_held(wait=False)
+            gate.quiet = 1.0
+            await asyncio.sleep(0.4)
+            rec = b.record("call-hn")
+            assert rec.state == OWED and gate.asked == [], (case, rec.state, gate.asked)
+            if not heard:
+                assert (rec.cuts, rec.told, rec.heard, rec.decline) == (0, 0, [], None), case
+            b.caller_turn()
+            await asyncio.sleep(0.4)
+            assert gate.asked == [(["call-hn"], "reoffer")], (case, gate.asked)
+
+
+async def test_a_stop_to_a_reply_about_something_else_keeps_the_reoffer():
+    """UntoldAfterStop: the reply they stopped carried the record's note and told something
+    else, or had not begun to play. The record is still told at the lull."""
+    weather = "The weather in Porto is sunny and mild all afternoon."
+    for heard, text, audio in (("The weather in Porto is", weather, True), (None, weather, True),
+                               ("The weather in Porto is", None, True), (None, TELLING, False)):
+        b, ctx, gate = book(judge=FakeJudge(False), gist=FakeGist(True), reoffer_quiet_s=0.05)
+        b.land(HN_REQ, HN_RAW, "call-hn")
+        gate.asked.clear()
+        r = noted_reply(b, "commit")
+        b.caller_turn()
+        b.settle(r, heard, cut=True, audio=audio, text=text,
+                 rest=_unheard(text, heard) if heard and text else None)
+        await judged(b)
+        b.caller_held(wait=False)
+        gate.quiet = 1.0
+        await asyncio.sleep(0.4)
+        assert gate.asked == [(["call-hn"], "reoffer")], (heard, text, audio, gate.asked)
+
+
+async def test_a_wait_and_a_stop_held_in_one_turn_are_a_wait():
+    """Two commits of one open turn, both held: whichever comes last, they asked to wait.
+    Their next turn ends it, and a "Stop." there is a stop."""
+    for order in ((True, False), (False, True)):
+        b, _, gate = book(reoffer_quiet_s=0.05)
+        b.caller_turn()
+        for wait in order:
+            b.caller_held(wait=wait)
+        b.land(HN_REQ, HN_RAW, "call-hn")
+        gate.quiet = 1.0
+        await asyncio.sleep(0.4)
+        assert gate.asked == [], (order, gate.asked)
+        gate.quiet = 0.0
+        b.caller_turn()
+        b.caller_held(wait=False)
+        assert b._stops and not b._waits and b.record("call-hn").missed, order
+
+
+async def test_a_cut_answer_made_after_a_bare_stop_is_not_reoffered():
+    """ow_stopReoffers: a sync answer cut by "Stop." is made a record when its verdicts
+    land, before the hold or after it; either way it is not told again until they speak."""
+    for late in (True, False):
+        release = asyncio.Event()
+        b, _, gate = book(msgs=round_msgs(), answer_tools=ANSWERS,
+                          judge=FakeJudge(False, release=release), reoffer_quiet_s=0.05)
+        b.caller_turn()
+        cut(b, answer_reply(b, round_msgs()), "There's a", TOY)
+        if not late:
+            release.set()
+            await judged(b)
+        b.caller_held(wait=False)
+        release.set()
+        await judged(b)
+        rec = b.record("call-ws")
+        gate.quiet = 99.0
+        await asyncio.sleep(0.3)
+        assert rec.state == OWED and not rec.missed and gate.asked == [], (late, gate.asked)
+        b.caller_turn()
+        await asyncio.sleep(0.3)
+        assert gate.asked == [(["call-ws"], "reoffer")], (late, gate.asked)
+
+
+async def test_a_stop_keeps_back_only_a_telling_cut_since_they_last_spoke():
+    """Owed.tla `tcut`: they cut a telling with a question, and later "Stop." another
+    reply. What that stops is the other reply: the record's re-offer stays armed."""
+    b, ctx, gate = book(judge=FakeJudge(False), gist=FakeGist(True), reoffer_quiet_s=0.05)
+    b.land(HN_REQ, HN_RAW, "call-hn")
+    gate.asked.clear()
+    r = noted_reply(b, "run")
+    b.caller_turn()
+    cut(b, r, "Tesla Roadster is", TELLING)
+    await judged(b)
+    ctx.add_message({"role": "user", "content": "What about the weather?"})
+    b.caller_turn()
+    b.caller_held(wait=False)
+    gate.quiet = 1.0
+    await asyncio.sleep(0.3)
+    assert gate.asked == [(["call-hn"], "reoffer")], gate.asked
 
 
 def test_the_rest_the_judge_is_shown_is_aligned_by_characters():
@@ -1610,7 +1774,7 @@ async def test_a_late_verdict_reads_the_live_book():
     b.settle(c, TOY, cut=False, audio=True, text=TOY)
     release.set()
     await judged(b)
-    await asyncio.sleep(0.15)
+    await asyncio.sleep(0.4)
     assert b.owed() == [] and gate.asked == [], "a late OWED recorded a told answer"
     release = asyncio.Event()
     b, _, gate = book(judge=FakeJudge(True, release=release), gist=FakeGist(True))
@@ -1688,7 +1852,7 @@ async def test_an_action_tools_cut_confirmation_is_never_owed():
         assert r.fresh == () and b.is_settled(), tool
         b.settle(r, heard, cut=True, audio=True, text=text)
         gate.quiet = 1.0
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0.4)
         assert b.owed() == [] and gate.asked == [], (tool, b.owed(), gate.asked)
 
 
@@ -1720,7 +1884,7 @@ async def test_a_reply_with_nothing_of_its_own_settles_nothing():
         msgs = round_msgs() + [{"role": "user", "content": "Hold on."}]
         b.settle(answer_reply(b, msgs, owed.COMMIT), defer.split()[0] if cut else defer,
                  cut=cut, audio=True, text=defer)
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0.4)
         assert b.owed() == [] and gate.asked == [], (defer, b.owed())
         msgs += [{"role": "assistant", "content": defer},
                  {"role": "user", "content": "Oh, continue."}]

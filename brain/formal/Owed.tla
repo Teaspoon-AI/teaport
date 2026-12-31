@@ -283,30 +283,49 @@
 (*                     task places a held landing, not the render: a run    *)
 (*                     rendered before that task has run reads it stale.    *)
 (*                                                                          *)
-(* THE HELD TURN (barge_pause.py A BARE STOP, 5aaf9a28; the audit of         *)
-(* 2026-11-19): a caller turn whose words are only a stop ("Okay, wait.")    *)
-(* is HELD at its commit -- nothing goes into the context and nothing is     *)
-(* asked (Hold). They asked the box to wait, so from there until their next  *)
-(* turn (`cwait`) it says nothing of its own: the re-offer that turn's start *)
-(* armed is disarmed, a consult that lands meanwhile asks no run, and        *)
-(* nothing arms the re-offer (owed.Owed.caller_waits; QuietWhileWaiting).    *)
-(* Their next turn arms it again (TurnRearms) and its request carries the    *)
-(* note (NoteWhileOwed). So an owed record stays untold for as long as they  *)
-(* stay silent after a "wait": OwedResolves, which held "without assuming    *)
-(* the caller ever speaks", no longer does (ow_hold_unconditional), and      *)
-(* OwedResolvesOrWaits is what holds. Which turns are held -- words that are *)
-(* only a stop, in a turn that cut a reply -- is not modelled: any turn may  *)
-(* be.                                                                      *)
-(*   "holdArmed"    (MUT) -- the hold leaves the re-offer armed: the code    *)
-(*                     before 5aaf9a28 for every record, and after it for    *)
-(*                     one armed once the hold has passed (a cut sync        *)
-(*                     answer's record is made when its verdicts land,       *)
-(*                     owed._cut_answer): told unprompted ten seconds after  *)
-(*                     "Okay, wait.".                                        *)
-(*   "holdLandRuns" (MUT) -- a consult that lands while the wait stands asks *)
-(*                     its run (the code before the audit): landing inside   *)
-(*                     the held turn it stayed quiet, a moment after the     *)
-(*                     hold it spoke.                                        *)
+(* THE HELD TURN (barge_pause.py A BARE STOP, 5aaf9a28; the audit of        *)
+(* 2026-11-19, and the user's ruling of 2026-12-31): a caller turn whose    *)
+(* words are only a stop is HELD at its commit -- nothing goes into the     *)
+(* context and nothing is asked (Hold). It is one of two kinds (`cwait`,    *)
+(* until their next turn):                                                  *)
+(* "wait" -- "Okay, wait.", "Hold on.": they asked the box to wait, and it  *)
+(*   says nothing of its own: the re-offer that turn's start armed is       *)
+(*   disarmed, a consult that lands meanwhile asks no run, and nothing arms *)
+(*   the re-offer (owed.Owed.caller_held; QuietWhileWaiting).               *)
+(* "stop" -- "Stop.", "Shh.": they asked it to stop talking, not to keep an *)
+(*   answer from them. What they stopped is not pushed: a record whose      *)
+(*   telling was cut once it had begun to play, however little of it they   *)
+(*   heard, with nothing committed since (`tcut`), is not re-offered until  *)
+(*   their next turn (CutStaysQuiet). Any other goes on as ever: a consult  *)
+(*   that lands asks its run, and an owed record whose telling they did not *)
+(*   stop stays armed (UntoldAfterStop). Being stopped is no evidence of    *)
+(*   anything else: an unheard cut counts toward nothing and closes nothing *)
+(*   (Finish: `cuts`, `fed`).                                               *)
+(* Their next turn arms the re-offer again (TurnRearms) and its request     *)
+(* carries the note (NoteWhileOwed). So an owed record can stay untold for  *)
+(* as long as they stay silent after a "wait", or after stopping its        *)
+(* telling: OwedResolves, which held "without assuming the caller ever      *)
+(* speaks", no longer does (ow_hold_unconditional), and OwedResolvesOrWaits *)
+(* is what holds. Which turns are held, and which kind the words are, is not*)
+(* modelled: any turn may be held as either.                                *)
+(*   "holdArmed"    (MUT) -- the hold leaves the re-offer armed: the code   *)
+(*                     before 5aaf9a28 for every record, and after it for   *)
+(*                     one armed once the hold has passed (a cut sync       *)
+(*                     answer's record is made when its verdicts land,      *)
+(*                     owed._cut_answer): told unprompted ten seconds after *)
+(*                     "Okay, wait." -- or after the "Stop." that cut it.   *)
+(*   "holdLandRuns" (MUT) -- a consult that lands while the wait stands asks*)
+(*                     its run (the code before the audit): landing inside  *)
+(*                     the held turn it stayed quiet, a moment after the    *)
+(*                     hold it spoke.                                       *)
+(*   "stopWaits"    (MUT) -- a "stop" is taken as a "wait" (the code before *)
+(*                     2026-12-31): "Stop." to one reply silences every     *)
+(*                     pending answer until they speak.                     *)
+(*   "stopCounted"  (MUT) -- only our own run, or a cut telling that counts *)
+(*                     (`cuts`: some of it was heard), is one the stop cut: a*)
+(*                     caller's reply telling it, stopped before a word of  *)
+(*                     it was charted heard, is told again ten seconds      *)
+(*                     after the "Stop.".                                   *)
 (*                                                                          *)
 (* adoptDropsKeys (MUT) -- the commit that adopts a speculative reply's     *)
 (*   stream does not register the keys its note carried (the note was in    *)
@@ -369,7 +388,13 @@ VARIABLES
     turn,         \* a caller turn is open (UserStartedSpeakingFrame .. its commit)
     speech,       \* bursts of speech so far (the bound)
     cwait,        \* the caller's last turn was only a stop, held (Hold), and no turn
-                  \*   of theirs has started since: they asked the box to wait
+                  \*   of theirs has started since: "wait" (they asked the box to
+                  \*   wait) | "stop" (to stop talking) | "no"
+    tcut,         \* a reply of this turn-taking they cut as it played, with no words
+                  \*   committed since, as the book takes it (owed.Record.cut_at):
+                  \*   "told" a telling of the record, taken as one | "missed" one it
+                  \*   does not take as one | "early" no telling, but cut too early to
+                  \*   say, so taken as one | "none"
     \* --- the door: FollowupGate and the LLM's input ---
     q,            \* the LLM's next request: "none" | "caller" (a commit's context
                   \*   frame) | "post" (a sync tool result's answer, pushed up)
@@ -412,7 +437,7 @@ VARIABLES
     staleRes      \* a request was rendered with the placeholder after the landing
 
 rec   == <<st, fed, uncut, missed, reoffers, told, part1, hacc, cuts, dw, due, dck>>
-line  == <<vad, pend, turn, speech, cwait>>
+line  == <<vad, pend, turn, speech, cwait, tcut>>
 door  == <<q, hPost, rloc, rk, tres, tend, mark, gtool>>
 reply == <<req, rst, noted, nreg, say, ph>>
 mons  == <<runUnder, runMid, displaced, staleNote, noNote, staleHeard, relook, retell, got,
@@ -429,7 +454,8 @@ Init ==
     /\ st = "none" /\ fed = "none" /\ uncut = 0 /\ missed = FALSE /\ reoffers = 0
     /\ told = 0 /\ part1 = FALSE /\ hacc = FALSE /\ cuts = 0 /\ dw = "none" /\ due = FALSE /\ dck = FALSE
     /\ heard = FALSE /\ decl = FALSE /\ repeat = FALSE
-    /\ vad = FALSE /\ pend = FALSE /\ turn = FALSE /\ speech = 0 /\ cwait = FALSE
+    /\ vad = FALSE /\ pend = FALSE /\ turn = FALSE /\ speech = 0 /\ cwait = "no"
+    /\ tcut = "none"
     /\ q = "none" /\ hPost = FALSE /\ rloc = "none" /\ rk = "none" /\ tres = FALSE
     /\ tend = FALSE /\ mark = FALSE /\ gtool = FALSE
     /\ req = "none" /\ rst = "none" /\ noted = FALSE /\ nreg = FALSE /\ say = "none" /\ ph = "none"
@@ -448,7 +474,8 @@ Init ==
 \* not a guarantee), and the cut can land before, inside or after the items. A reply
 \* that tells nothing shares only common words with the outcome ("Sure, take your
 \* time."). Cut before its first audio (still generating, or the TTS not yet open, #79),
-\* it was heard not at all.
+\* it was heard not at all. Nor, as the feed reads it, when it is cut as its audio begins:
+\* before a first whole word, or with no per-word times to say which (`heard` "" or None).
 PlayGot(s) == CASE s = "tell" -> {"all"}
                 [] s = "part" -> {"some"}
                 [] s \in {"defer", "other"}
@@ -459,9 +486,9 @@ PlayGot(s) == CASE s = "tell" -> {"all"}
 \* "forty-nine" (2026-10-19 23:56). Two content words of each item, not what answers it.
 CutGot(s, p) ==
     IF p = "gen" THEN {"nothing"}
-    ELSE CASE s = "tell" -> {"lead", "some", "words", "all"}
-           [] s = "part" -> {"lead", "some"}
-           [] OTHER      -> {"filler"}
+    ELSE CASE s = "tell" -> {"nothing", "lead", "some", "words", "all"}
+           [] s = "part" -> {"nothing", "lead", "some"}
+           [] OTHER      -> {"nothing", "filler"}
 
 \* The run that played its telling to the end, uncut: the dedicated telling. Audio
 \* must have played -- a run with no audio is not "uncut", it is unheard (the feed takes
@@ -638,7 +665,7 @@ Finish(cut, g, arm, mk, w) ==
          /\ heard' = (heard \/ g = "all")
          /\ fed' = IF c /\ st = "owed" THEN "close"
                    ELSE IF ct /\ n1 >= 1 THEN "drop" ELSE fed
-         /\ cuts' = IF ct THEN (IF cuts < 2 THEN cuts + 1 ELSE 2) ELSE IF mk THEN 1 ELSE cuts
+         /\ cuts' = IF ct THEN (IF cuts < 2 THEN cuts + 1 ELSE 2) ELSE IF mk /\ g # "nothing" THEN 1 ELSE cuts
          /\ uncut' = u
          /\ told' = IF ab THEN (IF told < 2 THEN told + 1 ELSE 2) ELSE told
          /\ part1' = IF ab /\ told = 0 /\ ~Judged THEN r # "all" ELSE part1
@@ -650,6 +677,9 @@ Finish(cut, g, arm, mk, w) ==
          /\ got' = g
 
 (* ============================ the record (owed.py) ============================ *)
+
+\* The brain says nothing of its own: the caller asked it to wait (Hold).
+Waiting == cwait = "wait" \/ (Mut("stopWaits") /\ cwait = "stop")
 
 \* gate.ask(key): the run enters FollowupGate by the post-tool answer's branch
 \* (followup_gate.py:485-501 -> _hold_answer :632). It waits there while caller speech is
@@ -672,7 +702,7 @@ Ask(k) ==
 \* already rendered (in flight without the note) does not stop the run: it waits behind.
 \* Nor is the run asked while the caller's "wait" stands (`cwait`, Hold): nothing is asked
 \* and nothing armed, and their next turn arms the re-offer and carries the note.
-\* holdLandRuns: it is asked.
+\* holdLandRuns: it is asked. After a "stop" it is asked as ever (stopWaits: it is not).
 \* A consult OpenClaw CANCELLED (#230: the caller called it off) lands no record
 \* (Owed._cancelled): that is a behaviour in which Land never fires, which Spec already
 \* has (Land is not fair), so it needs no action of its own.
@@ -682,7 +712,7 @@ Land ==
     \* The rewrite: over the placeholder if it is in; else held for it (Placed).
     /\ tr' = IF tr = "ph" THEN "out" ELSE tr
     /\ UNCHANGED staleRes
-    /\ IF cwait /\ ~Mut("holdLandRuns")
+    /\ IF Waiting /\ ~Mut("holdLandRuns")
          THEN UNCHANGED <<missed, rloc, rk, hPost, displaced>>
          ELSE IF turn \/ q = "caller"
            THEN missed' = TRUE /\ UNCHANGED <<rloc, rk, hPost, displaced>>
@@ -822,7 +852,7 @@ GateQuiet ==
     /\ ~ended /\ pend /\ ~vad /\ ~turn
     /\ pend' = FALSE
     /\ IF hPost THEN hPost' = FALSE /\ q' = "post" ELSE UNCHANGED <<hPost, q>>
-    /\ UNCHANGED <<rec, heard, decl, repeat, vad, turn, speech, cwait, rloc, rk, tres, tend, mark,
+    /\ UNCHANGED <<rec, heard, decl, repeat, vad, turn, speech, cwait, tcut, rloc, rk, tres, tend, mark,
                    gtool, reply, ended, mons, ctx>>
 
 \* A sync tool's result lands and the assistant aggregator pushes the answer UP
@@ -943,13 +973,13 @@ Played ==
 VadStart ==
     /\ ~ended /\ ~vad /\ speech < MaxSpeech
     /\ vad' = TRUE /\ pend' = TRUE /\ speech' = speech + 1
-    /\ UNCHANGED <<rec, heard, decl, repeat, turn, cwait, door, reply, ended, mons, ctx>>
+    /\ UNCHANGED <<rec, heard, decl, repeat, turn, cwait, tcut, door, reply, ended, mons, ctx>>
 
 VadStop ==
     /\ ~ended /\ vad
     /\ vad' = FALSE
-    /\ UNCHANGED <<rec, heard, decl, repeat, pend, turn, speech, cwait, door, reply, ended, mons,
-                   ctx>>
+    /\ UNCHANGED <<rec, heard, decl, repeat, pend, turn, speech, cwait, tcut, door, reply, ended,
+                   mons, ctx>>
 
 \* Their words start a turn: the InterruptionFrame. The reply in flight is cut (what the
 \* caller heard of it is charted at the cut), the gate drops what it holds -- a held
@@ -957,9 +987,25 @@ VadStop ==
 \* turn carries the note, §4) -- the reset drops anything queued at the LLM, and a sync
 \* tool call is cancelled. A caller turn after the answer landed arms the re-offer, and
 \* ends a "wait" an earlier turn asked for (`cwait`).
+\* What the book takes the reply this turn cuts for (`tcut`; owed.Owed.settle, `_stopped`):
+\* only one its audio had begun (ph "play") and whose request carried the note, or whose
+\* cut makes the record (`mk`). A telling is taken as one however little of it was heard:
+\* by its whole text, as our own run, or for a failure on the judge's word -- with nothing
+\* heard, or no verdict, the judge has said nothing against it. "missed": the judge took a
+\* failure's telling for none (PTOWES). A reply that tells nothing of it can be cut so
+\* early that nobody can say what it was going to be: "early", either way.
+\* stopCounted: only our own run, or a cut that counts as a cut telling (Finish: cuts').
+CutTakenAs(g, w, tl, mk) ==
+    IF ~(mk \/ (ph = "play" /\ nreg /\ st = "owed")) THEN {tcut}
+    ELSE IF tl THEN
+           LET taken == IF Mut("stopCounted") THEN cuts' > cuts \/ req \in Runs
+                        ELSE mk \/ ~Judged \/ g = "nothing" \/ req \in Runs \/ w # "owed"
+           IN {IF taken \/ tcut = "told" THEN "told" ELSE "missed"}
+    ELSE IF tcut \in {"none", "early"} THEN {tcut, "early"} ELSE {tcut}
+
 TurnStart ==
     /\ ~ended /\ pend /\ ~turn
-    /\ turn' = TRUE /\ pend' = FALSE /\ cwait' = FALSE
+    /\ turn' = TRUE /\ pend' = FALSE /\ cwait' = "no"
     /\ q' = "none" /\ hPost' = FALSE /\ rloc' = "none" /\ rk' = "none" /\ tres' = FALSE
     /\ tend' = FALSE /\ gtool' = FALSE  \* the cancel; a queued in-progress frame stays (mark)
     \* What they say as they cut a telling of the owed record (#231): they want the rest, or
@@ -976,16 +1022,24 @@ TurnStart ==
                     mk == ORIGIN = "cut" /\ st = "none" /\ got = "none" /\ tl
                           /\ req \in {"caller", "post"} /\ (g # "all" \/ OWES)
                     rd == ~Judged \/ Told(req, w)
+                    \* cut before a word of it was heard: no cut telling, nothing of it
+                    \* for their words to be read against (owed.Owed.settle)
+                    un == ph = "play" /\ g = "nothing"
                 IN /\ Finish(TRUE, g, st = "owed" \/ mk, mk, w)
                    /\ st' = IF mk THEN "owed" ELSE st
-                   /\ IF ((tl /\ nreg /\ st = "owed") \/ mk) /\ (rd \/ ~due)
+                   /\ IF ~un /\ ((tl /\ nreg /\ st = "owed") \/ mk) /\ (rd \/ ~due)
                         THEN /\ dw' \in {"want", "decline"}
                              /\ due' = (rd /\ ~(Mut("noDecline") \/ (mk /\ Mut("cutRecordUnread"))))
                         ELSE UNCHANGED <<dw, due>>
+                   /\ tcut' \in CutTakenAs(g, w, tl, mk)
+                   \* `tellings` and `retell` count those they heard something of
+                   /\ tellings' = IF un /\ tl /\ noted /\ rst = "owed" THEN tellings - 1
+                                  ELSE tellings
+                   /\ retell' = IF un /\ tl /\ noted /\ heard THEN retell - 1 ELSE retell
          ELSE /\ missed' = (missed \/ st = "owed")
-              /\ UNCHANGED <<st, dw, due, reply, heard, fed, uncut, told, part1, hacc, cuts, got>>
+              /\ UNCHANGED <<tcut, tellings, retell, st, dw, due, reply, heard, fed, uncut, told, part1, hacc, cuts, got>>
     /\ UNCHANGED <<reoffers, decl, dck, repeat, vad, speech, mark, ended, runUnder, runMid,
-                   displaced, staleNote, noNote, staleHeard, relook, retell, tellings, staleDecl, ctx>>
+                   displaced, staleNote, noNote, staleHeard, relook, staleDecl, ctx>>
 
 \* The turn ends: its words are committed and the LLM asked (TurnCommitMark claims the
 \* window). The commit takes the words of speech that has stopped (UserTurn's
@@ -1003,25 +1057,31 @@ Commit ==
          /\ dck' = (dck \/ (words /\ due))
          \* words nobody will read: their meaning is in `decl` now
          /\ dw' = IF words /\ ~due THEN "none" ELSE dw
+         /\ tcut' = IF words THEN "none" ELSE tcut
     /\ UNCHANGED <<st, fed, uncut, missed, reoffers, told, part1, hacc, cuts, due, heard, repeat,
                    vad, speech, cwait, hPost, rloc, rk, tres, tend, mark, gtool, reply, ended, mons,
                    ctx>>
 
-\* The turn's words are only a stop ("Okay, wait."), and its commit is HELD
+\* The turn's words are only a stop ("Okay, wait.", "Stop."), and its commit is HELD
 \* (barge_pause.PauseAwareMinWordsStrategy.hold_bare_stop, through
 \* endpointing.CutReplyFence.holds): nothing goes into the context and nothing is asked.
-\* They asked the box to wait (owed.Owed.caller_waits): the re-offer this turn's start
-\* armed is disarmed, and until their next turn nothing arms it and no run is asked
-\* (Land). The record stays owed. A decline check the cut made due reads their next
-\* words, not these: `dw` and `due` stay, as an empty final leaves them. Whether a turn is
-\* only a stop is the caller's: never forced (not in FairSpec; Commit, which is, ends any
-\* turn this does not). holdArmed: the re-offer stays armed.
+\* A "wait" (owed.Owed.caller_held): the re-offer this turn's start armed is disarmed,
+\* and until their next turn nothing arms it and no run is asked (Land). A "stop": only
+\* what they stopped is disarmed, a record whose telling they cut (`tcut`). The record
+\* stays owed. A decline check the cut made due reads their next words, not these: `dw`
+\* and `due` stay, as an empty final leaves them. Whether a turn is only a stop is the
+\* caller's: never forced (not in FairSpec; Commit, which is, ends any turn this does
+\* not). holdArmed: the re-offer stays armed. stopWaits: a "stop" disarms as a "wait".
 Hold ==
     /\ ~ended /\ turn /\ ~vad
-    /\ turn' = FALSE /\ pend' = FALSE /\ cwait' = TRUE
-    /\ missed' = (missed /\ Mut("holdArmed"))
+    /\ turn' = FALSE /\ pend' = FALSE
+    /\ \E k \in {"wait", "stop"} :
+         /\ cwait' = k
+         /\ missed' = (missed /\ (Mut("holdArmed")
+                                  \/ (k = "stop" /\ tcut \in {"none", "missed"}
+                                      /\ ~Mut("stopWaits"))))
     /\ UNCHANGED <<st, fed, uncut, reoffers, told, part1, hacc, cuts, dw, due, dck, heard, decl,
-                   repeat, vad, speech, door, reply, ended, mons, ctx>>
+                   repeat, vad, speech, tcut, door, reply, ended, mons, ctx>>
 
 \* The client disconnects or the call hangs up. Nothing is owed to nobody: the escape in
 \* the liveness property, never forced. A consult still running ends with it (#122,
@@ -1091,7 +1151,8 @@ HoldNoLoss == ~displaced
 OneReoffer == reoffers <= 1
 
 \* A heard answer is re-told at most once by a request that carried the note (#210: the
-\* one-fact answer of 2026-10-23, told five times while the note said "NOT heard").
+\* one-fact answer of 2026-10-23, told five times while the note said "NOT heard"). One cut
+\* before a word of it was heard is not counted (TurnStart `un`), here or in BoundedTellings.
 RetellOnce == retell <= 1
 
 \* The model never re-looks-up what the outcome answers (the #203 49-second redo).
@@ -1117,7 +1178,22 @@ NoStaleResult == ~staleRes
 
 \* While the caller's "wait" stands (their last turn was only a stop, held), the brain says
 \* nothing of its own: no run of ours waits at the door or goes.
-QuietWhileWaiting == cwait => (rloc = "none" /\ req \notin Runs)
+QuietWhileWaiting == cwait = "wait" => (rloc = "none" /\ req \notin Runs)
+
+\* The telling the caller stopped ("Stop.") is not started again unprompted while they say
+\* nothing: they just told the box to stop saying it.
+CutStaysQuiet ==
+    (cwait = "stop" /\ tcut \in {"told", "missed"} /\ st = "owed") => (rloc = "none" /\ req \notin Runs)
+
+\* A "Stop." means "stop talking", not "don't tell me": a record it cut no telling of --
+\* one that lands after it, or that waited behind what they stopped -- is on its way to
+\* them with no word of theirs: its run asked or going, its ending settling, its re-offer
+\* armed, or that spent. (OwedResolvesOrWaits is that it gets there.) Not one taken as
+\* stopped because the reply they cut had said too little to tell ("early"): it waits for
+\* their next turn, the milder mistake after a "Stop.".
+UntoldAfterStop ==
+    (cwait = "stop" /\ tcut = "none" /\ st = "owed")
+        => (rloc = "wait" \/ req \in Runs \/ fed # "none" \/ missed \/ reoffers > 0)
 
 \* A caller's turn arms the re-offer of the record it finds owed -- the turn after a held
 \* one too: a "wait" never leaves a record that their speaking again cannot get told.
@@ -1126,10 +1202,12 @@ TurnRearms == (turn /\ st = "owed") => missed
 \* Liveness: an owed answer is heard, or the session ends, or the brain has spent its one
 \* re-offer (a terminal for UNPROMPTED speech only: the note goes on rendering, so the
 \* caller who asks gets it) -- or the caller asked the box to wait and has not spoken
-\* since. From every owed state: once they speak again the wait is over, and it must
-\* resolve from there.
+\* since, or stopped its telling ("Stop.") and has not. From every owed state: once they
+\* speak again that is over, and it must resolve from there. A "stop" that cut no telling
+\* of it is no way out: it resolves with the caller silent.
 OwedResolvesOrWaits ==
-    (st = "owed") ~> (st \in {"closed", "declined", "dropped"} \/ ended \/ reoffers > 0 \/ cwait)
+    (st = "owed") ~> (st \in {"closed", "declined", "dropped"} \/ ended \/ reoffers > 0
+                      \/ cwait = "wait" \/ (cwait = "stop" /\ tcut # "none"))
 
 \* The liveness claimed before the held turn was in the model: "without assuming the
 \* caller ever speaks". It no longer holds, by design (ow_hold_unconditional): after
@@ -1145,7 +1223,8 @@ TypeOK ==
     /\ told \in 0..2 /\ part1 \in BOOLEAN /\ hacc \in BOOLEAN /\ retell \in 0..2
     /\ heard \in BOOLEAN /\ repeat \in BOOLEAN
     /\ vad \in BOOLEAN /\ pend \in BOOLEAN /\ turn \in BOOLEAN /\ speech \in 0..MaxSpeech
-    /\ cwait \in BOOLEAN /\ (cwait => ~turn)
+    /\ cwait \in {"no", "wait", "stop"} /\ (turn => cwait = "no")
+    /\ tcut \in {"none", "told", "missed", "early"}
     /\ q \in {"none", "caller", "post"} /\ hPost \in BOOLEAN
     /\ rloc \in {"none", "wait"} /\ rk \in {"none", "run", "reoffer"} /\ tres \in BOOLEAN
     /\ tend \in BOOLEAN /\ (tend => tres)
@@ -1171,7 +1250,7 @@ TypeOK ==
                       "gistWrong", "noBackstop", "oneReply", "noDecline", "declineAfter",
                       "declineWrong", "cutsUncounted", "cutRecordUnread",
                       "failNotAbout", "rewriteOnce", "noRenderPlace", "nvCutFree",
-                      "splitCount", "holdArmed", "holdLandRuns"}
+                      "splitCount", "holdArmed", "holdLandRuns", "stopWaits", "stopCounted"}
     /\ REOFFER \in {"cutOrTurn", "anyMiss"} /\ RUNCLOSE \in {"uncut", "terms", "about", "judge"}
     /\ OUTCOME \in {"items", "failure"} /\ nreg \in BOOLEAN /\ (nreg => noted)
     /\ tr \in {"none", "ph", "out"} /\ staleRes \in BOOLEAN

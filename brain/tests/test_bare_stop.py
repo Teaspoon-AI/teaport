@@ -82,6 +82,7 @@ import teaport_brain.turn_timing as turn_timing  # noqa: E402
 from teaport_brain.agent_session import user_aggregator_params  # noqa: E402
 from teaport_brain.barge_pause import (  # noqa: E402
     PauseAwareMinWordsStrategy,
+    asks_to_wait,
     is_bare_stop,
 )
 from teaport_brain.endpointing import (  # noqa: E402
@@ -246,6 +247,24 @@ def test_what_is_a_bare_stop():
     # The stop entries are the setting's: a custom list, phrases and all.
     assert is_bare_stop("Okay, arrête.", stop_words=("arrête",))
     assert not is_bare_stop("Okay, wait.", stop_words=("arrête",))
+
+
+def test_which_bare_stops_ask_to_wait():
+    """The kind the owed book is told: a wait keeps every pending answer back until they
+    speak, a stop only the telling it cut. One wait word in it is a wait; an owner's own
+    word not known as one is a stop."""
+    waits = ["Wait.", "Okay, wait.", "Hold on a second.", "Hold.", "Pause.", "Stop, wait.",
+             "Stop a second.", "Just a sec, stop.", "Espera.", "Aspetta un attimo.",
+             "Attendez.", "Подожди.", "等一下。", "잠깐만요.", "ちょっと待って。",
+             "Hang on.", "Espérame.", "Aguanta.", "Aspettami.", "Un istante.",
+             "Deux secondes.", "रुको।", "रुकिए।", "請等一下。", "等下。", "停等一下。",
+             "ちょっと待ってね。", "待ってくれ。", "少々お待ちください。", "Подождите."]
+    stops = ["Stop.", "Okay okay, stop!", "Stop, please.", "Enough.", "Quiet.", "Shhh.",
+             "Shush.", "No, stop.", "Basta.", "Arrête.", "停。", "止めて。", "멈춰."]
+    for t in waits:
+        assert asks_to_wait(t), t
+    for t in stops:
+        assert not asks_to_wait(t), t
 
 
 async def test_a_stop_with_nothing_to_cut_is_the_models():
@@ -502,7 +521,7 @@ async def test_the_session_never_holds_while_its_call_prompt_is_pending():
 
 async def test_a_held_stop_tells_the_sessions_owed_book_the_caller_waits():
     """build_agent_session ties the hold to the session's owed book (on_held ->
-    Owed.caller_waits): held, the book says nothing of its own -- no re-offer, no run for
+    Owed.caller_held): held, the book says nothing of its own -- no re-offer, no run for
     a consult that lands -- until the caller's next turn (formal/Owed.tla Hold,
     QuietWhileWaiting)."""
     from test_post_tool_under_speech import TalkTransport
@@ -515,12 +534,17 @@ async def test_a_held_stop_tells_the_sessions_owed_book_the_caller_waits():
     user = next(p for p in inner.processors if isinstance(p, LLMUserAggregator))
     start = user._user_turn_controller._user_turn_strategies.start[0]
     book = getattr(start.on_held, "__self__", None)
-    assert isinstance(book, Owed) and start.on_held == book.caller_waits
+    assert isinstance(book, Owed) and start.on_held == book.caller_held
     assert not book._waits
     assert await start.hold_bare_stop("Okay, wait.", dropped=True)
     assert book._waits, "the hold did not reach the owed book"
     book.caller_turn()                               # their next turn, as the gate reports it
     assert not book._waits
+    # "Stop." is not a wait: it stops the talking, and the book goes on telling.
+    assert await start.hold_bare_stop("Stop.", dropped=True)
+    assert book._stops and not book._waits
+    book.caller_turn()
+    assert not book._stops
 
 
 async def test_a_held_stop_stands_the_speculation_down_and_leaves_no_wait():
