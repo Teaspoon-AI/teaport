@@ -359,7 +359,7 @@ min = 0
 default = 30
 read = "startup"
 tier = "tuning"
-help = "Seconds between spoken failure notices, so a failing endpoint is reported once per window rather than once per turn. The notice for a refused key or a spent account waits ten times as long, since it already says that trying again won't help."
+help = "Seconds between spoken failure notices, so a failing endpoint is reported in full once per window. A later request of yours that fails inside the window gets a short line. The notice for a refused key or a spent account waits ten times as long, since it already says that trying again won't help."
 
 [[settings]]
 name = "TEAPORT_RAW_LLM_CAPTURE"

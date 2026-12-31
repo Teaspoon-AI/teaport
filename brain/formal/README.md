@@ -3931,6 +3931,41 @@ on the code before.
 - The incoming-call question (`never_holds`), the barge-in pause and the judge are
   `UserTurn.tla`'s and the tests'.
 
+## `FailureLine.tla` — the spoken line when a model call fails
+
+`LLMErrorSpeaker` says one line per window (`TEAPORT_LLM_ERROR_SPEECH_DEBOUNCE`, 30 s) for
+a failure that passes, so a failing endpoint is not announced over and over. The line ends
+"Could you try again?", and a caller who did, inside the window, got silence. No model had
+a failed completion until the 2026-12-31 audit.
+
+As shipped (`perRequest`), a failure inside the window is said, briefly and without the
+advice, when the request that failed answers the caller: their turn's, or its tool
+round's. The error carries that request (`services.push_error_frame`,
+`owed.Reply.answers_caller`). A second error of the same request adds no line, and neither
+does a request that answers nobody (a notice's reaction, an owed answer's run).
+
+| Row | Rule | Verdict |
+|---|---|---|
+| `fl_shipped` | `perRequest`, as shipped | every property holds (277 states) |
+| `fl_window` | the window alone, before the audit | FAILS `NoSilentFailure` |
+| `fl_turnFlag` | the first draft: a flag set by the caller's turn, cleared by a line | FAILS `NoStrayLine`: still up after the turn was answered, it spoke for the next notice |
+| `fl_everyError` | a mutant: a line for each error | FAILS `OneLineARequest` |
+
+Regression: `test_llm_account_error.py`, `test_a_caller_who_tries_again_is_never_met_with_silence`,
+`test_a_request_that_answers_nobody_adds_no_line`, `test_two_errors_of_one_request_are_one_line`.
+
+### Known limits of this model
+
+- A session built with no model keeps its own window (`_no_model_line`: one line per
+  window, whatever is said in between, #277): a caller's second turn there is silent.
+- After a tool round in which the model had already said more than a lookup's preamble,
+  the answer's request is not counted as the caller's (`services._answers_caller`): its
+  failure is said outside the window only.
+- A tool handler that raises is not a failed request and carries none
+  (`test_a_tool_that_raises_is_no_failed_request`); outside the window its error is still
+  said, as before.
+- How long a caller waits before the failure is known is the request's timeout, not here.
+
 ## `PlayoutClock.tla` — a held reply's playout times at the transport's clock (#85)
 
 `LedgerPlayout.tla` abstracts every number away — its limits say so: the layout's
