@@ -1836,6 +1836,13 @@ sip_go_live() {
   sip_wait_registered 20 || true
 }
 
+# sip_experimental — what turning the line on lets a caller do, said before anything is
+# asked (issue #520: callers get the owner's tools). Goes when callers have limits.
+sip_experimental() {
+  printf '%s phone calls are experimental. Anyone who calls the number can use your agent'"'"'s tools and memory.\n' "$(c "$YEL" 'warning:')"
+  printf '  Give the number only to people you trust with this device. To turn the line off: teaport sip disable\n'
+}
+
 sip_configure() {
   local host="" domain="" user="" pass="" yes=0 pass_set=0 conf="" fresh=0
   while [ $# -gt 0 ]; do
@@ -1854,6 +1861,7 @@ sip_configure() {
       *) die "unknown flag: $1 (see: teaport sip configure --help)" ;;
     esac
   done
+  sip_experimental
   if [ -n "$conf" ]; then
     [ "$fresh" = 0 ] || die "--fresh is for the wizard: --conf installs the file it is given"
     sip_adopt_conf "$conf"; return
@@ -2081,7 +2089,8 @@ cmd_sip() {
     disable)   sip_disable "$@" ;;
     ""|-h|--help|help)
       cat <<'EOF'
-teaport sip — opt-in SIP telephony (off by default)
+teaport sip — opt-in SIP telephony (off by default; experimental: callers can use your
+agent's tools and memory)
 
   teaport sip configure    wizard: registrar/SBC host, domain, user, password; test-registers,
                            then writes ~/.config/teaport/teaport-sip.conf (600) and enables the gateway.

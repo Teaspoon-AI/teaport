@@ -1290,6 +1290,20 @@ def test_a_gateway_older_than_this_brain_s_protocol_is_said():
         assert out.count("older than teaport-sip 0.7.0") == said, (body, out)
 
 
+def test_configure_says_first_what_callers_can_do():
+    """Phone calls are experimental and callers get the owner's tools (#520): said before
+    anything is asked or tested, by the wizard and by --conf alike."""
+    for steps in (WIZARD, "sip_configure --conf {src}"):
+        d = _secrets()
+        src = d / "src.conf"
+        src.write_text(CONF)
+        rc, out = _run(d, f"PROBE_HOOK='echo PROBED'; {steps.format(src=src)}",
+                       WIZARD_STUBS + ADOPT_STUBS)
+        assert rc == 0 and "PROBED" in out, out
+        said = out.find("can use your agent's tools and memory")
+        assert 0 <= said < out.index("PROBED"), out
+
+
 def main():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in fns:

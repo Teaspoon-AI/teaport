@@ -262,8 +262,9 @@ The installer does these tasks:
 
 teaport has three optional components. The installer sets up none of them by default:
 
-- **Phone calls.** teaport can take calls on a phone line over SIP (Session Initiation
-  Protocol). Phone calls are off by default; `teaport sip configure` turns them on. See
+- **Phone calls (experimental).** teaport can take calls on a phone line over SIP (Session Initiation
+  Protocol). Phone calls are off by default; `teaport sip configure` turns them on. Anyone
+  who calls can use your agent's tools and memory. See
   [Set up phone calls](/guides/phone-calls/).
 - **The Discord bridge (experimental).** The bridge joins a Discord voice channel and follows one user
   into the conversation. Turn it on with `TEAPORT_ENABLE_BRIDGE=1` when you install. See
@@ -284,7 +285,7 @@ teaport has three optional components. The installer sets up none of them by def
 
    All three services show `active`, with the engine and brain ports and the memory use.
 
-   <!-- source: cli/teaport:5,384,2106#678e2a72 -->
+   <!-- source: cli/teaport:5,384,2115#678e2a72 -->
 
 2. Run the health check:
 
