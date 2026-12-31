@@ -159,11 +159,11 @@ If the device has no copy of the license to show, the step says that setup finis
 
 Until setup finishes, the step shows whose acceptance is recorded. It shows the email address with the part before the `@` hidden, except for its first and last character, one `*` for each character in between: `owner@example.com` shows as `o***r@example.com`. If that isn't your address, someone or something on the device accepted the license before you. The hidden address is only a hint: a different address can look the same. If you're unsure, contact support.
 
-<!-- source: brain/teaport_brain/license_accept.py:564-601#96d21c2b; brain/teaport_brain/wifi_setup.py:750-823#47b0bd8d -->
+<!-- source: brain/teaport_brain/license_accept.py:565-602#96d21c2b; brain/teaport_brain/wifi_setup.py:750-823#47b0bd8d -->
 
 While the device has no login yet, you can put your own acceptance in its place: type your email address in the step, choose personal use or a business (for a business, with the company's name, your name and role, and the checkbox that you're authorized), select the checkbox, and tap **Connect** on the last step. After you create your login, only that login can replace it, through `sudo`, as the next section shows; nothing that runs without your password can. [Security model](/reference/security/#the-window-before-the-link) describes this window.
 
-<!-- source: brain/teaport_brain/license_accept.py:14-27#28616033; brain/teaport_brain/license_accept.py:647-668#40b09503; brain/teaport_brain/wifi_setup.py:1476-1487#418c7055 -->
+<!-- source: brain/teaport_brain/license_accept.py:14-27#28616033; brain/teaport_brain/license_accept.py:649-670#40b09503; brain/teaport_brain/wifi_setup.py:1476-1487#418c7055 -->
 
 If the acceptance on a linked device isn't yours, contact Teaspoon AI. Support sends you the commands that you run on the device with your login, to accept the license in place of the other acceptance and link yours to the device's key, as [Security model](/reference/security/#the-window-before-the-link) shows. The device's link secret proves that you hold the device: holding the device outranks any record.
 

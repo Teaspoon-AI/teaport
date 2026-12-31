@@ -146,7 +146,7 @@ To accept the license in the settings, follow these steps:
 
 Until setup finishes, the card shows whose acceptance is recorded, with part of the email address hidden. If it isn't yours and the device has no login yet, open **Not you?**, and accept the license with your own email address: tap **Accept again**. After the login exists, only the login can replace it, through `sudo`. See [If the license is accepted with someone else's email address](/guides/wifi-setup/#if-the-license-is-accepted-with-someone-elses-email-address).
 
-<!-- source: brain/teaport_brain/static/config.html:943-1020#42d565d0; brain/teaport_brain/license_accept.py:647-675#d03d93c6 -->
+<!-- source: brain/teaport_brain/static/config.html:943-1020#42d565d0; brain/teaport_brain/license_accept.py:649-677#d03d93c6 -->
 
 ## Connect your OpenRouter account
 
