@@ -436,7 +436,8 @@ def _eula_of(manifest: dict) -> dict | None:
     the Teaport Commercial License Terms the setup shows with it ({version, url, sha256},
     engine.terms), or None when the manifest names none (a release from before them: the
     step is the license alone, as it was)."""
-    engine = manifest.get("engine") if isinstance(manifest.get("engine"), dict) else {}
+    raw = manifest.get("engine")
+    engine = raw if isinstance(raw, dict) else {}
     api = (manifest.get("access") or {}).get("api") if isinstance(manifest.get("access"), dict) else None
     if not isinstance(api, str) or api.rstrip("/") != API:
         return None   # another license server, whoever wrote the manifest: no license here
