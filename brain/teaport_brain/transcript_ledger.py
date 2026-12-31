@@ -1168,6 +1168,25 @@ class TranscriptLedger(BaseObserver):
         slack = max(_PTS_LEAD_SECS, _ANCHOR_LATENCY_SECS) + _ANCHOR_TOL_SECS
         return early if early > slack * 1e9 else 0.0
 
+    def _playing(self, layout, at: float) -> tuple:
+        """The context whose audio plays at `at`, and its chunk: the first not played out
+        by then; all of them, and it is the last one's (no chunk, if none is queued)."""
+        ctx, playing = self._last_ctx, None
+        for item, _start, end in layout:
+            ctx, playing = item[0], item
+            if end > at + _EPS:
+                break
+        return ctx, playing
+
+    def filler_playing(self) -> bool:
+        """Whether what the box is saying (playing_line) is a filler."""
+        layout = self._layout()
+        if self._paused_at is None and (self._output is None or not layout):
+            return False
+        at = (self._paused_at if self._paused_at is not None
+              else self._output.get_clock().get_time() / 1e9)
+        return self._playing(layout, at)[0] in self._filler_lines
+
     def playing_line(self) -> Optional[tuple]:
         """What the box is saying, for the barge-in judge (barge_pause.py), as (its text
         so far, what of it the caller has heard): where a pause stopped it -- or now, as
@@ -1181,12 +1200,7 @@ class TranscriptLedger(BaseObserver):
             at = self._output.get_clock().get_time() / 1e9
         else:
             return None                 # nothing is playing
-        # The first chunk not played out by then; all of them, and it is the last one's.
-        ctx, playing = self._last_ctx, None
-        for item, _start, end in layout:
-            ctx, playing = item[0], item
-            if end > at + _EPS:
-                break
+        ctx, playing = self._playing(layout, at)
         line = self._filler_lines.get(ctx) if ctx is not None else None
         if line is not None:
             text = ("" if line["ifs"] else " ").join(line["words"])

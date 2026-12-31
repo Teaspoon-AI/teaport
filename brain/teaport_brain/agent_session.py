@@ -1572,10 +1572,17 @@ def build_agent_session(transport, *, voice: str | None = None,
             return await llm.judge_barge(caller_asked(messages, len(messages)), reply,
                                          heard, said)
 
+        def _tool_line():
+            # "Looking up X.", its call still out: the turn a word starts would cancel it,
+            # and no word is an answer to it. A filler with no call out is a notice.
+            return followup_gate.calls_out and ledger.filler_playing()
+
         barge_judge = barge_pause.BargeInJudgeGate(
             start_strategy, _judge_barge,
             hold_resume=lambda on: barge_pauser.hold_resume(on, words=True),
-            pause=barge_pauser.pause_for_words)
+            pause=barge_pauser.pause_for_words, tool_line=_tool_line)
+        barge_pauser.on_words_capped = barge_judge.pause_capped
+        barge_pauser.tool_line = _tool_line
         barge_judge.taken_words = taken_words
         logger.info("barge-in judge ON (TEAPORT_BARGE_JUDGE): words over a reply pause "
                     "it and are judged before they interrupt it")

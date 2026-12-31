@@ -189,6 +189,9 @@
 (* JUDGE = "noReask"  -- a stop said while it decides is held with the      *)
 (*                       rest, and a CONTINUE drops all that is held,       *)
 (*                       however much came after the words it was asked on. *)
+(* JUDGE = "lateContinue" -- before 2026-12-31: a CONTINUE dropped the words *)
+(*                       whenever it came, the reply over by then but for   *)
+(*                       the pause included: "Yes." to its question, gone.  *)
 (* JUDGE = "pauseCap" -- "shipped" with the pause cap modelled (PauseCap,   *)
 (*                       a timer: WORDS_IN_TIME FALSE only).                *)
 (*                       TEAPORT_BARGE_PAUSE_MAX_S ends the pause whatever  *)
@@ -223,7 +226,14 @@
 (*                        paused REPLY, a filler is none, so the gate had no *)
 (*                        verdict and let the words on: an "Okay." cancelled *)
 (*                        the tool it acknowledged.                          *)
-(* FILLER = "judged"   -- as shipped: the judge is shown the filler's words. *)
+(* FILLER = "nearEnd"  -- dbf8fca2, that audit's first fix: the judge is    *)
+(*                        shown the filler's words, but nothing pauses its  *)
+(*                        last half second, nor is a word judged once it    *)
+(*                        would be over -- there a word is an answer. None  *)
+(*                        answers "Looking up X."; an "Okay" there still    *)
+(*                        cancelled the tool.                               *)
+(* FILLER = "judged"   -- as shipped: neither of those rules applies to it, *)
+(*                        nor the late CONTINUE's (JUDGE, lateContinue).    *)
 (*                                                                          *)
 (* The pause and judge rows run MODE = "retryOnQuiet", SPEC = "off" and     *)
 (* EARLY_FINAL = FALSE, the environment the pause rows were first written   *)
@@ -451,12 +461,15 @@ VARIABLES
 judgeVars == <<judging, grown, stopHeld, resumedUnder, resumeOverWords, unheard,
                unjudged>>
 VARIABLES
-    \* --- the judge's reach (UNPAUSED, FILLER). Only `Interject` moves these ---
+    \* --- the judge's reach (UNPAUSED, FILLER). `Interject` and `OneWord` set these ---
     cutUnasked,      \* monitor: words cut a playing reply the gate could have paused for
                      \* them, the judge not asked
-    toolUnasked      \* monitor: words over the line said while a tool runs started the
+    toolUnasked,     \* monitor: words over the line said while a tool runs started the
                      \* turn that cancels it, the judge not asked
-reachVars == <<cutUnasked, toolUnasked>>
+    overTool         \* the words held now came over that line
+reachVars == <<cutUnasked, toolUnasked, overTool>>
+\* Every other step's part in them (last in it: it reads judging').
+ReachKept == UNCHANGED <<cutUnasked, toolUnasked>> /\ overTool' = (overTool /\ judging')
 
 NearEndRule  == PAUSE \notin {"off", "asWritten"}
 Counterfact  == PAUSE \notin {"off", "asWritten", "aOnly"}
@@ -538,13 +551,17 @@ Init ==
     /\ ansLost = FALSE /\ skipLost = FALSE /\ gstale = FALSE
     /\ judging = FALSE /\ grown = FALSE /\ stopHeld = FALSE /\ resumedUnder = FALSE
     /\ resumeOverWords = FALSE /\ unheard = FALSE /\ unjudged = FALSE
-    /\ cutUnasked = FALSE /\ toolUnasked = FALSE
+    /\ cutUnasked = FALSE /\ toolUnasked = FALSE /\ overTool = FALSE
 
 \* Caller speech while the bot is audible pauses playout -- not, with the near-end
 \* rule, when the reply is fully synthesized and in its last half second. The pause
 \* frame carries the tail when synthesis is over.
+\* A tool call is out, its answer not playing yet: what plays is the line said for it.
+ToolOut == tool \in {"transit", "ctxRunning"} /\ answer /= "playing"
+FillerLine == botSpeaking /\ ToolOut
 MayPause == PAUSE /= "off" /\ botSpeaking /\ ~pausedP
-            /\ ~(NearEndRule /\ synthDone /\ left = "short")
+            /\ ~(NearEndRule /\ synthDone /\ left = "short"
+                 /\ ~(FILLER = "judged" /\ ToolOut))
 TakePause ==
     /\ pausedP' = TRUE
     /\ tailKnown' = (Counterfact /\ synthDone)
@@ -603,6 +620,7 @@ VadStart ==
     \* Speech over a paused reply: its words are the pause's, and may yet come.
     /\ unheard' = (unheard \/ pausedP')
     /\ UNCHANGED <<judging, grown, stopHeld, resumedUnder, resumeOverWords, unjudged>>
+    /\ ReachKept
 
 \* The user falls quiet: `VadStop`, below the commit it may re-apply.
 
@@ -703,17 +721,19 @@ CutLands ==
     /\ UNCHANGED <<userTurn, userSpeaking, watchdog, inference, stopInFlight, owed, turns,
                    spec, specGen, specWords, gen, missedBargeIn, staleReply>>
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* PauseAwareMinWordsStrategy.judges: words that would start a turn over a paused
 \* reply, unless the reply would be over by now (the would_end_at rule). Stop words
 \* are not judged: `StopWord` starts the turn on its own.
-JudgeWindow == botSpeaking /\ pausedP /\ ~(tailKnown /\ wouldEnd)
+\* Over a tool's line (as the words found it, once held) there is no "over by now".
+HeldOverTool == FILLER = "judged" /\ (IF judging THEN overTool ELSE FillerLine)
+JudgeWindow == botSpeaking /\ pausedP /\ (HeldOverTool \/ ~(tailKnown /\ wouldEnd))
+OverTool == overTool' = (judging' /\ (IF judging THEN overTool ELSE FillerLine))
 Judged == JUDGE /= "off" /\ JudgeWindow
-\* The line playing is the one said while a tool runs, its call not yet settled.
-FillerLine == botSpeaking /\ tool \in {"transit", "ctxRunning"} /\ answer /= "playing"
 \* The judge has a line to be shown (else the gate has no verdict and lets the words on
 \* at once: agent_session._judge_barge).
-HasLine == FILLER = "judged" \/ ~FillerLine
+HasLine == FILLER /= "unjudged" \/ ~FillerLine
 \* The gate pauses the reply for the words that came over it (BargeInPauser.
 \* pause_for_words): where a speech start could have, stood down or not.
 PausesForWords == JUDGE /= "off" /\ UNPAUSED = "pauses" /\ MayPause /\ cut = "none"
@@ -796,12 +816,13 @@ Interject ==
                                            /\ ~pausedP))
               /\ UNCHANGED <<judging, grown, stopHeld, resumedUnder, resumeOverWords,
                              unheard>>
-    \* A turn these words opened with the judge on and never asked, over a line it could
-    \* have been asked about: paused with its rest still to play, or playing and pausable.
-    /\ LET unasked == /\ JUDGE /= "off" /\ ~judging /\ ~userTurn /\ userTurn'
-                      /\ (JudgeWindow \/ MayPause)
-       IN  /\ cutUnasked' = (cutUnasked \/ (unasked /\ ~pausedP))
+    \* A turn these words opened with the judge on and never asked: over a reply playing
+    \* and pausable, or over the line said while a tool runs, anywhere in it -- no word
+    \* there is an answer to it.
+    /\ LET unasked == JUDGE /= "off" /\ ~judging /\ ~userTurn /\ userTurn'
+       IN  /\ cutUnasked' = (cutUnasked \/ (unasked /\ MayPause))
            /\ toolUnasked' = (toolUnasked \/ (unasked /\ FillerLine))
+    /\ OverTool
     /\ watchdog' = FALSE
     /\ UNCHANGED <<userSpeaking, stopInFlight, owed, specGen, specWords, gen, staleReply>>
     /\ UNCHANGED toolVars
@@ -823,6 +844,7 @@ Progress ==
     /\ UNCHANGED toolVars
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The reply's synthesis completes (its TTSStoppedFrame reaches the transport). During
 \* a pause, as shipped, the transport re-announces the pause with the tail it now
@@ -840,6 +862,7 @@ SynthDone ==
     /\ UNCHANGED toolVars
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* Ground truth: paused with the whole reply synthesized and less than a final's
 \* latency of it left, the held-back rest would have played out by now. (With a long
@@ -856,6 +879,7 @@ TailElapsed ==
     /\ UNCHANGED toolVars
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* No words: the line is quiet and playout resumes from where it stopped. A bot that
 \* resumes after the caller said stop to it has not been stopped: that OUTCOME is
@@ -879,6 +903,7 @@ ResumeP ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED toolVars
     /\ UNCHANGED postVars
+    /\ ReachKept
 
 \* The pause cap (BargeInPauser._cap, TEAPORT_BARGE_PAUSE_MAX_S from the pause's start,
 \* at most 7.75 s): it ends the pause whatever holds it -- the judge's wait
@@ -904,6 +929,7 @@ PauseCap ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED toolVars
     /\ UNCHANGED postVars
+    /\ ReachKept
 
 \* A one-word final (not a stop word) lands after the caller's VAD stop -- "Yes.".
 \* What the strategy does with it (`Starts`) is the design; what it SHOULD have done
@@ -926,6 +952,12 @@ OneWord ==
               /\ StartTurn
               /\ JudgeRelease
               /\ UNCHANGED missedBargeIn
+         ELSE IF Judged /\ HeldOverTool /\ tailKnown /\ wouldEnd
+         THEN \* Over a tool's line that would be over by now one word is a turn's worth
+              \* (OneWordStarts), so the judge has it.
+              /\ judging' = TRUE /\ grown' = FALSE
+              /\ UNCHANGED <<stopHeld, resumedUnder, resumeOverWords, unheard, unjudged>>
+              /\ HeldWords
          ELSE IF OneWordStarts
          THEN /\ StartTurn
               /\ UNCHANGED missedBargeIn
@@ -939,6 +971,9 @@ OneWord ==
               /\ UNCHANGED judgeVars
     /\ UNCHANGED <<userSpeaking, watchdog, stopInFlight, owed, specGen, specWords, gen, staleReply>>
     /\ UNCHANGED toolVars
+    /\ UNCHANGED cutUnasked
+    /\ toolUnasked' = (toolUnasked \/ (JUDGE /= "off" /\ ~judging /\ userTurn' /\ FillerLine))
+    /\ OverTool
 
 \* A transcript made only of stop words ("Stop.") over the speaking bot. Under the
 \* 2-word guard; as shipped (#216), a stop utterance starts the turn whether or not
@@ -975,6 +1010,7 @@ StopWord ==
               /\ UNCHANGED judgeVars
     /\ UNCHANGED <<userSpeaking, watchdog, stopInFlight, owed, specGen, specWords, gen, staleReply>>
     /\ UNCHANGED toolVars
+    /\ ReachKept
 
 \* The engine's transcription report passes the caller's speech with the line quiet
 \* (SpeechHeardFrame, behind every word it returned for it): no more words of it will
@@ -991,6 +1027,7 @@ HeardOut ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED toolVars
     /\ UNCHANGED postVars
+    /\ ReachKept
 
 (***************************************************************************)
 (* The barge-in judge's verdicts.                                           *)
@@ -1006,6 +1043,9 @@ HeardOut ==
 JudgeContinue ==
     /\ ~endQueued
     /\ judging /\ pausedP
+    \* A reply that would be over by now has these words for its answer, whatever the
+    \* verdict: they go on (JudgeLetOn). Not until 2026-12-31 (lateContinue).
+    /\ JUDGE = "lateContinue" \/ JudgeWindow
     /\ IF grown /\ JUDGE /= "noReask"
          THEN /\ grown' = FALSE
               /\ UNCHANGED <<judging, stopHeld, resumedUnder, resumeOverWords, stopHeard,
@@ -1014,13 +1054,16 @@ JudgeContinue ==
               /\ resumedUnder' = FALSE
               /\ stopHeard' = (stopHeard \/ stopHeld)
               /\ UNCHANGED <<resumeOverWords, unheard, unjudged>>
-    /\ UNCHANGED <<pausedP, left, synthDone, tailKnown, wouldEnd, answerLost>>
+    \* The words dropped, the reply over but for the pause: the caller's answer to it.
+    /\ answerLost' = (answerLost \/ (~judging' /\ wouldEnd /\ ~overTool))
+    /\ UNCHANGED <<pausedP, left, synthDone, tailKnown, wouldEnd>>
     /\ UNCHANGED <<userTurn, userSpeaking, watchdog, botSpeaking, inference, stopInFlight,
                    owed, turns, spec, specGen, specWords, gen, missedBargeIn, staleReply>>
     /\ UNCHANGED holdVars
     /\ UNCHANGED fenceVars
     /\ UNCHANGED toolVars
     /\ UNCHANGED postVars
+    /\ ReachKept
 
 \* STOP, ANSWER, no verdict in time -- or the pause ended first (an interruption, the
 \* reply over, playout resumed): the held words go on as they came and start the turn
@@ -1034,6 +1077,7 @@ JudgeLetOn ==
     /\ UNCHANGED <<userSpeaking, stopInFlight, owed, specGen, specWords, gen, staleReply,
                    missedBargeIn>>
     /\ UNCHANGED toolVars
+    /\ ReachKept
 
 (***************************************************************************)
 (* The speculative reply.                                                  *)
@@ -1067,6 +1111,7 @@ SpecStart ==
     /\ UNCHANGED toolVars
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The words the commit will carry move after the snapshot, with the caller quiet:
 \* the decoder's lagging tail past the settle window, or the final's re-decode
@@ -1085,6 +1130,7 @@ Retext ==
     /\ UNCHANGED toolVars
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* Something else writes the context while a speculation is live. A free action,
 \* deliberately: HeardContextCorrector._reconcile on the very LLMContextFrame that
@@ -1103,6 +1149,7 @@ CtxChange ==
     /\ UNCHANGED toolVars
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* trigger_user_turn_stopped(), first await: the stop strategy has decided, the
 \* aggregation is pushed and the LLM is asked. The controller gates this on the turn
@@ -1286,6 +1333,7 @@ Inference ==
                    missedBargeIn>>
     /\ UNCHANGED pauseVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The same commit while the VAD still hears the caller. pipecat guards only the
 \* finalize on the caller speaking, not the inference: the brain's strategy does not
@@ -1313,6 +1361,7 @@ InferenceUnderSpeech ==
                    missedBargeIn>>
     /\ UNCHANGED pauseVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The user falls quiet. In retryOnQuiet the owed finalization is applied HERE,
 \* inside the same process_frame() call that cleared _user_speaking -- so it is
@@ -1361,6 +1410,7 @@ VadStop ==
                    missedBargeIn>>
     /\ UNCHANGED pauseVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The gap between the two awaits: push_aggregation()'s trip across the pipeline,
 \* during which the aggregator's input task can run a queued VAD start. This is
@@ -1380,6 +1430,7 @@ Resume ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED toolVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* trigger_user_turn_stopped(), second await.
 Finalize ==
@@ -1402,6 +1453,7 @@ Finalize ==
     /\ UNCHANGED toolVars
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The reply the inference produced reaches the transport. It cannot overtake the
 \* finalize in practice -- an LLM round trip plus synthesis against two awaits --
@@ -1428,7 +1480,8 @@ BotStart ==
          /\ left' = IF PAUSE = "off" THEN "long" ELSE l
          /\ synthDone' = (PAUSE /= "off" /\ d)
          /\ pausedP' = (PAUSE = "shipped" /\ userSpeaking
-                        /\ ~(synthDone' /\ left' = "short"))
+                        /\ ~(synthDone' /\ left' = "short"
+                             /\ ~(FILLER = "judged" /\ ToolOut)))
          /\ tailKnown' = (pausedP' /\ synthDone')
     /\ UNCHANGED <<wouldEnd, stopHeard, answerLost>>
     /\ UNCHANGED fenceVars
@@ -1437,6 +1490,7 @@ BotStart ==
     \* A new reply: only speech it is paused for at its start is its pause's.
     /\ unheard' = pausedP'
     /\ UNCHANGED <<judging, grown, stopHeld, resumedUnder, resumeOverWords, unjudged>>
+    /\ ReachKept
 
 (***************************************************************************)
 (* The reply hold.                                                         *)
@@ -1461,6 +1515,7 @@ Wordless ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED toolVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The release timer: TEAPORT_REPLY_HOLD_RELEASE_S after the caller goes quiet, the
 \* held reply plays. A timer knows nothing of the words: under WORDS_IN_TIME they have
@@ -1483,6 +1538,7 @@ Release ==
     /\ UNCHANGED <<lateTool, goodbyeLost, orphanCall, lateCall, unsettled, readUnsettled>>
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The hold cap (TEAPORT_REPLY_HOLD_MAX_S): ends a hold whatever the caller is doing.
 Cap ==
@@ -1503,6 +1559,7 @@ Cap ==
     /\ UNCHANGED <<lateTool, goodbyeLost, orphanCall, lateCall, unsettled, readUnsettled>>
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The session ends (a hang-up, Talk's close): its EndFrame reaches the gate's queue.
 \* Every other action but the caller's speech is guarded by ~endQueued: what TLC
@@ -1534,6 +1591,7 @@ Hangup ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The reply to the last commit calls a function (unconditionally here: the model
 \* decides). Its FunctionCallInProgressFrame goes on through the gate towards the
@@ -1551,6 +1609,7 @@ ToolCall ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The InProgress reaches the assistant aggregator first: the call and its IN_PROGRESS
 \* result are in the context. Behind a late frame still on its way, never ahead of it:
@@ -1567,6 +1626,7 @@ CallLands ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The InProgress its cancel overtook reaches the aggregator (#185). As written it is
 \* the call's first news there: the call and IN_PROGRESS go in, the call's task is
@@ -1589,6 +1649,7 @@ LateLands ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* Its result lands: a sync tool's (the LLM then answers from it -- the reply goes on),
 \* or the consult's placeholder (run_llm=False; the consult runs on). Through the
@@ -1611,6 +1672,7 @@ ToolDone ==
     /\ UNCHANGED pauseVars
     /\ UNCHANGED fenceVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 BotStop ==
     /\ ~endQueued                             \* the session has not ended
@@ -1626,6 +1688,7 @@ BotStop ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED toolVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 
 (***************************************************************************)
@@ -1692,6 +1755,7 @@ PushAnswer ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED toolVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* FollowupGate lets the held push go: at the VAD stop (lullAtStop), or (gate) with
 \* nothing pending in its view -- a VAD that stopped after its timer already ran.
@@ -1708,6 +1772,7 @@ ReleaseA ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED toolVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* FollowupGate's release timer (TEAPORT_REPLY_HOLD_RELEASE_S after the VAD stop, no
 \* turn start): the speech is taken as word-less, and a held push goes on. A timer knows
@@ -1728,6 +1793,7 @@ GateQuiet ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED toolVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The gate's cap (TEAPORT_REPLY_HOLD_MAX_S): the caller may still be talking.
 CapA ==
@@ -1746,6 +1812,7 @@ CapA ==
     /\ UNCHANGED fenceVars
     /\ UNCHANGED toolVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The answer's first audio reaches the transport, through the reply gate (it holds an
 \* armed reply: a tool round with no filler) -- as BotStart, and like it the gate is
@@ -1775,6 +1842,7 @@ AnswerReady == ~endQueued /\ answer = "asked" /\ ~botSpeaking /\ ~paused /\ cut 
 AnswerStart ==
     /\ AnswerReady /\ ~userSpeaking            \* the TTS's speech hold
     /\ StartAnswer
+    /\ ReachKept
 
 \* The TTS's speech hold runs out (TTS_USER_SPEECH_HOLD_MAX_S) with the caller still
 \* talking: the answer plays -- or, capDiscard, is discarded.
@@ -1792,6 +1860,7 @@ TtsCap ==
               /\ UNCHANGED toolVars
               /\ UNCHANGED judgeVars
          ELSE StartAnswer
+    /\ ReachKept
 
 (***************************************************************************)
 (* The 5s force-stop. An INACTIVITY timer: every user action above clears   *)
@@ -1811,6 +1880,7 @@ Arm ==
     /\ UNCHANGED toolVars
     /\ UNCHANGED postVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
 \* The watchdog's stop is a commit too: _trigger_user_turn_stop pushes the
 \* aggregation, which reaches get_chat_completions and Speculator.take, so a live
@@ -1837,9 +1907,11 @@ ForceStop ==
                    missedBargeIn>>
     /\ UNCHANGED pauseVars
     /\ UNCHANGED judgeVars
+    /\ ReachKept
 
-Others ==
-    \/ VadStart \/ Resume \/ OneWord \/ StopWord \/ CutLands
+Next ==
+    \/ Interject \/ OneWord
+    \/ VadStart \/ Resume \/ StopWord \/ CutLands
     \/ Wordless \/ ToolDone \/ BotStop
     \/ PushAnswer \/ ReleaseA \/ GateQuiet \/ CapA \/ AnswerStart \/ TtsCap
     \/ VadStop \/ Inference \/ InferenceUnderSpeech \/ Finalize \/ BotStart \/ Arm \/ ForceStop
@@ -1847,7 +1919,6 @@ Others ==
     \/ ToolCall \/ CallLands \/ LateLands
     \/ Progress \/ SynthDone \/ TailElapsed \/ ResumeP \/ PauseCap
     \/ JudgeContinue \/ JudgeLetOn \/ HeardOut
-Next == Interject \/ (Others /\ UNCHANGED reachVars)
 
 Spec == Init /\ [][Next]_vars
 
@@ -1999,13 +2070,14 @@ TypeOK ==
     /\ pend \in BOOLEAN /\ gpend \in BOOLEAN /\ asUnder \in BOOLEAN /\ ansOver \in BOOLEAN
     /\ ansLost \in BOOLEAN /\ skipLost \in BOOLEAN /\ gstale \in BOOLEAN
     /\ (POSTTOOL = "off" => answer = "none" /\ ~pend /\ ~gpend)
-    /\ JUDGE \in {"off", "shipped", "noHold", "noReask", "quietWindow", "pauseCap"}
+    /\ JUDGE \in {"off", "shipped", "noHold", "noReask", "quietWindow", "pauseCap",
+                  "lateContinue"}
     /\ REPORT \in {"asked", "notAsked"}
     /\ judging \in BOOLEAN /\ grown \in BOOLEAN /\ stopHeld \in BOOLEAN
     /\ resumedUnder \in BOOLEAN /\ resumeOverWords \in BOOLEAN
     /\ unheard \in BOOLEAN /\ unjudged \in BOOLEAN
     /\ (JUDGE = "off" => ~judging)
     /\ ((grown \/ stopHeld \/ resumedUnder) => judging)
-    /\ UNPAUSED \in {"off", "cuts", "pauses"} /\ FILLER \in {"judged", "unjudged"}
-    /\ cutUnasked \in BOOLEAN /\ toolUnasked \in BOOLEAN
+    /\ UNPAUSED \in {"off", "cuts", "pauses"} /\ FILLER \in {"judged", "nearEnd", "unjudged"}
+    /\ cutUnasked \in BOOLEAN /\ toolUnasked \in BOOLEAN /\ (overTool => judging)
 =============================================================================

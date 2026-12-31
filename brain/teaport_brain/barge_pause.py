@@ -59,14 +59,21 @@
 # request. The in-context alternative (a continue_speaking tool in the turn's own
 # context) continued over 61 of 96 questions. A pause with no words in it is no
 # different with the judge: an empty transcript that was really a "stop" still resumes
-# different with the judge: an empty transcript that was really a "stop" still resumes
 # (the STT's to fix, not a decision's).
 #
 # The line may be a filler, said while a tool runs ("Looking up X."). The judge is shown
 # its words, as the ledger heard them synthesized (TranscriptLedger.playing_line), and
 # decides as over a reply: the turn a word starts cancels the tool, so an "Okay." must not
 # start one. Until 2026-12-31 it was shown only replies, had no verdict over a filler, and
-# every acknowledgement cancelled the lookup it acknowledged (UserTurn.tla, FILLER).
+# every acknowledgement cancelled the lookup it acknowledged (UserTurn.tla, FILLER). Nor
+# does a word answer such a line: the rules for a reply's end below (its last half second,
+# "over by now") are not for one a tool call is still out behind (`tool_line`). Once it
+# has played out, a word is a turn as ever. The model's own lead-in to a tool keeps a
+# reply's rules -- it can ask something -- and so does a notice with no tool behind it.
+#
+# A CONTINUE that comes once the reply would be over but for the pause is not acted on:
+# "Yes." to its closing question is the answer, not a word over it, so the words go on
+# (2026-12-31; UserTurn.tla, lateContinue). A wrong CONTINUE in time still drops one.
 #
 # WORDS OVER A PLAYING REPLY (2026-12-31). The words can come with nothing paused: they
 # tripped neither the onset test nor the VAD, or the limit on word-less pauses (below) had
@@ -75,8 +82,9 @@
 # judged like any other. A CONTINUE resumes as after a cough, and sound that was already
 # there when they came (the TV behind the limit) does not keep the pause to its cap.
 # Not paused for, and going straight on: a stop word, an open turn's words, words in a
-# reply's last half second or over the box's own urgent line (both below), and words
-# after a pause its cap ended, when the reply is playing again and they were already held.
+# reply's last half second or over the box's own urgent line (both below), and the rest of
+# a segment whose words' pause the cap ended: someone talking on, each interim judged
+# CONTINUE and pausing it again, held the reply silent for as long as they talked.
 # UserTurn.tla's UNPAUSED rows (NoUnaskedCut).
 #
 # HEARD OUT (#275). The quiet window alone cannot tell a cough from a word the engine has
@@ -183,7 +191,8 @@
 #     stream, not the card. The reply's words wait out a pause on the transport's voice
 #     clock (playout_pause.py). Another client that ends on silence would need the same.
 #   * A caller who talks without pause for longer than the cap hears the bot resume
-#     over them until their words arrive.
+#     over them until their words arrive; words still held then, and the rest of that
+#     segment's, start the turn unjudged.
 #
 import asyncio
 import re
@@ -437,6 +446,11 @@ class BargeInPauser(FrameProcessor):
         self._noisy_at = 0.0
         # The cap is ending a pause someone held (the judge, the STT): no word-less end.
         self._cap_held = False
+        # () -> bool: what is playing is a line said while a tool runs, its call still out
+        # (agent_session). None: never.
+        self.tool_line: Callable[[], bool] | None = None
+        # Called at the cap of a pause words came over (BargeInJudgeGate.pause_capped).
+        self.on_words_capped: Callable[[], None] | None = None
         # Held off (hold_off): the box's own urgent line plays -- nothing pauses it.
         self._held_off = 0
         # The box is cutting what it says for a line of its own (own_cut): the
@@ -465,16 +479,18 @@ class BargeInPauser(FrameProcessor):
         pause is for."""
         return self._for_words or not self._speaking
 
-    async def pause_for_words(self) -> bool:
+    async def pause_for_words(self) -> str:
         """BargeInJudgeGate: words that would cut the line have come and nothing paused it
         -- speech neither test heard, or the limit on word-less pauses (words lift it).
-        Pause for them, to be judged; True if it is paused now, by this or already. Not
-        where nothing pauses it (_may_pause): its last half second, where words answer it,
+        Pause for them, to be judged. "now": paused by this; "already": it was; "": not
+        where nothing pauses it (_may_pause): a reply's last half second, where words answer it,
         the box's own urgent line, a sound that is no line."""
         self._words_came()
-        if not self._paused and self._may_pause("words"):
+        if self._paused:
+            return "already"
+        if self._may_pause("words"):
             await self._pause("words")
-        return self._paused
+        return "now" if self._paused else ""
 
     async def on_onset(self, started: bool):
         """speech_onset.SpeechOnsetMixin listener (the user aggregator's task)."""
@@ -646,7 +662,8 @@ class BargeInPauser(FrameProcessor):
                 self.skipped_noisy += 1
                 return False
         tail = getattr(self._output, "playout_tail_secs", lambda: None)()
-        if tail is not None and tail <= self._near_end_secs:
+        if (tail is not None and tail <= self._near_end_secs
+                and not (self.tool_line is not None and self.tool_line())):
             self.skipped_near_end += 1
             logger.debug(f"BARGE-PAUSE: not pausing -- the reply ends in {tail:.2f}s")
             return False
@@ -782,6 +799,8 @@ class BargeInPauser(FrameProcessor):
                 await asyncio.sleep(_FINAL_GRACE_S)
                 self._cap_task = None
                 why += f", {_FINAL_GRACE_S:.2f}s after the held words' close"
+        if self._paused and self._worded and self.on_words_capped is not None:
+            self.on_words_capped()
         await self._resume(why)
 
     @staticmethod
@@ -1332,11 +1351,15 @@ class PauseAwareMinWordsStrategy(MinWordsUserTurnStartStrategy):
             await self._on_speech_heard(frame.watch)
         return await super().process_frame(frame)
 
-    def judges(self, text: str) -> bool:
+    def judges(self, text: str, tool_line: bool = False) -> bool:
         """BargeInJudgeGate: would `text` start a turn now as a barge-in into a paused
         reply -- one the judge decides instead? Not a stop word, nor once the reply would
-        have been over anyway: those start it here as they always did."""
-        return self.paused_for_judging() and self._cuts(text)
+        have been over anyway: those start it here as they always did -- but over a
+        `tool_line`, which nobody answers, where one word would start it then."""
+        if self.paused_for_judging():
+            return self._cuts(text)
+        return (tool_line and self._bot_speaking and self._playout_paused
+                and not self.stops(text))
 
     def cuts_playing(self, text: str) -> bool:
         """BargeInJudgeGate: would `text` cut a reply that is playing, not paused (as far
@@ -1528,9 +1551,10 @@ class BargeInJudgeGate(FrameProcessor):
     `strategy` is the session's PauseAwareMinWordsStrategy (which words it judges),
     `judge` an async (said) -> CONTINUE | STOP | ANSWER | None, `hold_resume` the
     pauser's (BargeInPauser.hold_resume), called True while a verdict is awaited, and
-    `pause` its pause_for_words: an async () -> bool, whether playout is paused now."""
+    `pause` its pause_for_words: an async () -> "now" | "already" | "" (not paused).
+    `tool_line`: () -> bool, whether a line said while a tool runs is playing."""
 
-    def __init__(self, strategy, judge, *, hold_resume=None, pause=None,
+    def __init__(self, strategy, judge, *, hold_resume=None, pause=None, tool_line=None,
                  wait_secs: float = _JUDGE_WAIT_S):
         super().__init__()
         self._strategy = strategy
@@ -1541,6 +1565,13 @@ class BargeInJudgeGate(FrameProcessor):
         # (PlayoutPauseFrame) has not come up this far: until it has, a resume's notice is
         # an earlier pause's.
         self._pausing = False
+        self._tool_line = tool_line
+        # The held words came over a tool's line: no end of it makes them an answer.
+        self._over_tool = False
+        # The open segment has had words, and the cap ended a pause for them: the rest of
+        # them pause nothing (pause_capped), until its close.
+        self._segment_open = False
+        self._capped = False
         self._wait_secs = wait_secs
         # The STT's frames held since the first judged words, in order; empty when not
         # judging. A lock keeps a release in one piece against frames still arriving.
@@ -1583,19 +1614,41 @@ class BargeInJudgeGate(FrameProcessor):
             # resume it asked for and the reply's end -- its final may still be on its
             # way, and its segment's close ends it -- but not a new turn.
             async with self._lock:
-                if not (self._pausing and isinstance(frame, PlayoutPauseFrame)):
+                if not (self._pausing and isinstance(frame, PlayoutPauseFrame)) and not (
+                        self._over_tool and isinstance(frame, BotStoppedSpeakingFrame)):
                     await self._release("the pause is over")
                 if new_turn:
                     self._continued = None
         await self.push_frame(frame, direction)
 
+    def pause_capped(self):
+        """The cap ended a pause words came over (BargeInPauser.on_words_capped): while
+        their segment is open, no more of it pauses the reply -- growing words, each judged
+        CONTINUE, would hold it silent for as long as somebody talks. They go on as with
+        nothing to pause. A segment closed since was decided: the next is asked on anew."""
+        self._capped = self._segment_open
+
+    def _over_by_now(self) -> bool:
+        """The reply the held words came over would be over by now: they answer it."""
+        return not self._over_tool and self._strategy.reply_over()
+
     async def _gate(self, frame) -> bool:
+        """_hold, and the segment's bookkeeping (pause_capped) around it."""
+        closes = isinstance(frame, (TranscriptionFrame, SegmentDoneFrame, SegmentResetFrame))
+        if not closes and isinstance(frame, InterimTranscriptionFrame) and frame.text.strip():
+            self._segment_open = True
+        took = await self._hold(frame)
+        if closes:
+            self._segment_open = self._capped = False
+        return took
+
+    async def _hold(self, frame) -> bool:
         """Hold, drop or rewrite one of the STT's frames; False lets it on unchanged."""
         if self._held:
             self._held.append(frame)
             if isinstance(frame, (TranscriptionFrame, InterimTranscriptionFrame)) \
                     and frame.text.strip():
-                if self._strategy.stops(frame.text) or self._strategy.reply_over():
+                if self._strategy.stops(frame.text) or self._over_by_now():
                     # "Stop." while it decides, or the reply would be over by now: no
                     # verdict to wait for, the words take the turn as they would have.
                     await self._release("a stop word" if self._strategy.stops(frame.text)
@@ -1620,15 +1673,21 @@ class BargeInJudgeGate(FrameProcessor):
         self._continued = None
         if self._turn_open:
             return False
-        if not self._strategy.judges(text):
-            if self._pause is None or not self._strategy.cuts_playing(text):
-                return False
-            # Set before the ask: the pause's notice can come up while it is awaited.
+        over_tool = self._tool_line is not None and self._tool_line()
+        judges = self._strategy.judges(text, over_tool)
+        if not judges and not self._strategy.cuts_playing(text):
+            return False
+        paused = ""
+        if self._pause is not None and not self._capped:
+            # Asked of a paused reply too: the quiet window may have resumed it just now,
+            # its notice still on its way here to let these words go unjudged.
+            # Set before the ask: the pause's own notice can come up while it is awaited.
             self._pausing = True
-            if not await self._pause():
-                self._pausing = False
-                return False            # nothing pauses it there: they cut it, or answer it
-        self._held = [frame]
+            paused = await self._pause()
+            self._pausing = self._pausing and (paused == "now" or bool(paused and not judges))
+        if not judges and not paused:
+            return False                # nothing pauses it there: they cut it, or answer it
+        self._held, self._over_tool = [frame], over_tool
         self._said = text
         if self._hold_resume is not None:
             self._hold_resume(True)
@@ -1657,6 +1716,9 @@ class BargeInJudgeGate(FrameProcessor):
                 self._task = None
             if not self._held:
                 return  # released meanwhile: the pause ended
+            if verdict == CONTINUE and self._over_by_now():
+                await self._release("the reply would be over")
+                return
             if verdict == CONTINUE and _key(self._said) != _key(said):
                 # They said more while it was deciding: ask on all of it.
                 self._ask(self._said)
