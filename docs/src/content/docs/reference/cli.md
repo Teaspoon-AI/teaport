@@ -12,7 +12,7 @@ and the release manifest, and it reads the layout the installer creates: `/opt/t
 The `teaport-brain` package installs the command at `/usr/bin/teaport`. Run `teaport` with no arguments, or `teaport help`, to print the
 command summary. An unknown command or option prints an error and exits 1.
 
-<!-- source: install.sh:1975#9d1a0148; cli/teaport:43,2102-2116#c36cc6ea -->
+<!-- source: install.sh:1975#9d1a0148; cli/teaport:43,2111-2125#c36cc6ea -->
 
 The paths and ports in this reference are the defaults that the command reads at startup.
 `TEAPORT_PREFIX`, `TEAPORT_ETC`, `TEAPORT_SECRETS_DIR`,
@@ -337,10 +337,10 @@ teaport logs engine -f
 
 ## teaport sip
 
-`teaport sip` controls the opt-in telephony: phone calls over SIP. Telephony is off on a
+`teaport sip` controls the opt-in, experimental telephony: phone calls over SIP. Telephony is off on a
 fresh install; `teaport sip configure` turns it on and `teaport sip disable` turns it off.
 
-<!-- source: cli/teaport:2083-2096#41b599bf -->
+<!-- source: cli/teaport:2091-2105#8accea0a -->
 
 The wizard writes the gateway configuration to `~/.config/teaport/teaport-sip.conf`. The
 gateway binary is `~/teaport-sip/build/teaport-sip`, and the gateway and the brain's SIP
@@ -352,7 +352,7 @@ front-end meet on the `/run/teaport/teaport-sip.sock` socket.
 The subcommands are `configure`, `status`, `aec`, `restart`, and `disable`. For a walk
 through of the setup, see [Set up phone calls](/guides/phone-calls/).
 
-<!-- source: cli/teaport:2076-2099#f2927b40 -->
+<!-- source: cli/teaport:2084-2108#efc7c6ab -->
 
 ### teaport sip configure
 
@@ -361,20 +361,21 @@ teaport sip configure [--host H --domain D --user U --password P] [--yes|-y] [--
 teaport sip configure --conf FILE
 ```
 
-The wizard that turns telephony on. It asks for the registrar or session border controller
+The wizard that turns telephony on. It first warns that phone calls are experimental, and
+that callers can use your agent's tools and memory. It asks for the registrar or session border controller
 (SBC) host, the SIP domain, the username, and the password, and the domain defaults to the
 host. A re-run keeps the settings of the installed configuration that it does not set;
 `--fresh` keeps nothing and writes the template. It test-registers before it writes
 anything: if the registration fails, the configuration is not written and the units are
 left as they were.
 
-<!-- source: cli/teaport:1839-1906#135300db -->
+<!-- source: cli/teaport:1839-1914#5a8799e8 -->
 
 On success it writes the configuration with mode 600, enables and restarts the gateway, and
 prints `SIP enabled — telephony is on. Check: teaport sip status`. It then waits up to
 20 seconds for the first registration; a missing registration does not fail the command.
 
-<!-- source: cli/teaport:1832-1836,1905#e6147b34 -->
+<!-- source: cli/teaport:1832-1836,1913#e6147b34 -->
 
 With `--conf FILE` it adopts an existing gateway configuration instead of asking. The file
 must be readable and must set `id_uri`, `registrar_uri`, `username`, and `password`. The
@@ -382,7 +383,7 @@ must be readable and must set `id_uri`, `registrar_uri`, `username`, and `passwo
 services need, each change prints a note, and the result is test-registered exactly like
 the wizard.
 
-<!-- source: cli/teaport:1921-1931,1953-1973#db00ef74 -->
+<!-- source: cli/teaport:1929-1939,1961-1981#db00ef74 -->
 
 | Option | Description |
 | --- | --- |
@@ -395,14 +396,14 @@ the wizard.
 | `--conf FILE` | Adopt this gateway configuration instead of running the wizard. |
 | `-h`, `--help` | Print the usage. |
 
-<!-- source: cli/teaport:1840-1859,1867-1884#a33788a9 -->
+<!-- source: cli/teaport:1847-1867,1875-1892#5bf391d9 -->
 
 The command exits 1 and leaves the installed configuration, if any, unchanged when a flag
 is unknown, an argument is missing, a check refuses the install, the gateway can't finish
 its check of the configuration, the test registration fails, or the configuration file
 changes while the test runs.
 
-<!-- source: cli/teaport:1826-1831,1854,1875-1901#b5fa4053 -->
+<!-- source: cli/teaport:1826-1831,1861,1883-1909#b5fa4053 -->
 
 Example:
 
@@ -426,7 +427,7 @@ this run's registration outcome. Without a configuration it prints `config` as `
 with the configure command, and it still reports the gateway's registration attempt from
 the journal. It takes no options.
 
-<!-- source: cli/teaport:2033-2060#e661c53b -->
+<!-- source: cli/teaport:2041-2068#e661c53b -->
 
 Example:
 
@@ -446,12 +447,12 @@ rewrite the `aec` key in place, print the old and new value, and restart the gat
 reads the setting at startup. The restart preconditions are checked before the file is
 touched.
 
-<!-- source: cli/teaport:2006-2030#2fb69cec -->
+<!-- source: cli/teaport:2014-2038#2fb69cec -->
 
 The command exits 1 when the argument is none of the accepted values, the telephony
 preconditions fail, or the rewrite fails; a failed rewrite leaves `aec` as it was.
 
-<!-- source: cli/teaport:1993-1997,2021,2025-2027#8a3e62a5 -->
+<!-- source: cli/teaport:2001-2005,2029,2033-2035#8a3e62a5 -->
 
 Example:
 
@@ -471,7 +472,7 @@ front-end reconnects to the gateway on its own; the brain service, and any Talk 
 is not touched. The command then waits up to 20 seconds for a fresh registration, and a
 missing one does not fail it. It takes no options.
 
-<!-- source: cli/teaport:1987-2004,2094#3bec60db -->
+<!-- source: cli/teaport:1995-2012,2103#3bec60db -->
 
 Example:
 
@@ -490,17 +491,17 @@ Stops and disables the `teaport-sip` service and prints
 configuration is kept and the command says where. Afterwards, `teaport status` and
 `teaport doctor` report telephony as off by choice.
 
-<!-- source: cli/teaport:624-625,2063-2072#2f9df694 -->
+<!-- source: cli/teaport:624-625,2071-2080#2f9df694 -->
 
 | Option | Description |
 | --- | --- |
 | `--purge` | Also deletes the configuration file and prints its path. |
 
-<!-- source: cli/teaport:2064,2067-2068#15f03923 -->
+<!-- source: cli/teaport:2072,2075-2076#15f03923 -->
 
 A failing `systemctl` call does not fail the command.
 
-<!-- source: cli/teaport:2065#adf95939 -->
+<!-- source: cli/teaport:2073#adf95939 -->
 
 Example:
 
