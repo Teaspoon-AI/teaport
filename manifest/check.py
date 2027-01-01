@@ -1094,7 +1094,7 @@ def deb_read(path):
 # /usr/lib/systemd/system/<unit> of the same name, and that a regular file of the same
 # package. Any other link out there is refused, and so is any entry under one of these.
 DEB_UNIT_DIR = "usr/lib/systemd/system"
-DEB_UNIT_LINK = re.compile(r"usr/lib/systemd/system/[A-Za-z0-9_.@-]+\.target\.wants/([A-Za-z0-9_@-][A-Za-z0-9_.@-]*\.(?:service|timer))")
+DEB_UNIT_LINK = re.compile(r"usr/lib/systemd/system/[A-Za-z0-9_.-]+\.target\.wants/([A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:service|timer))")
 
 
 def deb_unit_link_problem(path, target, entries):
