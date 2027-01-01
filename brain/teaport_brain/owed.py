@@ -974,7 +974,7 @@ class Reply:
     the render."""
 
     __slots__ = ("kind", "keys", "noted", "fresh", "relook", "turn", "settled", "claimed",
-                 "texts", "calls", "gist", "callers")
+                 "texts", "calls", "gist", "callers", "answers_caller")
 
     def __init__(self, kind: str, keys=()):
         self.kind = kind
@@ -991,6 +991,9 @@ class Reply:
         # The caller's messages in the context it was rendered from (_caller_count): the
         # words that cut it are the ones after them (#231). None: never rendered.
         self.callers: Optional[int] = None
+        # The request answers the caller (services._answers_caller): one that fails is
+        # said to them, inside the failure line's window too (llm_error_speaker).
+        self.answers_caller = False
 
 
 # ------------------------------------------------------------------------- the book

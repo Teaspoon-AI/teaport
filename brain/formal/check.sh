@@ -587,6 +587,12 @@ run HeardPrefix.tla hp_lastDelimiter_whole  "(expected: FAILS WholeReplyKept —
 run HeardPrefix.tla hp_anyList              "(expected: FAILS QuestionKept — the first draft: 'Got it, Ana, shall I book' lost the question)"
 run HeardPrefix.tla hp_none                 "(expected: FAILS NoHalfItem — a mutant: nothing rounded, half a list item stands)"
 echo
+echo "FailureLine.tla — the spoken line for a model call that failed in passing (llm_error_speaker)"
+run FailureLine.tla fl_shipped     "(expected: holds — AS SHIPPED: one line a window, and one for each failed request inside it that answers the caller)"
+run FailureLine.tla fl_window      "(expected: FAILS NoSilentFailure — BEFORE THE 2026-12-31 AUDIT, the window alone: a caller who tried again as asked heard nothing)"
+run FailureLine.tla fl_turnFlag    "(expected: FAILS NoStrayLine — the first draft: a flag the caller's turn sets is still up after its answer, and the next notice that fails speaks)"
+run FailureLine.tla fl_everyError  "(expected: FAILS OneLineARequest — a mutant: a line for each error)"
+echo
 if [ "$fails" -eq 0 ]; then
   echo "OK -- every row met its declared expectation."
 else

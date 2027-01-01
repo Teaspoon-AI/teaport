@@ -37,6 +37,7 @@ from pipecat.frames.frames import (
 from pipecat.processors.aggregators.llm_context import LLMContext, LLMContextMessage
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.utils.errors import ErrorCategory
 
 from teaport_brain import ai_account, barge_pause, credit, llm_http2
 from teaport_brain import owed as owed_mod
@@ -768,6 +769,8 @@ class BoundedOpenAILLMService(OpenAILLMService):
     async def _process_context(self, context):
         started = time.monotonic()
         completion = _Completion(self._answers_caller(_REPLY.get(), context))
+        if (asked := _REPLY.get()) is not None:
+            asked.answers_caller = completion.callers
         tail = _tail(context)
         token = _COMPLETION.set(completion)
         try:
@@ -820,8 +823,10 @@ class BoundedOpenAILLMService(OpenAILLMService):
         if reply.kind == owed_mod.POST:
             callers, self._callers_round = self._callers_round, False
             return callers
-        messages = context.get_messages()
-        return bool(messages) and owed_mod.is_caller_message(messages[-1])
+        # Past a system note put in after their words (HEARD_MODE=note's).
+        last = next((m for m in reversed(context.get_messages())
+                     if not (isinstance(m, dict) and m.get("role") == "system")), None)
+        return last is not None and owed_mod.is_caller_message(last)
 
     # Whether the answer to the tool round going on is still owed to the caller: set by
     # each request that puts calls out (run_function_calls), read -- and spent -- by the
@@ -1180,8 +1185,16 @@ class BoundedOpenAILLMService(OpenAILLMService):
         The message is redacted first (llm_error_speaker.redact): base_llm writes the
         exception into it, and a provider's refusal can carry the link to the key's
         management page, with the key's id in its path, into pipecat's own error log
-        line. The exception itself is kept whole for classification."""
+        line. The exception itself is kept whole for classification.
+
+        The request that failed goes with it, as it does on the Start frame: whether it
+        was the caller's decides if LLMErrorSpeaker says so again inside its window. Not
+        with a tool handler's own error (APPLICATION), which runs in the request's context
+        but fails no request: the model is still asked for the answer."""
         error.error = redact(error.error)
+        if ((reply := _REPLY.get()) is not None
+                and error.category is not ErrorCategory.APPLICATION):
+            error.owed_reply = reply
         if force_treat_as_permanent:
             await super().push_error_frame(error, force_treat_as_permanent=True)
         else:

@@ -777,7 +777,7 @@ Wi-Fi setup still works. Anything else you say gets one fixed line, at most once
 without wake words, the device greets the room when it starts, maybe to nobody, so the
 first thing you say there hears the line again, even right after that greeting. Which line it says depends on where you talk to it:
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:81-91#0a81755c -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:89-99#0a81755c -->
 
 
 - On the room microphone, while teaport is offline and spoken Wi-Fi setup is on:
@@ -791,7 +791,7 @@ first thing you say there hears the line again, even right after that greeting. 
 - A phone caller hears a short line that teaport can't take calls now, and then the
   call ends. A caller never hears setup instructions.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:181-194#aeaad70d -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:189-202#aeaad70d -->
 
 **Fix**
 
@@ -824,7 +824,7 @@ its configuration page. For other failures, such as a provider that is busy or s
 teaport says "Sorry, I couldn't get an answer just then" instead, and those
 failures usually pass.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:139-159#6767a7cb -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:147-167#f77d34f2 -->
 
 **Fix**
 
@@ -858,7 +858,7 @@ and teaport tells you that the AI account has run out of credit.
 On the device's included trial credit, teaport says instead that its trial credit has
 run out, and asks you to connect your own account.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:163-179#83953e0c; brain/teaport_brain/llm_error_speaker.py:460-465#6694ea6f; brain/teaport_brain/owed.py:446-452#d2fd4910 -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:171-187#83953e0c; brain/teaport_brain/llm_error_speaker.py:476-481#6694ea6f; brain/teaport_brain/owed.py:446-452#d2fd4910 -->
 
 **Fix**
 
