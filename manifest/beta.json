@@ -77,11 +77,11 @@
   },
   "brain": {
     "repo": "Teaspoon-AI/teaport",
-    "tag": "brain-v0.1.1-rc20",
-    "commit": "c5add7b6265c3acdf3e42eb7d2302e5a5cf4fac0",
+    "tag": "brain-v0.1.1-rc21",
+    "commit": "dca1e8645c31359708f585a44de8087aa1a2068c",
     "deb": {
-      "url": "https://get.teaspoon.tech/dl/brain/teaport-brain_0.1.1~rc20_arm64.deb",
-      "sha256": "6c2189a58b0e4eb30fee4cc943522579268b3263a8a6f9d9fc8ae90e235e059c"
+      "url": "https://get.teaspoon.tech/dl/brain/teaport-brain_0.1.1~rc21_arm64.deb",
+      "sha256": "56c8553263c76b8e41723bcd4ae24c1e13aa9d61941d170857509b15a542f597"
     }
   },
   "plugin": {
