@@ -140,7 +140,7 @@ origin is accepted. One whose origin is `null`, which some captive browsers send
 does a sandboxed frame on any site, is accepted only when the browser also says the post
 comes from the page itself.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:1351-1366#362b2378; brain/teaport_brain/wifi_setup.py:1448-1456#b08542fe -->
+<!-- source: brain/teaport_brain/wifi_setup.py:1405-1420#362b2378; brain/teaport_brain/wifi_setup.py:1505-1513#b08542fe -->
 
 The setup page answers only devices on the setup network itself, whose addresses are in
 its subnet (`10.42.0.0/24`). Listening on the setup address alone isn't enough: a device
@@ -150,7 +150,7 @@ mode. The page drops any connection from outside the subnet before it reads anyt
 The rule that sends port 80 to the page doesn't name the setup network's interface,
 because the code picks the Wi-Fi device when setup runs.
 
-<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:1144-1163#30298a1c -->
+<!-- source: brain/teaport_brain/wifi_setup.py:13-21#1be8f012; brain/teaport_brain/wifi_setup.py:1198-1217#30298a1c -->
 
 Teaspoon AI's provisioning, which runs outside this repository when it prepares a
 Teaspoon AI device for shipping, writes the marker, refuses a device that already has a
@@ -180,7 +180,7 @@ Until the device links an acceptance to its key, software that runs as the run u
 
 The setup page and the settings show whose acceptance is recorded until setup finishes, with the part before the `@` hidden except for its first and last character, one `*` for each character in between, and the whole domain: `owner@example.com` shows as `o***r@example.com`, and a look-alike such as `ox@ex.com` shows as `o*@ex.com`. A domain with letters from another script shows in its ASCII form (`xn--...`). An address with an invisible, control, or compatibility character, such as a fullwidth letter or a Kelvin sign, is refused. This also refuses the zero-width joiner and non-joiner that some Persian and Indic domain names need: an accepted trade-off. The run user never sees the whole address there. The masked address is a hint, not a proof: another address with the same first and last character, the same length, and the same domain looks the same. When in doubt, the remedy is support.
 
-<!-- source: brain/teaport_brain/license_accept.py:14-27#28616033; brain/teaport_brain/license_accept.py:500-575#c20779ef -->
+<!-- source: brain/teaport_brain/license_accept.py:14-27#28616033; brain/teaport_brain/license_accept.py:565-668#cdaffac9 -->
 
 The link needs the license key file and its link secret on the device. While a device doesn't hold both, nothing links and the setup marker stays: an acceptance recorded before the owner's login exists can be replaced until then, and after that only with `sudo`.
 
@@ -189,18 +189,20 @@ The link needs the license key file and its link secret on the device. While a d
 The owner's decision is to accept this window. A device whose acceptance is someone else's, after the link or after only `sudo` can change it, is fixed by its owner on the device, with support's help: possession of the device outranks any record, the sales record included. The owner sees the other acceptance in the setup page or the settings, with its email address partly hidden, and contacts support, who sends these steps. The owner signs in with their login and runs, on the device (`sudo` asks their password):
 
 ```bash
-# Read the license, and note its sha256.
+# Read the license and the commercial license terms, and note their sha256s.
 sudo python3 /usr/lib/teaport/license_accept.py text </dev/null \
-  | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["text"]); print("sha256:", d["sha256"])' | less
-# Accept it in place of the acceptance on the device, with your own email address.
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); t=d.get("terms") or {}
+print(d["text"]); print(t.get("text", "")); print("sha256:", d["sha256"]); print("terms_sha256:", t.get("sha256"))' | less
+# Accept both in place of the acceptance on the device, with your own email address.
 sudo python3 /usr/lib/teaport/license_accept.py accept <<'EOF'
-{"email": "owner@example.com", "owner_use": "personal", "eula_sha256": "<the sha256 above>", "replace": true}
+{"email": "owner@example.com", "owner_use": "personal", "eula_sha256": "<the sha256 above>",
+ "terms_sha256": "<the terms_sha256 above>", "replace": true}
 EOF
 # Link it to the device's license key.
 sudo python3 /usr/lib/teaport/license_link.py link </dev/null
 ```
 
-Use `"owner_use": "business"` for a business. The link needs no record of the owner at Teaspoon AI: the device's link secret, which only root can read, is the proof. Every link replaces that secret, so a copy that someone made while they had root on the device, such as a previous owner, links nothing after the device's own next link.
+Use `"owner_use": "business"` for a business, and add `"organization"`, `"signer_name"` and `"signer_role"`: the company, and the name and role of the person accepting for it. If `terms_sha256` printed `None`, the release has no commercial license terms: leave `terms_sha256` out. The link needs no record of the owner at Teaspoon AI: the device's link secret, which only root can read, is the proof. Every link replaces that secret, so a copy that someone made while they had root on the device, such as a previous owner, links nothing after the device's own next link.
 
 While a link waits for the device to confirm its new secret, the previous secret still links, for at most a day, so a device that failed to write the new one, or was unplugged in the middle, isn't locked out; the device's timer sends the confirm until it gets through. Before the device's next link, the copy works as well as the device's own secret, and whoever links first wins: the holder of a copy can link the device to their acceptance, and the secret they then hold is no longer the device's. Nothing can tell a copy from the device itself, so the contest is made visible and recoverable. The device notices that its secret, which linked before, is refused, and says that its license link was lost: on the setup page, in the settings, in `teaport status`, and in its log. Support then decides who the owner is: from the sales record, a proof of purchase, or the owner's account of the device, with a documented purchase winning between two claimants. Support gives the verified owner a recovery code, valid for 24 hours and for one link. The owner signs in with their login and types the code at the prompt of:
 
@@ -245,7 +247,7 @@ Anyone who can reach the setup page or the settings can create the login first, 
 - The setup page is plain HTTP over the setup network's WPA2 password. Someone who knows
   that password and recorded the phone joining the network can read what the phone
   sends, including the login password.
-<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:1351-1366#362b2378 -->
+<!-- source: brain/teaport_brain/wifi_setup.py:7-13#5369985c; brain/teaport_brain/wifi_setup.py:1405-1420#362b2378 -->
 
 The setup page makes the step required, so on a device set up through that page the
 window ends at setup. The exception is a create that fails because of the device, not
@@ -273,7 +275,7 @@ network the device is on. So a machine on your network that sends its traffic fo
 guards everything there. `/health`, which takes no token, answers the device itself
 only.
 
-<!-- source: brain/teaport_brain/gateway_server.py:95-98#7fde5257; install.sh:4779-4792#623ec6d0; brain/teaport_brain/gateway_server.py:916-927#bdb551ba -->
+<!-- source: brain/teaport_brain/gateway_server.py:95-98#7fde5257; install.sh:4801-4814#623ec6d0; brain/teaport_brain/gateway_server.py:916-927#bdb551ba -->
 
 A conversation on the port (`/talk`), its status (`/talk/status`), and the configuration
 page there all need the gateway token, `GATEWAY_TOKEN`. The installer writes it for the
@@ -282,7 +284,7 @@ as the agent's, can reach `127.0.0.1` too, so the token is required there as wel
 a token the brain does not start; see
 [The brain does not start without its token](/guides/troubleshooting/#the-brain-does-not-start-without-its-token).
 
-<!-- source: brain/teaport_brain/gateway_server.py:1179-1195#ea7c84d6; brain/teaport_brain/settings_access.py:309-322#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2658-2682#eaaff6ad; install.sh:2715-2723,3202#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5078-5081#6238ca85 -->
+<!-- source: brain/teaport_brain/gateway_server.py:1179-1195#ea7c84d6; brain/teaport_brain/settings_access.py:309-322#a7b8c987; brain/teaport_brain/config_ui.py:146-154#d93fcafe; install.sh:2680-2704#eaaff6ad; install.sh:2737-2745,3224#ee5a22ed; systemd/teaport-local-audio.service.in:27#dd3ab441; brain/teaport_brain/local_audio.py:153#2261d6c0; install.sh:5100-5103#6238ca85 -->
 
 ## The settings code without a voice
 
@@ -320,9 +322,9 @@ with its own tools; what the file keeps out is the copy in `openclaw.json` and i
 backups, which go into the agent's context whenever it reads its configuration. Any
 credential that the check finds as text is a warning.
 
-<!-- source: install.sh:3349-3367#8abe2de9; install.sh:5603-5659#610250f0 -->
+<!-- source: install.sh:3371-3389#8abe2de9; install.sh:5625-5681#610250f0 -->
 
-<!-- source: install.sh:2730-2738,2714-2719,2820-2827,5600#748f0346 -->
+<!-- source: install.sh:2752-2760,2736-2741,2842-2849,5622#748f0346 -->
 
 ## Related
 

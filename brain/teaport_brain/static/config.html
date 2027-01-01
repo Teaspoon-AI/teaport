@@ -332,6 +332,9 @@
   .account .eula-tick { display: flex; gap: 8px; align-items: flex-start; }
   .account .eula-use { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
   .account .eula-use legend { padding: 0; margin: 0 0 4px; }
+  .account .eula-doc { margin: 16px 0 0; font-size: 15px; }
+  .account .eula-biz { display: grid; gap: 8px; padding: 0 0 0 12px; border-left: 3px solid var(--border-strong); }
+  .account .eula-biz[hidden] { display: none; }
   .account .banner { margin: 12px 0 0; }
   .account > .group-blurb + .group-blurb { margin-top: 10px; }
   .adv-toggle { margin: 0 0 24px; }
@@ -957,18 +960,31 @@
       return;
     }
     if (!l.offered && !again) { sec.hidden = true; return; }
-    const head = h('div', { class: 'group-head' }, h('h2', {}, T.title), h('p', { class: 'group-blurb' }, again ? T.accepted_as : T.intro));
+    // With the Teaport Commercial License Terms (the release names them): both texts, the
+    // refund line, one tick for both, and a business owner's company, name, role and tick.
+    const terms = l.license && l.license.terms;
+    const head = h('div', { class: 'group-head' }, h('h2', {}, terms ? T.title_terms : T.title), h('p', { class: 'group-blurb' }, again ? T.accepted_as : (terms ? T.intro_terms : T.intro)));
     if (!l.license) {
       sec.replaceChildren(head, h('div', { class: 'group-body' }, h('p', { class: 'acct-msg err' }, l.why_unavailable || '')));
       sec.hidden = false;
       return;
     }
-    const doc = h('pre', { class: 'eula-text', tabindex: '0', lang: 'en', dir: 'ltr' }, l.license.text);
+    const text = (body) => h('pre', { class: 'eula-text', tabindex: '0', lang: 'en', dir: 'ltr' }, body);
+    const doc = terms
+      ? h('div', {}, h('h3', { class: 'eula-doc' }, T.doc_license), text(l.license.text),
+          h('h3', { class: 'eula-doc' }, T.doc_terms), text(terms.text), h('p', { class: 'note' }, T.refund))
+      : text(l.license.text);
     const email = h('input', { type: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: 'false', 'aria-label': T.email, placeholder: T.email });
     const tick = h('input', { type: 'checkbox' });
     // What the owner uses the box for: personal or business (recorded with the acceptance).
     const use = (value, label) => h('label', { class: 'eula-tick' }, h('input', { type: 'radio', name: 'eula_use', value }), h('span', {}, label));
-    const uses = h('fieldset', { class: 'eula-use' }, h('legend', {}, T.use), use('personal', T.use_personal), use('business', T.use_business));
+    const field = (label, max, complete) => h('input', { type: 'text', maxlength: String(max), autocomplete: complete, 'aria-label': label, placeholder: label });
+    const org = field(T.organization, 120, 'organization'), who = field(T.signer_name, 80, 'name'), role = field(T.signer_role, 80, 'organization-title');
+    const authorized = h('input', { type: 'checkbox' });
+    const biz = h('div', { class: 'eula-biz', hidden: true }, h('p', { class: 'note' }, T.business_intro), org, who, role,
+      h('label', { class: 'eula-tick' }, authorized, h('span', {}, T.authorized)));
+    const uses = h('fieldset', { class: 'eula-use', onchange: () => { biz.hidden = !(terms && (uses.querySelector('input:checked') || {}).value === 'business'); } },
+      h('legend', {}, T.use), use('personal', T.use_personal), use('business', T.use_business));
     const out = h('p', { class: 'acct-msg', 'aria-live': 'polite' });
     const btn = h('button', { class: 'btn-primary', type: 'submit' }, again ? T.again : T.accept);
     const form = h('form', { class: 'acct-form', onsubmit: async (e) => {
@@ -976,7 +992,13 @@
       if (!email.value.trim()) { email.focus(); return; }
       btn.disabled = true; out.className = 'acct-msg'; out.textContent = T.accepting;
       try {
-        const res = await api('/api/eula', { method: 'POST', body: JSON.stringify({ email: email.value, accept: tick.checked, eula_sha256: l.license.sha256, owner_use: (uses.querySelector('input:checked') || {}).value || null, replace: again }) });
+        const ownerUse = (uses.querySelector('input:checked') || {}).value || null;
+        const req = { email: email.value, accept: tick.checked, eula_sha256: l.license.sha256, owner_use: ownerUse, replace: again };
+        if (terms) {
+          req.terms_sha256 = terms.sha256;
+          if (ownerUse === 'business') Object.assign(req, { organization: org.value, signer_name: who.value, signer_role: role.value, authorized: authorized.checked });
+        }
+        const res = await api('/api/eula', { method: 'POST', body: JSON.stringify(req) });
         out.className = 'acct-msg ' + (res.body.ok ? 'ok' : 'err'); out.textContent = res.body.message || res.body.detail || '';
         // Done, or accepted elsewhere first: the form goes, the message stays. A license
         // that changed meanwhile: the card again, with the new text.
@@ -984,8 +1006,8 @@
         else if (res.body.why === 'changed' || res.body.why === 'dropped') { await renderEula(); $('#eula .group-body').append(out); }
       } catch (err) { out.className = 'acct-msg err'; out.textContent = err.message; }
       finally { btn.disabled = false; }
-    } }, email, h('p', { class: 'note' }, T.email_note), uses,
-      h('label', { class: 'eula-tick' }, tick, h('span', {}, T.tick)),
+    } }, email, h('p', { class: 'note' }, T.email_note), uses, biz,
+      h('label', { class: 'eula-tick' }, tick, h('span', {}, terms ? T.tick_terms : T.tick)),
       h('div', { class: 'acct-actions' }, btn));
     // "Not you?": the form stays folded until asked for; a pending step shows it at once.
     if (again) {

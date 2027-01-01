@@ -23,7 +23,9 @@
 #   - the license and login helpers are functions in this file (owner_license.License and
 #     owner_login.Login take one), so the real checks run and nothing is recorded or made.
 #     The license text is a PLACEHOLDER of about the real one's length: the license is not
-#     in this repository (a box gets it from the license server).
+#     in this repository (a box gets it from the license server). So are the Commercial
+#     License Terms beside it (the "terms" switch). --license-file and --terms-file show
+#     real texts instead, read from this machine.
 #   - HOME is a temporary directory for the length of the run, set before teaport_brain is
 #     imported: the settings, key file and state markers the page reads are that
 #     directory's, never this machine's. The starter credit is a made-up key and its
@@ -100,15 +102,23 @@ def placeholder_license(size: int = 28_000) -> str:
     return "\n".join(lines).rstrip() + "\n\n" + mark + "\n"
 
 
+def _doc(text: str, version: str = "preview") -> dict:
+    return {"version": version, "sha256": hashlib.sha256(text.encode()).hexdigest(), "text": text}
+
+
 LICENSE_TEXT = placeholder_license()
-LICENSE = {"version": "preview", "sha256": hashlib.sha256(LICENSE_TEXT.encode()).hexdigest(),
-           "text": LICENSE_TEXT}
+LICENSE = _doc(LICENSE_TEXT)
+# The Teaport Commercial License Terms beside it (the "terms" switch): a placeholder too, or
+# the file --terms-file names (main()).
+TERMS = _doc(placeholder_license(9_000).replace("TEAPORT ENGINE LICENSE", "TEAPORT COMMERCIAL LICENSE TERMS"))
 
 # The switches: name -> (its choices, the first the default; what it is).
 SWITCHES = {
     "license": (("pending", "accepted", "replace", "later"),
                 "the license step: to accept (a new box) · accepted, no step · accepted by "
                 "someone, \"Not you?\" · no copy on the box, comes later in Settings"),
+    "terms": (("shown", "none"), "the Commercial License Terms: shown beside the license, one "
+              "tick for both (a release that names them) · the license alone (a release from before)"),
     "login": (("pending", "none"), "the login step: to create (a box marked for it) · no step"),
     "credit": (("starter", "none"),
                "the AI account: the box is on its starter credit (no key field) · it has none "
@@ -181,15 +191,26 @@ class Box:
     def _license_helper(self, verb: str, req: dict) -> dict:
         if verb == "status":
             return {"state": self.license_state, "email": self.license_email, "replaceable": True}
+        terms = self.state["terms"] == "shown"
         if verb == "text":
-            return {} if self.state["license"] == "later" else dict(LICENSE)
+            if self.state["license"] == "later":
+                return {}
+            return {**LICENSE, "terms": dict(TERMS) if terms else None}
         if verb == "accept":
             if req.get("eula_sha256") != LICENSE["sha256"]:
                 return {"ok": False, "why": license_accept.CHANGED}
+            if req.get("terms_sha256") != (TERMS["sha256"] if terms else None):
+                return {"ok": False, "why": license_accept.CHANGED}
+            business = {k: req.get(k) for k in license_accept.BUSINESS_FIELDS}
+            if terms and req.get("owner_use") == "business" and not all(
+                    license_accept.valid_field(business[k], n) for k, n in license_accept.BUSINESS_FIELDS.items()):
+                return {"ok": False, "why": license_accept.BUSINESS}
             self.license_state = "queued"
             self.license_email = license_accept.mask(req.get("email")) or "?"
-            self.log.append(f"license: acceptance queued for {self.license_email} "
-                            f"({req.get('owner_use')}); a box sends it once online")
+            who = (f", for {business['organization']!r} by {business['signer_name']!r} ({business['signer_role']!r})"
+                   if terms and req.get("owner_use") == "business" else "")
+            self.log.append(f"license{' and terms' if terms else ''}: acceptance queued for {self.license_email} "
+                            f"({req.get('owner_use')}{who}); a box sends it once online")
             return {"ok": True, "state": "queued"}
         return {"ok": False}
 
@@ -288,7 +309,9 @@ GOOD_LOGIN = "correct horse battery"
 
 def cases() -> list[tuple[str, dict]]:
     ok_license = {"eula_email": "owner@example.com", "eula_accept": "yes", "eula_use": "personal",
-                  "eula_sha256": LICENSE["sha256"]}
+                  "eula_sha256": LICENSE["sha256"], "terms_sha256": TERMS["sha256"]}
+    business = {**ok_license, "eula_use": "business", "eula_organization": "Acme Widgets",
+                "eula_signer_name": "Ada Rossi", "eula_signer_role": "Director", "eula_authorized": "yes"}
     ok_login = {"login_password": GOOD_LOGIN, "login_again": GOOD_LOGIN}
     ok_wifi = {"ssid": "Home-5G", "password": "homepass1"}
     return [
@@ -297,6 +320,9 @@ def cases() -> list[tuple[str, dict]]:
         ("License: box not ticked", {**ok_wifi, **{**ok_license, "eula_accept": ""}, **ok_login}),
         ("License: no email", {**ok_wifi, **{**ok_license, "eula_email": ""}, **ok_login}),
         ("License: use not chosen", {**ok_wifi, **{**ok_license, "eula_use": ""}, **ok_login}),
+        ("Terms: business without a role", {**ok_wifi, **{**business, "eula_signer_role": ""}, **ok_login}),
+        ("Terms: business not authorized", {**ok_wifi, **{**business, "eula_authorized": ""}, **ok_login}),
+        ("Terms: business, all right: joins", {**ok_wifi, **business, **ok_login}),
         ("Login: passwords differ", {**ok_wifi, **ok_license, "login_password": GOOD_LOGIN,
                                      "login_again": GOOD_LOGIN + "!"}),
         ("Login: password too short", {**ok_wifi, **ok_license, "login_password": "short-one",
@@ -405,7 +431,14 @@ class Preview:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Preview teaport's setup page on this machine (dev only).")
     ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--license-file", help="show this file as the license instead of the placeholder")
+    ap.add_argument("--terms-file", help="show this file as the Commercial License Terms instead of the placeholder")
     args = ap.parse_args(argv)
+    global LICENSE, TERMS
+    if args.license_file:
+        LICENSE = _doc(open(args.license_file, encoding="utf-8").read())
+    if args.terms_file:
+        TERMS = _doc(open(args.terms_file, encoding="utf-8").read())
     preview = Preview(args.port)
     print(f"the setup page, for a made-up box:  http://127.0.0.1:{args.port}/\n"
           f"the switches, beside a phone frame: http://127.0.0.1:{args.port}/_preview\n"

@@ -112,10 +112,15 @@ def test_the_step_shows_the_whole_license_and_requires_the_email_and_the_tick():
 
 
 def test_the_form_carries_the_email_the_tick_and_the_text_shown():
-    assert ws.parse_eula(b"eula_email=a%40b.c&eula_accept=yes&eula_use=business&eula_sha256=" + SHA.encode()) == (
+    assert ws.parse_eula(b"eula_email=a%40b.c&eula_accept=yes&eula_use=business&eula_sha256=" + SHA.encode())[:4] == (
         "a@b.c", True, SHA, "business")
-    assert ws.parse_eula(b"ssid=home") == ("", False, "", "")
-    assert ws.parse_eula(b"eula_accept=on")[1] is False
+    assert ws.parse_eula(b"ssid=home") == ws.EulaForm("", False, "", "", "", dict.fromkeys(
+        ("organization", "signer_name", "signer_role"), ""), False)
+    assert ws.parse_eula(b"eula_accept=on").ticked is False
+    got = ws.parse_eula(b"eula_use=business&terms_sha256=" + SHA.encode() + b"&eula_organization=Acme+S.r.l."
+                        b"&eula_signer_name=Ada&eula_signer_role=CEO&eula_authorized=yes")
+    assert (got.terms_sha256, got.business, got.authorized) == (
+        SHA, {"organization": "Acme S.r.l.", "signer_name": "Ada", "signer_role": "CEO"}, True)
 
 
 @pytest.mark.parametrize("form, says", [
@@ -364,7 +369,7 @@ def test_the_card_is_offered_while_setup_is_unfinished_with_the_license(settings
     assert client.get("/api/eula").status_code == 401
     state = client.get("/api/eula", headers=H).json()
     assert state["offered"] is True and state["state"] == "pending"
-    assert state["license"] == {"version": "2.0", "sha256": SHA, "text": TEXT}
+    assert state["license"] == {"version": "2.0", "sha256": SHA, "text": TEXT, "terms": None}
     assert state["text"]["title"] == "Read the license" and state["why_unavailable"] is None
     de = client.get("/api/eula", headers={**H, "accept-language": "de-DE"}).json()
     assert de["lang"] == "de" and de["text"]["title"] == owner_license.say(i18n.get("de"), owner_license.TEXT["title"])
@@ -489,3 +494,126 @@ def test_the_page_draws_the_card_from_the_routes():
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))
+
+
+# ------------------------------------------------------------------ the Commercial License Terms
+
+from test_license_accept import TERMS, TERMS_SHA, TERMS_TEXT, manifest   # noqa: E402
+
+TERMS_DOC = {"version": "2.0", "sha256": SHA, "text": TEXT,
+             "terms": {"version": "1.0", "sha256": TERMS_SHA, "text": TERMS_TEXT + "<i>&</i>"}}
+BIZ_FORM = {"eula_organization": " Acme Widgets ", "eula_signer_name": "Ada Rossi", "eula_signer_role": "Director",
+            "eula_authorized": "yes"}
+
+
+def _terms_license(tmp_path, online=True):
+    """_license, on a box whose manifests name the terms beside the license."""
+    box, server = _box(tmp_path / "accept", installed=manifest(terms=TERMS))
+    server.manifest = manifest(terms=TERMS)
+    license_accept.handle(box, "text", {})   # as the factory install keeps both
+    server.online = online
+    links = []
+
+    def link(verb, req):
+        if verb == "status":
+            return {"state": "unlinked"}
+        links.append((verb, req))
+        return {"ok": True, "linked": True, "changed": True}
+    return owner_license.License(box=box, link_helper=link), box, server, links
+
+
+def test_with_the_terms_the_step_shows_both_one_tick_the_refund_and_the_business_fields():
+    page = ws.render_page([], "", EN, eula=TERMS_DOC)
+    plain = html.unescape(page)
+    assert "Read the license and terms" in plain and TEXT in plain and TERMS_TEXT in plain
+    assert "<i>" not in page   # escaped
+    assert "<h3>Teaport Engine License</h3>" in page and "<h3>Teaport Commercial License Terms</h3>" in page
+    assert "within 21 days after delivery for a full refund" in plain
+    assert "I accept the Teaport Engine License and the Commercial License Terms." in plain
+    assert "I have read the Teaport Engine License and I accept it." not in plain
+    assert f'name="terms_sha256" value="{TERMS_SHA}"' in page
+    for name in ("eula_organization", "eula_signer_name", "eula_signer_role", "eula_authorized"):
+        assert f'name="{name}"' in page
+    assert "I'm authorized to accept these terms for this company." in plain
+    # Shown only for a business; never required by the browser (hidden fields can't be).
+    assert page.count(" required") == 3
+    assert ".eula:not(:has(input[name=eula_use][value=business]:checked)) .biz{display:none}" in page
+    # A release without terms: the step as it was, no business fields.
+    old = ws.render_page([], "", EN, eula={"version": "2.0", "sha256": SHA, "text": TEXT, "terms": None})
+    assert 'name="eula_organization"' not in old and 'name="terms_sha256"' not in old
+    assert "I have read the Teaport Engine License and I accept it." in html.unescape(old)
+
+
+@pytest.mark.parametrize("form, says", [
+    ({**BIZ_FORM, "eula_signer_role": ""}, "Enter the company's name, your name and your role."),
+    ({**BIZ_FORM, "eula_organization": "   "}, "Enter the company's name, your name and your role."),
+    ({**BIZ_FORM, "eula_authorized": ""},
+     "Tick the box to confirm you're authorized to accept the terms for this company."),
+])
+def test_a_business_names_the_company_and_who_accepts_or_there_is_no_join(tmp_path, form, says):
+    lic, box, server, links = _terms_license(tmp_path, online=False)
+    page = _Page(lic)
+    try:
+        reply = page.post(eula_email=EMAIL, eula_accept="yes", eula_sha256=SHA, terms_sha256=TERMS_SHA,
+                          eula_use="business", **form)
+        assert f'{ERR}{says}</p>' in reply.split('id="step-license"', 1)[1].split("</section>", 1)[0]
+        assert page.setup.request is None and not os.path.exists(box.queue)
+    finally:
+        page.close()
+
+
+def test_a_business_setup_queues_both_documents_and_who_accepted_then_joins(tmp_path):
+    lic, box, server, links = _terms_license(tmp_path, online=False)
+    nm, pages = FakeNM([(True, "", "home")]), []
+    rc, _ = _run_setup(nm, license=lic, pages=pages, post=[
+        {"ssid": "home", "password": "homepass1", "eula_email": EMAIL, "eula_accept": "yes", "eula_sha256": SHA,
+         "terms_sha256": TERMS_SHA, "eula_use": "business", **BIZ_FORM}])
+    assert rc == 0 and TERMS_TEXT.splitlines()[0] in html.unescape(pages[0])
+    q = json.loads(pathlib.Path(box.queue).read_text())
+    assert (q["terms_version"], q["terms_sha256"]) == ("1.0", TERMS_SHA)
+    assert (q["organization"], q["signer_name"], q["signer_role"]) == ("Acme Widgets", "Ada Rossi", "Director")
+
+
+def test_a_home_setup_with_the_terms_names_no_one_even_if_fields_were_typed(tmp_path):
+    lic, box, server, links = _terms_license(tmp_path, online=True)
+    page = _Page(lic)
+    try:
+        page.post(eula_email=EMAIL, eula_accept="yes", eula_sha256=SHA, terms_sha256=TERMS_SHA,
+                  eula_use="personal", **BIZ_FORM)
+        rec = json.loads(pathlib.Path(box.record).read_text())
+        assert rec["terms_sha256"] == TERMS_SHA and not {"organization", "signer_name", "signer_role"} & set(rec)
+        [body] = server.posts()
+        assert not {"organization", "signer_name", "signer_role"} & set(body)
+    finally:
+        page.close()
+
+
+def test_the_new_reasons_have_words():
+    for why in (owner_license.UNAUTHORIZED, license_accept.BUSINESS):
+        assert why in owner_license.WHY, why
+
+
+def test_the_settings_card_takes_the_terms_and_a_business(tmp_path, monkeypatch):
+    client = _config_client()[0]
+    lic, box, server, links = _terms_license(tmp_path)
+    monkeypatch.setattr(config_ui, "_owner_license", lambda: lic)
+    state = client.get("/api/eula", headers=H).json()
+    assert state["license"]["terms"] == {"version": "1.0", "sha256": TERMS_SHA, "text": TERMS_TEXT}
+    assert state["text"]["tick_terms"] == "I accept the Teaport Engine License and the Commercial License Terms."
+    base = {"email": EMAIL, "accept": True, "eula_sha256": SHA, "terms_sha256": TERMS_SHA, "owner_use": "business"}
+    r = client.post("/api/eula", headers=H, json={**base, "organization": "Acme", "signer_name": "Ada",
+                                                  "signer_role": "CEO"}).json()
+    assert r["ok"] is False and r["why"] == owner_license.UNAUTHORIZED
+    r = client.post("/api/eula", headers=H, json={**base, "organization": "Acme", "signer_name": "Ada",
+                                                  "signer_role": "CEO", "authorized": True}).json()
+    assert r["ok"] is True and r["state"] == "recorded"
+    rec = json.loads(pathlib.Path(box.record).read_text())
+    assert (rec["organization"], rec["signer_name"], rec["signer_role"], rec["terms_version"]) == ("Acme", "Ada", "CEO", "1.0")
+
+
+def test_the_settings_card_draws_both_documents_and_the_business_fields():
+    page = (pathlib.Path(ws.__file__).parent / "static/config.html").read_text()
+    for word in ("T.title_terms", "T.intro_terms", "T.doc_license", "T.doc_terms", "T.refund", "T.tick_terms",
+                 "T.organization", "T.signer_name", "T.signer_role", "T.authorized", "T.business_intro",
+                 "req.terms_sha256 = terms.sha256"):
+        assert word in page, word

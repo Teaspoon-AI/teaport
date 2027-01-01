@@ -1,0 +1,17 @@
+{
+  "channel": "stable",
+  "eula_version": "2.0",
+  "eula_sha256": "e5893fce0f404233b08fa156a33ae8c1947cc3f2a12a748d627f31a14b85cad4",
+  "email": "owner@example.com",
+  "use": "personal",
+  "owner_use": "business",
+  "device_id": "2885e10276d45dd5bc62c2a8d39be7a1aaca9b3904011c17048d557e6d80b4a7",
+  "method": "tty",
+  "installer": "setup:git:0123abcd",
+  "request_id": "Req_0123456789abcdefghijk",
+  "terms_version": "1.0",
+  "terms_sha256": "5d79e914bbc4d0cf1ed88e178622dd7b40a1025b21ccec6533b75b6ff3fc2721",
+  "organization": "Acme Widgets S.r.l.",
+  "signer_name": "Ada Rossi",
+  "signer_role": "Director"
+}

@@ -62,6 +62,9 @@ export function asD1(db) {
   };
 }
 
-export function manifest(version = "1.0", sha = SHA) {
-  return { bytes: new TextEncoder().encode(JSON.stringify({ engine: { eula: { version, sha256: sha } } })) };
+// A channel's manifest naming the license, and, when given, the Commercial License Terms
+// ({version, sha256}).
+export function manifest(version = "1.0", sha = SHA, terms = undefined) {
+  const engine = { eula: { version, sha256: sha }, ...(terms ? { terms } : {}) };
+  return { bytes: new TextEncoder().encode(JSON.stringify({ engine })) };
 }
