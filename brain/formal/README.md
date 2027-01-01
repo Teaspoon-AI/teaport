@@ -3390,8 +3390,9 @@ one-word judge decides them:
 - **STOP, ANSWER or no verdict:** the held words go on as they came, and the turn
   starts as it would have.
 
-Stop words, a reply that would be over by now, and an open user turn are never judged. A
-stop word, or the reply's would-be end passing, while the judge decides lets everything
+Words over a reply nothing has paused have it paused for them, and are judged the same
+(`UNPAUSED`, below). Stop words, a reply that would be over by now, and an open user turn
+are never judged. A stop word, or the reply's would-be end passing, while the judge decides lets everything
 held on at once. The verdict itself is the environment: the model checks the gate around
 it, with any verdict at any point.
 
@@ -3424,7 +3425,52 @@ The monitors:
 | `noReask` | a stop said while it decides is held with the rest, and a CONTINUE drops all of it | ✓ | ✗ | ✓ |
 | `quietWindow` | the shipped gate, with the pause resuming on its quiet window alone (before #275, and until A2 a session with the judge and segment turn text) | ✓ | ✓ | ✗ |
 | `shipped` | the resume held while a verdict is awaited; a stop word releases at once; a CONTINUE on grown words is asked again; a quiet resume waits for the STT to have heard the speech out | ✓ | ✓ | ✓ |
+| `lateContinue` | a CONTINUE acted on whenever it comes: the words dropped though the reply would be over but for the pause. It breaks `NoLostAnswer` (`ut_judge_lateContinue_nolostanswer`, 9 states), below | not checked | not checked | not checked |
 | `pauseCap` | `shipped`, with the pause cap (`PauseCap`, timed rows only): the ACCEPTED RESIDUAL | ✗ | ✓ | ✗ (not checked in the timed rows) |
+
+**What the judge is asked on (`UNPAUSED`, `FILLER`; the 2026-12-31 audit).** Two ways
+words over the bot started a turn with the judge on and never asked. The model hid the
+first: a speech start over the bot always paused it, near its end apart. It had the
+second, and no property looked.
+
+| | | `NoUnaskedCut` | `NoUnaskedToolCancel` |
+|---|---|---|---|
+| `UNPAUSED = "cuts"` | a speech start may pause nothing (the pauser stood down after two word-less pauses, or neither the VAD nor the onset test heard it), and the words then cut the reply: `ut_judge_unpausedCuts_nounaskedcut` | ✗ (7) | not checked |
+| `FILLER = "unjudged"` | the judge was shown the ledger's paused *reply*; over the line said while a tool runs there was none, so no verdict, and the words went on: `ut_judge_fillerUnjudged_nounaskedtoolcancel` | not checked | ✗ (8) |
+| `FILLER = "nearEnd"` | the first fix (dbf8fca2): the filler's words shown, but a reply's rules for its end kept: no pause in the last half second, no judge once it would be over. An "Okay" there still cancelled the tool: `ut_judge_fillerNearEnd_nounaskedtoolcancel` | not checked | ✗ (8) |
+| `"pauses"`, `"judged"` | as shipped: the gate has the pauser pause for the words (`BargeInPauser.pause_for_words`), and the judge is shown the line playing, a filler's included (`TranscriptLedger.playing_line`). The model's own lead-in to its call counts as the tool's line too | ✓ | ✓ |
+
+- `NoUnaskedCut`: **no words cut a playing reply without the judge being asked**, but in
+  its last half second (the tail `"short"`), where a word is an answer to it.
+- `NoUnaskedToolCancel`: **an "Okay." over "Looking up X." does not cancel the lookup
+  unasked, wherever in the line it comes.** The turn it starts cancels the running tool,
+  and nobody answers such a line, so its last half second and its would-be end are like
+  the rest of it, and a late CONTINUE stands. A word once it has played out is a turn, as
+  it always was: the judge has no line to weigh it against.
+
+`NoLostAnswer` now covers the judge as well: **a "Yes." to the reply's closing question is
+not dropped by a CONTINUE that came too late.** `lateContinue`, 9 states:
+
+  ```
+  ... BotStart                 a reply plays, its end near and synthesized
+  Interject                    "Yes." -- the reply pauses for it; held for the judge
+  TailElapsed                  without the pause the reply would be over by now
+  JudgeContinue                CONTINUE: the answer is dropped
+  ```
+
+As shipped the gate reads the clock when the verdict comes as well as when words do, and
+lets them on. That closes the late half of the audit's finding F2. **The residual:** a
+*wrong* CONTINUE that comes in time, on an answer given before the reply's end, still
+loses it. The verdict is the environment here, so no property asks whether it was right.
+
+The shipped judge rows, SIP's and Talk's, run the new design with both properties. SIP's
+reach a tool's line through the reply hold; Talk has no hold, so two rows of its own turn
+its tool rounds on: `ut_talk_fillerUnjudged_nounaskedtoolcancel` (✗) and
+`ut_talk_judge_tools_all` (✓, 399k states; the speculation off, which keeps it from
+4.8M). Every other row keeps `"off"` and `"unjudged"`, the model before this. So
+`ut_judge_quietWindow_nounjudged` and `ut_judge_noReport_nounjudged` still show what a
+late word did to a reply playing again. As shipped such a word would now pause the reply
+again and be judged; the report is what spares the caller the reply's half word between.
 
 `shipped` holds every property the shipped pause holds:
 - `ut_judge_shipped_all`: under the hold's `WORDS_IN_TIME` assumption, 20k states. For
@@ -3432,13 +3478,13 @@ The monitors:
   for it (2.5 s of quiet; on the box the same bounds passed a sliced turn's commit at
   most 1.98 s after it, p99 1.44 s, over 1,494 turns).
 - `ut_judge_shipped_timed`: the reply hold's timers and the heard-out bound as they are,
-  118k states, but not the pause cap (`pauseCap`, below). Everything holds but the
+  76k states, but not the pause cap (`pauseCap`, below). Everything holds but the
   accepted `NoStaleReply` residual, and `NoUnjudgedWords`, which is not checked there: a
   report later than the bound resumes the pause as the window did.
 - `ut_shipped_judge_all`: the SIP front-end as shipped with every optional machine on (the
   speculation and early finals are not on by default), the judge on by default:
   `ut_shipped_all` (`retryMerges`, the speculation, early finals) with `JUDGE = "shipped"`, every property
-  of both plus `NoResumeOverWords` and `NoUnjudgedWords`, under `WORDS_IN_TIME`: 298k
+  of both plus `NoResumeOverWords` and `NoUnjudgedWords`, under `WORDS_IN_TIME`: 313k
   states. The other judge rows run the pause rows' smaller environment (`retryOnQuiet`,
   no speculation, no early final: there `retryOnQuiet` and `retryMerges` are one
   machine), which keeps each design's row small.
@@ -3494,6 +3540,33 @@ The witness `ut_judge_shipped_reach` FAILS `NoJudging`: a hold is reachable.
   arrives while it is still paused and is judged.
 
 What is not modelled:
+- **How long words can hold a reply.** Each growing interim judged CONTINUE and pausing it
+  again kept a reply silent past the cap for as long as somebody talked. The cap now
+  bounds it: after it ends a pause words came over, the rest of that speech segment pauses
+  nothing and goes on as with no pause, starting the turn unjudged
+  (`BargeInJudgeGate.pause_capped`). The model has neither segments nor durations, and its
+  cap is one row's (`pauseCap`), so this is `test_barge_judge.py`'s
+  (`test_words_that_never_stop_do_not_hold_the_reply_past_the_cap`). These words are an
+  exception to `NoUnaskedCut`.
+- **Which line is a tool's.** Here any line playing from the call's dispatch (`tool` =
+  `"transit"`) until its answer. The code has two such lines to tell from the rest: our
+  filler with a call out, and the model's own lead-in ("Let me look that up.", which the
+  persona asks for, so the usual one): a reply whose completion dispatched a call
+  (`TranscriptLedger.lead_in_playing`). No row can show the code picking the wrong one.
+  The model has one kind of tool's line and no text in it, so a lead-in left to a reply's
+  rules, as in 592e36ca, is `FILLER = "nearEnd"` over again, and that row's trace is its
+  bug: an "Okay" in the last half second cancels the tool. `test_barge_judge.py` drives
+  the lead-in through pipecat's own runner instead. Two kinds of line keep a reply's rules
+  on purpose, outside `NoUnaskedToolCancel`: a lead-in that ends by asking something, where
+  a word can be the answer, and a notice with no call out (an error line, Wi-Fi setup's).
+- The lines nothing pauses but their end: the incoming-call question (`hold_off`) is cut
+  by words unjudged, a declared exception to `NoUnaskedCut` that no row has.
+- A line whose text the ledger never saw. The judge then has nothing to weigh the words
+  against, and they go on and start the turn, as every filler's did before.
+- The pause's notice (`PlayoutPauseFrame`) climbing the pipeline behind the words that
+  asked for it. Here the pause is known at once; the gate's part in the gap, and a CONTINUE
+  over a sound that never stops (it resumes on the window, not at the cap), are
+  `test_barge_judge.py`'s.
 - The judge's latency: there is no clock here, and its timeout (1.2 s per request) is a verdict.
 - How long the report takes: `HeardOut` can come at any point after the caller falls
   quiet. The pauser's bound on waiting for it is a timer, so it is in the `timed` rows
@@ -3748,7 +3821,7 @@ pause's own properties leans on the hold. The judge is on by default
 (`TEAPORT_BARGE_JUDGE`), so Talk and the room as shipped, with every optional machine on
 (the speculation and early finals are not on by default), are `ut_talk_shipped_judge_all`:
 the same row with `JUDGE = "shipped"`, which holds the same properties plus
-`NoResumeOverWords` and `NoUnjudgedWords` (141k states). `ut_talk_judge_all` holds them in the pause
+`NoResumeOverWords` and `NoUnjudgedWords` (145k states). `ut_talk_judge_all` holds them in the pause
 rows' smaller environment (`retryOnQuiet`, no speculation, no early final), and the witnesses (`ut_talk_pause_reach`, `ut_talk_judge_reach`) show the
 pause and the judging are reached without it. The room's own turn timing (`ROOM_*`, #159) and
 `SIP_ENDPOINT_STOP_SECS` are durations, which the model does not have.

@@ -858,7 +858,7 @@ and teaport tells you that the AI account has run out of credit.
 On the device's included trial credit, teaport says instead that its trial credit has
 run out, and asks you to connect your own account.
 
-<!-- source: brain/teaport_brain/llm_error_speaker.py:171-187#83953e0c; brain/teaport_brain/llm_error_speaker.py:476-481#6694ea6f; brain/teaport_brain/owed.py:446-452#d2fd4910 -->
+<!-- source: brain/teaport_brain/llm_error_speaker.py:171-187#83953e0c; brain/teaport_brain/llm_error_speaker.py:476-481#6694ea6f; brain/teaport_brain/owed.py:447-453#d2fd4910 -->
 
 **Fix**
 
