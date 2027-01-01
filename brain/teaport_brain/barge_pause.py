@@ -94,9 +94,9 @@
 # not returned yet. Over the bot a short word often trips only the onset test -- the
 # VAD's volume gate never opens on it, so no VAD stop commits it -- and its first interim
 # then comes when the decoder gets to it: 20 ms AFTER the 0.8 s window resumed the reply,
-# on the box (2026-11-02, a "Right." over a story). A word that lands on a reply playing
-# again is no longer over a paused reply: the judge never sees it, the word count cuts
-# the reply, and the bot starts afresh. So where the engine reports its progress
+# on the box (2026-11-02, a "Right." over a story). A word that landed on a reply playing
+# again cut it on the word count, unjudged, and the bot started afresh. (Today it would
+# pause the reply a second time and be judged, as above.) So where the engine reports its progress
 # (stt.py SPEECH_DECODED), the pauser asks the STT, as the line goes quiet, to say when
 # the report has passed the caller's speech (stt.watch_heard, the onset test's own speech
 # end): every word of it is then in the interims ahead of that notice
