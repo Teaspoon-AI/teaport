@@ -514,7 +514,8 @@ registration is missing, so calls from the provider never arrive.
 3. Wait ten seconds after a gateway start, and run `teaport doctor` again: the
    registration appears in the journal within approximately ten seconds.
 4. If `teaport doctor` says that the gateway and the brain speak different socket
-   protocols, install `teaport-sip` 0.7.0 or later, and run `teaport sip restart`.
+   protocols, [install `teaport-sip`](/guides/phone-calls/#install-the-gateway) 0.7.0 or later,
+   and run `teaport sip restart`.
 5. If the trunk is still unregistered, check the account against
    [Set up phone calls](/guides/phone-calls/).
 
