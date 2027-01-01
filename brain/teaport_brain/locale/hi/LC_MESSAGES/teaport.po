@@ -1111,6 +1111,45 @@ msgstr "कोई व्यवसाय"
 msgid "Choose whether Teaport is for personal use or for a business."
 msgstr "चुनें कि Teaport निजी इस्तेमाल के लिए है या किसी व्यवसाय के लिए।"
 
+msgid "Read the license and terms"
+msgstr "लाइसेंस और शर्तें पढ़ें"
+
+msgid "Teaport comes with the Teaport Engine License and the Teaport Commercial License Terms. Read both, then accept them to finish setting up Teaport."
+msgstr "Teaport, Teaport Engine License और Teaport Commercial License Terms के साथ आता है। Teaport का सेटअप पूरा करने के लिए दोनों पढ़ें, फिर उन्हें स्वीकार करें।"
+
+msgid "Teaport Engine License"
+msgstr "Teaport Engine License"
+
+msgid "Teaport Commercial License Terms"
+msgstr "Teaport Commercial License Terms"
+
+msgid "If you don't want to accept them, you can return a Teaport you bought from Teaspoon AI within 21 days after delivery for a full refund."
+msgstr "अगर आप इन्हें स्वीकार नहीं करना चाहते, तो Teaspoon AI से खरीदा गया Teaport आप डिलीवरी के 21 दिनों के अंदर लौटा सकते हैं और पूरा पैसा वापस पा सकते हैं।"
+
+msgid "I accept the Teaport Engine License and the Commercial License Terms."
+msgstr "मैं Teaport Engine License और Commercial License Terms स्वीकार करता/करती हूँ।"
+
+msgid "For a business, Teaspoon AI records the company and who accepted the terms for it."
+msgstr "किसी व्यवसाय के लिए, Teaspoon AI कंपनी को और यह रिकॉर्ड करता है कि उसकी ओर से शर्तें किसने स्वीकार कीं।"
+
+msgid "Company name"
+msgstr "कंपनी का नाम"
+
+msgid "Your name"
+msgstr "आपका नाम"
+
+msgid "Your role"
+msgstr "आपका पद"
+
+msgid "I'm authorized to accept these terms for this company."
+msgstr "मैं इस कंपनी की ओर से ये शर्तें स्वीकार करने के लिए अधिकृत हूँ।"
+
+msgid "Tick the box to confirm you're authorized to accept the terms for this company."
+msgstr "यह पुष्टि करने के लिए बॉक्स पर टिक करें कि आप इस कंपनी की ओर से शर्तें स्वीकार करने के लिए अधिकृत हैं।"
+
+msgid "Enter the company's name, your name and your role."
+msgstr "कंपनी का नाम, अपना नाम और अपना पद डालें।"
+
 msgid "Teaport is busy recording an acceptance. Try again in a moment."
 msgstr "Teaport अभी एक स्वीकृति दर्ज कर रहा है। थोड़ी देर में फिर से कोशिश करें।"
 

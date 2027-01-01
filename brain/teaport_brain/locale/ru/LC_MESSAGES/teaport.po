@@ -1014,6 +1014,45 @@ msgstr "Компания"
 msgid "Choose whether Teaport is for personal use or for a business."
 msgstr "Выберите, для личного использования Teaport или для компании."
 
+msgid "Read the license and terms"
+msgstr "Прочитайте лицензию и условия"
+
+msgid "Teaport comes with the Teaport Engine License and the Teaport Commercial License Terms. Read both, then accept them to finish setting up Teaport."
+msgstr "Teaport поставляется с лицензией Teaport Engine License и условиями Teaport Commercial License Terms. Прочитайте оба документа и примите их, чтобы завершить настройку Teaport."
+
+msgid "Teaport Engine License"
+msgstr "Teaport Engine License"
+
+msgid "Teaport Commercial License Terms"
+msgstr "Teaport Commercial License Terms"
+
+msgid "If you don't want to accept them, you can return a Teaport you bought from Teaspoon AI within 21 days after delivery for a full refund."
+msgstr "Если вы не хотите их принимать, вы можете вернуть Teaport, купленный у Teaspoon AI, в течение 21 дня после доставки и получить полный возврат денег."
+
+msgid "I accept the Teaport Engine License and the Commercial License Terms."
+msgstr "Я принимаю лицензию Teaport Engine License и условия Commercial License Terms."
+
+msgid "For a business, Teaspoon AI records the company and who accepted the terms for it."
+msgstr "Для компании Teaspoon AI записывает название компании и того, кто принял условия от её имени."
+
+msgid "Company name"
+msgstr "Название компании"
+
+msgid "Your name"
+msgstr "Ваше имя"
+
+msgid "Your role"
+msgstr "Ваша должность"
+
+msgid "I'm authorized to accept these terms for this company."
+msgstr "Я уполномочен(а) принять эти условия от имени этой компании."
+
+msgid "Tick the box to confirm you're authorized to accept the terms for this company."
+msgstr "Отметьте флажок, чтобы подтвердить, что вы уполномочены принять условия от имени этой компании."
+
+msgid "Enter the company's name, your name and your role."
+msgstr "Введите название компании, ваше имя и должность."
+
 msgid "Teaport is busy recording an acceptance. Try again in a moment."
 msgstr "Teaport уже записывает согласие. Попробуйте ещё раз через минуту."
 

@@ -1006,6 +1006,45 @@ msgstr "Een bedrijf"
 msgid "Choose whether Teaport is for personal use or for a business."
 msgstr "Kies of Teaport voor persoonlijk gebruik of voor een bedrijf is."
 
+msgid "Read the license and terms"
+msgstr "Lees de licentie en de voorwaarden"
+
+msgid "Teaport comes with the Teaport Engine License and the Teaport Commercial License Terms. Read both, then accept them to finish setting up Teaport."
+msgstr "Teaport wordt geleverd met de Teaport Engine License en de Teaport Commercial License Terms. Lees ze allebei en accepteer ze om het instellen van Teaport af te ronden."
+
+msgid "Teaport Engine License"
+msgstr "Teaport Engine License"
+
+msgid "Teaport Commercial License Terms"
+msgstr "Teaport Commercial License Terms"
+
+msgid "If you don't want to accept them, you can return a Teaport you bought from Teaspoon AI within 21 days after delivery for a full refund."
+msgstr "Als je ze niet wilt accepteren, kun je een Teaport die je bij Teaspoon AI hebt gekocht binnen 21 dagen na levering terugsturen en krijg je het volledige bedrag terug."
+
+msgid "I accept the Teaport Engine License and the Commercial License Terms."
+msgstr "Ik ga akkoord met de Teaport Engine License en de Commercial License Terms."
+
+msgid "For a business, Teaspoon AI records the company and who accepted the terms for it."
+msgstr "Bij een bedrijf legt Teaspoon AI het bedrijf vast en wie de voorwaarden namens het bedrijf heeft geaccepteerd."
+
+msgid "Company name"
+msgstr "Bedrijfsnaam"
+
+msgid "Your name"
+msgstr "Je naam"
+
+msgid "Your role"
+msgstr "Je functie"
+
+msgid "I'm authorized to accept these terms for this company."
+msgstr "Ik ben bevoegd om deze voorwaarden namens dit bedrijf te accepteren."
+
+msgid "Tick the box to confirm you're authorized to accept the terms for this company."
+msgstr "Vink het vakje aan om te bevestigen dat je bevoegd bent om de voorwaarden namens dit bedrijf te accepteren."
+
+msgid "Enter the company's name, your name and your role."
+msgstr "Vul de naam van het bedrijf, je naam en je functie in."
+
 msgid "Teaport is busy recording an acceptance. Try again in a moment."
 msgstr "Teaport legt al een akkoord vast. Probeer het zo opnieuw."
 

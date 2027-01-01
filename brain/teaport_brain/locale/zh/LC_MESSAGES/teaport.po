@@ -1006,6 +1006,45 @@ msgstr "企业使用"
 msgid "Choose whether Teaport is for personal use or for a business."
 msgstr "请选择 Teaport 是个人使用还是企业使用。"
 
+msgid "Read the license and terms"
+msgstr "阅读许可协议和条款"
+
+msgid "Teaport comes with the Teaport Engine License and the Teaport Commercial License Terms. Read both, then accept them to finish setting up Teaport."
+msgstr "Teaport 附带 Teaport Engine License 和 Teaport Commercial License Terms。请阅读这两份文件并接受它们，以完成 Teaport 的设置。"
+
+msgid "Teaport Engine License"
+msgstr "Teaport Engine License"
+
+msgid "Teaport Commercial License Terms"
+msgstr "Teaport Commercial License Terms"
+
+msgid "If you don't want to accept them, you can return a Teaport you bought from Teaspoon AI within 21 days after delivery for a full refund."
+msgstr "如果你不想接受，可以在收货后 21 天内退回从 Teaspoon AI 购买的 Teaport，并获得全额退款。"
+
+msgid "I accept the Teaport Engine License and the Commercial License Terms."
+msgstr "我接受 Teaport Engine License 和 Commercial License Terms。"
+
+msgid "For a business, Teaspoon AI records the company and who accepted the terms for it."
+msgstr "对于企业使用，Teaspoon AI 会记录公司以及代表公司接受条款的人。"
+
+msgid "Company name"
+msgstr "公司名称"
+
+msgid "Your name"
+msgstr "你的姓名"
+
+msgid "Your role"
+msgstr "你的职务"
+
+msgid "I'm authorized to accept these terms for this company."
+msgstr "我有权代表这家公司接受这些条款。"
+
+msgid "Tick the box to confirm you're authorized to accept the terms for this company."
+msgstr "勾选方框，确认你有权代表这家公司接受条款。"
+
+msgid "Enter the company's name, your name and your role."
+msgstr "请输入公司名称、你的姓名和职务。"
+
 msgid "Teaport is busy recording an acceptance. Try again in a moment."
 msgstr "Teaport 正在记录一项接受。请稍后再试。"
 

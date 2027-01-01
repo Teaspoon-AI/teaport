@@ -1006,6 +1006,45 @@ msgstr "Ein Unternehmen"
 msgid "Choose whether Teaport is for personal use or for a business."
 msgstr "Wähle, ob Teaport privat oder für ein Unternehmen genutzt wird."
 
+msgid "Read the license and terms"
+msgstr "Lies die Lizenz und die Bedingungen"
+
+msgid "Teaport comes with the Teaport Engine License and the Teaport Commercial License Terms. Read both, then accept them to finish setting up Teaport."
+msgstr "Teaport kommt mit der Teaport Engine License und den Teaport Commercial License Terms. Lies beide und akzeptiere sie, um die Einrichtung von Teaport abzuschließen."
+
+msgid "Teaport Engine License"
+msgstr "Teaport Engine License"
+
+msgid "Teaport Commercial License Terms"
+msgstr "Teaport Commercial License Terms"
+
+msgid "If you don't want to accept them, you can return a Teaport you bought from Teaspoon AI within 21 days after delivery for a full refund."
+msgstr "Wenn du sie nicht akzeptieren möchtest, kannst du einen Teaport, den du bei Teaspoon AI gekauft hast, innerhalb von 21 Tagen nach der Lieferung zurückgeben und bekommst den vollen Preis erstattet."
+
+msgid "I accept the Teaport Engine License and the Commercial License Terms."
+msgstr "Ich akzeptiere die Teaport Engine License und die Commercial License Terms."
+
+msgid "For a business, Teaspoon AI records the company and who accepted the terms for it."
+msgstr "Bei einem Unternehmen speichert Teaspoon AI das Unternehmen und wer die Bedingungen dafür akzeptiert hat."
+
+msgid "Company name"
+msgstr "Name des Unternehmens"
+
+msgid "Your name"
+msgstr "Dein Name"
+
+msgid "Your role"
+msgstr "Deine Funktion"
+
+msgid "I'm authorized to accept these terms for this company."
+msgstr "Ich bin berechtigt, diese Bedingungen für dieses Unternehmen zu akzeptieren."
+
+msgid "Tick the box to confirm you're authorized to accept the terms for this company."
+msgstr "Setze das Häkchen, um zu bestätigen, dass du berechtigt bist, die Bedingungen für dieses Unternehmen zu akzeptieren."
+
+msgid "Enter the company's name, your name and your role."
+msgstr "Gib den Namen des Unternehmens, deinen Namen und deine Funktion ein."
+
 msgid "Teaport is busy recording an acceptance. Try again in a moment."
 msgstr "Teaport speichert gerade eine Zustimmung. Versuch es gleich noch einmal."
 

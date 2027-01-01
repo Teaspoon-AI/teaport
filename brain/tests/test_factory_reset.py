@@ -168,6 +168,13 @@ def make_box(tmp_path, baseline=True, sealed=SEALED_OPENCLAW, **kw):
     state = root / "var/lib/teaport"
     for name in fr.LICENSE_OWNER_FILES:
         write(state / name, "owner's")
+    # A business owner's acceptance with the Commercial License Terms: the company and who
+    # accepted for it, in the receipt and the queue (license_accept.py)
+    for name in ("eula-accepted.json", "eula-queued.json"):
+        write(state / name, '{"email": "owner@example.com", "terms_version": "1.0", "organization": "Acme",'
+                            ' "signer_name": "Ada Rossi", "signer_role": "Director"}')
+    write(state / "EULA-v2.0.txt", "the license")
+    write(state / "Terms-v1.0.txt", "the terms")
     write(state / "license-key.json", "box's")
     write(state / "engine.release", "release")
     for d in fr.CADDY_CA_DIRS:
@@ -304,6 +311,8 @@ def test_a_reset_erases_the_owner_and_restores_the_factory_state(tmp_path):
     state = root / "var/lib/teaport"
     for name in fr.LICENSE_OWNER_FILES:
         assert not (state / name).exists(), name
+    # with them the company and its signer; the texts stay, for the next owner's setup offline
+    assert (state / "EULA-v2.0.txt").exists() and (state / "Terms-v1.0.txt").exists()
     assert (state / "license-key.json").exists() and (state / "engine.release").exists()
     for name in ("license.json", "license-revocations.json", "license-link.secret"):
         assert (etc / name).read_text() == "engine's"

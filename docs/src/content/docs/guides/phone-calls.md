@@ -37,7 +37,7 @@ You need:
   Devices sold by Teaspoon AI don't include the gateway.
 - Access to the device as the user the teaport services run as.
 
-<!-- source: install.sh:5401-5402#439739d4; cli/teaport:37-39#8d57683f -->
+<!-- source: install.sh:5423-5424#439739d4; cli/teaport:37-39#8d57683f -->
 
 ## Turn on telephony
 

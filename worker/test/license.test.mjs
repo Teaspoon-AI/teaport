@@ -1173,6 +1173,24 @@ test("a business acceptance changes nothing about personal keys or the cap", asy
   assert.equal((await linked({ acceptance_id: a, ...box })).changed, true);
 });
 
+test("a business setup with the terms (license_accept.py send(), the terms fixture) is taken, and links", async () => {
+  // brain/tests/test_license_accept.py holds send()'s body, terms and business fields too, to
+  // this fixture.
+  const body = JSON.parse(readFileSync(new URL("./fixtures/setup-accept-terms.json", import.meta.url), "utf8"));
+  env.PUBLIC.objects.set("manifest/stable.json", manifest(body.eula_version, body.eula_sha256,
+                                                          { version: body.terms_version, sha256: body.terms_sha256 }));
+  resetCache();
+  const res = await call("POST", "/api/accept", { body });
+  assert.equal(res.status, 200, await res.clone().text());
+  const { acceptance_id } = await res.json();
+  const a = { ...env.DB.db.prepare(`SELECT owner_use, terms_version, terms_sha256, organization, signer_name, signer_role
+                                     FROM acceptances WHERE id = ?`).get(acceptance_id) };
+  assert.deepEqual(a, { owner_use: "business", terms_version: body.terms_version, terms_sha256: body.terms_sha256,
+                        organization: body.organization, signer_name: body.signer_name, signer_role: body.signer_role });
+  const box = await applianceBox();
+  assert.equal((await linked({ acceptance_id, ...box })).changed, true);
+});
+
 test("a link asked again after the license changed hears it is linked, not 409", async () => {
   // The first link's answer was lost (a timeout); the box asks again once the license moved on.
   const box = await applianceBox();
@@ -1206,6 +1224,158 @@ test("migration 0006 only adds acceptances.owner_use and request_id: the Worker 
               VALUES ('a', 'x', 'stable', '1.0', 'x', '', 'ada@example.com', 'personal', 'tty', 'unknown')`).run();
   assert.equal(db.prepare("SELECT owner_use FROM acceptances").get().owner_use, null);
   assert.throws(() => db.prepare("UPDATE acceptances SET owner_use = 'commercial'").run(), /CHECK/);
+});
+
+// --- the Commercial License Terms a box's setup shows with the license (migrations/0007) -----
+
+const TERMS = { version: "1.0", sha256: "c".repeat(64) };
+const ACCEPT_SETUP = () => ({ eula_version: "1.0", eula_sha256: SHA, email: "ada@example.com", use: "personal",
+  method: "tty", installer: "setup:git:0123abcd" });
+const withTerms = (terms = TERMS) => {
+  env.PUBLIC.objects.set("manifest/stable.json", manifest("1.0", SHA, terms));
+  resetCache();
+};
+const SETUP = { installer: "setup:git:0123abcd", owner_use: "personal" };
+const termsOf = (id) => ({ ...env.DB.db.prepare(
+  "SELECT terms_version, terms_sha256, organization, signer_name, signer_role FROM acceptances WHERE id = ?").get(id) });
+const NONE = { terms_version: null, terms_sha256: null, organization: null, signer_name: null, signer_role: null };
+const BIZ = { owner_use: "business", organization: "Acme Widgets S.r.l.", signer_name: "Ada Rossi", signer_role: "Director" };
+
+test("a home setup records the terms it showed, and names no one", async () => {
+  withTerms();
+  const id = await accepted({ ...SETUP, terms_version: "1.0", terms_sha256: TERMS.sha256 });
+  assert.deepEqual(termsOf(id), { ...NONE, terms_version: "1.0", terms_sha256: TERMS.sha256 });
+});
+
+test("a business setup records the terms, the company, and who accepted for it", async () => {
+  withTerms();
+  const id = await accepted({ ...SETUP, ...BIZ, terms_version: "1.0", terms_sha256: TERMS.sha256 });
+  assert.deepEqual(termsOf(id), { terms_version: "1.0", terms_sha256: TERMS.sha256, organization: "Acme Widgets S.r.l.",
+                                  signer_name: "Ada Rossi", signer_role: "Director" });
+  // The old `name` column stays empty (migrations/0002).
+  assert.equal(env.DB.db.prepare("SELECT name FROM acceptances WHERE id = ?").get(id).name, "");
+  // Surrounding blanks go, as for the email.
+  const id2 = await accepted({ ...SETUP, ...BIZ, organization: "  Acme  ", terms_version: "1.0", terms_sha256: TERMS.sha256 });
+  assert.equal(termsOf(id2).organization, "Acme");
+});
+
+test("a business setup with the terms must name the company, the person and the role", async () => {
+  withTerms();
+  const before = env.DB.db.prepare("SELECT count(*) AS n FROM acceptances").get().n;
+  const t = { terms_version: "1.0", terms_sha256: TERMS.sha256 };
+  for (const bad of [{ organization: undefined }, { signer_name: "" }, { signer_role: "   " }, { signer_name: 7 },
+                     { organization: "x".repeat(121) }, { signer_name: "y".repeat(81) }, { signer_role: "z".repeat(81) },
+                     { signer_name: "Ada\nRossi" }, { signer_name: "Bob\u202e rotceriD" }, { signer_role: "CEO\u0085" },
+                     { organization: "Acme\u2028Inc" }, { organization: "Acme\u2067" }, { signer_name: "\u200fAda" },
+                     { signer_name: "Ada\ud800" }]) {
+    await err(await call("POST", "/api/accept", { body: { ...ACCEPT_SETUP(), ...BIZ, ...t, ...bad } }), 400, "bad_request");
+  }
+  // At the limits, recorded.
+  assert.ok(await accepted({ ...SETUP, ...BIZ, ...t, organization: "x".repeat(120), signer_name: "é".repeat(80), signer_role: "z".repeat(80) }));
+  // A name that needs a zero-width non-joiner (Persian) is a name.
+  assert.ok(await accepted({ ...SETUP, ...BIZ, ...t, signer_name: "می\u200cخواهم" }));
+  assert.equal(env.DB.db.prepare("SELECT count(*) AS n FROM acceptances").get().n, before + 2);
+});
+
+test("the business fields go only with owner_use business and the terms", async () => {
+  withTerms();
+  const t = { terms_version: "1.0", terms_sha256: TERMS.sha256 };
+  const { owner_use: _u, ...who } = BIZ;
+  for (const bad of [{ ...SETUP, ...who, ...t },                    // a home setup
+                     { ...SETUP, ...BIZ },                          // no terms
+                     { ...SETUP, owner_use: "business", organization: "Acme" }]) {   // no terms, one field
+    await err(await call("POST", "/api/accept", { body: { ...ACCEPT_SETUP(), ...bad } }), 400, "bad_request");
+  }
+});
+
+test("only a setup sends the terms, and only the current ones", async () => {
+  withTerms();
+  const t = { terms_version: "1.0", terms_sha256: TERMS.sha256 };
+  // The installer's acceptance (no owner_use): the terms are a box's.
+  await err(await call("POST", "/api/accept", { body: { ...ACCEPT_SETUP(), installer: "git:0123456789ab", owner_use: undefined, ...t } }),
+            400, "bad_request");
+  for (const stale of [{ terms_sha256: "e".repeat(64) }, { terms_version: "0.9" }, { terms_version: undefined }, { terms_sha256: null }]) {
+    const res = await call("POST", "/api/accept", { body: { ...ACCEPT_SETUP(), ...SETUP, ...t, ...stale } });
+    const body = await err(res, 409, "terms_changed");
+    assert.deepEqual([body.terms_version, body.terms_sha256], ["1.0", TERMS.sha256]);
+  }
+  // A channel whose manifest names no terms: none to accept yet.
+  withTerms(null);
+  const body = await err(await call("POST", "/api/accept", { body: { ...ACCEPT_SETUP(), ...SETUP, ...t } }), 409, "terms_changed");
+  assert.deepEqual([body.terms_version, body.terms_sha256], [null, null]);
+});
+
+test("a setup from before the terms, and a queued one, are recorded as before, terms or not in the manifest", async () => {
+  for (const terms of [null, TERMS]) {
+    withTerms(terms);
+    for (const choice of ["personal", "business"]) {
+      const id = await accepted({ ...SETUP, owner_use: choice, request_id: `Req_${choice}_${terms ? "t" : "n"}_0123456789abcdef` });
+      assert.deepEqual(termsOf(id), NONE);
+    }
+    assert.deepEqual(termsOf(await accepted()), NONE, "and the installer's");
+  }
+});
+
+test("a setup sent again with its request_id is the same acceptance only with the same terms and names", async () => {
+  withTerms();
+  const request_id = "Req_terms_0123456789abcdef";
+  const body = { ...ACCEPT_SETUP(), ...SETUP, ...BIZ, terms_version: "1.0", terms_sha256: TERMS.sha256, request_id };
+  const first = await (await call("POST", "/api/accept", { body })).json();
+  const again = await (await call("POST", "/api/accept", { body })).json();
+  assert.equal(again.acceptance_id, first.acceptance_id);
+  for (const other of [{ organization: "Other Co" }, { signer_name: "Grace" }, { signer_role: "Owner" }]) {
+    await err(await call("POST", "/api/accept", { body: { ...body, ...other } }), 409, "request_id_reused");
+  }
+  // The same id without the terms: a request other than the one recorded.
+  const { terms_version: _v, terms_sha256: _s, organization: _o, signer_name: _n, signer_role: _r, ...bare } = body;
+  await err(await call("POST", "/api/accept", { body: bare }), 409, "request_id_reused");
+  assert.equal(env.DB.db.prepare("SELECT count(*) AS n FROM acceptances WHERE request_id = ?").get(request_id).n, 1);
+});
+
+test("new terms ask no one to accept again: tokens and renewals look only at the license", async () => {
+  withTerms();
+  const id = await accepted({ ...SETUP, terms_version: "1.0", terms_sha256: TERMS.sha256 });
+  const key = await issued({ acceptance_id: id, device: dev(1) });
+  withTerms({ version: "1.1", sha256: "f".repeat(64) });
+  const tok = await call("POST", "/api/token", { body: { acceptance_id: id } });
+  assert.equal(tok.status, 200, await tok.clone().text());
+  const renewed = await ask({ license_id: key.payload.license_id, device: dev(1) });
+  assert.equal(renewed.status, 200, await renewed.clone().text());
+  // The record keeps the version that was accepted.
+  assert.equal(termsOf(id).terms_version, "1.0");
+});
+
+test("migration 0007 only adds the terms and business columns: the Worker before it still writes and reads its rows", () => {
+  const files = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort();
+  assert.equal(files[6], "0007_commercial_terms.sql");
+  const db = new DatabaseSync(":memory:");
+  for (const f of files.slice(0, 6)) db.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
+  const shape = (t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => ({ ...c }));
+  const tables = ["acceptances", "downloads", "maker_acceptances", "licenses", "license_makers"];
+  const old = Object.fromEntries(tables.map((t) => [t, shape(t)]));
+  db.exec(readFileSync(new URL(files[6], MIGRATIONS), "utf8"));
+  for (const t of tables.filter((x) => x !== "acceptances")) assert.deepEqual(shape(t), old[t], t);
+  const now = shape("acceptances");
+  assert.deepEqual(now.slice(0, -5), old.acceptances);
+  assert.deepEqual(now.slice(-5).map((c) => [c.name, c.notnull, c.dflt_value]),
+                   ["terms_version", "terms_sha256", "organization", "signer_name", "signer_role"].map((n) => [n, 0, null]));
+  // The Worker before it: its insert, naming none of them.
+  db.prepare(`INSERT INTO acceptances (id, created_at, channel, eula_version, eula_sha256, name, email, use_type, method, installer, owner_use)
+              VALUES ('a', 'x', 'stable', '1.0', 'x', '', 'ada@example.com', 'personal', 'tty', 'setup:git:0123abcd', 'business')`).run();
+  assert.equal(db.prepare("SELECT organization FROM acceptances").get().organization, null);
+});
+
+test("without migration 0007, a setup from before the terms is recorded as before", async () => {
+  const db = new DatabaseSync(":memory:");
+  for (const f of readdirSync(MIGRATIONS).filter((n) => n.endsWith(".sql")).sort().slice(0, 6)) {
+    db.exec(readFileSync(new URL(f, MIGRATIONS), "utf8"));
+  }
+  env.DB = asD1(db);
+  withTerms();
+  const request_id = "Req_old_0123456789abcdefgh";
+  const id = await accepted({ ...SETUP, owner_use: "business", request_id });
+  assert.equal((await (await call("POST", "/api/accept", { body: { ...ACCEPT_SETUP(), ...SETUP, owner_use: "business", request_id } })).json())
+    .acceptance_id, id);
 });
 
 // --- a request sent again, emails that look like others, and a schema without 0006 ----------

@@ -26,8 +26,9 @@ HELPER_SECS = license_accept.LOCK_SECS + 3 * license_accept.NET_SECS + 15
 HELPER_STOP_SECS = 10
 PENDING, QUEUED, RECORDED, NOT_OFFERED = (license_accept.PENDING, license_accept.QUEUED,
                                           license_accept.RECORDED, license_accept.NOT_OFFERED)
-# Why an acceptance did not happen, beyond the helper's codes: the box was not ticked.
-UNTICKED = "unticked"
+# Why an acceptance did not happen, beyond the helper's codes: the box was not ticked; a
+# business owner did not confirm they may accept the terms for the company.
+UNTICKED, UNAUTHORIZED = "unticked", "unauthorized"
 
 # What the owner reads, in their language (say()).
 TEXT = {
@@ -42,6 +43,23 @@ TEXT = {
     "use_personal": N_("Personal use"),
     "use_business": N_("A business"),
     "tick": N_("I have read the Teaport Engine License and I accept it."),
+    # With the Teaport Commercial License Terms (the manifest's engine.terms): both documents
+    # shown, one box to tick for both (the owner's decision, 2026-12-29).
+    "title_terms": N_("Read the license and terms"),
+    "intro_terms": N_("Teaport comes with the Teaport Engine License and the Teaport Commercial "
+                      "License Terms. Read both, then accept them to finish setting up Teaport."),
+    "doc_license": N_("Teaport Engine License"),
+    "doc_terms": N_("Teaport Commercial License Terms"),
+    "refund": N_("If you don't want to accept them, you can return a Teaport you bought from "
+                 "Teaspoon AI within 21 days after delivery for a full refund."),
+    "tick_terms": N_("I accept the Teaport Engine License and the Commercial License Terms."),
+    # A business owner's acceptance of the terms names the company and who accepts for it.
+    "business_intro": N_("For a business, Teaspoon AI records the company and who accepted the "
+                         "terms for it."),
+    "organization": N_("Company name"),
+    "signer_name": N_("Your name"),
+    "signer_role": N_("Your role"),
+    "authorized": N_("I'm authorized to accept these terms for this company."),
     "accept": N_("I accept"),
     "accepting": N_("Recording your acceptance…"),
     "recorded": N_("Thank you. Your acceptance of the license is recorded."),
@@ -67,6 +85,9 @@ TEXT = {
 }
 WHY = {
     UNTICKED: N_("Tick the box to accept the license."),
+    UNAUTHORIZED: N_("Tick the box to confirm you're authorized to accept the terms for this "
+                     "company."),
+    license_accept.BUSINESS: N_("Enter the company's name, your name and your role."),
     license_accept.EMAIL_BAD: N_("Enter your email address."),
     license_accept.ACCEPTED: N_("The license is already accepted on this Teaport."),
     license_accept.NOT_OFFERED: N_("Accepting the license isn't available on this Teaport."),
@@ -134,28 +155,50 @@ class License:
         return {"email": r["email"], "replaceable": r.get("replaceable") is True}
 
     def text(self) -> dict | None:
-        """{version, sha256, text} of the license to accept now, or None (no copy on the box
-        and no way to fetch one, or nothing offered)."""
+        """{version, sha256, text, terms} of the license to accept now, or None (no copy on
+        the box and no way to fetch one, or nothing offered). `terms`: the Teaport Commercial
+        License Terms shown and accepted with it ({version, sha256, text}), or None for a
+        release that names none."""
         r = self._accept("text", {})
-        if isinstance(r.get("text"), str) and isinstance(r.get("sha256"), str):
-            return {"version": r.get("version"), "sha256": r["sha256"], "text": r["text"]}
-        return None
+        if not (isinstance(r.get("text"), str) and isinstance(r.get("sha256"), str)):
+            return None
+        t = r.get("terms")
+        if t is not None and not (isinstance(t, dict) and isinstance(t.get("text"), str)
+                                  and isinstance(t.get("sha256"), str)):
+            return None   # terms it names but cannot say: no step that shows the license alone
+        terms = {"version": t.get("version"), "sha256": t["sha256"], "text": t["text"]} if t else None
+        return {"version": r.get("version"), "sha256": r["sha256"], "text": r["text"], "terms": terms}
 
     def accept(self, email: str, sha256: str, ticked: bool, owner_use: str | None = None,
-               replace: bool = False) -> tuple[bool, str]:
+               replace: bool = False, terms_sha256: str | None = None,
+               business: dict | None = None, authorized: bool = False) -> tuple[bool, str]:
         """(True, QUEUED or RECORDED) once the acceptance is on the box, else (False, a WHY
         code). `owner_use`: personal or business, as the owner chose. `replace`: in place of
         the one on the box ("Not you? Accept again", while the
-        helper says it may). Recorded: linked to the box's key at once (link(); a link that
-        fails is retried by the timer, and never undoes the acceptance)."""
+        helper says it may). `terms_sha256`: the Commercial License Terms shown with the
+        license, accepted with it (None: the page showed none); with them, a business owner's
+        `business` ({organization, signer_name, signer_role}) and `authorized`, their tick that
+        they may accept the terms for the company. Recorded: linked to the box's key at once
+        (link(); a link that fails is retried by the timer, and never undoes the acceptance)."""
         if not ticked:
             return False, UNTICKED
         if not license_accept.valid_email(email):
             return False, license_accept.EMAIL_BAD
         if owner_use not in license_accept.OWNER_USES:
             return False, license_accept.USE
-        r = self._accept("accept", {"email": email.strip(), "eula_sha256": sha256, "owner_use": owner_use,
-                                    "replace": replace is True})
+        req = {"email": email.strip(), "eula_sha256": sha256, "owner_use": owner_use,
+               "replace": replace is True}
+        if terms_sha256:
+            req["terms_sha256"] = terms_sha256
+            if owner_use == "business":
+                business = business or {}
+                if not all(license_accept.valid_field(business.get(k), limit)
+                           for k, limit in license_accept.BUSINESS_FIELDS.items()):
+                    return False, license_accept.BUSINESS
+                if authorized is not True:
+                    return False, UNAUTHORIZED
+                req.update({k: business[k] for k in license_accept.BUSINESS_FIELDS})
+        r = self._accept("accept", req)
         if r.get("ok") is True and r.get("state") in (QUEUED, RECORDED):
             if r["state"] == RECORDED:
                 self.link()
