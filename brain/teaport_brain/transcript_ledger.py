@@ -1265,9 +1265,9 @@ class TranscriptLedger(BaseObserver):
             played = max(0.0, whole - left) / whole if whole > 0 else 0.0
             return (text, _prefix(text, played)) if text else None
         turn = self._playing_turn(playing)
-        entry = turn["entry"] if turn is not None else None
-        if entry is None:
+        if turn is None or turn["entry"] is None:
             return None
+        entry = turn["entry"]
         text = self._entry_text(entry)
         if not text:
             return None
