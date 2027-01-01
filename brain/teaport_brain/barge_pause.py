@@ -61,15 +61,18 @@
 # different with the judge: an empty transcript that was really a "stop" still resumes
 # (the STT's to fix, not a decision's).
 #
-# The line may be a filler, said while a tool runs ("Looking up X."). The judge is shown
+# The line may be one said while a tool runs: the model's own lead-in to its call ("Let me
+# look that up."), or the filler said when it gave none ("Looking up X."). The judge is shown
 # its words, as the ledger heard them synthesized (TranscriptLedger.playing_line), and
 # decides as over a reply: the turn a word starts cancels the tool, so an "Okay." must not
 # start one. Until 2026-12-31 it was shown only replies, had no verdict over a filler, and
 # every acknowledgement cancelled the lookup it acknowledged (UserTurn.tla, FILLER). Nor
 # does a word answer such a line: the rules for a reply's end below (its last half second,
 # "over by now") are not for one a tool call is still out behind (`tool_line`). Once it
-# has played out, a word is a turn as ever. The model's own lead-in to a tool keeps a
-# reply's rules -- it can ask something -- and so does a notice with no tool behind it.
+# has played out, a word is a turn as ever. A lead-in is a reply whose completion
+# dispatched a call (TranscriptLedger.lead_in_playing). One that ends by asking something
+# keeps a reply's rules, since a word there can be its answer, and so does a notice with
+# no tool behind it.
 #
 # A CONTINUE that comes once the reply would be over but for the pause is not acted on:
 # "Yes." to its closing question is the answer, not a word over it, so the words go on

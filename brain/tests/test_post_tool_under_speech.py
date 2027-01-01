@@ -158,9 +158,10 @@ def _chunk(content=None, tool_calls=None):
 
 
 class Rig:
-    """One session's pipeline, from the user aggregator down, running."""
+    """One session's pipeline, from the user aggregator down, running. `above`: how many of
+    the processors above it too (the barge-in judge's gate is the first)."""
 
-    def __init__(self, front_end: str, tool: str = "web_search"):
+    def __init__(self, front_end: str, tool: str = "web_search", above: int = 0):
         self.front_end = front_end
         self.wire = None
         if front_end == "sip":
@@ -177,7 +178,7 @@ class Rig:
         procs = inner.processors
         first = next(i for i, p in enumerate(procs) if isinstance(p, LLMUserAggregator))
         # Its own processors only: the list ends with the inner pipeline's sink.
-        self.procs = [p for p in procs[first:] if not type(p).__name__.startswith("Pipeline")]
+        self.procs = [p for p in procs[first - above:] if not type(p).__name__.startswith("Pipeline")]
         self.user = procs[first]
         self.assistant = next(p for p in self.procs if isinstance(p, LLMAssistantAggregator))
         self.gate = next(p for p in self.procs if isinstance(p, FollowupGate))

@@ -56,6 +56,7 @@ from teaport_brain.barge_pause import (  # noqa: E402
 from teaport_brain.endpointing import SegmentDoneFrame, SpeechHeardFrame  # noqa: E402
 from teaport_brain.stt import FinalTranscriptionFrame  # noqa: E402
 
+import test_post_tool_under_speech as post_tool  # noqa: E402
 from test_barge_pause import (  # noqa: E402
     CHUNK_S,
     N_CHUNKS,
@@ -827,6 +828,109 @@ async def test_an_okay_over_a_filler_is_judged_and_starts_no_turn():
             assert rig.agg.turns == turns, (verdict, rig.agg.turns)
             assert [(r, s) for r, _, s in asked] == [(FILLER, "Okay.")], asked
             assert FILLER.startswith(asked[0][1])
+
+
+class _LeadInRig(post_tool.Rig):
+    """A whole session, its judge's gate included: the first completion says `parts` (a
+    number is a wait) and calls web_search, in one response, as the persona asks."""
+
+    def __init__(self, parts, verdict, fails=False):
+        super().__init__("sip", above=1)
+        assert isinstance(self.procs[0], BargeInJudgeGate), self.procs[0]
+        self.judged, self.cancelled = [], False
+
+        async def judge_barge(_asked, reply, _heard, said):
+            self.judged.append((reply, said))
+            return verdict
+        self.llm.judge_barge = judge_barge
+        open_stream = self.llm._open_stream
+
+        async def with_lead_in(context):
+            calls = await open_stream(context)
+            if self.completions > 1:
+                return calls
+
+            async def stream():
+                for part in parts:
+                    if isinstance(part, str):
+                        yield post_tool._chunk(content=part)
+                    else:
+                        await asyncio.sleep(part)
+                async for chunk in calls:
+                    yield chunk
+            return stream()
+        self.llm._open_stream = with_lead_in
+
+        async def handler(params):
+            self._fire("tool called")
+            try:
+                await self.release_result.wait()
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+            if fails:
+                raise RuntimeError("the search failed")
+            await params.result_callback({"result": "Lima: about 10 million people"})
+        self.llm.register_function(
+            "web_search", post_tool.tools._wrap("web_search", handler, lambda: "en-us"))
+
+    def tool_line(self):
+        return self.session.barge_pauser.tool_line()
+
+    async def near_the_end(self, left=0.3):
+        await post_tool._until(
+            lambda: self.event("tool called").is_set()
+            and 0 < (self.output.playout_tail_secs() or 0) <= left)
+
+
+async def test_an_okay_over_the_models_own_lead_in_does_not_cancel_its_tool():
+    # Through pipecat's own runner: no call is out yet while the lead-in plays (its
+    # in-progress frame waits behind the audio). In the line's last 0.3 s an "Okay" is
+    # judged, unless the line ends by asking something: then it is the answer.
+    lead, asks = "Let me look that up.", "I can look that up. Which city\uff1f"
+    for text, verdict, fails, judged, turn in (
+            (lead, CONTINUE, False, True, False),
+            (lead, CONTINUE, True, True, False),
+            (lead, ANSWER, False, True, True),
+            ("Which city? " + lead, CONTINUE, False, True, False),
+            (asks, CONTINUE, False, False, True)):
+        case = (text, verdict, fails)
+        async with _LeadInRig([text + " "], verdict, fails) as rig:
+            await rig.ask_the_question()
+            await rig.near_the_end()
+            assert not rig.gate.calls_out, case
+            assert rig.tool_line() is judged, case
+            rig.clear("UserStartedSpeakingFrame")
+            await rig.say("Okay.")
+            await asyncio.sleep(0.5)
+            assert rig.judged == ([(text, "Okay.")] if judged else []), (case, rig.judged)
+            assert rig.event("UserStartedSpeakingFrame").is_set() is turn, case
+            assert rig.cancelled is turn, case
+            if turn:
+                continue
+            # The result comes: its answer is a reply like any other, failed call or not.
+            rig.release_result.set()
+            await rig.wait_for(f"word:{post_tool.POST}")
+            assert not rig.tool_line(), case
+
+
+async def test_a_reply_becomes_a_tools_line_when_its_call_comes():
+    # The first sentence plays before the model has got to its call: a reply until then,
+    # a lead-in for the rest of it. A turn cuts it, and the next reply starts unmarked.
+    parts = ["Lima is the capital of Peru, on the coast. Let ", 0.8, "me check the number. "]
+    async with _LeadInRig(parts, ANSWER) as rig:
+        await rig.ask_the_question()
+        assert not rig.event("tool called").is_set() and not rig.tool_line()
+        await rig.wait_for("tool called")
+        assert rig.tool_line() and not rig.gate.calls_out
+        rig.clear("UserStartedSpeakingFrame")
+        await rig.say("What about the metro area?")
+        await rig.wait_for("UserStartedSpeakingFrame")
+        await asyncio.sleep(0.05)
+        assert rig.cancelled and not rig.tool_line()
+        await rig.stop.commit()
+        await rig.wait_for(f"word:{post_tool.TURN}")
+        assert not rig.tool_line()
 
 
 def _the_sessions_judge(ledger, judge_barge):

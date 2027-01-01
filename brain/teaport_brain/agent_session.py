@@ -1573,9 +1573,14 @@ def build_agent_session(transport, *, voice: str | None = None,
                                          heard, said)
 
         def _tool_line():
-            # "Looking up X.", its call still out: the turn a word starts would cancel it,
-            # and no word is an answer to it. A filler with no call out is a notice.
-            return followup_gate.calls_out and ledger.filler_playing()
+            # The turn a word starts would cancel the tool, and no word is an answer to:
+            #  - the model's own lead-in to its call ("Let me look that up.", which the
+            #    persona asks it for). Not by calls_out: the call's in-progress frame is
+            #    queued behind the line's audio, so no call is out yet while it plays;
+            #  - the filler said when it gave none ("Looking up X."), its call still out.
+            #    One with no call out is a notice.
+            return ledger.lead_in_playing() or (
+                followup_gate.calls_out and ledger.filler_playing())
 
         barge_judge = barge_pause.BargeInJudgeGate(
             start_strategy, _judge_barge,

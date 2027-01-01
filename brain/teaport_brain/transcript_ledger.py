@@ -92,6 +92,7 @@ from pipecat.observers.base_observer import BaseObserver, FramePushed, FrameProc
 if TYPE_CHECKING:
     from teaport_brain.owed import Reply
 from pipecat.processors.frame_processor import FrameDirection
+from pipecat.services.llm_service import LLMService
 from pipecat.services.stt_service import STTService
 
 # LEDGER_TRACE=1 logs the real per-frame sequence (deduped) for diagnosis.
@@ -154,6 +155,13 @@ _MAX_CUTS = 64         # interruption frames (each with its broadcast sibling) c
 # Open speech segments kept (TranscriptLedger._starts): far more than can be open; a
 # bound only for a pipeline whose STT never closes one (no stamps to close them by).
 _MAX_STARTS = 64
+
+# Responses that dispatched a tool call, by their Start frame's id (_called).
+_MAX_CALLED = 64
+
+# A reply that ends by asking: its last mark (the full-width and the Arabic one too),
+# whatever quote, bracket or emoji closes it.
+_ASKS = re.compile("[?\uff1f\u061f]\\W*$")
 
 _EPS = 1e-6
 # How far before a chunk's modelled end a stop-frame BotStopped may arrive and still
@@ -330,6 +338,14 @@ class TranscriptLedger(BaseObserver):
         # mid-stream, no record, the answer lost -- #211).
         self._pushed: OrderedDict = OrderedDict()
         self._pushing: Optional[dict] = None
+        # The responses that dispatched a tool call, by their Start's id (lead_in_playing).
+        # Read at the LLM's own pushes: a system frame, the notice overtakes the response's
+        # text, and its Start, in any processor's queue below.
+        self._called: OrderedDict = OrderedDict()
+        self._streaming = None  # the Start's id of the response the LLM is pushing
+        # Here, not at the top: services imports this module (through owed).
+        from teaport_brain.services import FunctionCallsDispatchedFrame
+        self._dispatched = FunctionCallsDispatchedFrame
         self._turn_seq = 0
         self._tts = tts
         self._output = output
@@ -399,9 +415,16 @@ class TranscriptLedger(BaseObserver):
         """A response as it is handed to the TTS (self._pushed). Its End pushed, its whole
         text is known -- the settle feed's `text` for a cut that lands before the TTS has
         read that far (_reply_end), and the moment owed.py's gist judge is asked."""
+        f = data.frame
+        if isinstance(data.source, LLMService):
+            if isinstance(f, LLMFullResponseStartFrame):
+                self._streaming = f.id
+            elif isinstance(f, LLMFullResponseEndFrame):
+                self._streaming = None
+            elif isinstance(f, self._dispatched) and self._streaming is not None:
+                self._remember(self._called, self._streaming, _MAX_CALLED)
         if self._tts is None or data.destination is not self._tts:
             return
-        f = data.frame
         if isinstance(f, LLMFullResponseStartFrame):
             self._pushing = {"reply": getattr(f, "owed_reply", None), "parts": [], "text": None}
             self._remember(self._pushed, f.id, _MAX_SEEN, self._pushing)
@@ -623,6 +646,7 @@ class TranscriptLedger(BaseObserver):
         if isinstance(f, LLMFullResponseStartFrame):
             self._seq += 1
             self._gen = self._new_entry("llm")
+            self._gen["start"] = f.id
             self._gen["pushed"] = self._pushed.get(f.id)
             reply = getattr(f, "owed_reply", None)
             if reply is not None:
@@ -805,7 +829,7 @@ class TranscriptLedger(BaseObserver):
     def _new_entry(self, kind: str) -> dict:
         return {"seq": self._seq, "kind": kind, "parts": [], "text": "",
                 "ended": False, "drained": False, "turn": None, "reply": None,
-                "pushed": None}
+                "pushed": None, "start": None}
 
     # The settle feed's call sites -- every distinct end an LLM reply can have, each
     # settling it once (_reply_end drops the entry's reply after the first):
@@ -1181,11 +1205,45 @@ class TranscriptLedger(BaseObserver):
     def filler_playing(self) -> bool:
         """Whether what the box is saying (playing_line) is a filler."""
         layout = self._layout()
-        if self._paused_at is None and (self._output is None or not layout):
+        at = self._playing_at(layout)
+        return at is not None and self._playing(layout, at)[0] in self._filler_lines
+
+    def lead_in_playing(self) -> bool:
+        """Whether what the box is saying is the model's own lead-in to a tool ("Let me
+        look that up."): a reply whose completion dispatched a call, and that does not end
+        by asking something. The mark is the response's own, so the next reply, the answer
+        after the tool among them, starts without it."""
+        layout = self._layout()
+        at = self._playing_at(layout)
+        if at is None:
             return False
-        at = (self._paused_at if self._paused_at is not None
-              else self._output.get_clock().get_time() / 1e9)
-        return self._playing(layout, at)[0] in self._filler_lines
+        ctx, playing = self._playing(layout, at)
+        if ctx in self._filler_lines:
+            return False
+        turn = self._playing_turn(playing)
+        entry = turn["entry"] if turn is not None else None
+        return (entry is not None and entry["start"] in self._called
+                and not _ASKS.search(self._entry_text(entry)))
+
+    def _playing_at(self, layout) -> Optional[float]:
+        """Where in `layout` the box is: where a pause stopped it, or now. None when
+        nothing is playing."""
+        if self._paused_at is not None:
+            return self._paused_at
+        if self._output is not None and layout:
+            return self._output.get_clock().get_time() / 1e9
+        return None
+
+    def _playing_turn(self, playing) -> Optional[dict]:
+        """The open turn of the chunk `playing`; with none, the oldest that has audio."""
+        turn = self._turn_for_item(playing) if playing is not None else None
+        if turn is None:
+            turn = next((u for u in self._turns if u["pushed"] > 0), None)
+        return turn
+
+    @staticmethod
+    def _entry_text(entry: dict) -> str:
+        return entry["text"] if entry["ended"] else "".join(entry["parts"]).strip()
 
     def playing_line(self) -> Optional[tuple]:
         """What the box is saying, for the barge-in judge (barge_pause.py), as (its text
@@ -1194,11 +1252,8 @@ class TranscriptLedger(BaseObserver):
         a filler's ("Looking up X.": charted nothing, but words over it are the caller's
         all the same). None when nothing is playing, or its text is not known."""
         layout = self._layout()
-        if self._paused_at is not None:
-            at = self._paused_at
-        elif self._output is not None and layout:
-            at = self._output.get_clock().get_time() / 1e9
-        else:
+        at = self._playing_at(layout)
+        if at is None:
             return None                 # nothing is playing
         ctx, playing = self._playing(layout, at)
         line = self._filler_lines.get(ctx) if ctx is not None else None
@@ -1209,13 +1264,11 @@ class TranscriptLedger(BaseObserver):
                        for item, start, end in layout if item[0] == ctx)
             played = max(0.0, whole - left) / whole if whole > 0 else 0.0
             return (text, _prefix(text, played)) if text else None
-        turn = self._turn_for_item(playing) if playing is not None else None
-        if turn is None:
-            turn = next((u for u in self._turns if u["pushed"] > 0), None)
+        turn = self._playing_turn(playing)
         entry = turn["entry"] if turn is not None else None
         if entry is None:
             return None
-        text = entry["text"] if entry["ended"] else "".join(entry["parts"]).strip()
+        text = self._entry_text(entry)
         if not text:
             return None
         played = turn["played"] + sum(max(0.0, min(end, at) - start)

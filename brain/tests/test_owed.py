@@ -2302,7 +2302,7 @@ async def test_a_reply_whose_end_reached_the_tts_before_the_cut_is_no_fragment()
     parts = [LLMTextFrame("The museum's director is Priya Okafor, "),
              LLMTextFrame("who took over in March.")]
     for f in [start, *parts, LLMFullResponseEndFrame()]:     # the guard pushes it all
-        await ledger.on_push_frame(SimpleNamespace(frame=f, destination=tts))
+        await ledger.on_push_frame(SimpleNamespace(frame=f, source=None, destination=tts))
     assert told == [(reply, text)], told
     await _feed_ledger(ledger, [
         (start, 0.0), (parts[0], 0.0),                       # the TTS has read this far
@@ -2317,7 +2317,7 @@ async def test_a_reply_whose_end_reached_the_tts_before_the_cut_is_no_fragment()
     start2 = LLMFullResponseStartFrame()
     start2.owed_reply = Reply(owed.POST)
     for f in (start2, parts[0]):
-        await ledger2.on_push_frame(SimpleNamespace(frame=f, destination=tts))
+        await ledger2.on_push_frame(SimpleNamespace(frame=f, source=None, destination=tts))
     await _feed_ledger(ledger2, [
         (start2, 0.0), (parts[0], 0.0), (TTSStartedFrame(context_id="s"), 0.5),
         (_ctx(_audio(3.0), "s"), 0.5), (BotStartedSpeakingFrame(), 0.5),
@@ -2370,7 +2370,7 @@ _INTO_TTS = (LLMFullResponseStartFrame, LLMTextFrame, LLMFullResponseEndFrame,
 async def pushed_to_tts(ledger, frames):
     """`frames` handed to the TTS (the ledger's on_push_frame), not yet read by it."""
     for f in frames:
-        await ledger.on_push_frame(SimpleNamespace(frame=f, destination=TTS))
+        await ledger.on_push_frame(SimpleNamespace(frame=f, source=None, destination=TTS))
 
 
 async def at_the_tts(ledger, seq):

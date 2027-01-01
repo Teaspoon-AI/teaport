@@ -3350,7 +3350,7 @@ second, and no property looked.
 | `UNPAUSED = "cuts"` | a speech start may pause nothing (the pauser stood down after two word-less pauses, or neither the VAD nor the onset test heard it), and the words then cut the reply: `ut_judge_unpausedCuts_nounaskedcut` | ✗ (7) | not checked |
 | `FILLER = "unjudged"` | the judge was shown the ledger's paused *reply*; over the line said while a tool runs there was none, so no verdict, and the words went on: `ut_judge_fillerUnjudged_nounaskedtoolcancel` | not checked | ✗ (8) |
 | `FILLER = "nearEnd"` | the first fix (dbf8fca2): the filler's words shown, but a reply's rules for its end kept: no pause in the last half second, no judge once it would be over. An "Okay" there still cancelled the tool: `ut_judge_fillerNearEnd_nounaskedtoolcancel` | not checked | ✗ (8) |
-| `"pauses"`, `"judged"` | as shipped: the gate has the pauser pause for the words (`BargeInPauser.pause_for_words`), and the judge is shown the line playing, a filler's included (`TranscriptLedger.playing_line`) | ✓ | ✓ |
+| `"pauses"`, `"judged"` | as shipped: the gate has the pauser pause for the words (`BargeInPauser.pause_for_words`), and the judge is shown the line playing, a filler's included (`TranscriptLedger.playing_line`). The model's own lead-in to its call counts as the tool's line too | ✓ | ✓ |
 
 - `NoUnaskedCut`: **no words cut a playing reply without the judge being asked**, but in
   its last half second (the tail `"short"`), where a word is an answer to it.
@@ -3378,7 +3378,7 @@ loses it. The verdict is the environment here, so no property asks whether it wa
 The shipped judge rows, SIP's and Talk's, run the new design with both properties. SIP's
 reach a tool's line through the reply hold; Talk has no hold, so two rows of its own turn
 its tool rounds on: `ut_talk_fillerUnjudged_nounaskedtoolcancel` (✗) and
-`ut_talk_judge_tools_all` (✓, 389k states; the speculation off, which keeps it from
+`ut_talk_judge_tools_all` (✓, 399k states; the speculation off, which keeps it from
 4.8M). Every other row keeps `"off"` and `"unjudged"`, the model before this. So
 `ut_judge_quietWindow_nounjudged` and `ut_judge_noReport_nounjudged` still show what a
 late word did to a reply playing again. As shipped such a word would now pause the reply
@@ -3460,11 +3460,17 @@ What is not modelled:
   cap is one row's (`pauseCap`), so this is `test_barge_judge.py`'s
   (`test_words_that_never_stop_do_not_hold_the_reply_past_the_cap`). These words are an
   exception to `NoUnaskedCut`.
-- **Which line is a tool's.** Here any line playing while a tool call is out. The code asks
-  that it be a filler too (`append_to_context=False`): the model's own lead-in to a tool
-  can ask something, so it keeps a reply's rules, and an "Okay" in its last half second
-  still cancels the tool. A notice with no call out (an error line, Wi-Fi setup's) keeps
-  them as well.
+- **Which line is a tool's.** Here any line playing from the call's dispatch (`tool` =
+  `"transit"`) until its answer. The code has two such lines to tell from the rest: our
+  filler with a call out, and the model's own lead-in ("Let me look that up.", which the
+  persona asks for, so the usual one): a reply whose completion dispatched a call
+  (`TranscriptLedger.lead_in_playing`). No row can show the code picking the wrong one.
+  The model has one kind of tool's line and no text in it, so a lead-in left to a reply's
+  rules, as in 592e36ca, is `FILLER = "nearEnd"` over again, and that row's trace is its
+  bug: an "Okay" in the last half second cancels the tool. `test_barge_judge.py` drives
+  the lead-in through pipecat's own runner instead. Two kinds of line keep a reply's rules
+  on purpose, outside `NoUnaskedToolCancel`: a lead-in that ends by asking something, where
+  a word can be the answer, and a notice with no call out (an error line, Wi-Fi setup's).
 - The lines nothing pauses but their end: the incoming-call question (`hold_off`) is cut
   by words unjudged, a declared exception to `NoUnaskedCut` that no row has.
 - A line whose text the ledger never saw. The judge then has nothing to weigh the words
