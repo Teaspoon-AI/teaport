@@ -519,7 +519,7 @@ async def test_the_session_never_holds_while_its_call_prompt_is_pending():
     assert await start.hold_bare_stop("No, wait.", dropped=True)
 
 
-async def test_a_held_stop_tells_the_sessions_owed_book_the_caller_waits():
+async def test_a_held_turn_tells_the_sessions_owed_book_whether_it_is_a_wait():
     """build_agent_session ties the hold to the session's owed book (on_held ->
     Owed.caller_held): held, the book says nothing of its own -- no re-offer, no run for
     a consult that lands -- until the caller's next turn (formal/Owed.tla Hold,
