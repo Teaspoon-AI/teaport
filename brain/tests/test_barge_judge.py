@@ -834,13 +834,14 @@ class _LeadInRig(post_tool.Rig):
     """A whole session, its judge's gate included: the first completion says `parts` (a
     number is a wait) and calls web_search, in one response, as the persona asks."""
 
-    def __init__(self, parts, verdict, fails=False):
+    def __init__(self, parts, verdict, fails=False, judge_secs=0.0):
         super().__init__("sip", above=1)
         assert isinstance(self.procs[0], BargeInJudgeGate), self.procs[0]
         self.judged, self.cancelled = [], False
 
         async def judge_barge(_asked, reply, _heard, said):
             self.judged.append((reply, said))
+            await asyncio.sleep(judge_secs)
             return verdict
         self.llm.judge_barge = judge_barge
         open_stream = self.llm._open_stream
@@ -931,6 +932,21 @@ async def test_a_reply_becomes_a_tools_line_when_its_call_comes():
         await rig.stop.commit()
         await rig.wait_for(f"word:{post_tool.TURN}")
         assert not rig.tool_line()
+
+
+async def test_a_call_that_comes_while_the_judge_decides_makes_it_a_tools_line():
+    # "Okay." is held before the model has got to its call, and the CONTINUE lands once
+    # the line would have ended: late for a reply, but this one is a tool's line by then.
+    async with _LeadInRig(["Let me look. Now ", 0.5], CONTINUE, judge_secs=1.15) as rig:
+        await rig.ask_the_question()
+        await asyncio.sleep(0.1)
+        assert not rig.event("tool called").is_set() and not rig.tool_line()
+        rig.clear("UserStartedSpeakingFrame")
+        await rig.say("Okay.")
+        await asyncio.sleep(1.6)
+        assert rig.event("tool called").is_set() and len(rig.judged) == 1, rig.judged
+        assert not rig.event("UserStartedSpeakingFrame").is_set()
+        assert not rig.cancelled
 
 
 def _the_sessions_judge(ledger, judge_barge):

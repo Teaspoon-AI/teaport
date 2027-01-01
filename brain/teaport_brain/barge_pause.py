@@ -1632,7 +1632,10 @@ class BargeInJudgeGate(FrameProcessor):
         self._capped = self._segment_open
 
     def _over_by_now(self) -> bool:
-        """The reply the held words came over would be over by now: they answer it."""
+        """The reply the held words came over would be over by now: they answer it. Asked
+        again if it is a tool's line: its call may have come since they were held."""
+        if not self._over_tool and self._tool_line is not None:
+            self._over_tool = self._tool_line()
         return not self._over_tool and self._strategy.reply_over()
 
     async def _gate(self, frame) -> bool:
