@@ -1544,9 +1544,10 @@ def build_agent_session(transport, *, voice: str | None = None,
         barge_pauser.watch_heard = stt.watch_heard
         logger.info("barge-in pause ON (TEAPORT_BARGE_PAUSE): playout pauses on caller "
                     "speech and resumes if no words follow")
-    # Words over a paused reply go to a one-word judge before they start the turn
-    # (barge_pause.py, #224): the reply carries on over a backchannel. Shown the reply as
-    # the ledger has it at the pause, and the caller's words that asked for it.
+    # Words over a reply go to a one-word judge before they start the turn (barge_pause.py,
+    # #224), pausing it first if nothing has: the reply carries on over a backchannel.
+    # Shown the line as the ledger has it at the pause, and the caller's words that asked
+    # for it.
     barge_judge = None
     if barge_pauser is not None and barge_pause.JUDGE and llm is not None:
         # Where the words over a paused reply are judged, a late one must still find the
@@ -1558,20 +1559,38 @@ def build_agent_session(transport, *, voice: str | None = None,
         # only holds a cough longer: not asked for that.
         stt.transcription_progress = True
         async def _judge_barge(said):
-            paused = ledger.paused_reply()
-            if paused is None:
-                return None  # nothing to carry on with: the words go on as they came
-            reply, heard = paused
+            # The reply -- or the line said while a tool runs, which the turn these words
+            # would start cancels: an "Okay." over "Looking up X." is judged as over any.
+            line = ledger.playing_line()
+            if line is None:
+                # No text to judge them against: they go on as they came, and start the
+                # turn. A line cut for nothing costs less than a question dropped unread.
+                logger.info("BARGE-JUDGE: the line under these words is not known")
+                return None
+            reply, heard = line
             messages = context.get_messages()
             return await llm.judge_barge(caller_asked(messages, len(messages)), reply,
                                          heard, said)
 
+        def _tool_line():
+            # The turn a word starts would cancel the tool, and no word is an answer to:
+            #  - the model's own lead-in to its call ("Let me look that up.", which the
+            #    persona asks it for). Not by calls_out: the call's in-progress frame is
+            #    queued behind the line's audio, so no call is out yet while it plays;
+            #  - the filler said when it gave none ("Looking up X."), its call still out.
+            #    One with no call out is a notice.
+            return ledger.lead_in_playing() or (
+                followup_gate.calls_out and ledger.filler_playing())
+
         barge_judge = barge_pause.BargeInJudgeGate(
             start_strategy, _judge_barge,
-            hold_resume=lambda on: barge_pauser.hold_resume(on, words=True))
+            hold_resume=lambda on: barge_pauser.hold_resume(on, words=True),
+            pause=barge_pauser.pause_for_words, tool_line=_tool_line)
+        barge_pauser.on_words_capped = barge_judge.pause_capped
+        barge_pauser.tool_line = _tool_line
         barge_judge.taken_words = taken_words
-        logger.info("barge-in judge ON (TEAPORT_BARGE_JUDGE): words over a paused reply "
-                    "are judged before they interrupt it")
+        logger.info("barge-in judge ON (TEAPORT_BARGE_JUDGE): words over a reply pause "
+                    "it and are judged before they interrupt it")
     if reply_gate is not None:
         vad_analyzer.onset_listeners.append(reply_gate.on_onset)
 
@@ -1623,9 +1642,10 @@ def build_agent_session(transport, *, voice: str | None = None,
                 and settings_access.usable([settings_phrase]))
     if llm is not None:
         llm.owed = owed
-    # A held bare stop asked to wait: no re-offer at the lull and no landing run until the
-    # caller's next turn (barge_pause.py; owed.Owed.caller_waits).
-    start_strategy.on_held = owed.caller_waits
+    # A held bare stop. A wait: no re-offer at the lull and no landing run until the
+    # caller's next turn. A stop: not the telling it cut (barge_pause.py;
+    # owed.Owed.caller_held).
+    start_strategy.on_held = owed.caller_held
     if prompt is not None:
         # "No, wait." to "Should I step away?" is the answer, for answer_phone_call.
         start_strategy.never_holds = lambda: prompt.pending

@@ -275,7 +275,7 @@ Groq is second, for when BaseTen does not answer. After those two, OpenRouter pi
 5. Turn on **Show tuning & diagnostics** and check `LLM_EXTRA_BODY`. For `openai/gpt-oss-120b` on OpenRouter, enter the JSON that follows `LLM_EXTRA_BODY=` in the caution in [Set up the language model](/guides/configuration/#set-up-the-language-model) if the field is empty. For any other endpoint, clear the field: the brain sends its value to whichever endpoint you set.
 6. Save. The page lists the brain as still running the old values; restart it from the page, or as [Apply the change](/guides/configuration/#apply-the-change) describes.
 
-<!-- source: brain/teaport_brain/config_ui.py:57-62#bb168482; brain/teaport_brain/config_schema.toml:244-263#4b586e90; brain/teaport_brain/ai_account.py:173-183#7532ad3d; brain/teaport_brain/config_ui.py:686-703#3511862a; brain/teaport_brain/ai_account.py:505-540#c7fe96e5; install.sh:4084-4089#6317998f; brain/teaport_brain/services.py:67-79#575eab1f -->
+<!-- source: brain/teaport_brain/config_ui.py:57-62#bb168482; brain/teaport_brain/config_schema.toml:244-263#4b586e90; brain/teaport_brain/ai_account.py:173-183#7532ad3d; brain/teaport_brain/config_ui.py:686-703#3511862a; brain/teaport_brain/ai_account.py:505-540#c7fe96e5; install.sh:4084-4089#6317998f; brain/teaport_brain/services.py:68-80#575eab1f -->
 
 ### From the command line
 
@@ -306,7 +306,7 @@ In a terminal on the device, the command asks for the key without showing it. It
 
 2. If you use another endpoint, set `LLM_BASE_URL` to its address and `LLM_MODEL` to the name of the model it serves, and remove the `LLM_EXTRA_BODY` line if there is one.
 
-   <!-- source: brain/teaport_brain/config_schema.toml:254-263#13f1c0f2; brain/teaport_brain/config_schema.toml:302-309#6340934a; install.sh:4084-4089#6317998f; brain/teaport_brain/services.py:67-79#575eab1f -->
+   <!-- source: brain/teaport_brain/config_schema.toml:254-263#13f1c0f2; brain/teaport_brain/config_schema.toml:302-309#6340934a; install.sh:4084-4089#6317998f; brain/teaport_brain/services.py:68-80#575eab1f -->
 
 3. Write the key to the secret file:
 
@@ -348,7 +348,7 @@ The first two are said one time, at the start of a conversation in the room or i
 
 When nothing is left, the device stops answering questions. It does not switch to another model. It says that its trial credit has run out and how to connect your own account; "open my settings" and setup mode still work by voice. After you save your own key, the next conversation answers again.
 
-<!-- source: brain/teaport_brain/credit.py:105-106#58343f27; brain/teaport_brain/services.py:1431-1435#1508a36d -->
+<!-- source: brain/teaport_brain/credit.py:105-106#58343f27; brain/teaport_brain/services.py:1444-1448#1508a36d -->
 
 ## One key for OpenClaw too
 

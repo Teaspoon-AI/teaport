@@ -1140,6 +1140,69 @@ def test_the_package_is_refused_when_dpkg_could_unpack_other_owners_modes_links_
     base = dirs + venv + [(target, good)]
     _deb(deb, base)
     assert check.deb_signers(deb) == good
+    # A unit the package enables itself: its link in a <target>.target.wants folder, to the
+    # unit file it carries (either order in the tar).
+    units = base + [("dir", "./usr/lib/systemd/"), ("dir", "./usr/lib/systemd/system/"),
+                    ("dir", "./usr/lib/systemd/system/multi-user.target.wants/")]
+    unit_base = units + [("./usr/lib/systemd/system/teaport-x.service", b"[Unit]\n")]
+    W = "./usr/lib/systemd/system/multi-user.target.wants/teaport-x.service"
+    for entries in (unit_base + [("symlink", W, "/usr/lib/systemd/system/teaport-x.service")],
+                    units + [("symlink", W, "/usr/lib/systemd/system/teaport-x.service"),
+                             ("./usr/lib/systemd/system/teaport-x.service", b"[Unit]\n")],
+                    unit_base + [("dir", "./usr/lib/systemd/system/timers.target.wants/"),
+                                 ("./usr/lib/systemd/system/teaport-x.timer", b"[Timer]\n"),
+                                 ("symlink", "./usr/lib/systemd/system/timers.target.wants/teaport-x.timer",
+                                  "/usr/lib/systemd/system/teaport-x.timer"),
+                                 ("symlink", W, "/usr/lib/systemd/system/teaport-x.service")]):
+        _deb(deb, entries)
+        assert check.deb_signers(deb) == good
+    # Near a unit link, each refused for its own reason.
+    S = "/usr/lib/systemd/system"
+    link = ("symlink", W, S + "/teaport-x.service")
+    unit_cases = {
+        "a relative target": (unit_base + [("symlink", W, "../teaport-x.service")],
+                              "not /usr/lib/systemd/system/teaport-x.service"),
+        "another unit as target": (unit_base + [("." + S + "/teaport-y.service", b"[Unit]\n"),
+                                                ("symlink", W, S + "/teaport-y.service")], "not /usr/lib"),
+        "a target outside the package": (units + [link], "not a regular file of the package"),
+        "a target the package has as a directory": (units + [("dir", "." + S + "/teaport-x.service/"),
+                                                             ("." + S + "/teaport-x.service/f", b"x"), link],
+                                                    "not a regular file of the package"),
+        "a target spelled another way": (unit_base + [("symlink", W, "/usr/lib/systemd//system/teaport-x.service")],
+                                         "not /usr/lib/systemd/system/teaport-x.service"),
+        "a template unit": (units + [("." + S + "/teaport-x@.service", b"[Unit]\n"),
+                                     ("symlink", "." + S + "/multi-user.target.wants/teaport-x@.service",
+                                      S + "/teaport-x@.service")], "is a symbolic link outside the venv"),
+        "a target in /etc": (unit_base + [("symlink", W, "/etc/systemd/system/teaport-x.service")], "not /usr/lib"),
+        "a .wants folder under /etc": (unit_base + [("dir", "./etc/"), ("dir", "./etc/systemd/"),
+                                                    ("dir", "./etc/systemd/system/"),
+                                                    ("dir", "./etc/systemd/system/multi-user.target.wants/"),
+                                                    ("symlink", "./etc/systemd/system/multi-user.target.wants/teaport-x.service",
+                                                     S + "/teaport-x.service")], "is a symbolic link outside the venv"),
+        "a .requires folder": (unit_base + [("dir", "." + S + "/multi-user.target.requires/"),
+                                            ("symlink", "." + S + "/multi-user.target.requires/teaport-x.service",
+                                             S + "/teaport-x.service")], "is a symbolic link outside the venv"),
+        "a service's .wants folder": (unit_base + [("dir", "." + S + "/teaport-y.service.wants/"),
+                                                   ("symlink", "." + S + "/teaport-y.service.wants/teaport-x.service",
+                                                    S + "/teaport-x.service")], "is a symbolic link outside the venv"),
+        "a link of another name": (unit_base + [("symlink", "." + S + "/multi-user.target.wants/teaport-y.service",
+                                                 S + "/teaport-x.service")],
+                                   "not /usr/lib/systemd/system/teaport-y.service"),
+        "a link named for no unit": (unit_base + [("symlink", "." + S + "/multi-user.target.wants/allowed_signers",
+                                                   "/usr/lib/teaport/allowed_signers")],
+                                     "is a symbolic link outside the venv"),
+        "an entry under a unit link": (unit_base + [link, (W + "/x", b"x")], "a symbolic link in the package"),
+        "a link in the keys' folder": (unit_base + [("symlink", "./usr/lib/teaport/x.target.wants", "/usr/lib/teaport")],
+                                       "is a symbolic link outside the venv"),
+    }
+    for name, (entries, want) in unit_cases.items():
+        _deb(deb, entries)
+        try:
+            check.deb_signers(deb)
+        except ValueError as e:
+            assert want in str(e), (name, str(e))
+        else:
+            raise AssertionError(f"{name}: taken")
     V = "./opt/teaport/brain"
     cases = {
         "a name that is not root's": base + [{"name": "./usr/lib/teaport/x", "uname": "ubuntu", "body": b"x"}],

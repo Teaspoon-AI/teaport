@@ -25,6 +25,7 @@ import shlex
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 os.environ.setdefault("TEAPORT_URL", "ws://127.0.0.1:9/v1/realtime")
 os.environ.setdefault("LLM_BASE_URL", "http://127.0.0.1:9/v1")
@@ -41,13 +42,22 @@ require_pinned()
 import httpx  # noqa: E402
 import openai  # noqa: E402
 
-from pipecat.frames.frames import ErrorFrame, TTSSpeakFrame  # noqa: E402
-from pipecat.processors.frame_processor import FrameDirection  # noqa: E402
+from pipecat.frames.frames import (  # noqa: E402
+    ErrorFrame,
+    LLMContextFrame,
+    LLMMessagesAppendFrame,
+    LLMTextFrame,
+    TextFrame,
+    TTSSpeakFrame,
+)
+from pipecat.processors.aggregators.llm_context import LLMContext  # noqa: E402
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  # noqa: E402
 from pipecat.services.openai.llm import OpenAILLMService  # noqa: E402
 from pipecat.utils.errors import ErrorCategory  # noqa: E402
 
 from teaport_brain import llm_error_speaker as les  # noqa: E402
 from teaport_brain import services  # noqa: E402
+from teaport_brain.followup_gate import SYSTEM_NOTICE_TAG  # noqa: E402
 from teaport_brain.llm_error_speaker import (  # noqa: E402
     ACCOUNT_SETTINGS_TEXT, ACCOUNT_STILL_TEXT, ACCOUNT_TEXT, CREDIT_OTHER_SETTINGS_TEXT,
     CREDIT_OTHER_TEXT, CREDIT_SETTINGS_TEXT, CREDIT_STILL_TEXT, CREDIT_TEXT, ERROR_TEXT,
@@ -312,6 +322,165 @@ async def test_the_account_window_full_line_then_short_never_try_again():
     speaker._said -= window * les.ACCOUNT_DEBOUNCE_FACTOR
     assert await _spoken(speaker, glitch) == [ERROR_TEXT]
     assert await _spoken(speaker, account) == [ACCOUNT_TEXT]
+
+
+async def _failures(steps) -> list:
+    """The real service under the real speaker, pipecat's own frame path: each step is
+    (what is asked, whether the provider fails it), as the lines each one was given."""
+    import pipecat.tests.utils as pu
+    from pipecat.pipeline.pipeline import Pipeline
+
+    from teaport_brain import owed as owed_mod
+    from teaport_brain.followup_gate import RunFrame
+
+    services.ANSWERS = AnswerHealth()
+    llm = services.make_llm()
+    llm.owed = owed_mod.Owed(LLMContext(messages=[]))
+    fails = {}
+
+    async def request(context):
+        if fails[id(context)]:
+            raise httpx.ReadTimeout("timed out")
+
+        async def nothing():
+            return
+            yield
+        return nothing()
+    llm._open_stream = request
+
+    class Below(FrameProcessor):
+        """A run of ours: a request pushed up to the LLM from below it."""
+        async def process_frame(self, frame, direction):
+            await super().process_frame(frame, direction)
+            up = getattr(frame, "asks_up", None)
+            if up is not None:
+                await self.push_frame(up, FrameDirection.UPSTREAM)
+                return
+            await self.push_frame(frame, direction)
+
+    said = {"role": "user", "content": "What time is it?"}
+    asks = {"turn": [said], "turn, then a system note": [said, {"role": "system", "content": "n"}],
+            "notice": [said, {"role": "user", "content": SYSTEM_NOTICE_TAG + " x"}],
+            "run": [said]}
+    frames = []
+    for what, fail in steps:
+        context = LLMContext(messages=list(asks[what]))
+        fails[id(context)] = fail
+        frame = RunFrame(context=context) if what == "run" else LLMContextFrame(context=context)
+        if what == "run":
+            up, frame = frame, TextFrame("up")
+            frame.asks_up = up
+        frames += [frame, pu.SleepFrame(sleep=0.05), TextFrame("--"), pu.SleepFrame(sleep=0.02)]
+    llm._recover_nothing = _nothing_to_do     # the answered steps say nothing
+    down, _ = await pu.run_test(Pipeline([LLMErrorSpeaker(), llm, Below()]), frames_to_send=frames)
+    lines, now = [], []
+    for frame in down:
+        if isinstance(frame, TTSSpeakFrame):
+            now.append(frame.text)
+        elif isinstance(frame, TextFrame) and frame.text == "--":
+            lines.append(now)
+            now = []
+    assert len(lines) == len(steps), (lines, down)
+    return lines
+
+
+async def _nothing_to_do(*_args):
+    return None
+
+
+async def test_a_caller_who_tries_again_is_never_met_with_silence():
+    """The line asks them to try again; before the 2026-12-31 audit a second failure
+    inside the window said nothing (formal/FailureLine.tla, fl_window)."""
+    short = [GLITCH_NO_RETRY_TEXT]
+    assert await _failures([("turn", True), ("turn", True), ("turn", True),
+                            ("turn, then a system note", True)]) == [
+        [ERROR_TEXT], short, short, short]
+
+
+async def test_a_request_that_answers_nobody_adds_no_line():
+    """Inside the window, after the caller was answered or not (fl_turnFlag: a flag the
+    caller's turn sets was still up after its answer, and the next notice spoke)."""
+    for answered in (True, False):
+        for other in ("notice", "run"):
+            got = await _failures([("turn", True), ("turn", not answered), (other, True)])
+            assert got == [[ERROR_TEXT], [] if answered else [GLITCH_NO_RETRY_TEXT], []], (
+                answered, other, got)
+
+
+async def _tool_turn(handler, answer_fails: bool) -> tuple:
+    """A turn that fails, then one inside the window whose request calls a tool: the
+    lines spoken, and the text the answer after the tool gave. pipecat's own aggregators
+    and tool runner."""
+    import pipecat.tests.utils as pu
+    from pipecat.pipeline.pipeline import Pipeline
+    from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+    from pipecat.services.llm_service import FunctionCallFromLLM
+
+    from teaport_brain import owed as owed_mod
+
+    services.ANSWERS = AnswerHealth()
+    context = LLMContext(messages=[])
+    llm = services.make_llm()
+    llm.owed = owed_mod.Owed(context)
+    llm.register_function("web_search", handler)
+    llm._recover_nothing = _nothing_to_do
+    answered, requests = asyncio.Event(), 0
+
+    async def attempt(ctx, _completion):
+        nonlocal requests
+        requests += 1
+        if requests == 2:
+            await llm.run_function_calls([FunctionCallFromLLM(
+                function_name="web_search", tool_call_id="1", arguments={}, context=ctx)])
+            return
+        if requests == 3:
+            answered.set()
+        if requests == 1 or answer_fails:
+            raise httpx.ReadTimeout("timed out")
+        await llm.push_frame(LLMTextFrame("It is noon."))
+    llm._attempt = attempt
+
+    pair = LLMContextAggregatorPair(context)
+    ask = LLMMessagesAppendFrame(messages=[{"role": "user", "content": "What time is it?"}],
+                                 run_llm=True)
+    texts = []
+
+    class Texts(FrameProcessor):
+        async def process_frame(self, frame, direction):
+            await super().process_frame(frame, direction)
+            if isinstance(frame, LLMTextFrame):
+                texts.append(frame.text)
+            await self.push_frame(frame, direction)
+    down, _ = await pu.run_test(
+        Pipeline([pair.user(), LLMErrorSpeaker(), llm, Texts(), pair.assistant()]),
+        frames_to_send=[ask, pu.SleepFrame(sleep=0.3), ask, pu.SleepFrame(sleep=0.8)])
+    assert answered.is_set() and requests == 3, requests
+    return [f.text for f in down if isinstance(f, TTSSpeakFrame)], texts
+
+
+async def test_the_answer_after_a_tool_is_still_the_callers():
+    async def found(params):
+        await params.result_callback({"r": "noon"})
+    assert await _tool_turn(found, answer_fails=True) == ([ERROR_TEXT, GLITCH_NO_RETRY_TEXT], [])
+
+
+async def test_a_tool_that_raises_is_no_failed_request():
+    """The model is still asked, and answers: a line ahead of that answer would be false."""
+    async def broken(params):
+        raise ValueError("handler bug")
+    assert await _tool_turn(broken, answer_fails=False) == ([ERROR_TEXT], ["It is noon."])
+
+
+async def test_two_errors_of_one_request_are_one_line():
+    llm, _ = _llm()
+    speaker = LLMErrorSpeaker()
+    glitch = ErrorFrame(error="x", processor=llm, category=ErrorCategory.SERVER)
+    assert await _spoken(speaker, glitch) == [ERROR_TEXT]
+    glitch.owed_reply = SimpleNamespace(answers_caller=True)
+    assert await _spoken(speaker, glitch) == [GLITCH_NO_RETRY_TEXT]
+    assert await _spoken(speaker, glitch) == []
+    speaker._said -= les._DEBOUNCE_SECS + 1         # the full line's clock is its own
+    assert await _spoken(speaker, glitch) == [ERROR_TEXT]
 
 
 async def test_the_notices_follow_the_voice_language():
