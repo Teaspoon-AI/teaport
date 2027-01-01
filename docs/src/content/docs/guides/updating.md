@@ -105,7 +105,7 @@ The `teaport-brain` unit waits for the brain to report that it is serving, so a 
 
 A Talk session in progress ends at the restart. A phone call stays connected at the gateway, and the brain rejoins it with a short notice that it lost the connection.
 
-If you use phone calls, update the `teaport-sip` gateway to version 0.7.0 or later first. The brain can't talk to an earlier gateway, and calls get no answer or silence until you update it. The run warns you when it finds an earlier one.
+If you use phone calls, [update the `teaport-sip` gateway](/guides/phone-calls/#install-the-gateway) to version 0.7.0 or later first. The brain can't talk to an earlier gateway, and calls get no answer or silence until you update it. The run warns you when it finds an earlier one.
 
 <!-- source: install.sh:1969#38ebb95b; brain/teaport_brain/sip_server.py:45-52#9213415f -->
 

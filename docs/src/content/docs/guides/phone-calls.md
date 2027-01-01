@@ -17,8 +17,8 @@ teaport doesn't check who is calling, and a caller ID can be faked.
 
 Phone calls suit a hobby project or a test. Give the number only to people whom you
 trust with the device, and turn the line off with `teaport sip disable` when you don't
-use it. Limits for callers are planned: see
-[issue 520](https://github.com/Teaspoon-AI/teaport/issues/520).
+use it. teaport has no separate limits for callers;
+[issue 520](https://github.com/Teaspoon-AI/teaport/issues/520) tracks them.
 :::
 
 <!-- source: brain/teaport_brain/tools.py:2299-2300#066c1298; brain/teaport_brain/tools.py:2309-2315#99db7d6a -->
@@ -30,12 +30,54 @@ You need:
 - A device with teaport installed. See [Install teaport](/getting-started/installation/).
 - A SIP trunk or SBC account, with its host, domain,
   username, and password.
-- The gateway program. The installer creates the `teaport-sip` service, but it
-  does not build or install the gateway: that is a separate program in its own
-  repository, and the service runs `~/teaport-sip/build/teaport-sip`. It must be
-  version 0.7.0 or later: the brain can't talk to an earlier one.
-  Devices sold by Teaspoon AI don't include the gateway.
 - Access to the device as the user the teaport services run as.
+
+## Install the gateway
+
+The installer creates the `teaport-sip` service, but it doesn't install the gateway.
+The gateway is a separate program with
+[its own repository](https://github.com/Teaspoon-AI/teaport-sip) and its own license,
+GPL-2.0-or-later. Devices sold by Teaspoon AI don't include it.
+
+Run these commands on the device, as the user the teaport services run as:
+
+1. Install the two libraries that the gateway needs:
+
+   ```bash
+   sudo apt install libopus0 libuuid1
+   ```
+
+2. Download the gateway and its checksums to an empty directory:
+
+   ```bash
+   cd "$(mktemp -d)"
+   NAME="teaport-sip-0.7.1-linux-$(uname -m)"
+   URL=https://github.com/Teaspoon-AI/teaport-sip/releases/download/v0.7.1
+   curl -fLO "$URL/$NAME.tar.gz" -fLO "$URL/SHA256SUMS"
+   ```
+
+3. Check the download:
+
+   ```bash
+   sha256sum --check --ignore-missing SHA256SUMS
+   ```
+
+   The command prints the name of the archive and `OK`. If it prints anything else,
+   delete the files and download them again.
+
+4. Put the gateway where the service looks for it:
+
+   ```bash
+   tar -xzf "$NAME.tar.gz"
+   mkdir -p ~/teaport-sip/build
+   install -m 755 "$NAME/teaport-sip" ~/teaport-sip/build/teaport-sip
+   ~/teaport-sip/build/teaport-sip --version
+   ```
+
+   The last command prints `teaport-sip v0.7.1`.
+
+To update a gateway that is already running, follow the same steps, and then run
+`teaport sip restart`. The restart ends a call in progress.
 
 <!-- source: install.sh:5423-5424#439739d4; cli/teaport:37-39#8d57683f -->
 
@@ -142,6 +184,11 @@ teaport logs sip -f
 ```
 
 The call's own lines are in the brain's journal, `teaport logs brain`.
+
+If the agent can't hear the caller, look in the gateway's journal for a line that starts
+with `[rtp]`. The gateway accepts a call's audio only from the address that the provider
+names for it. If your provider sends audio from another address, add the line
+`rtp_source = any` to `~/.config/teaport/teaport-sip.conf`, and run `teaport sip restart`.
 
 <!-- source: cli/teaport:19,950-954#0ac45871; brain/teaport_brain/sip_server.py:546#f51c16f8 -->
 
