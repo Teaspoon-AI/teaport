@@ -55,6 +55,7 @@ curl() {
       [ "$status" = 000 ] && return 7
       printf '%s' "${reply#* }" > "$out"; printf '%s' "$status" ;;
     */eula/*) printf '%s' "$LICENSE_TEXT" > "$out" ;;
+    */terms/*) printf '%s' "${TERMS_TEXT_BODY:-$TERMS_TEXT}" > "$out" ;;
     *) local h="" n status; [ "$header_stdin" = 1 ] && h="$(cat)"
        printf '%s|%s\n' "$url" "$h" >> "$T/dl.log"
        # FAKE_DL: the status of each download in turn ("416 200"), 200 when it runs out.
@@ -65,18 +66,25 @@ curl() {
   esac
 }
 own_dir() { mkdir -p "$1"; }
+DOWNLOAD_HOST=get.teaspoon.tech
 less() { cat "$@"; }
 '''
 
 FNS = ("manifest_cleanup", "exit_trap_base", "manifest_signers", "fetch_manifest", "mget", "gated", "sha256_ok", "download",
        "receipt_get", "api_post", "api_field",
        "device_id", "git_read", "installer_revision", "eula_identity", "eula_token", "dl_token", "eula_record",
-       "eula_keep_text", "eula_gate")
+       "eula_keep_text", "terms_keep_text", "doc_keep_text", "eula_gate")
 
 
-def _manifest(tmp, access=True, version="1.0"):
+TERMS = "Teaport Commercial License Terms\nVersion 1.0\n"
+TERMS_SHA = hashlib.sha256(TERMS.encode()).hexdigest()
+
+
+def _manifest(tmp, access=True, version="1.0", terms=None):
     m = {"channel": "stable",
          "engine": {"eula": {"version": version, "url": "https://get.teaspoon.tech/eula/l.txt", "sha256": SHA}}}
+    if terms:
+        m["engine"]["terms"] = terms
     if access:
         m["access"] = {"api": API, "gated": GATED}
     p = pathlib.Path(tmp, "mf.json")
@@ -533,6 +541,38 @@ def test_a_factory_install_keeps_the_license_text_for_the_owners_setup():
     rc, out = _run(other, GATE, LICENSE_TEXT="Not the license.\n")
     assert rc == 0 and "could not keep the engine license's text" in out, out
     assert not (other / "state/EULA-v1.0.txt").exists()
+
+
+def test_a_factory_install_keeps_the_terms_text_beside_the_license():
+    """The setup page shows the Commercial License Terms with the license, offline too."""
+    tmp_path = pathlib.Path(tempdir())
+    _manifest(tmp_path, terms={"version": "1.0", "url": "https://get.teaspoon.tech/terms/t.txt", "sha256": TERMS_SHA})
+    _factory_receipt(tmp_path)
+    rc, out = _run(tmp_path, GATE, TERMS_TEXT=TERMS)
+    assert rc == 0, out
+    kept = tmp_path / "state/Terms-v1.0.txt"
+    assert kept.read_text() == TERMS and (tmp_path / "state/EULA-v1.0.txt").read_text() == LICENSE
+    rc, out = _run(tmp_path, GATE, TERMS_TEXT=TERMS)
+    assert rc == 0 and pathlib.Path(tmp_path, "curl.log").read_text().count("/terms/") == 1, out
+    # Not the manifest's text: not kept, and the install goes on.
+    other = pathlib.Path(tempdir())
+    _manifest(other, terms={"version": "1.0", "url": "https://get.teaspoon.tech/terms/t.txt", "sha256": TERMS_SHA})
+    _factory_receipt(other)
+    rc, out = _run(other, GATE, TERMS_TEXT="Not the terms.\n")
+    assert rc == 0 and "could not keep the commercial license terms' text" in out, out
+    assert not (other / "state/Terms-v1.0.txt").exists()
+    # Off the download host: not fetched at all.
+    third = pathlib.Path(tempdir())
+    _manifest(third, terms={"version": "1.0", "url": "https://evil.example/terms/t.txt", "sha256": TERMS_SHA})
+    _factory_receipt(third)
+    rc, out = _run(third, GATE, TERMS_TEXT=TERMS)
+    assert rc == 0 and "not the download host" in out and "/terms/" not in pathlib.Path(third, "curl.log").read_text(), out
+    # A manifest from before the terms: nothing kept, nothing said.
+    fourth = pathlib.Path(tempdir())
+    _manifest(fourth)
+    _factory_receipt(fourth)
+    rc, out = _run(fourth, GATE)
+    assert rc == 0 and "terms" not in out and not list((fourth / "state").glob("Terms-v*")), out
 
 
 def test_the_owners_acceptance_from_setup_gets_tokens_like_an_installers():

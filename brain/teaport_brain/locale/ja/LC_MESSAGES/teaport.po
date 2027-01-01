@@ -1111,6 +1111,45 @@ msgstr "事業での利用"
 msgid "Choose whether Teaport is for personal use or for a business."
 msgstr "Teaport を個人で使うか、事業で使うかを選んでください。"
 
+msgid "Read the license and terms"
+msgstr "ライセンスと規約を読む"
+
+msgid "Teaport comes with the Teaport Engine License and the Teaport Commercial License Terms. Read both, then accept them to finish setting up Teaport."
+msgstr "Teaport には Teaport Engine License と Teaport Commercial License Terms が付いています。両方をお読みのうえ同意して、Teaport のセットアップを完了してください。"
+
+msgid "Teaport Engine License"
+msgstr "Teaport Engine License"
+
+msgid "Teaport Commercial License Terms"
+msgstr "Teaport Commercial License Terms"
+
+msgid "If you don't want to accept them, you can return a Teaport you bought from Teaspoon AI within 21 days after delivery for a full refund."
+msgstr "同意しない場合は、Teaspoon AI から購入した Teaport を、お届けから 21 日以内に返品すると全額返金されます。"
+
+msgid "I accept the Teaport Engine License and the Commercial License Terms."
+msgstr "Teaport Engine License と Commercial License Terms に同意します。"
+
+msgid "For a business, Teaspoon AI records the company and who accepted the terms for it."
+msgstr "事業での利用の場合、Teaspoon AI は会社名と、会社に代わって規約に同意した人を記録します。"
+
+msgid "Company name"
+msgstr "会社名"
+
+msgid "Your name"
+msgstr "お名前"
+
+msgid "Your role"
+msgstr "役職"
+
+msgid "I'm authorized to accept these terms for this company."
+msgstr "私はこの会社に代わってこれらの規約に同意する権限があります。"
+
+msgid "Tick the box to confirm you're authorized to accept the terms for this company."
+msgstr "この会社に代わって規約に同意する権限があることを確認するには、チェックボックスをオンにしてください。"
+
+msgid "Enter the company's name, your name and your role."
+msgstr "会社名、お名前、役職を入力してください。"
+
 msgid "Teaport is busy recording an acceptance. Try again in a moment."
 msgstr "Teaport は同意を記録中です。少ししてからもう一度お試しください。"
 

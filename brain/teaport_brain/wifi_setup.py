@@ -123,7 +123,7 @@ import urllib.parse
 import ipaddress
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import cast
+from typing import NamedTuple, cast
 
 from teaport_brain import ai_account, box_timezone, box_voice, conversation_log, display, i18n
 from teaport_brain import owner_license, owner_login, voices, wake_words
@@ -484,6 +484,9 @@ background:var(--surface);border:1px solid var(--border-strong);border-radius:va
 .eula .show{align-items:flex-start;min-height:0;padding:10px 0;color:var(--text)}
 .eula .show input{margin-top:2px}
 .eula .hint,.login .hint{margin:8px 0 0}
+.eula h3{margin:20px 0 0;font-size:16px}
+.eula .biz{margin:4px 0 8px;padding:0 0 0 14px;border-left:3px solid var(--border-strong)}
+.eula:not(:has(input[name=eula_use][value=business]:checked)) .biz{display:none}
 .save{margin:16px 0 0;padding:12px 14px;border-radius:var(--radius);color:var(--text);font-size:15px;line-height:1.5;
 background:linear-gradient(var(--wash),var(--wash)),var(--surface)}
 .foot{margin:20px 0 0;padding:0 0 28px}
@@ -541,6 +544,10 @@ license:function(i){var e=form.eula_email,t=form.eula_accept;
 if(!e||(said(i,'need')===null&&!trim(e.value)))return null;
 if(!trim(e.value)||(e.checkValidity&&!e.checkValidity()))return [e,'email'];
 if(!picked('eula_use'))return [form.querySelector('input[name="eula_use"]'),'use'];
+var u=form.querySelector('input[name="eula_use"]:checked'),o=form.eula_organization;
+if(o&&u&&u.value==='business'){var f=[o,form.eula_signer_name,form.eula_signer_role];
+for(var k=0;k<f.length;k++)if(!trim(f[k].value))return [f[k],'business'];
+if(!form.eula_authorized.checked)return [form.eula_authorized,'authorized']}
 return t.checked?null:[t,'tick']},
 login:function(i){var p=form.login_password,a=form.login_again;
 if(!p||(said(i,'need')===null&&!p.value&&!a.value))return null;
@@ -742,21 +749,50 @@ def render_login(t: i18n.T, required: bool = True) -> str:
 
 def render_eula(t: i18n.T, doc: dict | None, accepted: dict | None = None) -> str:
     """The "Read the license" step (#465): the license's whole text (`doc`, {version,
-    sha256, text}: as published, in English), the owner's email and the box to tick, all
-    required, and the text's SHA-256, so the acceptance is of what was shown. With no `doc`
-    (no copy on the box, no internet), the line that setup finishes once it is accepted
-    in Settings. With `accepted` ({email: masked}: an acceptance on the box that may still
-    be replaced), whose it is and "Not you?": the same fields, none required, to accept
-    again in its place."""
+    sha256, text, terms}: as published, in English), the owner's email and the box to tick,
+    all required, and the text's SHA-256, so the acceptance is of what was shown. With the
+    Teaport Commercial License Terms (doc["terms"]: the manifest names them), both texts, the
+    21-day refund line, one box to tick for both, and, for a business (shown once it is
+    picked: the script's check and the helper require them then), the company, the person's
+    name and role and their tick that they may accept for it. With no `doc` (no copy on the
+    box, no internet), the line that setup finishes once it is accepted in Settings. With
+    `accepted` ({email: masked}: an acceptance on the box that may still be replaced), whose
+    it is and "Not you?": the same fields, none required, to accept again in its place."""
     def say(key, **fill):
         return html.escape(owner_license.say(t, owner_license.TEXT[key], **fill))
     if doc is None:
         return f'<div class="eula"><h2>{say("title")}</h2><p class="hint">{say("later")}</p></div>'
+    terms = doc.get("terms")
     need = "" if accepted else " required"
     head = (f'<p>{say("accepted_as", email=accepted["email"])}</p><p class="hint">{say("not_you")}</p>'
-            if accepted else f'<p>{say("intro")}</p>')
-    return (f'<div class="eula"><h2>{say("title")}</h2>{head}'
-            f'<pre lang="en" dir="ltr" tabindex="0">{html.escape(doc["text"])}</pre>'
+            if accepted else f'<p>{say("intro_terms" if terms else "intro")}</p>')
+
+    def text_of(body):
+        return f'<pre lang="en" dir="ltr" tabindex="0">{html.escape(body)}</pre>'
+    if terms:
+        texts = (f'<h3>{say("doc_license")}</h3>{text_of(doc["text"])}'
+                 f'<h3>{say("doc_terms")}</h3>{text_of(terms["text"])}'
+                 f'<p class="hint">{say("refund")}</p>')
+    else:
+        texts = text_of(doc["text"])
+
+    def field(name, key, limit, complete):
+        return (f'<label class="f" for="eula_{name}">{say(key)}</label>'
+                f'<input type="text" id="eula_{name}" name="eula_{name}" maxlength="{limit}" '
+                f'autocomplete="{complete}">')
+    business = ""
+    if terms:
+        limits = license_accept.BUSINESS_FIELDS
+        business = ('<div class="biz">'
+                    f'<p class="hint">{say("business_intro")}</p>'
+                    + field("organization", "organization", limits["organization"], "organization")
+                    + field("signer_name", "signer_name", limits["signer_name"], "name")
+                    + field("signer_role", "signer_role", limits["signer_role"], "organization-title")
+                    + f'<label class="show"><input type="checkbox" name="eula_authorized" value="yes"> '
+                    f'<span>{say("authorized")}</span></label></div>')
+    terms_sha = (f'<input type="hidden" name="terms_sha256" value="{html.escape(terms["sha256"], quote=True)}">'
+                 if terms else "")
+    return (f'<div class="eula"><h2>{say("title_terms" if terms else "title")}</h2>{head}{texts}'
             f'<label class="f" for="eula_email">{say("email")}</label>'
             '<input type="email" id="eula_email" name="eula_email" autocomplete="email" '
             f'autocapitalize="none" spellcheck="false"{need} maxlength="254">'
@@ -766,17 +802,33 @@ def render_eula(t: i18n.T, doc: dict | None, accepted: dict | None = None) -> st
             f'<span>{say("use_personal")}</span></label>'
             f'<label class="show"><input type="radio" name="eula_use" value="business"> '
             f'<span>{say("use_business")}</span></label>'
+            f'{business}'
             f'<label class="show"><input type="checkbox" name="eula_accept" value="yes"{need}> '
-            f'<span>{say("tick")}</span></label>'
-            f'<input type="hidden" name="eula_sha256" value="{html.escape(doc["sha256"], quote=True)}"></div>')
+            f'<span>{say("tick_terms" if terms else "tick")}</span></label>'
+            f'<input type="hidden" name="eula_sha256" value="{html.escape(doc["sha256"], quote=True)}">'
+            f'{terms_sha}</div>')
 
 
-def parse_eula(body: bytes) -> tuple[str, bool, str, str]:
-    """(email, ticked, the SHA-256 of the text shown, personal or business ("" for none))
-    from the posted form."""
+class EulaForm(NamedTuple):
+    """The license step's fields as posted (parse_eula)."""
+    email: str
+    ticked: bool
+    sha256: str
+    use: str                  # personal or business ("" for none)
+    terms_sha256: str         # the Commercial License Terms shown ("" for none)
+    business: dict            # {organization, signer_name, signer_role}, as typed
+    authorized: bool          # a business owner's tick that they may accept for the company
+
+
+def parse_eula(body: bytes) -> EulaForm:
+    """The license step's fields from the posted form."""
     form = urllib.parse.parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
-    return ((form.get("eula_email") or [""])[0], (form.get("eula_accept") or [""])[0] == "yes",
-            (form.get("eula_sha256") or [""])[0], (form.get("eula_use") or [""])[0])
+
+    def one(name):
+        return (form.get(name) or [""])[0]
+    return EulaForm(one("eula_email"), one("eula_accept") == "yes", one("eula_sha256"), one("eula_use"),
+                    one("terms_sha256"), {k: one(f"eula_{k}") for k in license_accept.BUSINESS_FIELDS},
+                    one("eula_authorized") == "yes")
 
 
 # The license step's place on the page (render_page's `eula`): not offered.
@@ -878,7 +930,9 @@ def render_page(networks: list[dict], error: str = "", t: i18n.T | None = None,
         steps.append((STEP_LICENSE, render_eula(t, doc, eula_accepted) + lost,
                       "" if doc is None else _said(
                           not eula_accepted, email=lic(license_accept.EMAIL_BAD),
-                          use=lic(license_accept.USE), tick=lic(owner_license.UNTICKED))))
+                          use=lic(license_accept.USE), tick=lic(owner_license.UNTICKED),
+                          business=lic(license_accept.BUSINESS),
+                          authorized=lic(owner_license.UNAUTHORIZED))))
         lost = ""
     if login:
         steps.append((STEP_LOGIN, render_login(t, login_required), _said(
@@ -1424,10 +1478,13 @@ class Setup:
                     return page(lambda t: t._(error),
                                 STEP_PASSWORD if error == PASSWORD_LENGTH else STEP_WIFI)
                 if setup.license_doc is not None and (setup.license_offered or setup.license_accepted):
-                    email, ticked, sha, use = parse_eula(body)
+                    got = parse_eula(body)
                     # Required while nothing is accepted; to replace one, only when typed.
-                    if setup.license_offered or email.strip():
-                        why = setup.accept_license(email, ticked, sha, use, replace=not setup.license_offered)
+                    if setup.license_offered or got.email.strip():
+                        why = setup.accept_license(got.email, got.ticked, got.sha256, got.use,
+                                                   replace=not setup.license_offered,
+                                                   terms_sha256=got.terms_sha256, business=got.business,
+                                                   authorized=got.authorized)
                         if why:
                             return page(lambda t: owner_license.say(t, owner_license.WHY[why]),
                                         STEP_LICENSE)
@@ -1490,7 +1547,8 @@ class Setup:
                            eula_lost=self.license_lost, picked=picked)
 
     def accept_license(self, email: str, ticked: bool, sha256: str, owner_use: str = "",
-                       replace: bool = False) -> str:
+                       replace: bool = False, terms_sha256: str = "", business: dict | None = None,
+                       authorized: bool = False) -> str:
         """The owner's acceptance from the page's step: "" once it is on the box (queued
         until the box is online, or recorded), else the WHY code. One made elsewhere
         meanwhile, or a step no longer offered, takes the step off the page; a license that
@@ -1499,7 +1557,9 @@ class Setup:
             # Refused, not "": "" is this step's success, and the page would join as if
             # an acceptance were on the box.
             return license_accept.NOT_OFFERED
-        ok, why = self.license.accept(email, sha256, ticked, owner_use, replace)
+        ok, why = self.license.accept(email, sha256, ticked, owner_use, replace,
+                                      terms_sha256=terms_sha256 or None, business=business,
+                                      authorized=authorized)
         if ok or why in (license_accept.ACCEPTED, license_accept.NOT_OFFERED):
             self.license_offered = False
             accepted = self.license.accepted()

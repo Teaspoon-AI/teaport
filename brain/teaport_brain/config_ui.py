@@ -1094,10 +1094,11 @@ async def eula_state(request: Request):
 @router.post("/api/eula")
 async def eula_accept(request: Request):
     """{email, accept: true, eula_sha256 (of the text shown), owner_use (personal or
-    business), replace}: the owner's
-    acceptance, recorded (or queued) and linked; with replace, in place of the one on the box
-    while it may still be replaced. {ok, why, state, message}: a refusal is a 200 with ok
-    false, as the card shows it in place."""
+    business), replace, terms_sha256 (the Commercial License Terms shown, if any),
+    organization, signer_name, signer_role, authorized (a business owner's, with the
+    terms)}: the owner's acceptance, recorded (or queued) and linked; with replace, in place
+    of the one on the box while it may still be replaced. {ok, why, state, message}: a
+    refusal is a 200 with ok false, as the card shows it in place."""
     from teaport_brain import owner_license
     _authorize(request)
     try:
@@ -1107,9 +1108,13 @@ async def eula_accept(request: Request):
     if not isinstance(body, dict) or not isinstance(body.get("email"), str) \
             or not isinstance(body.get("eula_sha256"), str):
         raise HTTPException(status_code=400, detail="email and eula_sha256 must be text")
+    terms_sha = body.get("terms_sha256")
+    business = {k: body.get(k) for k in ("organization", "signer_name", "signer_role")}
     ok, why = await asyncio.to_thread(_owner_license().accept, body["email"], body["eula_sha256"],
                                       body.get("accept") is True, body.get("owner_use"),
-                                      body.get("replace") is True)
+                                      body.get("replace") is True,
+                                      terms_sha256=terms_sha if isinstance(terms_sha, str) and terms_sha else None,
+                                      business=business, authorized=body.get("authorized") is True)
     logger.info("config: the owner's license acceptance " + (why if ok else f"not recorded ({why})")
                 + " from Settings")
     t = _reader(request)

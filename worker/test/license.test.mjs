@@ -1173,6 +1173,24 @@ test("a business acceptance changes nothing about personal keys or the cap", asy
   assert.equal((await linked({ acceptance_id: a, ...box })).changed, true);
 });
 
+test("a business setup with the terms (license_accept.py send(), the terms fixture) is taken, and links", async () => {
+  // brain/tests/test_license_accept.py holds send()'s body, terms and business fields too, to
+  // this fixture.
+  const body = JSON.parse(readFileSync(new URL("./fixtures/setup-accept-terms.json", import.meta.url), "utf8"));
+  env.PUBLIC.objects.set("manifest/stable.json", manifest(body.eula_version, body.eula_sha256,
+                                                          { version: body.terms_version, sha256: body.terms_sha256 }));
+  resetCache();
+  const res = await call("POST", "/api/accept", { body });
+  assert.equal(res.status, 200, await res.clone().text());
+  const { acceptance_id } = await res.json();
+  const a = { ...env.DB.db.prepare(`SELECT owner_use, terms_version, terms_sha256, organization, signer_name, signer_role
+                                     FROM acceptances WHERE id = ?`).get(acceptance_id) };
+  assert.deepEqual(a, { owner_use: "business", terms_version: body.terms_version, terms_sha256: body.terms_sha256,
+                        organization: body.organization, signer_name: body.signer_name, signer_role: body.signer_role });
+  const box = await applianceBox();
+  assert.equal((await linked({ acceptance_id, ...box })).changed, true);
+});
+
 test("a link asked again after the license changed hears it is linked, not 409", async () => {
   // The first link's answer was lost (a timeout); the box asks again once the license moved on.
   const box = await applianceBox();
