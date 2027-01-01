@@ -53,9 +53,10 @@
 # hold, a slot of their own beside the post-tool answer's, dropped at the cap, a window
 # both VAD- and turn-level); where it renders (view) it is checked again, and a run
 # whose records were heard meanwhile sends no request. Neither is asked while the
-# caller's "wait" stands -- their last turn was only a stop, held (caller_waits): the
-# record stays owed and their next turn carries the note. OneReoffer, HoldNoLoss,
-# NoRunUnderSpeech, NoRunMidTurn, NoRunAfterHeard, QuietWhileWaiting, OwedResolvesOrWaits.
+# caller's "wait" stands -- their last turn was only that, held (caller_held): the
+# record stays owed and their next turn carries the note. A held "Stop." keeps back only
+# the telling it cut. OneReoffer, HoldNoLoss, NoRunUnderSpeech, NoRunMidTurn,
+# NoRunAfterHeard, QuietWhileWaiting, CutStaysQuiet, UntoldAfterStop, OwedResolvesOrWaits.
 #
 # The SETTLE FEED is each reply's own end, charted by the transcript ledger: at the
 # interruption that cut it (TranscriptLedger._interrupt, ahead of the commit by
@@ -697,6 +698,9 @@ class Record:
     decline: Optional[tuple] = None
     reoffers: int = 0             # counted at the ask: a held-then-dropped one is one
     missed: bool = False          # the one re-offer is armed (Owed.tla `missed`)
+    # How many caller messages the context had when the caller last cut a telling of it:
+    # no more now, and they have committed nothing since (Owed.tla `tcut`, Owed._stopped).
+    cut_at: Optional[int] = None
     ids: tuple = ()               # the tool_call_ids it answers: the consult's, a round's
 
     @classmethod
@@ -1079,8 +1083,10 @@ class Owed:
         self._cancel_times: list = []
         self._cancel_seen = asyncio.Event()
         # The caller's last turn was only a stop, held, and no turn of theirs has started
-        # since: they asked the box to wait (caller_waits; Owed.tla `cwait`).
+        # since (caller_held; Owed.tla `cwait`): they asked the box to wait, or to stop
+        # talking. Never both.
         self._waits = False
+        self._stops = False
         if gate is not None:
             gate.on_caller_turn = self.caller_turn
             gate.on_run_dropped = self.run_dropped
@@ -1263,8 +1269,8 @@ class Owed:
         open, or committed and not yet asked): that request carries the note, and a run
         would speak before or over it (Owed.tla Land; DESIGN v3 #7). Skipped, the run's
         place is taken by the re-offer, armed. Nor is it asked while the caller's "wait"
-        stands (caller_waits): then nothing is asked or armed, and their next turn carries
-        the note.
+        stands (caller_held): then nothing is asked or armed, and their next turn carries
+        the note. After a "Stop." it is asked as ever: they stopped what was being said.
 
         A consult OpenClaw cancelled (failure "cancelled", consult_bridge.classify) makes
         no record and returns None: see _cancelled. `by_openclaw` False: the cancelled
@@ -1475,6 +1481,39 @@ class Owed:
         messages."""
         rec.cuts += 1
         rec.decline = (mark, heard.strip(), rest if rest is not None else rec.outcome, None)
+        self._cut_by_caller(rec, mark)
+
+    def _may_have_told(self, rec: Record, reply: Reply, heard: Optional[str],
+                       text: Optional[str], *, mine: bool, fresh_telling: bool) -> bool:
+        """Whether a "Stop." that cut `reply`, its audio begun and `rec`'s note in its
+        request, may have stopped a telling of `rec` (Owed.tla CutTakenAs): however little
+        of it was heard, and only for the re-offer (_cut_by_caller) -- it counts toward
+        nothing and closes nothing. Our own run is one. So is a reply whose whole text
+        tells it (Record.tells), or a failure's, which the failure judge reads: with
+        nothing heard the judge is not asked, and nothing says it was not (its verdicts
+        mark the others, _apply). Cut before its stream ended, a reply is known by what
+        they heard: a telling, or too little to say ("So, as"), which is taken as one.
+        Told again after a "Stop." is the worse mistake there; the note stays, and their
+        next turn arms the re-offer. Not when the reply is a line before a call, or a fresh
+        answer's by position: those are the call's and that answer's."""
+        if mine or (reply.relook == rec.key and text is not None and not reply.calls):
+            return True
+        said = (heard or "").strip()
+        if text is None:
+            if not rec.failure and rec.tells(said):
+                return True
+            return not reply.calls and not self._open(reply) and len(terms_of(said, "")) < 2
+        if rec.failure:
+            return not said and not reply.calls and not fresh_telling
+        return not fresh_telling and rec.tells(text)
+
+    def _cut_by_caller(self, rec: Record, mark: int) -> None:
+        """The caller cut a telling of `rec`, with `mark` messages of theirs in the context.
+        If a held "Stop." was what cut it, the re-offer stays disarmed (_stopped): a
+        verdict can find the telling one, or make the record, after the hold."""
+        rec.cut_at = mark
+        if self._stopped(rec):
+            rec.missed = False
 
     def decline_due(self) -> bool:
         """A decline check is due or being read: a speculative reply must not be adopted
@@ -1499,31 +1538,52 @@ class Owed:
 
     def caller_turn(self) -> None:
         """A caller turn started (Owed.tla TurnStart): it arms the re-offer of every owed
-        record, and ends a wait an earlier turn asked for (caller_waits). The gate drops
-        the run waiting at its door; the turn's own request carries the note."""
-        self._waits = False
+        record, and ends a wait or a stop an earlier turn asked for (caller_held). The gate
+        drops the run waiting at its door; the turn's own request carries the note."""
+        self._waits = self._stops = False
         self._arm(self.owed())
 
-    def caller_waits(self) -> None:
+    def caller_held(self, wait: bool) -> None:
         """The caller's turn was only a stop, and it was held (barge_pause.py A BARE STOP;
-        Owed.tla Hold): they asked to wait, and nothing of theirs went into the context for
-        a run of ours to read ("if their last words asked you to wait ... call stay_silent"
-        has no words to go by). So until their next turn the book says nothing of its own
-        (QuietWhileWaiting): the re-offer that turn's start armed (caller_turn) is
-        disarmed; nothing arms it meanwhile (_arm) -- a cut sync answer's record is made
-        when its verdicts land, which can be after this, and armed there it was told ten
-        seconds after "Okay, wait." (ow_holdArmed); and a consult that lands asks no run
-        (land) -- landing inside the held turn it stayed quiet, a moment after it spoke
-        (ow_holdLandRuns). The records stay owed, for as long as the caller says nothing
-        (OwedResolvesOrWaits); their next turn arms the re-offer again and carries the
-        note."""
-        self._waits = True
+        Owed.tla Hold): nothing of theirs went into the context for a run of ours to read
+        ("if their last words asked you to wait ... call stay_silent" has no words to go
+        by), so the book is told what they asked, until their next turn.
+
+        `wait` ("Okay, wait."): the box says nothing of its own (QuietWhileWaiting). The
+        re-offer that turn's start armed (caller_turn) is disarmed; nothing arms it
+        meanwhile (_arm) -- a cut sync answer's record is made when its verdicts land,
+        which can be after this, and armed there it was told ten seconds after "Okay,
+        wait." (ow_holdArmed); and a consult that lands asks no run (land) -- landing
+        inside the held turn it stayed quiet, a moment after it spoke (ow_holdLandRuns).
+
+        Else ("Stop."): stop talking, not "don't tell me". Only what they stopped is
+        kept back, a record whose telling they cut, however early (_stopped,
+        _may_have_told; CutStaysQuiet), whichever of the hold and its verdicts comes first
+        (_cut_by_caller). A consult that lands asks its run, and an owed record they did
+        not stop keeps its re-offer (UntoldAfterStop): taken as a wait, a "Stop." to one
+        reply kept every pending answer from them for as long as they said nothing
+        (ow_stopWaits).
+
+        The records stay owed (OwedResolvesOrWaits); their next turn arms every re-offer
+        again and carries the note."""
+        # Two commits of one open turn can both be held ("Okay, wait." ... "Stop."): a wait
+        # among them is a wait. caller_turn clears both.
+        self._waits = self._waits or wait
+        self._stops = not self._waits
         for rec in self.owed():
-            rec.missed = False
+            if self._waits or self._stopped(rec):
+                rec.missed = False
+
+    def _stopped(self, rec: Record) -> bool:
+        """The caller's held "Stop." stopped a telling of `rec`: they cut one and have
+        committed no words since (Owed.tla cwait = "stop" with `tcut`)."""
+        return (self._stops and rec.cut_at is not None
+                and rec.cut_at >= _caller_count(self.context.get_messages()))
 
     def _arm(self, records) -> None:
         if self._waits:
             return                            # they asked to wait: their next turn arms it
+        records = [r for r in records if not self._stopped(r)]
         for rec in records:
             rec.missed = True
         if records and not self._closed and self.gate is not None \
@@ -1781,6 +1841,11 @@ class Owed:
             if rec is None or rec.state != OWED:
                 continue
             mine = key in reply.keys            # a run of ours for this record
+            if (mark is not None and cut and audio
+                    and (mine or key in reply.noted)
+                    and self._may_have_told(rec, reply, heard, text, mine=mine,
+                                            fresh_telling=fresh_telling)):
+                self._cut_by_caller(rec, mark)
             if rec.failure:
                 # Judged, not read by its words (_failed, #380): every noted reply that
                 # played audio. A cut telling of it counts, and its quote and rest go in
@@ -1993,6 +2058,7 @@ class Owed:
                         close, why = True, f"the backstop: told twice; {why}"
                 elif fcuts and key in fcuts:
                     rec.cuts += 1
+                    self._cut_by_caller(rec, mark)
                     if self._unproven(rec) >= 2:
                         self._drop(rec, f"told {self._unproven(rec)} times, cut or "
                                         f"unjudged; {why}")
@@ -2015,8 +2081,11 @@ class Owed:
             question = self._answers[ids[-1]].question if ids else ""
             rec = (self._cut_answer(tuple(ids), request, text, heard, question)
                    if ids and cut and not sync else None)
-            if rec is not None and mark is not None and heard and heard.strip():
-                self._cut_telling(rec, mark, heard, rest)
+            if rec is not None and mark is not None:
+                if heard and heard.strip():
+                    self._cut_telling(rec, mark, heard, rest)
+                else:
+                    self._cut_by_caller(rec, mark)
             if rec is not None and reply.turn == self._turn:
                 # No caller turn has rendered since the cut (a late settle opens none).
                 self._relook = rec.key
