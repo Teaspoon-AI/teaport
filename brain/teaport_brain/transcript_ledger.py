@@ -92,6 +92,7 @@ from pipecat.observers.base_observer import BaseObserver, FramePushed, FrameProc
 if TYPE_CHECKING:
     from teaport_brain.owed import Reply
 from pipecat.processors.frame_processor import FrameDirection
+from pipecat.services.llm_service import LLMService
 from pipecat.services.stt_service import STTService
 
 # LEDGER_TRACE=1 logs the real per-frame sequence (deduped) for diagnosis.
@@ -145,6 +146,8 @@ _ANCHOR_TOL_SECS = 0.05
 _MAX_QUEUED = 32       # expected contexts the TTS has not opened yet
 _MAX_END_IDS = 64      # response End frames awaiting their post-drain re-push
 _MAX_FILLER_CTXS = 512
+# The fillers whose words are kept: only one still playing is ever read.
+_MAX_FILLER_LINES = 8
 _MAX_CLOSED_CTXS = 64
 _MAX_FIFO = 4096
 _MAX_SEEN = 8192
@@ -152,6 +155,13 @@ _MAX_CUTS = 64         # interruption frames (each with its broadcast sibling) c
 # Open speech segments kept (TranscriptLedger._starts): far more than can be open; a
 # bound only for a pipeline whose STT never closes one (no stamps to close them by).
 _MAX_STARTS = 64
+
+# Responses that dispatched a tool call, by their Start frame's id (_called).
+_MAX_CALLED = 64
+
+# A reply that ends by asking: its last mark (the full-width and the Arabic one too),
+# whatever quote, bracket or emoji closes it.
+_ASKS = re.compile("[?\uff1f\u061f]\\W*$")
 
 _EPS = 1e-6
 # How far before a chunk's modelled end a stop-frame BotStopped may arrive and still
@@ -328,6 +338,14 @@ class TranscriptLedger(BaseObserver):
         # mid-stream, no record, the answer lost -- #211).
         self._pushed: OrderedDict = OrderedDict()
         self._pushing: Optional[dict] = None
+        # The responses that dispatched a tool call, by their Start's id (lead_in_playing).
+        # Read at the LLM's own pushes: a system frame, the notice overtakes the response's
+        # text, and its Start, in any processor's queue below.
+        self._called: OrderedDict = OrderedDict()
+        self._streaming = None  # the Start's id of the response the LLM is pushing
+        # Here, not at the top: services imports this module (through owed).
+        from teaport_brain.services import FunctionCallsDispatchedFrame
+        self._dispatched = FunctionCallsDispatchedFrame
         self._turn_seq = 0
         self._tts = tts
         self._output = output
@@ -357,6 +375,8 @@ class TranscriptLedger(BaseObserver):
         # audio UX: kept out of the LLM context at the source, and charted by
         # nothing here.
         self._filler_ctxs: OrderedDict = OrderedDict()  # insertion-ordered set
+        self._filler_lines: OrderedDict = OrderedDict()  # context -> its line (_filler_line)
+        self._last_ctx = None  # the context whose audio was pushed last (playing_line)
         # Contexts whose turn has been charted; a late frame naming one belongs to
         # no turn (a context re-created after pipecat's stop-frame timeout).
         self._closed_ctxs: OrderedDict = OrderedDict()
@@ -395,9 +415,16 @@ class TranscriptLedger(BaseObserver):
         """A response as it is handed to the TTS (self._pushed). Its End pushed, its whole
         text is known -- the settle feed's `text` for a cut that lands before the TTS has
         read that far (_reply_end), and the moment owed.py's gist judge is asked."""
+        f = data.frame
+        if isinstance(data.source, LLMService):
+            if isinstance(f, LLMFullResponseStartFrame):
+                self._streaming = f.id
+            elif isinstance(f, LLMFullResponseEndFrame):
+                self._streaming = None
+            elif isinstance(f, self._dispatched) and self._streaming is not None:
+                self._remember(self._called, self._streaming, _MAX_CALLED)
         if self._tts is None or data.destination is not self._tts:
             return
-        f = data.frame
         if isinstance(f, LLMFullResponseStartFrame):
             self._pushing = {"reply": getattr(f, "owed_reply", None), "parts": [], "text": None}
             self._remember(self._pushed, f.id, _MAX_SEEN, self._pushing)
@@ -520,6 +547,12 @@ class TranscriptLedger(BaseObserver):
 
         elif isinstance(f, TTSTextFrame):
             if self._is_filler(f):
+                # Charted nothing, but the barge-in judge is shown it (playing_line).
+                fctx = getattr(f, "context_id", None)
+                if fctx is not None and (f.text or "").strip():
+                    line = self._filler_line(fctx)
+                    line["words"].append(f.text.strip())
+                    line["ifs"] = getattr(f, "includes_inter_frame_spaces", False)
                 return
             # Per-word TTSTextFrames (engine TTS) are scheduled on the playout clock
             # and carry that schedule as pts; collecting the ones at/before an
@@ -558,6 +591,8 @@ class TranscriptLedger(BaseObserver):
                 self._tagged = True
             if self._is_filler(f):
                 self._push(fctx, dur, t)
+                if fctx is not None:
+                    self._filler_line(fctx)["secs"] += dur
                 return
             turn = self._turn_for(fctx)
             if turn is None:
@@ -611,6 +646,7 @@ class TranscriptLedger(BaseObserver):
         if isinstance(f, LLMFullResponseStartFrame):
             self._seq += 1
             self._gen = self._new_entry("llm")
+            self._gen["start"] = f.id
             self._gen["pushed"] = self._pushed.get(f.id)
             reply = getattr(f, "owed_reply", None)
             if reply is not None:
@@ -793,7 +829,7 @@ class TranscriptLedger(BaseObserver):
     def _new_entry(self, kind: str) -> dict:
         return {"seq": self._seq, "kind": kind, "parts": [], "text": "",
                 "ended": False, "drained": False, "turn": None, "reply": None,
-                "pushed": None}
+                "pushed": None, "start": None}
 
     # The settle feed's call sites -- every distinct end an LLM reply can have, each
     # settling it once (_reply_end drops the entry's reply after the first):
@@ -862,6 +898,16 @@ class TranscriptLedger(BaseObserver):
         if fctx is not None and fctx in self._filler_ctxs:
             return True
         return getattr(frame, "append_to_context", True) is False
+
+    def _filler_line(self, fctx) -> dict:
+        """The filler of context `fctx` as playing_line reads it: its words, whether they
+        carry their own spacing, and the seconds of audio pushed. Its own record: the
+        audio plays on after the context's stop has it forgotten (_filler_ctxs)."""
+        line = self._filler_lines.get(fctx)
+        if line is None:
+            line = {"words": [], "ifs": False, "secs": 0.0}
+            self._remember(self._filler_lines, fctx, _MAX_FILLER_LINES, line)
+        return line
 
     def _turn_for(self, fctx) -> Optional[dict]:
         """The open turn a frame naming context `fctx` belongs to. A frame naming
@@ -946,6 +992,7 @@ class TranscriptLedger(BaseObserver):
 
     def _push(self, ctx, dur: float, t: float) -> list:
         item = [ctx, dur, t]
+        self._last_ctx = ctx
         self._fifo.append(item)
         if len(self._fifo) > _MAX_FIFO:
             del self._fifo[0]
@@ -1145,25 +1192,90 @@ class TranscriptLedger(BaseObserver):
         slack = max(_PTS_LEAD_SECS, _ANCHOR_LATENCY_SECS) + _ANCHOR_TOL_SECS
         return early if early > slack * 1e9 else 0.0
 
-    def paused_reply(self) -> Optional[tuple]:
-        """While playout is paused (barge_pause.py): the reply it paused, as (its text so
-        far, what of it the caller has heard), for the barge-in judge. None when nothing
-        is paused or the paused audio is no reply's."""
-        if self._paused_at is None:
-            return None
-        for turn in self._turns:
-            entry = turn["entry"]
-            if turn["pushed"] <= 0:
-                continue
-            if entry is None:
-                return None
-            text = entry["text"] if entry["ended"] else "".join(entry["parts"]).strip()
-            if not text:
-                return None
-            heard, _, _ = self._heard(turn, text, self._paused_at, turn["played"],
-                                      interrupted=True, trace=False)
-            return text, heard
+    def _playing(self, layout, at: float) -> tuple:
+        """The context whose audio plays at `at`, and its chunk: the first not played out
+        by then; all of them, and it is the last one's (no chunk, if none is queued)."""
+        ctx, playing = self._last_ctx, None
+        for item, _start, end in layout:
+            ctx, playing = item[0], item
+            if end > at + _EPS:
+                break
+        return ctx, playing
+
+    def filler_playing(self) -> bool:
+        """Whether what the box is saying (playing_line) is a filler."""
+        layout = self._layout()
+        at = self._playing_at(layout)
+        return at is not None and self._playing(layout, at)[0] in self._filler_lines
+
+    def lead_in_playing(self) -> bool:
+        """Whether what the box is saying is the model's own lead-in to a tool ("Let me
+        look that up."): a reply whose completion dispatched a call, and that does not end
+        by asking something. The mark is the response's own, so the next reply, the answer
+        after the tool among them, starts without it."""
+        layout = self._layout()
+        at = self._playing_at(layout)
+        if at is None:
+            return False
+        ctx, playing = self._playing(layout, at)
+        if ctx in self._filler_lines:
+            return False
+        turn = self._playing_turn(playing)
+        entry = turn["entry"] if turn is not None else None
+        return (entry is not None and entry["start"] in self._called
+                and not _ASKS.search(self._entry_text(entry)))
+
+    def _playing_at(self, layout) -> Optional[float]:
+        """Where in `layout` the box is: where a pause stopped it, or now. None when
+        nothing is playing."""
+        if self._paused_at is not None:
+            return self._paused_at
+        if self._output is not None and layout:
+            return self._output.get_clock().get_time() / 1e9
         return None
+
+    def _playing_turn(self, playing) -> Optional[dict]:
+        """The open turn of the chunk `playing`; with none, the oldest that has audio."""
+        turn = self._turn_for_item(playing) if playing is not None else None
+        if turn is None:
+            turn = next((u for u in self._turns if u["pushed"] > 0), None)
+        return turn
+
+    @staticmethod
+    def _entry_text(entry: dict) -> str:
+        return entry["text"] if entry["ended"] else "".join(entry["parts"]).strip()
+
+    def playing_line(self) -> Optional[tuple]:
+        """What the box is saying, for the barge-in judge (barge_pause.py), as (its text
+        so far, what of it the caller has heard): where a pause stopped it -- or now, as
+        the judge can ask before the pause's notice has reached the ledger. A reply's, or
+        a filler's ("Looking up X.": charted nothing, but words over it are the caller's
+        all the same). None when nothing is playing, or its text is not known."""
+        layout = self._layout()
+        at = self._playing_at(layout)
+        if at is None:
+            return None                 # nothing is playing
+        ctx, playing = self._playing(layout, at)
+        line = self._filler_lines.get(ctx) if ctx is not None else None
+        if line is not None:
+            text = ("" if line["ifs"] else " ").join(line["words"])
+            whole = line["secs"]
+            left = sum(end - max(start, min(end, at))
+                       for item, start, end in layout if item[0] == ctx)
+            played = max(0.0, whole - left) / whole if whole > 0 else 0.0
+            return (text, _prefix(text, played)) if text else None
+        turn = self._playing_turn(playing)
+        if turn is None or turn["entry"] is None:
+            return None
+        entry = turn["entry"]
+        text = self._entry_text(entry)
+        if not text:
+            return None
+        played = turn["played"] + sum(max(0.0, min(end, at) - start)
+                                      for item, start, end in layout
+                                      if self._turn_for_item(item) is turn)
+        heard, _, _ = self._heard(turn, text, at, played, interrupted=True, trace=False)
+        return text, heard
 
     def _close_ready(self, t: float):
         """Chart every open turn that is over -- all of its audio played out and
@@ -1218,7 +1330,7 @@ class TranscriptLedger(BaseObserver):
                interrupted: bool, trace: bool = True) -> tuple:
         """What the caller heard of `turn` by `t`, `heard` seconds of its audio played:
         (heard text, heard fraction, the pts prefix or None without per-word pts). One
-        reading for the chart (_finish) and the barge-in judge (paused_reply)."""
+        reading for the chart (_finish) and the barge-in judge (playing_line)."""
         audio_dur = turn["pushed"]
         # If synthesis was cut short, audio_dur underestimates the intended
         # length; fall back to a word-count estimate so heard_fraction isn't

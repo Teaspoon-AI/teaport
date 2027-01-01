@@ -33,7 +33,15 @@
 # llm_text_guard).
 #
 # Debounced because a failing endpoint errors per turn and sometimes per retry; saying
-# it once per window is information, saying it five times is noise.
+# it once per window is information, saying it five times is noise. But never silence
+# after the caller has spoken: the line asks them to try again, and one who did within
+# the window heard nothing (the 2026-12-31 audit). So inside the window a failed request
+# that answers the caller -- their turn's, or its tool round's -- gets a line too, once,
+# the short one without the advice (GLITCH_NO_RETRY_TEXT). One that answers nobody (a
+# notice's reaction, an owed answer's run) gets none. The error carries the request it
+# failed (services.push_error_frame, owed.Reply.answers_caller): this processor does not
+# see every request, a tool round's and a run's going up to the LLM from below it.
+# formal/FailureLine.tla checks the rule.
 #
 # TWO CAUSES (#205). The vague line is right for a timeout or a provider outage, which
 # pass. It is wrong advice for a key the provider has refused or an account that has run
@@ -137,8 +145,8 @@ ENABLED = setting("TEAPORT_LLM_ERROR_SPEECH")
 # and guessing wrong is worse than saying nothing specific. The journal has the detail.
 # Plain words, as everything the caller hears: no "language model".
 ERROR_TEXT = N_("Sorry, I couldn't get an answer just then. Could you try again?")
-# The same without the advice, for a passing failure inside the account window (see
-# LLMErrorSpeaker._notice).
+# The same without the advice, for a passing failure inside the account window, or on a
+# caller's later request inside the vague line's own (see LLMErrorSpeaker._notice).
 GLITCH_NO_RETRY_TEXT = N_("Sorry, I couldn't get an answer just then.")
 
 # The account class. Says it will not pass by itself and where it is fixed: the config
@@ -206,7 +214,8 @@ ACCOUNT_CATEGORIES = frozenset({ErrorCategory.AUTHENTICATION,
                                 ErrorCategory.AUTHORIZATION,
                                 ErrorCategory.QUOTA})
 
-# One spoken notice per window, however many frames arrive.
+# The window: one full notice in it, however many frames arrive (and a short one for each
+# further request of the caller's that fails: the module note).
 _DEBOUNCE_SECS = setting("TEAPORT_LLM_ERROR_SPEECH_DEBOUNCE")
 # What a request for a reply is, to the no-model line (LLMErrorSpeaker._kind).
 GREETING, TURN, OTHER = "greeting", "turn", "other"
@@ -422,6 +431,9 @@ class LLMErrorSpeaker(FrameProcessor):
         # a duplicate of an utterance that never happened.
         self._said = -math.inf          # the vague line
         self._said_account = -math.inf  # the full account line
+        # The failed request (owed.Reply) the last line was for: a second error of its
+        # own adds none (FailureLine.tla `told`).
+        self._told = None
         # The last line was the trial credit running out on a refusal (#280): the
         # session ends after it, so the next is built without a model.
         self._end_after = False
@@ -431,6 +443,9 @@ class LLMErrorSpeaker(FrameProcessor):
 
     def _notice(self, frame: ErrorFrame, now: float) -> str | None:
         """The line for this failure, or None for none; moves the clocks."""
+        reply = getattr(frame, "owed_reply", None)
+        callers = (reply is not None and reply.answers_caller and reply is not self._told)
+        self._told = reply
         account_window = _DEBOUNCE_SECS * ACCOUNT_DEBOUNCE_FACTOR
         in_account_window = now - self._said_account < account_window
         if is_account_problem(frame):
@@ -450,7 +465,8 @@ class LLMErrorSpeaker(FrameProcessor):
                 return self._credit_text()
             return ACCOUNT_SETTINGS_TEXT if self._settings else ACCOUNT_TEXT
         if now - self._said < _DEBOUNCE_SECS:
-            return None
+            # The clock stays the full line's: it is said again a window after the last.
+            return GLITCH_NO_RETRY_TEXT if callers else None
         self._said = now
         # Inside the account window the passing failure still gets a line (the account
         # may have been topped up meanwhile, with the clock still running), but not

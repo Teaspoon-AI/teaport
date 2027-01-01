@@ -298,14 +298,15 @@ telling of it is cut before the caller heard it (#204); how it is filed is
 The brain speaks unprompted at most twice per record. It asks one **run** when the answer
 lands, and one **re-offer** at a long lull (`TEAPORT_REOFFER_AFTER_QUIET_S`, 10 s) once
 the re-offer is armed. That is §4 (a), the user's choice on 2026-10-16. And not at all
-while the caller's "wait" stands: a turn that was only a stop is held, and from there
-until their next turn the brain says nothing of its own (`Hold`, below).
+while the caller's "wait" stands: a turn that was only that is held, and from there
+until their next turn the brain says nothing of its own; after a held "Stop." it keeps
+back only the telling that was stopped (`Hold`, below).
 
 ### Actions and the code they become
 
 | action | code |
 |---|---|
-| `Land` | `tools._consult_and_land` → `Owed.land` (the tools hold the session's `Owed`; `Owed.dispatch` registered the consult and folds a duplicate into it): the placeholder tool result is rewritten to the cleaned outcome (`owed.clean_outcome`; the rewrite moved from the old `speak_followup`) -- or, when the consult lands before its placeholder is in the context, held for it (`Owed._rewrite`, `Place`) -- and the landing run is asked unless `FollowupGate.caller_request_pending` (their turn is open, `_user`, or a commit passed `TurnCommitMark` and the LLM has not rendered it, `request_rendered`); then the re-offer is armed instead. While the caller's wait stands (`Owed._waits`, `cwait`) neither: nothing is asked or armed until their next turn |
+| `Land` | `tools._consult_and_land` → `Owed.land` (the tools hold the session's `Owed`; `Owed.dispatch` registered the consult and folds a duplicate into it): the placeholder tool result is rewritten to the cleaned outcome (`owed.clean_outcome`; the rewrite moved from the old `speak_followup`) -- or, when the consult lands before its placeholder is in the context, held for it (`Owed._rewrite`, `Place`) -- and the landing run is asked unless `FollowupGate.caller_request_pending` (their turn is open, `_user`, or a commit passed `TurnCommitMark` and the LLM has not rendered it, `request_rendered`); then the re-offer is armed instead. While the caller's wait stands (`Owed._waits`, `cwait = "wait"`) neither: nothing is asked or armed until their next turn. After a held "Stop." it is asked as ever |
 | `Place` | the assistant aggregator takes the consult's placeholder (`tools._openclaw_agent_consult`'s `result_callback`, `FunctionCallResultFrame`) and writes it over `IN_PROGRESS`, whether or not the consult has landed |
 | `Placed` | a landing that came first replaces the placeholder, in a step of its own: `Owed.placed`, the placeholder's `on_context_updated` task (`tools.placeholder_properties`). Every render also places it first (`Owed.view` -> `Owed.place_landed`; `RenderTr` in `RunGo` and `Issue`), since the run a landing asks can render before that task has run. One written over `IN_PROGRESS` is held on until it has replaced the placeholder itself (#386; `rewriteOnce` is the code before, `noRenderPlace` the hook alone) |
 | `Ask` | `FollowupGate.ask(keys, purpose, context)`: the run's own slot (`_run`), beside the post-tool answer's `_held_answer`. A re-offer counts at its ask (`Record.reoffers`), so a held-then-dropped one is one |
@@ -315,11 +316,11 @@ until their next turn the brain says nothing of its own (`Hold`, below).
 | `ToolResult` | pipecat's `_maybe_push_context_after_function_result`, as in `UserTurn.tla`'s POSTTOOL. The gate keeps the ids of the calls out (`_calls_out`, `gtool`): an id is added by its `FunctionCallInProgressFrame` unless it has already settled or been cancelled (`Mark`: the frame is uninterruptible and can come after the barge-in, `staleFlag`), and removed by its result or its `FunctionCallCancelFrame`. A call out keeps the window shut although a line before it ended `_turn` (`tend`, `endClearsTool`) |
 | `Issue` | the LLM takes a caller commit or a post-tool answer; `_open_stream` asks `Owed.view` (which waits for every pending settle) and sends the view. Only then is a commit no longer "still to be rendered" (`request_rendered`), so a consult landing during that wait leaves the note to it. The commit passed `HeardContextCorrector` first; `sp` is the speculative reply, opened through `_open_stream` directly (`speculate.py`), its noted keys carried on the stream to the commit that adopts it |
 | `Say`, `Played` | the completion and its playout. `stay_silent` is offered only in the re-offer's view, and `run_function_calls` consumes it: no call, no result in the context, a `RunSilentFrame` to end the gate's turn (only with no other call out) |
-| `TurnStart` | `UserStartedSpeakingFrame` at the gate (the waiting run dropped, `on_caller_turn` → `Owed.caller_turn` arms the re-offer and ends a wait) and the `InterruptionFrame` (the ledger charts the cut, the gate drops the held answer, the reset drops what is queued, a sync call is cancelled) |
+| `TurnStart` | `UserStartedSpeakingFrame` at the gate (the waiting run dropped, `on_caller_turn` → `Owed.caller_turn` arms the re-offer and ends a wait or a stop) and the `InterruptionFrame` (the ledger charts the cut, the gate drops the held answer, the reset drops what is queued, a sync call is cancelled) |
 | `Finish` → `Settle` | the **settle feed**: `TranscriptLedger.on_reply_end` → `Owed.settle`, at the reply's own end, once per reply. A cut: at `_interrupt`, with the pts-exact prefix (`exact`, never `heard_text`); a reply cut before its TTS opened, heard nothing. Played through: at the ledger's chart (`_close_ready`), once the reply's synthesis is done (its own `TTSStoppedFrame`) and all of its audio has played -- the window close its last chunk played out in -- with the whole text; a `BotStoppedSpeakingFrame` mid-reply (the transport's 3 s fallback on a TTS stall) or at a filler's end settles nothing. No text or no audio: at its End, or where the ledger drops it. The reply is the `owed.Reply` the LLM hangs on its `LLMFullResponseStartFrame`. A reply about a record (`Record.about`) is judged on what was heard of the record so far (`Record.heard`): played through, by the gist judge (`Owed._played` -> `services.BoundedOpenAILLMService.judge_gist`, asked as its stream ended: `Owed.reply_text`, fed by `TranscriptLedger.on_reply_text`; `PtVerdicts`), or the backstop at its second (`Record.told`); cut with a heard prefix and its whole text, by both judges (`Owed._cut` -> `judge_gist` + `judge_cut`, `CutVerdicts`): the settle completes when the verdicts land (`Owed._apply`, on the live book), the reply pending till then. A failure's replies go to the failure judge (`Owed._failed`: `FailVerdicts`, and for a cut `WholeVerdicts` first -- is its whole text a telling at all?); one it gives no verdict on counts with the cut tellings (`Owed._unproven`, `Unjudged`), and the second ends the record |
 | `Lull` | `Owed._lull_loop`: every reply settled, every due decline check read, and `FollowupGate.quiet_for() >= TEAPORT_REOFFER_AFTER_QUIET_S` (no caller speech pending, no turn, no request or reply, nothing claimed, held or waiting at the door) |
 | `Commit` | the user aggregator's commit (an empty final commits nothing). Words that cut a telling of an owed record (`dw`) are in the context from here, after the caller messages counted at the cut (`Record.decline`, set by `Owed._cut_telling`: at the settle for an answer, and for a failure in `Owed._apply`, once the failure judge has found the cut reply a telling) |
-| `Hold` | a turn whose words are only a stop, held at its commit: `PauseAwareMinWordsStrategy.hold_bare_stop` (asked by `CutReplyFence.holds`) leaves the aggregation unwritten, so nothing is committed or asked, and `on_held` → `Owed.caller_waits` disarms the re-offer and sets the wait (`_waits`), which `Owed._arm` and `Owed.land` read until the next `caller_turn` |
+| `Hold` | a turn whose words are only a stop, held at its commit: `PauseAwareMinWordsStrategy.hold_bare_stop` (asked by `CutReplyFence.holds`) leaves the aggregation unwritten, so nothing is committed or asked, and `on_held` → `Owed.caller_held` is told which kind it was, read from the held words (`barge_pause.asks_to_wait`). A wait disarms the re-offer and sets `_waits`, which `Owed._arm` and `Owed.land` read until the next `caller_turn`. A stop sets `_stops`: only a record whose telling the caller cut, with nothing committed since (`tcut`: `Record.cut_at`, `Owed._stopped`), is disarmed and not armed again until then, whether its cut settles before the hold or after it. `CutTakenAs` is `Owed._may_have_told`: a telling whose audio had begun, however little of it was heard. Two commits of one open turn, both held, are a wait if either is (the code's; one `Hold` ends a turn here) |
 | `Decline` | `Owed.declines_read`, awaited by every reader -- `Owed.view` (a commit's, a post-tool answer's or a run's render, on the context it renders) and the lull -- after the settles: the decline check (`Owed._ask_decline` -> `judge_decline`, bounded by `SETTLE_WAIT_S`) on the caller's messages after those counted when the cut reply was rendered (`Reply.callers`). No words yet leave it due: the next words committed are read. A speculative reply's render reads none, and none is adopted while a check is due (`Owed.decline_due`, `BoundedOpenAILLMService._request`): the commit renders itself. `Checked` is that wait |
 
 ### What the code adds
@@ -473,10 +474,12 @@ whether the **rule** closes on it.
 | `DeclinedOnEvidence` | `st = declined ⇒ decl`: a record ends declined only when the caller declined it, in words the brain has (committed) |
 | `NoNoteAfterDecline` | once the caller has declined the rest in the words that cut its telling, no request carries its note and no run goes for it (#231) |
 | `NoStaleResult` | no request is rendered with the consult's placeholder ("nothing has come back yet") after it has landed: the tool result says what the note says (#386) |
-| `BoundedTellings` | at most three tellings by requests carrying the note: cut or played through, each counts, and the third one's end closes or drops it (#231: five in five minutes) |
-| `QuietWhileWaiting` | while the caller's "wait" stands (their last turn was only a stop, held, and no turn has started since), no run of ours waits at the door or goes |
+| `BoundedTellings` | at most three tellings by requests carrying the note: cut or played through, each counts, and the third one's end closes or drops it (#231: five in five minutes). One cut before a word of it was heard counts toward neither this nor `RetellOnce`: the caller heard nothing of it, and `Owed.settle` counts none |
+| `QuietWhileWaiting` | while the caller's "wait" stands (their last turn was only that, held, and no turn has started since), no run of ours waits at the door or goes |
+| `CutStaysQuiet` | after a held "Stop.", until their next turn: no run of ours for the record whose telling they cut, however early. Not claimed under `PTOWES` for a failure: a telling the judge took for none is re-offered |
+| `UntoldAfterStop` | after a held "Stop.", an owed record they cut no telling of (nor a reply cut too early to say) is on its way to them without a word of theirs: its run asked or going, its ending settling, its re-offer armed or spent |
 | `TurnRearms` | `turn ∧ owed ⇒ missed`: a caller's turn arms the re-offer of the record it finds owed, the turn after a held one too |
-| `OwedResolvesOrWaits` | `owed ~> (closed ∨ declined ∨ dropped ∨ sessionEnd ∨ reoffered ∨ waiting)`, where `reoffered` is a terminal for unprompted speech only (the note keeps rendering, so a caller who asks gets the answer) and `waiting` is the caller's own "wait", for as long as they say nothing: from every owed state, so once they speak again it must resolve from there |
+| `OwedResolvesOrWaits` | `owed ~> (closed ∨ declined ∨ dropped ∨ sessionEnd ∨ reoffered ∨ waiting)`, where `reoffered` is a terminal for unprompted speech only (the note keeps rendering, so a caller who asks gets the answer) and `waiting` is the caller's own "wait", or their "Stop." to a telling of this record, for as long as they say nothing: from every owed state, so once they speak again it must resolve from there |
 | `OwedResolves` | the same without `waiting`: the claim before the held turn was in the model. It no longer holds, by design (`ow_hold_unconditional`) |
 
 ### Rows
@@ -487,11 +490,15 @@ mechanism. Counterexample lengths vary with TLC's worker count.
 
 | row | what | verdict | the counterexample, or the state count |
 |---|---|---|---|
-| `ow_design` | the design as the model corrected it (`anyMiss`, `about`), with partial and silent runs, `MaxSpeech = 6` | holds, all 18 safety properties | 1,122,692 states (`MENTION` on) |
-| `ow_design_live` | the same under `FairSpec`, `MaxSpeech = 5` | holds `OwedResolvesOrWaits` | 769,670 states |
+| `ow_design` | the design as the model corrected it (`anyMiss`, `about`), with partial and silent runs, `MaxSpeech = 6` | holds, all 20 safety properties | 1,264,520 states (`MENTION` on) |
+| `ow_design_live` | the same under `FairSpec`, `MaxSpeech = 5` | holds `OwedResolvesOrWaits` | 867,542 states |
 | `ow_hold_unconditional` | the same, against the liveness claimed before the held turn was modelled | ✗ `OwedResolves` | the landing run is cut, before any of it played, by a turn that is only a stop; the turn's start armed the re-offer and the hold disarms it: owed, with nothing more to come unless the caller speaks (10 steps). Kept so the unconditional claim cannot come back |
 | `ow_holdArmed` | the hold leaves the re-offer armed (`holdArmed`): the code before 5aaf9a28 for every record, and until the 2026-11-19 audit for a cut sync answer's record made after the hold (`ORIGIN = "cut"`) | ✗ `QuietWhileWaiting` | a sync answer's telling is cut by a turn that is only a stop; the record the cut makes is armed, and the lull re-offers it into the wait (12 steps) |
 | `ow_holdLandRuns` | a consult that lands while the wait stands asks its run (`holdLandRuns`, the code before the audit) | ✗ `QuietWhileWaiting` | a held turn, then the landing: the run is asked (6 steps). Landing inside the held turn, the same consult stayed quiet |
+| `ow_stopWaits` | a "Stop." taken as a "wait" (`stopWaits`, the code before 2026-12-31) | ✗ `UntoldAfterStop` | the answer lands and its run waits at the door; the caller's turn drops the run and arms the re-offer, and the held "Stop." disarms it: untold until they speak (6 steps). A consult that lands after the "Stop." asks nothing either |
+| `ow_stopWaits_live` | the same under `FairSpec` | ✗ `OwedResolvesOrWaits` | an owed record whose telling nobody stopped is never told while the caller says nothing |
+| `ow_stopReoffers` | the telling a "Stop." cut stays armed (`holdArmed`, `ORIGIN = "cut"`) | ✗ `CutStaysQuiet` | a sync answer's telling is cut by the "Stop."; the record the cut makes is re-offered at the lull (12 steps) |
+| `ow_stopCounted` | only our own run, or a cut telling that counts, is one the "Stop." cut (`stopCounted`) | ✗ `CutStaysQuiet` | a caller's reply telling it is stopped before a word of it is charted heard; the lull starts it again (13 steps) |
 | `ow_asWritten_closed` | DESIGN §3 as written (`RUNCLOSE = "uncut"`) | ✗ `ClosedOnEvidence` | the landing run tells one item of two and plays through; "uncut run" closes it |
 | `ow_asWritten_live` | DESIGN §4 as written (`REOFFER = "cutOrTurn"`) | ✗ `OwedResolvesOrWaits` | the landing run produces no audio; with no cut and no caller turn, nothing ever arms the re-offer (the hold cap's drop does the same) |
 | `ow_fraction` | today's ≥ 1/3 of the words | ✗ `ClosedOnEvidence` | the run is cut after a lead-in or partway into the items, and the fraction closes it (#203) |
@@ -511,40 +518,40 @@ mechanism. Counterexample lengths vary with TLC's worker count.
 | `ow_endClearsTool` | the gate's turn half ends at a completion's End even with its call out (`FollowupGate` before the review round: `_turn` cleared by the `LLMFullResponseEndFrame`) | ✗ `NoRunMidTurn` | a caller request in flight without the note; the answer lands, the run waits; the reply is "Let me check." + a sync tool call, its line plays, its End clears the turn, and the run goes before the tool's answer (10 steps) |
 | `ow_staleFlag` | the gate's tool round as ONE flag, set by a call's `FunctionCallInProgressFrame` (`FollowupGate` before the second review round). The frame is uninterruptible: it waits in the TTS's and the transport's queues and reaches the gate after the barge-in that cancelled the call (`Mark` after `TurnStart`) | ✗ `OwedResolvesOrWaits` | the answer lands, the run waits; the caller's reply is a sync call, the caller barges in (the call cancelled, the run dropped, the re-offer armed), the stale in-progress frame sets the flag, the turn commits no words: no completion clears the flag, the door and the lull stay shut for good (13 steps) |
 | `ow_adoptDropsKeys` | the commit that adopts a speculative reply registers none of the keys its note carried (`BoundedOpenAILLMService.get_chat_completions` read `owed_noted` off `speculate._AdoptedStream`, which never had it: Fable's final review) | ✗ `NoRepeatRecital` | the caller's turn tells it all through an adopted stream; the record stays owed, the lull re-offers, and the run tells it again (12 steps) |
-| `ow_failure` | `OUTCOME = "failure"` (one item: what the failure states), the design since #380 (`RUNCLOSE = "judge"`): a noted reply heard to its end closes it on the failure judge's HEARD, or with no verdict if it is the record's own run (any other reply with no verdict counts, and the second ends it); vague replies that tell nothing of it (`MENTION`) included | holds, every safety property | 433,826 states |
+| `ow_failure` | `OUTCOME = "failure"` (one item: what the failure states), the design since #380 (`RUNCLOSE = "judge"`): a noted reply heard to its end closes it on the failure judge's HEARD, or with no verdict if it is the record's own run (any other reply with no verdict counts, and the second ends it); vague replies that tell nothing of it (`MENTION`) included | holds, every safety property | 488,084 states |
 | `ow_noRenderPlace` | a held landing placed only by the placeholder's `on_context_updated` task, not by the render | ✗ `NoStaleResult` | the consult fails before its placeholder is in; the placeholder comes in, and the landing run renders before the task has placed the failure (4 steps): why `Owed.view` calls `place_landed` |
 | `ow_rewriteOnce` | the landing rewrites the tool result once (the code before #386), a failure | ✗ `NoStaleResult` | the consult fails before its placeholder is in the context; the rewrite finds nothing, the placeholder comes in, and the landing run is rendered with "nothing has come back yet" beside a note saying it failed (4 steps). Live 2026-11-09: "I don't have those results yet" for lookups that had timed out |
-| `ow_failure_live` | the same under `FairSpec` | holds `OwedResolvesOrWaits` | 312,542 states |
+| `ow_failure_live` | the same under `FairSpec` | holds `OwedResolvesOrWaits` | 351,866 states |
 | `ow_failure_aboutVague` | a failure closed by a reply ABOUT it by its words (`RUNCLOSE = "about"`, the code before #380), with vague replies (`MENTION`) | ✗ `ClosedOnEvidence` | a noted reply says only "I don't have the bookshop results yet" -- it names the request -- and plays to its end; the record closes, the caller never told it failed (10 states) |
 | `ow_failure_judgeWrong` | the failure judge answers HEARD on a vague reply (`gistWrong` under `"judge"`): the measured residual, 0/30 on the eval's cases and 7/37 on the model's own tellings | ✗ `ClosedOnEvidence` | the landing run says only that there is nothing yet, judged HEARD (5 states) |
 | `ow_failure_noBackstop` | a failure's reply with no verdict counts for nothing (`noBackstop` under `"judge"`, the code before the 2026-11-19 audit), with `NOVERDICT` | ✗ `RetellOnce` | the caller's turn tells it and is cut after its last word, no verdict; the next turn tells it again and plays through, no verdict; the lull's re-offer tells it a third time (19 steps). `BoundedTellings` falls too |
 | `ow_failure_nvCutFree` | only a reply played through with no verdict counts, not one cut (the audit's first draft), with `NOVERDICT` | ✗ `BoundedTellings` | the run is cut; then every caller turn's reply tells it and is cut, with no verdict that it was a telling: a fourth telling begins (23 steps) |
 | `ow_failure_splitCount` | a failure's unjudged replies played through counted apart from its cut tellings, as an answer's two counts are, with `NOVERDICT` | ✗ `RetellOnce` | the caller's turn tells it and is cut after its last word (one cut); the next tells it again and plays through, no verdict (one played through); the re-offer tells it a third time (18 steps) |
 | `ow_failure_noVerdict` | `NOVERDICT` on a failure: the judge gives no verdict in time, and the second telling nobody could confirm ends the record | ✗ `ClosedOnEvidence` | the run is cut before what happened; the caller's reply is about something else and plays through, no verdict: the second on the count, closed unheard (13 steps). The accepted cost, as an answer's: the note stops, the tool result stays |
-| `ow_failure_noVerdict_rest` | `NOVERDICT` on a failure, with partial and silent runs and `MENTION`: `RetellOnce`, `BoundedTellings` and every other property but the ones a missing verdict leaves stale meanwhile -- `NoStaleNote`, `NoRunAfterHeard` and `NoRepeatRecital` (heard, and owed until the second), `NoNoteAfterDecline` (a cut reply nobody judged has no words read) | holds | 2,144,288 states |
+| `ow_failure_noVerdict_rest` | `NOVERDICT` on a failure, with partial and silent runs and `MENTION`: `RetellOnce`, `BoundedTellings` and every other property but the ones a missing verdict leaves stale meanwhile -- `NoStaleNote`, `NoRunAfterHeard` and `NoRepeatRecital` (heard, and owed until the second), `NoNoteAfterDecline` (a cut reply nobody judged has no words read) | holds | 2,575,208 states |
 | `ow_failure_ptOwes` | `PTOWES` on a failure: an explicit OWED on a full telling is believed, and nothing bounds it | ✗ `RetellOnce` | the run tells it and plays through, judged OWED; the caller's turn tells it again, OWED; the re-offer a third time (15 steps). Measured: 0/22 and 0/84 false OWED. Counted as a missing verdict is, an OWED would close a failure on two vague replies the judge read rightly |
-| `ow_failure_ptOwes_rest` | `PTOWES` on a failure: what a false OWED cannot break -- `ClosedOnEvidence`, the note, the door, `OneReoffer`, `DeclinedOnEvidence`. `BoundedTellings`, the stale-note properties and `NoNoteAfterDecline` fall with `RetellOnce` | holds | 4,109,066 states |
+| `ow_failure_ptOwes_rest` | `PTOWES` on a failure: what a false OWED cannot break -- `ClosedOnEvidence`, the note, the door, `OneReoffer`, `DeclinedOnEvidence`. `BoundedTellings`, the stale-note properties and `NoNoteAfterDecline` fall with `RetellOnce`; `CutStaysQuiet` is not claimed (a telling the judge took for none is re-offered after a "Stop.") | holds | 4,900,538 states |
 | `ow_failNotAbout` | a failure record with no terms (`owed.py` 9349e35 until the formal audit's C1): a telling that names nothing of the request is about it only when it is the record's own run | ✗ `NoStaleNote` | the failure lands mid-turn; the caller's reply tells it in its own words ("a billing problem, want me to open your settings?") and plays through; the record stays owed, and the lull's re-offer says NOT heard (11 steps) |
 | `ow_failure_runOnly` | a failure closed only by an uncut run (`RUNCLOSE = "terms"`, the code before Fable's review) | ✗ `NoRepeatRecital` | the landing run tells it and is cut after its last word (or the caller's own turn tells it in full); it stays owed, and the lull's re-offer tells it again (11 steps) |
 | `ow_flaky` | `FLAKY` | ✗ `NoRedundantLookup` | the caller's turn carries the note, and the model looks it up again anyway |
-| `ow_flaky_rest` | `FLAKY`, every other property, `MaxSpeech = 6` | holds | 1,252,618 states |
+| `ow_flaky_rest` | `FLAKY`, every other property, `MaxSpeech = 6` | holds | 1,420,602 states |
 | `ow_judgeWrong` | the cut judge answers HEARD with part of the answer unheard | ✗ `ClosedOnEvidence` | the run is cut after a lead-in; HEARD closes it (7 steps). The measured residual: 1/145 false closes by majority vote on 241 live cuts |
 | `ow_prefixLexical` | a cut decided by the lexical rule on the heard prefix (a8fa2ba) | ✗ `ClosedOnEvidence` | the run is cut after each item's content words, before its facts ("words"): two terms an item close it (10 steps). Measured: 89/145 false closes on the same cuts |
 | `ow_judgeOwes` | `OWES`: the judge answers OWED, or not within `SETTLE_WAIT_S`, though all was heard | ✗ `NoRunAfterHeard` | the run is cut after its last fact; OWED keeps the record owed and the lull re-offers it (10 steps). The residual: 14/96 false owes, at the trailing edge |
-| `ow_judgeOwes_rest` | `OWES`, every other property (`RetellOnce` included since the 2026-11-05 audit) but the repeat and the stale note (`NoStaleNote` falls in 10 steps there: the note says unheard while the re-offer is owed) | holds | 1,540,786 states |
+| `ow_judgeOwes_rest` | `OWES`, every other property (`RetellOnce` included since the 2026-11-05 audit) but the repeat and the stale note (`NoStaleNote` falls in 10 steps there: the note says unheard while the re-offer is owed) | holds | 1,835,166 states |
 | `ow_gist_lexical` | `CLOSE = "lexical"` with `LEXMISS`: the coverage rule as #204 shipped it, on a full telling it reads as not covering | ✗ `RetellOnce` | the run tells it all and plays through; the record stays owed, the re-offer tells it again and is cut, the caller's next turn tells it a third time (14 steps). Live: a one-fact answer told in the caller's words is one term of seven (2026-10-23 14:06, five tellings) |
 | `ow_gist_noBackstop` | the gist judge with `PTOWES` and no backstop | ✗ `RetellOnce` | the run tells it all, judged OWED; the caller's turn tells it again, judged OWED; the re-offer tells it a third time (15 steps) |
 | `ow_gist_oneReply` | the judges read the one reply, not what was heard of the record | ✗ `RetellOnce` | the run tells it all, judged OWED (`PTOWES`); the re-offer re-tells it and the caller cuts in before its facts (they heard it already); that cut is OWED on its own prefix, and the next turn tells it a third time (14 steps) |
 | `ow_gist_ptOwes` | `PTOWES`: the gist judge answers OWED on a full telling | ✗ `NoStaleNote` | the run tells it all and is judged OWED; the re-offer's request says NOT heard (7 steps). Measured: 2-4/29 false owes by majority of 10 |
-| `ow_gist_ptOwes_rest` | `PTOWES` on an answer, with partial and silent runs and `MENTION`: every property but the one re-telling and its stale note | holds, `RetellOnce` included: by the backstop, which an answer has and a failure's OWED does not (`ow_failure_ptOwes`) | 1,624,628 states |
+| `ow_gist_ptOwes_rest` | `PTOWES` on an answer, with partial and silent runs and `MENTION`: every property but the one re-telling and its stale note | holds, `RetellOnce` included: by the backstop, which an answer has and a failure's OWED does not (`ow_failure_ptOwes`) | 1,882,754 states |
 | `ow_gist_noVerdict` | `NOVERDICT`: no verdict on a reply about the record played through closes it (the user's choice, 2026-10-23) | ✗ `ClosedOnEvidence` | the caller's turn carries the note and tells part of it; no verdict, closed (10 steps). The accepted cost: the note stops; the result stays in the context |
-| `ow_gist_noVerdict_rest` | `NOVERDICT`, every other property | holds | 1,345,796 states |
+| `ow_gist_noVerdict_rest` | `NOVERDICT`, every other property | holds | 1,508,570 states |
 | `ow_gist_wrong` | the gist judge answers HEARD on a part or a mention | ✗ `ClosedOnEvidence` | the run tells one item of two; HEARD closes it (6 steps). Measured: 0/25 false closes by majority |
 | `ow_gist_twice` | `TWICE`: the reply after one that gave no answer gives none again | ✗ `ClosedOnEvidence` | the run tells part; the re-offer tells part again; the backstop closes it (10 steps). The note was in view both times (X1: 18/20 answer) |
 | `ow_noDecline` | the words that cut a telling are not read (before #231) | ✗ `NoNoteAfterDecline` | the run is cut by "that's all I needed"; the commit's request carries the note |
 | `ow_declineAfter` | the decline check beside the render, not before it | ✗ `NoNoteAfterDecline` | the same: the reply to the dismissal renders before the check answers |
 | `ow_declineMiss` | `DECMISS`: the check answers WANTED, or not in time, on a dismissal | ✗ `NoNoteAfterDecline` | the dismissal is read as WANTED and the next request carries the note. Measured: 35/660 one call each |
-| `ow_declineMiss_rest` | `DECMISS`, every other property | holds, `BoundedTellings` included | 1,494,656 states |
+| `ow_declineMiss_rest` | `DECMISS`, every other property | holds, `BoundedTellings` included | 1,693,004 states |
 | `ow_declineWrong` | the check answers DECLINED on words that wanted the rest | ✗ `DeclinedOnEvidence` | "wait, what was that?" read as DECLINED; the record ends unheard. Measured: 10/770 one call each |
 | `ow_cutsUncounted` | a cut telling counts toward nothing (before #231) | ✗ `BoundedTellings` | every caller turn's reply carries the note, tells it and is cut before its facts; a fourth telling begins |
 | `ow_cutRecord` | `ORIGIN = "cut"`: a sync answer's record made at the cut of its first telling (the issue's own cases), every safety property | holds | |
@@ -714,7 +721,7 @@ record.
 
 Since 5aaf9a28 a caller turn whose words are only a stop ("Okay, wait.") is held at its
 commit: nothing goes into the context and nothing is asked (`barge_pause.py`, A BARE
-STOP), and `Owed.caller_waits` disarms the re-offer that turn's start armed. The model
+STOP), and the owed book disarms the re-offer that turn's start armed. The model
 had no such step, and its liveness claim -- `OwedResolves` "holds without assuming the
 caller ever speaks" -- was no longer true of the code: a consult lands while the bot is
 speaking (its run waits at the door), the caller says "Okay, wait." over the reply (the
@@ -724,11 +731,12 @@ no lull until they speak again.
 
 That silence is the design: they asked the box to wait, and a telling of its own ten
 seconds later is what "wait" was said to stop. So the model has the turn (`Hold`) and
-the wait it leaves standing (`cwait`, until their next turn starts), and says what
-holds with it:
+the wait it leaves standing (`cwait = "wait"`, until their next turn starts), and says
+what holds with it (a "Stop." is not a wait: below):
 
 - `OwedResolvesOrWaits`: from every owed state the record resolves, the session ends,
-  the re-offer is spent, or the caller asked to wait and has not spoken since.
+  the re-offer is spent, or the caller asked to wait, or stopped its telling, and has
+  not spoken since.
   `ow_hold_unconditional` keeps the old claim failing.
 - `QuietWhileWaiting`: while the wait stands, no run of ours waits at the door or goes.
 - `TurnRearms`: a caller's turn arms the re-offer of the record it finds owed -- their
@@ -751,9 +759,46 @@ For a caller: after "Okay, wait." the box neither announces an answer that lands
 re-offers one until they say something, and whatever they say next is answered with the
 note in view.
 
+**"Stop." is not "wait"** (the user's ruling, 2026-12-31). Until then every held turn was
+taken as a wait, so a "Stop." to one reply silenced every pending answer: a consult that
+landed after it asked no run and armed nothing, and the caller never heard of it unless
+they happened to speak (`ow_stopWaits`; `ow_stopWaits_live` under fairness). "Stop."
+asks the box to stop talking, not to keep an answer back. So the hold has two kinds:
+
+- a **wait** ("Okay, wait.", "Hold on a second.", "Stop, wait."): as above.
+- a **stop** ("Stop.", "Enough.", "Shh."): a consult that lands asks its run, and an owed
+  record they did not stop stays armed (`UntoldAfterStop`). The telling the stop cut is
+  not started again until their next turn (`CutStaysQuiet`), a sync answer's too, whose
+  record is made when its verdicts land and so can come after the hold
+  (`ow_stopReoffers`).
+
+What the stop cut is not the same question as what was heard. A cut telling counts
+(`cuts`), and has the caller's words read against it, only if some of it was heard; the
+first draft used that count here too, so a "Stop." over the first syllables of a caller's
+reply, or on a line with no per-word times, had the same answer started again ten seconds
+later (`ow_stopCounted`). `tcut` is set by any telling whose audio had begun, and by
+nothing else: it neither counts nor closes. A reply cut before its stream ended with next
+to nothing heard ("So, as") cannot be told from a telling, and is taken as one: the record
+then waits for their next turn, which carries the note. A reply that had not begun to play
+stopped no telling.
+
+Unheard means nothing was *charted* as heard. On a line with no per-word times that is
+every cut, so the caller may have heard plenty of a telling that counts toward nothing.
+And a failure's reply is told from others only by the failure judge, which is not asked
+when nothing is charted: a complete reply plainly about something else, cut there, is
+taken as a telling of the failure, and the failure waits for their next turn (declared; a
+line before a call and a fresh answer's telling are known by position and are not). The
+model does not show it: its "early" is any such reply, cut too soon to say.
+
+The kind is read from the held words (`barge_pause.asks_to_wait`): one word of waiting in
+them makes a wait, in the languages the box speaks, "Not now." and "Later." among them if
+an owner adds them. An owner's own stop word that is not known as one is a stop, the
+milder mistake: a wait read as a stop tells an answer into the quiet, a stop read as a
+wait hides one. A negated wait in a language matched by its stem ("别等了") reads as a wait.
+
 Which turns are held -- words that are only a stop, in a turn that cut a reply, never
 while the incoming-call question is open -- is `barge_pause.py`'s, and is not modelled:
-any turn may be held here, which only adds behaviours.
+any turn may be held here, as either kind, which only adds behaviours.
 
 ### What the model changed in the design
 
@@ -884,8 +929,9 @@ fair too, since nobody talks forever and `MaxSpeech` bounds them anyway. `Lull` 
 because it is time passing on a quiet line. These are **not** fair: the consult landing,
 the caller starting to speak or opening a turn, a turn being only a stop (`Hold`), the
 hold cap, and the session ending. So `OwedResolvesOrWaits` holds without assuming that a
-session ever ends, or that the caller ever speaks -- except after their own "wait": a
-record owed then stays owed until they do (`ow_hold_unconditional`).
+session ever ends, or that the caller ever speaks -- except after their own "wait", or after
+their "Stop." to a telling of it: a record owed then stays owed until they do
+(`ow_hold_unconditional`).
 
 ### Known limits of this model
 
@@ -2573,6 +2619,48 @@ reply's misclaim above, and its fix found the corrector's positional anchor
 - **Scale.** One reply and one filler is 3.5k states; two replies 405k, about 40 s with
   two workers (2026-11-05).
 
+## `HeardPrefix.tla` — what the model is left remembering of a cut reply
+
+`LedgerPlayout.tla` checks that a cut reply's heard prefix lands on its own message. What
+is written there is `heard_context._clean_prefix`'s, and nothing checked it until the
+2026-12-31 audit: it rounded the heard text back to the last `, . ; :`, however far back.
+Cut at "Okay, do you want me to delete the whole", the context kept "Okay", and the
+caller's "yes" answered nothing. `?` and `!` were no endings, so a question heard to its
+last word was trimmed too. (The model has "!" as a full stop, which the old rule did not.)
+
+The rounding is for lists: "fresh basil, aged parmesan, cold-pressed" is better answered
+from its last whole item. So it stays for a list (two commas in the sentence so far) whose
+unfinished item is at most three words, unless the sentence cut is a question: "Got it,
+Ana, shall I book" keeps the question. Nothing else is dropped.
+
+The rule is a function, not a protocol: each initial state is a reply (its words, by what
+ends them) and how much of it was heard, and TLC checks every one up to seven words.
+
+| Row | Rule | Verdict |
+|---|---|---|
+| `hp_shipped` | `listItem`, as shipped | every property holds (146k cases) |
+| `hp_lastDelimiter` | before the audit | FAILS `KeepsWhatWasHeard` |
+| `hp_lastDelimiter_whole` | the same | FAILS `WholeReplyKept` |
+| `hp_anyList` | the first draft: a question's words dropped too | FAILS `QuestionKept` |
+| `hp_none` | a mutant: no rounding | FAILS `NoHalfItem` |
+
+Regression: `test_heard_truncate.py::test_a_cut_question_is_remembered`.
+
+### Known limits of this model
+
+- Whether two commas make a list is a guess. One comma does not, so a list cut inside its
+  second item keeps the half item ("fresh basil, aged"), which the old rule dropped. Two
+  that are no list lose up to three heard words ("Friday, January 8, at 7:30" loses "at
+  7:30"). `NoHalfItem` takes the rule's own reading, so it cannot show either.
+- Where a sentence ends is given here. In the code it is read off the words: "Dr." in the
+  heard part ends one (a list with it is rounded less often); in the unheard part a full
+  stop does not count before a lower-case word or after a known kind of abbreviation ("7
+  p.m. Friday?" is a question). One it does not know loses up to three words of a question.
+- A cut whose heard text cannot be aligned with the reply ("five dollars" for "$5") has no
+  known rest, so its question is not recognised: up to three words are lost.
+- A script written without spaces is one word here, so its prefix is never rounded.
+- The heard text itself is the ledger's; `LedgerPlayout.tla` has its limits.
+
 ## `UserTurn.tla` — whether the user can interrupt the bot at all
 
 Every other model here takes barge-in as a **free environment action**. `Ledger.tla:378`
@@ -3302,8 +3390,9 @@ one-word judge decides them:
 - **STOP, ANSWER or no verdict:** the held words go on as they came, and the turn
   starts as it would have.
 
-Stop words, a reply that would be over by now, and an open user turn are never judged. A
-stop word, or the reply's would-be end passing, while the judge decides lets everything
+Words over a reply nothing has paused have it paused for them, and are judged the same
+(`UNPAUSED`, below). Stop words, a reply that would be over by now, and an open user turn
+are never judged. A stop word, or the reply's would-be end passing, while the judge decides lets everything
 held on at once. The verdict itself is the environment: the model checks the gate around
 it, with any verdict at any point.
 
@@ -3336,7 +3425,52 @@ The monitors:
 | `noReask` | a stop said while it decides is held with the rest, and a CONTINUE drops all of it | ✓ | ✗ | ✓ |
 | `quietWindow` | the shipped gate, with the pause resuming on its quiet window alone (before #275, and until A2 a session with the judge and segment turn text) | ✓ | ✓ | ✗ |
 | `shipped` | the resume held while a verdict is awaited; a stop word releases at once; a CONTINUE on grown words is asked again; a quiet resume waits for the STT to have heard the speech out | ✓ | ✓ | ✓ |
+| `lateContinue` | a CONTINUE acted on whenever it comes: the words dropped though the reply would be over but for the pause. It breaks `NoLostAnswer` (`ut_judge_lateContinue_nolostanswer`, 9 states), below | not checked | not checked | not checked |
 | `pauseCap` | `shipped`, with the pause cap (`PauseCap`, timed rows only): the ACCEPTED RESIDUAL | ✗ | ✓ | ✗ (not checked in the timed rows) |
+
+**What the judge is asked on (`UNPAUSED`, `FILLER`; the 2026-12-31 audit).** Two ways
+words over the bot started a turn with the judge on and never asked. The model hid the
+first: a speech start over the bot always paused it, near its end apart. It had the
+second, and no property looked.
+
+| | | `NoUnaskedCut` | `NoUnaskedToolCancel` |
+|---|---|---|---|
+| `UNPAUSED = "cuts"` | a speech start may pause nothing (the pauser stood down after two word-less pauses, or neither the VAD nor the onset test heard it), and the words then cut the reply: `ut_judge_unpausedCuts_nounaskedcut` | ✗ (7) | not checked |
+| `FILLER = "unjudged"` | the judge was shown the ledger's paused *reply*; over the line said while a tool runs there was none, so no verdict, and the words went on: `ut_judge_fillerUnjudged_nounaskedtoolcancel` | not checked | ✗ (8) |
+| `FILLER = "nearEnd"` | the first fix (dbf8fca2): the filler's words shown, but a reply's rules for its end kept: no pause in the last half second, no judge once it would be over. An "Okay" there still cancelled the tool: `ut_judge_fillerNearEnd_nounaskedtoolcancel` | not checked | ✗ (8) |
+| `"pauses"`, `"judged"` | as shipped: the gate has the pauser pause for the words (`BargeInPauser.pause_for_words`), and the judge is shown the line playing, a filler's included (`TranscriptLedger.playing_line`). The model's own lead-in to its call counts as the tool's line too | ✓ | ✓ |
+
+- `NoUnaskedCut`: **no words cut a playing reply without the judge being asked**, but in
+  its last half second (the tail `"short"`), where a word is an answer to it.
+- `NoUnaskedToolCancel`: **an "Okay." over "Looking up X." does not cancel the lookup
+  unasked, wherever in the line it comes.** The turn it starts cancels the running tool,
+  and nobody answers such a line, so its last half second and its would-be end are like
+  the rest of it, and a late CONTINUE stands. A word once it has played out is a turn, as
+  it always was: the judge has no line to weigh it against.
+
+`NoLostAnswer` now covers the judge as well: **a "Yes." to the reply's closing question is
+not dropped by a CONTINUE that came too late.** `lateContinue`, 9 states:
+
+  ```
+  ... BotStart                 a reply plays, its end near and synthesized
+  Interject                    "Yes." -- the reply pauses for it; held for the judge
+  TailElapsed                  without the pause the reply would be over by now
+  JudgeContinue                CONTINUE: the answer is dropped
+  ```
+
+As shipped the gate reads the clock when the verdict comes as well as when words do, and
+lets them on. That closes the late half of the audit's finding F2. **The residual:** a
+*wrong* CONTINUE that comes in time, on an answer given before the reply's end, still
+loses it. The verdict is the environment here, so no property asks whether it was right.
+
+The shipped judge rows, SIP's and Talk's, run the new design with both properties. SIP's
+reach a tool's line through the reply hold; Talk has no hold, so two rows of its own turn
+its tool rounds on: `ut_talk_fillerUnjudged_nounaskedtoolcancel` (✗) and
+`ut_talk_judge_tools_all` (✓, 399k states; the speculation off, which keeps it from
+4.8M). Every other row keeps `"off"` and `"unjudged"`, the model before this. So
+`ut_judge_quietWindow_nounjudged` and `ut_judge_noReport_nounjudged` still show what a
+late word did to a reply playing again. As shipped such a word would now pause the reply
+again and be judged; the report is what spares the caller the reply's half word between.
 
 `shipped` holds every property the shipped pause holds:
 - `ut_judge_shipped_all`: under the hold's `WORDS_IN_TIME` assumption, 20k states. For
@@ -3344,13 +3478,13 @@ The monitors:
   for it (2.5 s of quiet; on the box the same bounds passed a sliced turn's commit at
   most 1.98 s after it, p99 1.44 s, over 1,494 turns).
 - `ut_judge_shipped_timed`: the reply hold's timers and the heard-out bound as they are,
-  118k states, but not the pause cap (`pauseCap`, below). Everything holds but the
+  76k states, but not the pause cap (`pauseCap`, below). Everything holds but the
   accepted `NoStaleReply` residual, and `NoUnjudgedWords`, which is not checked there: a
   report later than the bound resumes the pause as the window did.
 - `ut_shipped_judge_all`: the SIP front-end as shipped with every optional machine on (the
   speculation and early finals are not on by default), the judge on by default:
   `ut_shipped_all` (`retryMerges`, the speculation, early finals) with `JUDGE = "shipped"`, every property
-  of both plus `NoResumeOverWords` and `NoUnjudgedWords`, under `WORDS_IN_TIME`: 298k
+  of both plus `NoResumeOverWords` and `NoUnjudgedWords`, under `WORDS_IN_TIME`: 313k
   states. The other judge rows run the pause rows' smaller environment (`retryOnQuiet`,
   no speculation, no early final: there `retryOnQuiet` and `retryMerges` are one
   machine), which keeps each design's row small.
@@ -3406,6 +3540,33 @@ The witness `ut_judge_shipped_reach` FAILS `NoJudging`: a hold is reachable.
   arrives while it is still paused and is judged.
 
 What is not modelled:
+- **How long words can hold a reply.** Each growing interim judged CONTINUE and pausing it
+  again kept a reply silent past the cap for as long as somebody talked. The cap now
+  bounds it: after it ends a pause words came over, the rest of that speech segment pauses
+  nothing and goes on as with no pause, starting the turn unjudged
+  (`BargeInJudgeGate.pause_capped`). The model has neither segments nor durations, and its
+  cap is one row's (`pauseCap`), so this is `test_barge_judge.py`'s
+  (`test_words_that_never_stop_do_not_hold_the_reply_past_the_cap`). These words are an
+  exception to `NoUnaskedCut`.
+- **Which line is a tool's.** Here any line playing from the call's dispatch (`tool` =
+  `"transit"`) until its answer. The code has two such lines to tell from the rest: our
+  filler with a call out, and the model's own lead-in ("Let me look that up.", which the
+  persona asks for, so the usual one): a reply whose completion dispatched a call
+  (`TranscriptLedger.lead_in_playing`). No row can show the code picking the wrong one.
+  The model has one kind of tool's line and no text in it, so a lead-in left to a reply's
+  rules, as in 592e36ca, is `FILLER = "nearEnd"` over again, and that row's trace is its
+  bug: an "Okay" in the last half second cancels the tool. `test_barge_judge.py` drives
+  the lead-in through pipecat's own runner instead. Two kinds of line keep a reply's rules
+  on purpose, outside `NoUnaskedToolCancel`: a lead-in that ends by asking something, where
+  a word can be the answer, and a notice with no call out (an error line, Wi-Fi setup's).
+- The lines nothing pauses but their end: the incoming-call question (`hold_off`) is cut
+  by words unjudged, a declared exception to `NoUnaskedCut` that no row has.
+- A line whose text the ledger never saw. The judge then has nothing to weigh the words
+  against, and they go on and start the turn, as every filler's did before.
+- The pause's notice (`PlayoutPauseFrame`) climbing the pipeline behind the words that
+  asked for it. Here the pause is known at once; the gate's part in the gap, and a CONTINUE
+  over a sound that never stops (it resumes on the window, not at the cap), are
+  `test_barge_judge.py`'s.
 - The judge's latency: there is no clock here, and its timeout (1.2 s per request) is a verdict.
 - How long the report takes: `HeardOut` can come at any point after the caller falls
   quiet. The pauser's bound on waiting for it is a timer, so it is in the `timed` rows
@@ -3660,7 +3821,7 @@ pause's own properties leans on the hold. The judge is on by default
 (`TEAPORT_BARGE_JUDGE`), so Talk and the room as shipped, with every optional machine on
 (the speculation and early finals are not on by default), are `ut_talk_shipped_judge_all`:
 the same row with `JUDGE = "shipped"`, which holds the same properties plus
-`NoResumeOverWords` and `NoUnjudgedWords` (141k states). `ut_talk_judge_all` holds them in the pause
+`NoResumeOverWords` and `NoUnjudgedWords` (145k states). `ut_talk_judge_all` holds them in the pause
 rows' smaller environment (`retryOnQuiet`, no speculation, no early final), and the witnesses (`ut_talk_pause_reach`, `ut_talk_judge_reach`) show the
 pause and the judging are reached without it. The room's own turn timing (`ROOM_*`, #159) and
 `SIP_ENDPOINT_STOP_SECS` are durations, which the model does not have.
@@ -3743,8 +3904,9 @@ The rows here are chiefly about the start, the cut
 and the order of commits, not about a commit's words being answered; on SIP a dropped
 reply's merge stays pending for the caller's next commit, as it does after a turn whose
 final was taken. In `Owed.tla` terms the held turn's `TurnStart` arms the re-offer and
-the hold disarms it again (`Owed.caller_waits`: the caller asked to wait), which only
-removes re-offers -- `OneReoffer` and the records' states are untouched; the caller's
+the hold disarms it again (`Owed.caller_held`: for every record if the caller asked to
+wait, for the one whose telling they cut if they said "stop"), which only removes
+re-offers -- `OneReoffer` and the records' states are untouched; the caller's
 next turn arms it as any turn does. A row would
 need a word class on `Interject`/`StopWord` (stop-only or not) and a monitor that a
 stop-only turn is never answered while a question with a stop word in it always is;
@@ -3930,6 +4092,41 @@ on the code before.
   here: words are the heard speech's, or nobody's.
 - The incoming-call question (`never_holds`), the barge-in pause and the judge are
   `UserTurn.tla`'s and the tests'.
+
+## `FailureLine.tla` — the spoken line when a model call fails
+
+`LLMErrorSpeaker` says one line per window (`TEAPORT_LLM_ERROR_SPEECH_DEBOUNCE`, 30 s) for
+a failure that passes, so a failing endpoint is not announced over and over. The line ends
+"Could you try again?", and a caller who did, inside the window, got silence. No model had
+a failed completion until the 2026-12-31 audit.
+
+As shipped (`perRequest`), a failure inside the window is said, briefly and without the
+advice, when the request that failed answers the caller: their turn's, or its tool
+round's. The error carries that request (`services.push_error_frame`,
+`owed.Reply.answers_caller`). A second error of the same request adds no line, and neither
+does a request that answers nobody (a notice's reaction, an owed answer's run).
+
+| Row | Rule | Verdict |
+|---|---|---|
+| `fl_shipped` | `perRequest`, as shipped | every property holds (277 states) |
+| `fl_window` | the window alone, before the audit | FAILS `NoSilentFailure` |
+| `fl_turnFlag` | the first draft: a flag set by the caller's turn, cleared by a line | FAILS `NoStrayLine`: still up after the turn was answered, it spoke for the next notice |
+| `fl_everyError` | a mutant: a line for each error | FAILS `OneLineARequest` |
+
+Regression: `test_llm_account_error.py`, `test_a_caller_who_tries_again_is_never_met_with_silence`,
+`test_a_request_that_answers_nobody_adds_no_line`, `test_two_errors_of_one_request_are_one_line`.
+
+### Known limits of this model
+
+- A session built with no model keeps its own window (`_no_model_line`: one line per
+  window, whatever is said in between, #277): a caller's second turn there is silent.
+- After a tool round in which the model had already said more than a lookup's preamble,
+  the answer's request is not counted as the caller's (`services._answers_caller`): its
+  failure is said outside the window only.
+- A tool handler that raises is not a failed request and carries none
+  (`test_a_tool_that_raises_is_no_failed_request`); outside the window its error is still
+  said, as before.
+- How long a caller waits before the failure is known is the request's timeout, not here.
 
 ## `PlayoutClock.tla` — a held reply's playout times at the transport's clock (#85)
 
