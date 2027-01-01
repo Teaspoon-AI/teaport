@@ -698,8 +698,8 @@ MAINTAINER_SCRIPTS = ("preinst", "postinst", "prerm", "postrm", "config", "trigg
 
 # The brain package as dpkg unpacks it (the signing helper's rules, which also hold every file
 # outside the venv to the commit's): the venv nfpm.yaml installs from the build, its one link
-# out, the control members and fields a release carries, and the tar entries dpkg unpacks
-# as they are.
+# out, the links that enable the package's own units (deb_unit_link_problem), the control
+# members and fields a release carries, and the tar entries dpkg unpacks as they are.
 DEB_VENV = "opt/teaport/brain"
 DEB_VENV_PYTHON = ("bin/python", "/usr/bin/python3.12")
 DEB_CONTROL_MEMBERS = ("control", "md5sums", "conffiles", "preinst", "postinst", "prerm", "postrm")
@@ -788,7 +788,7 @@ def deb_layout(data, control):
                 raise ValueError("its control file's Package is not teaport-brain")
     if "control" not in seen:
         raise ValueError("its control tar has no control file")
-    entries, links = {}, {}
+    entries, links, units = {}, {}, {}
     for info in data:
         path = deb_path(info.name)
         problem = deb_entry_problem(info)
@@ -800,13 +800,19 @@ def deb_layout(data, control):
         in_venv = path == DEB_VENV or path.startswith(DEB_VENV + "/")
         if info.issym():
             if not in_venv:
-                raise ValueError(f"/{path} is a symbolic link outside /{DEB_VENV}")
-            links[path] = info.linkname
+                units[path] = info.linkname
+            else:
+                links[path] = info.linkname
+    for path, target in units.items():
+        problem = deb_unit_link_problem(path, target, entries)
+        if problem:
+            raise ValueError(f"/{path} {problem}")
     parents = {""} | {"/".join(p.split("/")[:i]) for p in list(entries) if not entries[p].isdir()
                       or p == DEB_VENV for i in range(1, p.count("/") + 1)}
     for path, info in entries.items():
         parts = path.split("/")
-        above = next(("/".join(parts[:i]) for i in range(1, len(parts)) if "/".join(parts[:i]) in links), None)
+        above = next(("/".join(parts[:i]) for i in range(1, len(parts))
+                      if "/".join(parts[:i]) in links or "/".join(parts[:i]) in units), None)
         if above:
             raise ValueError(f"/{path} is under /{above}, a symbolic link in the package")
         in_venv = path == DEB_VENV or path.startswith(DEB_VENV + "/")
@@ -1081,6 +1087,29 @@ def deb_read(path):
     _deb_listing(_deb_tool([DEB_TOOLS[1], "-tvf", "-"], stdin=bytes(tars[0].stream)), tars[0].entries, "control")
     _deb_listing(_deb_tool([DEB_TOOLS[0], "-c", path]), tars[1].entries, "data")
     return tars[0], tars[1]
+
+# The one kind of symbolic link a package may carry outside its venv: a unit it enables
+# itself, as nfpm.yaml's `type: symlink` entries install them. The link is
+# usr/lib/systemd/system/<target>.wants/<unit>, its target the absolute
+# /usr/lib/systemd/system/<unit> of the same name, and that a regular file of the same
+# package. Any other link out there is refused, and so is any entry under one of these.
+DEB_UNIT_DIR = "usr/lib/systemd/system"
+DEB_UNIT_LINK = re.compile(r"usr/lib/systemd/system/[A-Za-z0-9_.@-]+\.target\.wants/([A-Za-z0-9_@-][A-Za-z0-9_.@-]*\.(?:service|timer))")
+
+
+def deb_unit_link_problem(path, target, entries):
+    """Why the symbolic link <path> -> <target>, outside the venv, is not a unit the package
+    enables itself, or None. <entries>: the package's data tar entries, by path."""
+    m = DEB_UNIT_LINK.fullmatch(path)
+    if not m:
+        return "is a symbolic link outside the venv (only usr/lib/systemd/system/<target>.wants/<unit> may be one)"
+    unit = f"{DEB_UNIT_DIR}/{m.group(1)}"
+    if target != "/" + unit:
+        return f"links to {target!r}, not /{unit}"
+    info = entries.get(unit)
+    if info is None or not info.isfile():
+        return f"links to /{unit}, which is not a regular file of the package"
+    return None
 # --- end of the strict .deb reader ---
 # (Identical in teaport-factory's sign_manifest.py; test_against_teaport.py there enforces it.)
 
