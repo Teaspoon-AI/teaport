@@ -215,9 +215,9 @@ The engine-only update rolls back on its own when the engine fails its check. A 
 
 ## Choose a release channel
 
-A channel is a manifest. The repository ships two: `stable.json`, the default, and `beta.json`, which has the same shape and placeholder values until the first beta release is cut.
+A channel is a manifest. The repository ships two: `stable.json`, the default, and `beta.json`, which has the same shape and names the release a test box tries before `stable.json` names it.
 
-<!-- source: manifest/stable.json:2-4#1b522f83; manifest/beta.json:2-4#00ca757c -->
+<!-- source: manifest/stable.json:2-4#1b522f83; manifest/beta.json:2-4#2269acec -->
 
 Both the installer and `teaport update --check` read the URL or local path in `TEAPORT_MANIFEST_URL`, `https://get.teaspoon.tech/manifest/stable.json` by default. To follow the beta channel, name the beta manifest:
 
