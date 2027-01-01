@@ -51,6 +51,11 @@ account. The Worker `teaport-download-gate`, in front of get.teaspoon.tech's `/a
 | `revoked_at` | Empty. Set only by hand, to revoke an acceptance. | No |
 | `owner_use` | Only for an acceptance from a box's setup (migrations/0006): `personal` or `business`, what the owner said the box is for. Empty otherwise. It needs and takes no `license_id`, licenses nothing, and counts toward nothing (the 3-device cap counts personal keys). | Yes, with the rest |
 | `request_id` | Only for an acceptance whose sender set one (a box's setup, migrations/0006): a random id the box made for that request, so the same request sent again (its answer lost) records no second row. Unique. | No |
+| `terms_version` | Only for an acceptance from a box's setup that showed the Teaport Commercial License Terms (migrations/0007): the version of the terms accepted with the license, such as `1.0`. Empty otherwise (an installer's acceptance, or a box's setup from before the terms). | No |
+| `terms_sha256` | With `terms_version`: SHA-256 of the exact terms text accepted. The server only takes the current one, the channel manifest's `engine.terms`. | No |
+| `organization` | Only for a business owner's acceptance of the terms (`owner_use` `business`, with the terms): the company name the owner typed (no control or text-direction characters, as for the next two). Not verified. At most 120 characters. | Yes, with the rest (it identifies the person's employer) |
+| `signer_name` | With `organization`: the name of the person who accepted the terms for the company, as typed (no control or text-direction characters). At most 80 characters. Not the `name` column, which stays empty. | **Yes** |
+| `signer_role` | With `organization`: that person's role, as typed, such as `Director`. At most 80 characters. | Yes, with the rest |
 
 ## What a download row holds
 
@@ -236,7 +241,17 @@ as `install.sh` does), `use` `personal` with no `license_id` (the one use
 chose: the step asks. Not a `use_type` of its own: that column's CHECK (migrations/0001) takes
 `personal` or `licensed` only, widening it needs a table rebuild, and `licensed` needs a
 Teaspoon AI license id, which a box's owner does not have. The Worker takes `owner_use` only
-with `use` `personal`, no `license_id`, and an `installer` of `setup:...`. The box's appliance key's `license_id` is never sent
+with `use` `personal`, no `license_id`, and an `installer` of `setup:...`.
+With the license, the setup page shows the Teaport Commercial License Terms, and the owner
+accepts both with one button. The row then also holds `terms_version` and `terms_sha256`, the
+terms shown (the Worker takes them only with `owner_use`, and only the channel manifest's
+`engine.terms`). A business owner also types the company's name and their own name and role,
+and confirms they are authorized to accept the terms for the company: the row holds
+`organization`, `signer_name` and `signer_role`, all three or none, and only with `owner_use`
+`business` and the terms. A home owner's acceptance names no one but the email. A box's setup
+from before the terms sends none of these, and is recorded as before. The terms are recorded,
+not checked again: a later version of them asks no owner to accept again (their section 9.1),
+so `POST /api/token` and renewals look only at the license. The box's appliance key's `license_id` is never sent
 with it: `POST /api/accept` is open to anyone and cannot check it, so it would make
 `acceptances.license_id` a link between an email address and a key that anyone could claim.
 The request goes to `https://get.teaspoon.tech/api` only, which the box's helpers have built
@@ -320,7 +335,8 @@ without the maker acceptance and the hash, for `teaport status`. No email addres
 secret in either.
 A factory box's owner's acceptance at setup is kept in the same receipt,
 `/var/lib/teaport/eula-accepted.json` (`"method": "setup"`, the `id`, the email, the use and
-`owner_use`), with the accepted text beside it, which the factory install keeps
+`owner_use`, and, with the terms, their version and hash and a business owner's company, name
+and role), with the accepted text beside it, which the factory install keeps
 there for the setup page. While the box is offline, the email waits in
 `/var/lib/teaport/eula-queued.json` (root's, 0600) and is removed once sent. After the link,
 `/var/lib/teaport/license-link.json` (root's, 0600) holds the acceptance `id` and the
@@ -384,7 +400,9 @@ confirm, after setup too.
 ## Why (for the privacy notice)
 
 - **Purpose:** proof that this person accepted this exact license text, when, and for which
-  use, and which files were downloaded under that acceptance. The record also lets Teaspoon
+  use, and which files were downloaded under that acceptance. On a box, also which
+  Commercial License Terms they accepted with it, and for a business owner, which company
+  is the party to them and who accepted them for it. The record also lets Teaspoon
   AI enforce the license, including organizational use without a commercial license. The
   license key rows record which keys were issued, to which device, under which acceptance:
   they enforce the 3-device limit on personal use, let a key renew or be revoked, and
@@ -397,7 +415,8 @@ confirm, after setup too.
 - **Not used for:** marketing or analytics. The email address is not added to any mailing
   list. Using it for anything other than the license would need its own notice and, for
   marketing, consent.
-- **Access requests:** find the person's rows by `email`, and their downloads by those
+- **Access requests:** find the person's rows by `email` (and, for a person who accepted the
+  terms for a company, by `signer_name` and `organization` too), and their downloads by those
   rows' `id`. For a box bought from Teaspoon AI, also compute its factory `device_id` from
   its serial (SHA-256 of `teaport-appliance:` plus the serial), then find its
   `maker_acceptances` rows by that `device_id`, and their downloads by their `id`.
