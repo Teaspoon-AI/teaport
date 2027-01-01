@@ -395,7 +395,7 @@ def _check_the_fixed_order(call):
     heard = roles[2][1]
     cut = [u for u in call.ledger.events if u.speaker == "assistant" and u.interrupted]
     assert len(cut) == 1, f"the ledger must chart one cut reply: {call.ledger.events!r}"
-    assert heard == _clean_prefix(cut[0].heard_text), (
+    assert heard == _clean_prefix(cut[0].heard_text, cut[0].unheard_tail()), (
         f"the cut reply must be what was heard ({cut[0].heard_text!r}), got {heard!r}")
     assert heard and COUNT.startswith(heard) and len(heard) < len(COUNT) - 20, (
         f"the heard prefix must be a real, partial count: {heard!r}")

@@ -580,6 +580,13 @@ run LedgerPlayout.tla lph_wrongText    "(expected: holds — hermetic wiring, tw
 run LedgerPlayout.tla lph_premature    "(expected: FAILS NoPrematureFullChart — hermetic wiring takes ended as synthesized)"
 
 echo
+echo "HeardPrefix.tla — what the model is left remembering of a cut reply (heard_context._clean_prefix)"
+run HeardPrefix.tla hp_shipped              "(expected: holds — AS SHIPPED: the words heard, less a list's short unfinished item, never a question's)"
+run HeardPrefix.tla hp_lastDelimiter        "(expected: FAILS KeepsWhatWasHeard — BEFORE THE 2026-12-31 AUDIT: back to the last , . ; : however far, so a cut question left only its first word)"
+run HeardPrefix.tla hp_lastDelimiter_whole  "(expected: FAILS WholeReplyKept — the same: a reply heard to its last word was still trimmed, a ? being no ending)"
+run HeardPrefix.tla hp_anyList              "(expected: FAILS QuestionKept — the first draft: 'Got it, Ana, shall I book' lost the question)"
+run HeardPrefix.tla hp_none                 "(expected: FAILS NoHalfItem — a mutant: nothing rounded, half a list item stands)"
+echo
 if [ "$fails" -eq 0 ]; then
   echo "OK -- every row met its declared expectation."
 else
